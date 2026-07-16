@@ -102,15 +102,30 @@ function describe(c) {
   };
 }
 
+// Among duplicate matches for one (user, lab) — e.g. a fresh running box plus a leftover
+// exited one — prefer a running container, then the most recently created. Prevents
+// acting on a stale container's old flag/level when a live instance also exists.
+function pickBest(matches) {
+  return [...matches].sort((a, b) => {
+    const ar = a.State === 'running' ? 1 : 0;
+    const br = b.State === 'running' ? 1 : 0;
+    if (ar !== br) return br - ar;
+    return (b.Created || 0) - (a.Created || 0);
+  })[0];
+}
+
+function matchesUserLab(c, userId, labId, runningOnly) {
+  return (
+    c.Labels?.['zaplabs.user'] === userId &&
+    Number(c.Labels?.['zaplabs.lab']) === Number(labId) &&
+    (!runningOnly || c.State === 'running')
+  );
+}
+
 async function findForUserLab(userId, labId, { runningOnly = false } = {}) {
   const list = await listManaged();
-  const match = list.filter(
-    (c) =>
-      c.Labels?.['zaplabs.user'] === userId &&
-      Number(c.Labels?.['zaplabs.lab']) === Number(labId) &&
-      (!runningOnly || c.State === 'running'),
-  );
-  return match.length ? describe(match[0]) : null;
+  const match = list.filter((c) => matchesUserLab(c, userId, labId, runningOnly));
+  return match.length ? describe(pickBest(match)) : null;
 }
 
 async function pickPort() {
@@ -220,7 +235,28 @@ async function launch(userId, labId, level) {
   if (!(await imageExists(image)))
     throw Object.assign(new Error(`Image ${image} not built`), { code: 'IMAGE_MISSING' });
 
-  return withLaunchLock(() => launchLocked(userId, labId, level));
+  const { result, container } = await withLaunchLock(() => launchLocked(userId, labId, level));
+  // Health-gate a freshly created box so we don't hand back a URL for a lab whose app
+  // (or bundled DB) is still booting. Done OUTSIDE the launch lock so the wait doesn't
+  // stall other users' launches. Reused instances are already up, so skip.
+  if (container) await waitHealthy(container);
+  return result;
+}
+
+// Wait until the just-started container reports healthy, using the image's Docker
+// HEALTHCHECK. If the image declares none there's nothing to poll, so return at once.
+// Best-effort with a cap: a slow boot still resolves (we return the still-booting box)
+// rather than blocking the launch indefinitely.
+async function waitHealthy(container, { timeoutMs = 15000, intervalMs = 400 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    let info;
+    try { info = await container.inspect(); } catch { return; } // gone — nothing to wait on
+    const health = info.State?.Health?.Status;
+    if (!health || health === 'healthy') return; // no healthcheck, or up
+    if (Date.now() >= deadline) return;           // give up waiting; return anyway
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
 }
 
 // The capacity-gated critical section; only ever runs under withLaunchLock.
@@ -229,7 +265,7 @@ async function launchLocked(userId, labId, level) {
 
   // One instance per (user, lab): reuse if already running.
   const existing = await findForUserLab(userId, labId, { runningOnly: true });
-  if (existing) return { ...existing, reused: true };
+  if (existing) return { result: { ...existing, reused: true }, container: null };
 
   // Clear any stale exited container for this pair before creating a new one.
   const stale = await findForUserLab(userId, labId);
@@ -293,14 +329,17 @@ async function launchLocked(userId, labId, level) {
 
   expiryOverride.set(container.id, expiresAt);
   return {
-    id: container.id,
-    labId: Number(labId),
-    userId: String(userId),
-    level: lvl,
-    url: routing.url,
-    status: 'running',
-    expiresAt,
-    reused: false,
+    result: {
+      id: container.id,
+      labId: Number(labId),
+      userId: String(userId),
+      level: lvl,
+      url: routing.url,
+      status: 'running',
+      expiresAt,
+      reused: false,
+    },
+    container,
   };
 }
 
@@ -334,12 +373,10 @@ async function flagForUserLab(userId, labId) {
 // label, not the client, so a player can't claim a level they didn't launch.
 async function instanceMeta(userId, labId) {
   const list = await listManaged();
-  const match = list.find(
-    (c) =>
-      c.Labels?.['zaplabs.user'] === userId &&
-      Number(c.Labels?.['zaplabs.lab']) === Number(labId),
-  );
-  if (!match) return null;
+  const matches = list.filter((c) => matchesUserLab(c, userId, labId, false));
+  if (!matches.length) return null;
+  // Prefer the live instance's flag/level over any stale leftover (see pickBest).
+  const match = pickBest(matches);
   return {
     id: match.Id,
     flag: match.Labels?.['zaplabs.flag'] || null,
