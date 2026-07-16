@@ -27,7 +27,48 @@ const SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
 const CONFIGURED = !!(SUPABASE_URL && SERVICE_KEY && !SERVICE_KEY.startsWith('your_'));
 
 const app = express();
-app.use(express.json());
+// Cap request bodies: submit/manager payloads are tiny; a large body is only ever
+// abuse (memory pressure). 64kb is comfortably above any legitimate request.
+app.use(express.json({ limit: '64kb' }));
+
+// Minimal in-memory sliding-window rate limiter (no dep). Keyed per caller; used to
+// throttle flag brute-force on /submit. Single-process control plane, so a Map is fine.
+function rateLimiter({ windowMs, max }) {
+  const hits = new Map(); // key -> number[] (timestamps within window)
+  return (req, res, next) => {
+    const key = (req.headers.authorization || req.ip || 'anon').slice(0, 200);
+    const now = Date.now();
+    const arr = (hits.get(key) || []).filter((t) => now - t < windowMs);
+    if (arr.length >= max) {
+      res.setHeader('Retry-After', Math.ceil(windowMs / 1000));
+      return res.status(429).json({ ok: false, error: 'Too many attempts — slow down' });
+    }
+    arr.push(now);
+    hits.set(key, arr);
+    if (hits.size > 5000) for (const [k, v] of hits) if (v.every((t) => now - t >= windowMs)) hits.delete(k);
+    next();
+  };
+}
+const submitLimiter = rateLimiter({ windowMs: 60_000, max: 30 });
+
+// Per-(user,lab) mutex for the progress read-modify-write. Two concurrent solves of
+// different levels of the same lab both read the same row and the second PATCH would
+// otherwise clobber the first (lost update). Single-process control plane → an in-memory
+// keyed FIFO lock serializes them. Keys self-GC when their chain drains.
+const progressChains = new Map();
+async function withProgressLock(key, fn) {
+  const prev = progressChains.get(key) || Promise.resolve();
+  let done;
+  const next = new Promise((r) => { done = r; }); // never rejects — released in finally
+  progressChains.set(key, next);
+  try {
+    await prev;
+    return await fn();
+  } finally {
+    done();
+    if (progressChains.get(key) === next) progressChains.delete(key);
+  }
+}
 
 // Shared auth resolver (Supabase JWT → user id) for the manager + submit routes.
 const resolveUserId = makeAuth({ SUPABASE_URL, SERVICE_KEY, CONFIGURED });
@@ -135,7 +176,7 @@ app.use('/api/labs', labManagerRoutes(resolveUserId));
 //   POST /api/labs/:id/submit   Authorization: Bearer <supabase access token>
 //                               { flag }
 // ============================================================================
-app.post('/api/labs/:id/submit', async (req, res) => {
+app.post('/api/labs/:id/submit', submitLimiter, async (req, res) => {
   const labId = parseInt(req.params.id, 10);
   const lab = LAB_FLAGS[labId];
   const submitted = String((req.body && req.body.flag) || '').trim();
@@ -180,40 +221,44 @@ app.post('/api/labs/:id/submit', async (req, res) => {
   //    failure is never reported to the client as a successful solve.
   let payload;
   try {
-    const base = `${SUPABASE_URL}/rest/v1/user_progress`;
-    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json' };
+    // Serialize the read-modify-write for this (user, lab) so concurrent level solves
+    // can't clobber each other's merged `levels`/`score`.
+    payload = await withProgressLock(`${userId}:${labId}`, async () => {
+      const base = `${SUPABASE_URL}/rest/v1/user_progress`;
+      const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json' };
 
-    const lookup = await fetch(`${base}?user_id=eq.${userId}&lab_id=eq.${labId}&select=id,levels,score,status`, { headers: h });
-    if (!lookup.ok) throw new Error(`lookup ${lookup.status}: ${await lookup.text()}`);
-    const rows = await lookup.json();
-    const existingRow = Array.isArray(rows) && rows.length ? rows[0] : null;
+      const lookup = await fetch(`${base}?user_id=eq.${userId}&lab_id=eq.${labId}&select=id,levels,score,status`, { headers: h });
+      if (!lookup.ok) throw new Error(`lookup ${lookup.status}: ${await lookup.text()}`);
+      const rows = await lookup.json();
+      const existingRow = Array.isArray(rows) && rows.length ? rows[0] : null;
 
-    // Pure scoring merge (see server/scoring.js — unit tested).
-    const r = applySolve(existingRow, solvedLevel, lab.points);
+      // Pure scoring merge (see server/scoring.js — unit tested).
+      const r = applySolve(existingRow, solvedLevel, lab.points);
 
-    const row = { levels: r.levels, score: r.score, status: r.status };
-    if (r.labCompleted) row.completed_at = new Date().toISOString();
+      const row = { levels: r.levels, score: r.score, status: r.status };
+      if (r.labCompleted) row.completed_at = new Date().toISOString();
 
-    const write = existingRow
-      ? await fetch(`${base}?user_id=eq.${userId}&lab_id=eq.${labId}`,
-          { method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' }, body: JSON.stringify(row) })
-      : await fetch(base,
-          { method: 'POST', headers: { ...h, Prefer: 'return=minimal' }, body: JSON.stringify({ user_id: userId, lab_id: labId, ...row }) });
-    if (!write.ok) throw new Error(`write ${write.status}: ${await write.text()}`);
+      const write = existingRow
+        ? await fetch(`${base}?user_id=eq.${userId}&lab_id=eq.${labId}`,
+            { method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' }, body: JSON.stringify(row) })
+        : await fetch(base,
+            { method: 'POST', headers: { ...h, Prefer: 'return=minimal' }, body: JSON.stringify({ user_id: userId, lab_id: labId, ...row }) });
+      if (!write.ok) throw new Error(`write ${write.status}: ${await write.text()}`);
 
-    payload = {
-      ok: true,
-      level: r.level,
-      awarded: r.awarded,
-      points: r.awarded,          // backward-compat alias
-      already: r.already,
-      levelsDone: r.levels,
-      remaining: r.remaining,
-      labCompleted: r.labCompleted,
-      score: r.score,
-      title: lab.title,
-      coinsAwarded: coinsForLevels(r.newLevels), // coins paid for newly-solved level(s)
-    };
+      return {
+        ok: true,
+        level: r.level,
+        awarded: r.awarded,
+        points: r.awarded,          // backward-compat alias
+        already: r.already,
+        levelsDone: r.levels,
+        remaining: r.remaining,
+        labCompleted: r.labCompleted,
+        score: r.score,
+        title: lab.title,
+        coinsAwarded: coinsForLevels(r.newLevels), // coins paid for newly-solved level(s)
+      };
+    });
   } catch (e) {
     console.error('[submit] progress save FAILED:', e.message);
     return res.status(502).json({

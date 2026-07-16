@@ -60,7 +60,7 @@ function runtimeFor(labId) {
   return { ...DEFAULT_RUNTIME, ...(CATALOG[labId]?.container?.runtime || {}) };
 }
 function genFlag(labId) {
-  return `FLAG{${slugFor(labId)}_${crypto.randomBytes(4).toString('hex')}}`;
+  return `FLAG{${slugFor(labId)}_${crypto.randomBytes(16).toString('hex')}}`;
 }
 function genToken() {
   return crypto.randomBytes(5).toString('hex');
@@ -200,12 +200,32 @@ async function removeContainer(id) {
   } catch { /* already gone */ }
 }
 
+// Serialize launches: the capacity check (running-count) and the container create/start
+// are otherwise a TOCTOU window — two concurrent launches can both pass the cap check and
+// overshoot MAX_INSTANCES / MAX_PER_USER. Single-process manager, so one in-proc lock that
+// chains launches is sufficient (and container start is only ~1–2s). Also incidentally
+// closes the reuse race for the same (user, lab).
+let launchChain = Promise.resolve();
+function withLaunchLock(fn) {
+  const prev = launchChain;
+  let done;
+  launchChain = new Promise((r) => { done = r; }); // never rejects — released in finally
+  return prev.then(fn).finally(done);
+}
+
 // Launch (or return the existing running instance) for (user, lab).
 async function launch(userId, labId, level) {
   const image = imageFor(labId);
   if (!image) throw Object.assign(new Error('This lab has no container yet'), { code: 'NO_IMAGE' });
   if (!(await imageExists(image)))
     throw Object.assign(new Error(`Image ${image} not built`), { code: 'IMAGE_MISSING' });
+
+  return withLaunchLock(() => launchLocked(userId, labId, level));
+}
+
+// The capacity-gated critical section; only ever runs under withLaunchLock.
+async function launchLocked(userId, labId, level) {
+  const image = imageFor(labId);
 
   // One instance per (user, lab): reuse if already running.
   const existing = await findForUserLab(userId, labId, { runningOnly: true });
