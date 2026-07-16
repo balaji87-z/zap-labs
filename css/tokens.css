@@ -1,0 +1,55 @@
+:root {
+  /* Surfaces */
+  --bg: #000000;
+  --surface: rgba(15, 15, 20, 0.7);
+  --surface2: rgba(255, 255, 255, 0.03);
+  --card-a: rgba(25, 25, 35, 0.85);
+  --card-b: rgba(12, 12, 18, 0.95);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.2);
+
+  /* Text */
+  --text: #ffffff;
+  --text2: rgba(255, 255, 255, 0.62);
+  /* Muted tier raised from 0.40 → 0.56 so small labels clear WCAG AA (4.5:1)
+     on the dark holo panels; 0.40 measured ~3.6:1 and failed. */
+  --text3: rgba(255, 255, 255, 0.56);
+
+  /* Brand accent — matrix/neon green, ties into the ASCII background theme */
+  --accent-rgb: 68, 255, 130;
+  --accent: rgb(var(--accent-rgb));
+  --accent-dim: rgba(var(--accent-rgb), 0.12);
+  --accent-border: rgba(var(--accent-rgb), 0.35);
+  --accent-glow: rgba(var(--accent-rgb), 0.35);
+
+  /* Status */
+  --warning: #ffaa00;
+  --danger-rgb: 255, 68, 68;
+  --danger: rgb(var(--danger-rgb));
+  --easy: #44ff44;
+  --medium: #ffaa00;
+  --hard: #ff4444;
+
+  /* Shape & motion */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 20px;
+  --ease-bounce: cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+  --font: 'JetBrains Mono', monospace;
+
+  /* Focus ring, shared across all interactive elements */
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-border);
+}
+
+/* Accessibility: honor the OS "reduce motion" setting for every CSS animation
+   and transition (the WebGL scene already falls back separately). Keeps a
+   near-zero duration so state changes still apply instantly without motion. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Verify Email - ZAP-LABS</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/auth.css">
+</head>
+<body>
+  <div class="auth-ambient" aria-hidden="true"></div>
+  <div class="scanline-overlay" aria-hidden="true"></div>
+
+  <main class="auth-card">
+    <div class="state-icon loading" id="stateIcon">
+      <svg id="stateSvg" viewBox="0 0 24 24" width="30" height="30" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.4"
+                stroke-linecap="round" stroke-dasharray="44" stroke-dashoffset="14"/>
+      </svg>
+    </div>
+
+    <h1 class="auth-title">Verify Your Email</h1>
+    <p class="auth-message loading" id="status" role="status" aria-live="polite">Verifying your email address…</p>
+
+    <a href="/" class="auth-btn" id="homeBtn" style="display:none; margin-top:22px;">Go to login</a>
+  </main>
+
+  <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+  <script type="module">
+    import { supabase } from './js/supabase.js';
+
+    const status = document.getElementById('status');
+    const homeBtn = document.getElementById('homeBtn');
+    const stateIcon = document.getElementById('stateIcon');
+    const stateSvg = document.getElementById('stateSvg');
+
+    const CHECK = '<path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>';
+    const CROSS = '<path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M7 7l10 10M17 7 7 17"/>';
+
+    function setState(kind, text) {
+      status.textContent = text;
+      status.className = 'auth-message ' + kind;
+      stateIcon.className = 'state-icon ' + kind;
+      if (kind === 'success') stateSvg.innerHTML = CHECK;
+      else if (kind === 'error') stateSvg.innerHTML = CROSS;
+    }
+
+    const hash = window.location.hash;
+    const params = new URLSearchParams(hash.substring(1));
+    const type = params.get('type');
+    const hasToken = params.has('access_token');
+
+    if (type === 'signup' && hasToken) {
+      // supabase-js parses the #access_token fragment and establishes
+      // the session automatically on client init (detectSessionInUrl).
+      const { data: { session }, error } = await supabase.auth.getSession();
+
+      if (session && !error) {
+        setState('success', 'Email verified successfully!');
+      } else {
+        setState('error', 'Verification failed: ' + (error?.message || 'no session established'));
+      }
+      homeBtn.style.display = 'inline-flex';
+    } else {
+      setState('error', 'Invalid verification link');
+      homeBtn.style.display = 'inline-flex';
+    }
+  </script>
+</body>
+</html>

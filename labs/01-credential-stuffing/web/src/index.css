@@ -1,0 +1,16 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-ink-950 text-slate-200 antialiased;
+    background-image:
+      radial-gradient(60rem 60rem at 12% -10%, rgba(59, 130, 246, 0.12), transparent 60%),
+      radial-gradient(50rem 50rem at 100% 0%, rgba(99, 102, 241, 0.10), transparent 55%);
+    background-attachment: fixed;
+  }
+}

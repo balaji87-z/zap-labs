@@ -1,0 +1,28 @@
+{
+  "name": "zaplabs-lab-08-dom-xss",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ZAP-LABS vulnerable target — Lab 08 DOM-based XSS (Driftpad)",
+  "main": "dist/server.js",
+  "scripts": {
+    "build:web": "npm --prefix web install && npm --prefix web run build",
+    "build:server": "tsc",
+    "copy:public": "node scripts/copy-public.mjs",
+    "build": "npm run build:web && npm run build:server && npm run copy:public",
+    "start": "node dist/server.js",
+    "dev:server": "tsx watch src/server.ts",
+    "dev:web": "npm --prefix web run dev",
+    "dev": "tsx watch src/server.ts"
+  },
+  "dependencies": {
+    "@fastify/formbody": "^8.0.2",
+    "@fastify/static": "^8.0.4",
+    "fastify": "^5.2.1",
+    "playwright": "1.49.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

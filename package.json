@@ -1,0 +1,21 @@
+{
+  "name": "zap-labs",
+  "version": "1.0.0",
+  "description": "Web Security Training Platform",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node server/index.js",
+    "test": "node --test server/*.test.js",
+    "smoke": "bash labs/smoke-test.sh"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "claude": "^0.1.1",
+    "dockerode": "^5.0.1",
+    "express": "^5.2.1"
+  }
+}

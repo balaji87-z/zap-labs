@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Profile - ZAP-LABS</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/dashboard.css">
+  <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <canvas id="bgCanvas"></canvas>
+  <div class="scanline-overlay"></div>
+
+  <nav class="sidebar">
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 32 32" width="26" height="26"><rect x="2" y="2" width="28" height="28" rx="8" fill="none" stroke="var(--accent)" stroke-width="2"/><path d="M19 6 L11 18 H15.5 L13 26 L23 13 H17.5 Z" fill="var(--accent)"/></svg>
+    </div>
+    <a href="dashboard.html" class="nav-item" aria-label="Dashboard">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+      <span class="nav-tooltip">Dashboard</span>
+    </a>
+    <a href="labs.html" class="nav-item" aria-label="Labs">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+      <span class="nav-tooltip">Labs</span>
+    </a>
+    <a href="leaderboard.html" class="nav-item" aria-label="Leaderboard">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 21h8m-4-4v4m-4-8a4 4 0 1 1 8 0c0 2-2 3-4 4m-2-4h4m-6-8h8l-2 6h-4l-2-6z"/></svg>
+      <span class="nav-tooltip">Leaderboard</span>
+    </a>
+    <a href="profile.html" class="nav-item active" aria-label="Profile" aria-current="page">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+      <span class="nav-tooltip">Profile</span>
+    </a>
+  </nav>
+
+  <main class="main">
+    <div class="page-header">
+      <h1 class="page-title">Profile</h1>
+      <p class="page-subtitle">Your account and settings</p>
+    </div>
+
+    <div class="card-3d">
+      <div class="profile-header">
+        <div class="profile-avatar" id="avatar">👤</div>
+        <div class="profile-info">
+          <h2 id="displayName">Loading...</h2>
+          <p id="email">loading@email.com</p>
+          <div class="profile-stats">
+            <div class="profile-stat">
+              <div class="profile-stat-value" id="statPoints">0</div>
+              <div class="profile-stat-label">POINTS</div>
+            </div>
+            <div class="profile-stat">
+              <div class="profile-stat-value" id="statLabs">0</div>
+              <div class="profile-stat-label">LABS</div>
+            </div>
+            <div class="profile-stat">
+              <div class="profile-stat-value" id="statBadges">0</div>
+              <div class="profile-stat-label">BADGES</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-header">
+      <h2 class="section-title">Account Details</h2>
+    </div>
+
+    <div class="card-3d">
+      <div class="settings-group">
+        <div class="settings-item">
+          <span class="settings-item-label">Email</span>
+          <span class="settings-item-value" id="settingEmail">-</span>
+        </div>
+        <div class="settings-item">
+          <span class="settings-item-label">Username</span>
+          <span class="settings-item-value" id="settingUsername">-</span>
+        </div>
+        <div class="settings-item">
+          <span class="settings-item-label">Role</span>
+          <span class="settings-item-value" id="settingRole">Student</span>
+        </div>
+        <div class="settings-item">
+          <span class="settings-item-label">Member Since</span>
+          <span class="settings-item-value" id="settingJoined">-</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-header">
+      <h2 class="section-title">Security</h2>
+    </div>
+
+    <div class="card-3d">
+      <div class="settings-group">
+        <div class="settings-item">
+          <span class="settings-item-label">Default Security Level</span>
+          <span class="settings-item-value" id="settingSecurity">Low</span>
+        </div>
+        <div class="settings-item">
+          <span class="settings-item-label">Two-Factor Auth</span>
+          <span class="settings-item-value" style="color: var(--warning);">Not enabled</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-header">
+      <h2 class="section-title">Danger Zone</h2>
+    </div>
+
+    <div class="card-3d">
+      <button class="logout-btn" id="logoutBtn">LOGOUT</button>
+    </div>
+  </main>
+
+  <script type="module">
+    import { supabase } from './js/supabase.js';
+    import { logger } from './js/logger.js';
+
+    async function loadProfile() {
+      try {
+        const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+        
+        if (sessionError) {
+          logger.error('Session error', { error: sessionError.message });
+          window.location.href = '/';
+          return;
+        }
+
+        if (!session) {
+          window.location.href = '/';
+          return;
+        }
+
+        const user = session.user;
+        logger.info('Loading profile', { userId: user.id });
+
+        // Set user info
+        const username = user.user_metadata?.username || user.email?.split('@')[0] || 'Hacker';
+        document.getElementById('displayName').textContent = username;
+        document.getElementById('email').textContent = user.email || 'No email';
+        document.getElementById('settingEmail').textContent = user.email || 'No email';
+        document.getElementById('settingUsername').textContent = username;
+        document.getElementById('settingRole').textContent = user.user_metadata?.role || 'Student';
+        document.getElementById('settingJoined').textContent = user.created_at 
+          ? new Date(user.created_at).toLocaleDateString() 
+          : 'Unknown';
+        document.getElementById('settingSecurity').textContent = localStorage.getItem('security_level') || 'Low';
+
+        // Set avatar initial
+        document.getElementById('avatar').textContent = username.charAt(0).toUpperCase();
+
+        // Try to load stats (table may not exist)
+        try {
+          const { data: progress, error } = await supabase
+            .from('user_progress')
+            .select('score, status')
+            .eq('user_id', user.id);
+
+          if (error) {
+            logger.warn('Progress table not found', { error: error.message });
+            document.getElementById('statPoints').textContent = '0';
+            document.getElementById('statLabs').textContent = '0';
+            document.getElementById('statBadges').textContent = '0';
+          } else {
+            const completed = (progress || []).filter(p => p.status === 'completed');
+            const points = completed.reduce((sum, p) => sum + (p.score || 0), 0);
+
+            document.getElementById('statPoints').textContent = points;
+            document.getElementById('statLabs').textContent = completed.length;
+            document.getElementById('statBadges').textContent = Math.min(completed.length, 7);
+          }
+        } catch (e) {
+          logger.warn('Could not load progress', { error: e.message });
+          document.getElementById('statPoints').textContent = '0';
+          document.getElementById('statLabs').textContent = '0';
+          document.getElementById('statBadges').textContent = '0';
+        }
+
+        logger.info('Profile loaded');
+      } catch (err) {
+        logger.error('Profile load failed', { error: err.message });
+      }
+    }
+
+    document.getElementById('logoutBtn').addEventListener('click', async () => {
+      try {
+        await supabase.auth.signOut();
+        window.location.href = '/';
+      } catch (err) {
+        logger.error('Logout failed', { error: err.message });
+        window.location.href = '/';
+      }
+    });
+
+    loadProfile();
+  </script>
+  <script>
+    const canvas = document.getElementById('bgCanvas');
+    const ctx = canvas.getContext('2d');
+    const video = document.createElement('video');
+    video.src = 'videos/4f6f0a8c74aea9d54e5c9abd24251afa_720w.mp4';
+    video.loop = true;
+    video.muted = true;
+    video.playsInline = true;
+    const ASCII_RAMP = ' .,:;i1tfLCG08@';
+    const CHAR_W = 6;
+    const CHAR_H = 8;
+    function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+    function draw() {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.15)';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (video.readyState >= 2) {
+        const cols = Math.ceil(canvas.width / CHAR_W);
+        const rows = Math.ceil(canvas.height / CHAR_H);
+        const sampleW = Math.min(200, cols);
+        const sampleH = Math.min(150, rows);
+        const off = document.createElement('canvas');
+        off.width = sampleW; off.height = sampleH;
+        const offCtx = off.getContext('2d');
+        offCtx.drawImage(video, 0, 0, sampleW, sampleH);
+        const px = offCtx.getImageData(0, 0, sampleW, sampleH).data;
+        ctx.font = `${CHAR_W}px monospace`;
+        ctx.textBaseline = 'top';
+        for (let y = 0; y < rows; y++) {
+          for (let x = 0; x < cols; x++) {
+            const sx = Math.floor((x / cols) * sampleW);
+            const sy = Math.floor((y / rows) * sampleH);
+            const si = (sy * sampleW + sx) * 4;
+            const r = px[si], g = px[si+1], b = px[si+2];
+            const brightness = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
+            if (brightness < 0.15) continue;
+            const charIdx = Math.min(Math.floor(brightness * (ASCII_RAMP.length - 1)), ASCII_RAMP.length - 1);
+            ctx.fillStyle = `rgba(${Math.round(r*0.7)},${Math.round(g*0.7)},${Math.round(b*0.7)},${0.4+brightness*0.5})`;
+            ctx.fillText(ASCII_RAMP[charIdx], x * CHAR_W, y * CHAR_H);
+          }
+        }
+      }
+      requestAnimationFrame(draw);
+    }
+    resize(); video.play().catch(() => {}); draw();
+    window.addEventListener('resize', resize);
+  </script>
+</body>
+</html>

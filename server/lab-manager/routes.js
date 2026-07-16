@@ -1,0 +1,78 @@
+// Instance lifecycle API (mounted under /api/labs). Per-user, ephemeral targets.
+//   POST   /api/labs/:id/instances                 { level }  -> launch (or reuse)
+//   GET    /api/labs/:id/instances/current                    -> status | null
+//   POST   /api/labs/:id/instances/current/extend            -> bump TTL
+//   DELETE /api/labs/:id/instances/current                    -> terminate
+const express = require('express');
+const manager = require('./manager');
+
+// Only expose client-relevant fields (never the flag / container id).
+function publicView(inst) {
+  if (!inst) return null;
+  return {
+    url: inst.url,
+    level: inst.level,
+    status: inst.status,
+    expiresAt: inst.expiresAt,
+    reused: !!inst.reused,
+  };
+}
+
+module.exports = function labManagerRoutes(resolveUserId) {
+  const r = express.Router();
+
+  // Launching/terminating a lab requires a real authenticated user so instances
+  // are owned by (and scoped to) that user. Set ALLOW_DEV_LAUNCH=true ONLY for
+  // local testing without Supabase — never in a shared/hosted deployment.
+  const allowDev = process.env.ALLOW_DEV_LAUNCH === 'true';
+  const auth = async (req, res) => {
+    const userId = await resolveUserId(req, { allowDev });
+    if (!userId) { res.status(401).json({ ok: false, error: 'Sign in to launch labs' }); return null; }
+    return userId;
+  };
+
+  r.post('/:id/instances', async (req, res) => {
+    const labId = parseInt(req.params.id, 10);
+    if (!manager.imageFor(labId))
+      return res.status(404).json({ ok: false, error: 'No container exists for this lab yet' });
+    const userId = await auth(req, res);
+    if (!userId) return;
+    try {
+      const inst = await manager.launch(userId, labId, (req.body && req.body.level) || 'low');
+      return res.json({ ok: true, instance: publicView(inst) });
+    } catch (e) {
+      if (e.code === 'IMAGE_MISSING')
+        return res.status(503).json({ ok: false, error: `${e.message} — run: docker build -t zaplabs/lab-${String(labId).padStart(2, '0')} .` });
+      if (e.code === 'CAP_GLOBAL' || e.code === 'CAP_USER')
+        return res.status(429).json({ ok: false, error: e.message });
+      return res.status(500).json({ ok: false, error: e.message || 'Launch failed' });
+    }
+  });
+
+  r.get('/:id/instances/current', async (req, res) => {
+    const labId = parseInt(req.params.id, 10);
+    const userId = await auth(req, res);
+    if (!userId) return;
+    const inst = await manager.current(userId, labId);
+    return res.json({ ok: true, instance: publicView(inst) });
+  });
+
+  r.post('/:id/instances/current/extend', async (req, res) => {
+    const labId = parseInt(req.params.id, 10);
+    const userId = await auth(req, res);
+    if (!userId) return;
+    const inst = await manager.extend(userId, labId);
+    if (!inst) return res.status(404).json({ ok: false, error: 'No running instance' });
+    return res.json({ ok: true, instance: publicView(inst) });
+  });
+
+  r.delete('/:id/instances/current', async (req, res) => {
+    const labId = parseInt(req.params.id, 10);
+    const userId = await auth(req, res);
+    if (!userId) return;
+    const ok = await manager.terminate(userId, labId);
+    return res.json({ ok: true, terminated: ok });
+  });
+
+  return r;
+};

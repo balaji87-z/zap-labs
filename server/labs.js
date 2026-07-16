@@ -1,0 +1,145 @@
+// SERVER-SIDE lab catalog — the single source of truth on the server for points,
+// titles, the static flag fallback, and per-lab container infra. Flags live here
+// and NEVER reach the client bundle (js/labs-data.js has none). The client learns
+// only points + whether a container exists, via GET /api/labs/catalog.
+//
+// Add an entry per lab as its vulnerable target is built. `container: null` means
+// the lab has no image yet (the UI greys out its launch).
+module.exports = {
+  1: {
+    title: 'Credential Stuffing',
+    points: 10,
+    flag: 'FLAG{cred_stuffing_pwned}',
+    container: { image: 'zaplabs/lab-01', slug: 'cred_stuffing', isolated: false, dir: '01-credential-stuffing' },
+  },
+  2: {
+    title: 'Session Fixation',
+    points: 20,
+    flag: 'FLAG{session_fixation_static}',
+    container: { image: 'zaplabs/lab-02', slug: 'session_fixation', isolated: true, dir: '02-session-fixation' },
+  },
+  3: {
+    title: 'Basic UNION Injection',
+    points: 15,
+    flag: 'FLAG{sqli_union_pwned}',
+    // Runs a real embedded PostgreSQL alongside the app (so sqlmap & co. work), so
+    // it needs a writable rootfs (PGDATA) and a bit more memory than the default
+    // hardened profile. Still isolated + cap-drop + no-new-privileges + ephemeral.
+    container: {
+      image: 'zaplabs/lab-03',
+      slug: 'sqli_union',
+      isolated: true,
+      dir: '03-sql-injection',
+      runtime: { memoryMb: 256, readonlyRootfs: false, pidsLimit: 256 },
+    },
+  },
+  4: {
+    title: 'Blind SQL Injection',
+    points: 25,
+    flag: 'FLAG{blind_sqli_pwned}',
+    // Same embedded-PostgreSQL model as lab 03 (real DB so sqlmap can blind-extract),
+    // so it inherits the writable-rootfs + larger-memory runtime override. Still
+    // isolated + cap-drop + no-new-privileges + ephemeral.
+    container: {
+      image: 'zaplabs/lab-04',
+      slug: 'blind_sqli',
+      isolated: true,
+      dir: '04-blind-sql-injection',
+      runtime: { memoryMb: 256, readonlyRootfs: false, pidsLimit: 256 },
+    },
+  },
+  5: {
+    title: 'Second-Order Injection',
+    points: 40,
+    flag: 'FLAG{second_order_pwned}',
+    // Same embedded-PostgreSQL model as labs 03/04 (real DB so sqlmap works), so it
+    // inherits the writable-rootfs + larger-memory runtime override. Still isolated
+    // + cap-drop + no-new-privileges + ephemeral.
+    container: {
+      image: 'zaplabs/lab-05',
+      slug: 'second_order_sqli',
+      isolated: true,
+      dir: '05-second-order-injection',
+      runtime: { memoryMb: 256, readonlyRootfs: false, pidsLimit: 256 },
+    },
+  },
+  6: {
+    title: 'Reflected XSS',
+    points: 10,
+    flag: 'FLAG{reflected_xss_pwned}',
+    // Runs a headless support-agent bot in REAL Chromium (Playwright) that opens
+    // attacker-supplied links so the injected script executes exactly as it would for a
+    // human — every XSS vector works, CSP is enforced, HttpOnly is real. Chromium needs
+    // a writable rootfs (profile/tmp) and more memory/pids than the hardened default.
+    // Still isolated + cap-drop ALL + no-new-privileges + ephemeral.
+    container: {
+      image: 'zaplabs/lab-06',
+      slug: 'reflected_xss',
+      isolated: true,
+      dir: '06-reflected-xss',
+      runtime: { memoryMb: 512, readonlyRootfs: false, pidsLimit: 512 },
+    },
+  },
+  7: {
+    title: 'Stored XSS',
+    points: 20,
+    flag: 'FLAG{stored_xss_pwned}',
+    // Runs a headless moderator bot in REAL Chromium (Playwright) that opens the board so
+    // a persisted script executes against a privileged user exactly as in a real browser.
+    // Chromium needs a writable rootfs + more memory/pids. Still isolated + cap-drop ALL +
+    // no-new-privileges + ephemeral. Same profile as lab 06.
+    container: {
+      image: 'zaplabs/lab-07',
+      slug: 'stored_xss',
+      isolated: true,
+      dir: '07-stored-xss',
+      runtime: { memoryMb: 512, readonlyRootfs: false, pidsLimit: 512 },
+    },
+  },
+  8: {
+    title: 'DOM-based XSS',
+    points: 25,
+    flag: 'FLAG{dom_xss_pwned}',
+    // Runs a headless reviewer bot in REAL Chromium (Playwright) that opens attacker-
+    // supplied /view#… links so the client-side DOM-XSS payload executes exactly as in a
+    // real browser. Chromium needs a writable rootfs + more memory/pids. Still isolated +
+    // cap-drop ALL + no-new-privileges + ephemeral. Same profile as labs 06/07.
+    container: {
+      image: 'zaplabs/lab-08',
+      slug: 'dom_xss',
+      isolated: true,
+      dir: '08-dom-xss',
+      runtime: { memoryMb: 512, readonlyRootfs: false, pidsLimit: 512 },
+    },
+  },
+  9: {
+    title: 'Filter Bypass XSS',
+    points: 35,
+    flag: 'FLAG{filter_bypass_pwned}',
+    // Runs a headless support-admin bot in REAL Chromium (Playwright) that opens reported
+    // /s?q=… links so a payload that beats the "Sentinel WAF" executes exactly as in a
+    // real browser. Chromium needs a writable rootfs + more memory/pids. Still isolated +
+    // cap-drop ALL + no-new-privileges + ephemeral. Same profile as labs 06/07/08.
+    container: {
+      image: 'zaplabs/lab-09',
+      slug: 'filter_bypass_xss',
+      isolated: true,
+      dir: '09-filter-bypass-xss',
+      runtime: { memoryMb: 512, readonlyRootfs: false, pidsLimit: 512 },
+    },
+  },
+  10: {
+    title: 'Horizontal Privilege Escalation',
+    points: 15,
+    flag: 'FLAG{idor_pwned}',
+    // First non-XSS lab: broken object-level authorization (IDOR). No DB and no victim
+    // bot — just Fastify + in-memory objects, so it runs on the DEFAULT hardened runtime
+    // (128 MB, read-only rootfs, cap-drop ALL, no-new-privileges, ephemeral). No override.
+    container: {
+      image: 'zaplabs/lab-10',
+      slug: 'idor_horizontal',
+      isolated: true,
+      dir: '10-idor',
+    },
+  },
+};

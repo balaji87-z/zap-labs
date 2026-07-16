@@ -1,0 +1,657 @@
+# ZAP-LABS — Project Handoff & Codebase Summary
+
+> **Purpose of this document:** a complete, self-contained brief so a fresh chat (or a new
+> engineer) can understand the ZAP-LABS codebase, everything built so far, how to build/run/
+> test it, every notable bug and its fix, and what to do next — without re-deriving it all.
+>
+> **Repo root:** `D:\ascii-matrix-bg`  ·  **Platform:** Windows 11, PowerShell 7  ·  **Date of this snapshot:** 2026-07-16
+> **Status:** Labs 1–10 complete and verified — full bash suite **59/59**.
+> SQL-injection module (labs 3–5) done; **XSS module COMPLETE** — **Lab 6 (Reflected)** + **Lab 7 (Stored)** +
+> **Lab 8 (DOM-based)** + **Lab 9 (Filter-bypass)** built. **IDOR module started — Lab 10 (Horizontal
+> priv-esc) built** (first non-XSS lab).
+> **XSS victim bots migrated jsdom → real headless Chromium (Playwright)** so every XSS vector
+> behaves like a real browser (§6.1); labs 6–9 re-smoked 6/6 each.
+> Labs 1/2/5 hardened (unbounded-map caps, username uniqueness); ZAP-coins economy added (§4.6).
+
+---
+
+## 1. What ZAP-LABS is
+
+ZAP-LABS is a **web-security training platform** (think a self-hosted mini-PortSwigger/HTB).
+It has two tracks:
+
+- **Web-app labs (`LABS`)** — vulnerable web apps that run as **per-user, ephemeral Docker
+  containers**, orchestrated by a Node/Express server + a Dockerode-based lab-manager. Each
+  instance gets a **per-instance random flag**. This is the track that's actively being built.
+- **Machine labs (`MACHINES`: Kali / VulnHub / Windows AD)** — intended to run as **Proxmox
+  KVM VMs** (can't be containers). Front-end only so far; orchestration is a later phase.
+
+A learner opens the SPA, launches a lab (gets a container + URL), exploits it to reveal a
+`FLAG{...}`, and submits the flag back in ZAP-LABS to score points. Kali tools (Burp, hydra,
+ffuf, sqlmap, nmap) work against these because they are real HTTP services.
+
+---
+
+## 2. Environment & tooling (READ THIS FIRST)
+
+- **Primary working dir:** `D:\ascii-matrix-bg` (this is NOT a git repo — see §11).
+- **Shell:** PowerShell 7 (`pwsh`). `&&`/`||` work.
+- **Docker CLI is NOT on PATH.** Invoke via the full path:
+  `C:\Program Files\Docker\Docker\resources\bin\docker.exe`
+  (Docker Desktop, Server 29.6.1, linux/amd64 via WSL2 — a *preview* build.)
+- **Git Bash IS installed** (user installed it 2026-07-10): `C:\Program Files\Git\bin\bash.exe`.
+  **Use the bash smoke harness from here on.** It auto-adds the Docker bin to PATH.
+- **WSL Ubuntu cannot reach the Docker daemon** here (integration is off for that distro) —
+  don't try to run smoke via WSL.
+- **Node** v24 locally.
+- **Scratchpad** (temp files): `C:\Users\kavin\AppData\Local\Temp\claude\D--ascii-matrix-bg\<session>\scratchpad`.
+
+### Key commands
+```powershell
+# Run the platform server (foreground blocks; use Start-Process to detach)
+Start-Process -FilePath "node" -ArgumentList "server/index.js" -WorkingDirectory "D:\ascii-matrix-bg" -WindowStyle Hidden
+# Platform runs on http://localhost:3000
+
+# Build all lab images
+& "C:\Program Files\Git\bin\bash.exe" -lc "cd /d/ascii-matrix-bg && bash labs/build-all.sh [filter]"
+
+# Smoke test (builds each image, runs every tier, asserts flag captured / defense held)
+& "C:\Program Files\Git\bin\bash.exe" -lc "cd /d/ascii-matrix-bg && bash labs/smoke-test.sh [filter]"
+#   e.g. filter '05' runs only lab 5. No filter = all labs.
+
+# Unit tests (scoring)
+npm test    # node --test server/*.test.js
+```
+
+Restart the server after editing `server/labs.js` or `js/labs-data.js` (they're loaded at
+boot / served statically). Kill listener on :3000 then `Start-Process node server/index.js`.
+
+---
+
+## 3. Repository map
+
+```
+D:\ascii-matrix-bg\
+├─ index.html, app.html, profile.html, reset.html, verify.html   # static multi-page SPA shells
+├─ style.css, favicon.svg
+├─ package.json            # zap-labs; deps: express, dockerode, claude; scripts: start/dev/test/smoke
+├─ docker-compose.yml      # traefik v3.5 + zaplabs_net (ROUTING_MODE=traefik; default is 'port')
+├─ .env / .env.json        # SECRETS (Supabase service key, Resend key) — gitignored, NEVER commit
+├─ supabase_*.sql          # DB migrations to run in the Supabase SQL editor
+├─ js\                     # front-end modules (ES modules, no bundler)
+│   ├─ app-spa.js          # the main SPA controller (lab list, launch modal, hints/walkthrough)
+│   ├─ labs-data.js        # CLIENT lab catalog (titles/points/tiers/hints) — NO flags
+│   ├─ supabase.js, gamification.js, icons.js, audit.js, ... (auth, XP, SVG icons, logging)
+├─ css\  (tokens.css, deck.css, dashboard.css, auth.css)
+├─ server\
+│   ├─ index.js            # Express app: catalog, solution, submit, static; mounts lab-manager
+│   ├─ labs.js             # SERVER lab catalog — SINGLE SOURCE OF TRUTH incl. FLAGS + container infra
+│   ├─ scoring.js          # pure per-level scoring (applySolve/levelPoints); + scoring.test.js
+│   ├─ db\cyberlabs.db     # (sqlite, legacy/local)
+│   └─ lab-manager\        # Dockerode orchestrator
+│       ├─ manager.js      # launch/reuse/terminate/reap, runtime hardening, missingImages()
+│       ├─ routes.js       # /api/labs/:id/instances endpoints
+│       ├─ docker.js, auth.js
+├─ labs\
+│   ├─ _template\          # canonical copy-me scaffold for a new lab (NOT registered)
+│   ├─ build-all.sh        # builds every image (derives dir/image from server/labs.js)
+│   ├─ smoke-test.sh       # the harness: build → run per SEC_LEVEL → assert → teardown
+│   ├─ 01-credential-stuffing\
+│   ├─ 02-session-fixation\
+│   ├─ 03-sql-injection\
+│   ├─ 04-blind-sql-injection\
+│   ├─ 05-second-order-injection\
+│   ├─ 06-reflected-xss\        # jsdom admin-bot XSS lab (no DB)
+│   ├─ 07-stored-xss\           # jsdom moderator-bot stored-XSS lab (no DB)
+│   ├─ 08-dom-xss\              # jsdom reviewer-bot DOM-XSS lab (hash→innerHTML, no DB)
+│   ├─ 09-filter-bypass-xss\    # Chromium admin-bot WAF-bypass reflected-XSS lab (no DB)
+│   └─ 10-idor\                 # IDOR / horizontal priv-esc "Vaultly" (no DB, no bot, node:20-alpine)
+├─ docs\labs-architecture.md, docs\labs\lab-01-credential-stuffing.md
+└─ models\, videos\        # 3D/media assets for the marketing SPA
+```
+
+---
+
+## 4. Platform architecture (control plane)
+
+### 4.1 Express server — `server/index.js`
+Routes (mounted in this order — order matters, `/solution` is before the manager mount):
+- `GET  /api/labs/catalog` — returns `{labs:[{id, points, hasContainer}]}`. **No flags.** The
+  client reads points + whether a launchable container exists from here.
+- `GET  /api/labs/:id/solution` — serves `labs/<container.dir>/SOLUTION.md` as `{ok, markdown}`
+  (404 if the lab has no `dir`). Files contain only `FLAG{...}` *placeholders*, safe to serve.
+- `use  /api/labs` → **lab-manager routes** (instance lifecycle).
+- `POST /api/labs/:id/submit` — validates a submitted flag against the caller's **per-instance**
+  flag (`manager.flagForUserLab`), falling back to the static `server/labs.js` flag. On success
+  applies scoring, writes to Supabase `user_progress` with the **service role**, and (by default)
+  auto-terminates the instance. **Every PostgREST write's `.ok` is now checked** (see the bug in §9).
+- `use  express.static(..)` — serves the static site (index.html, js/, css/, ...).
+
+### 4.2 Lab manager — `server/lab-manager/` (Dockerode)
+- Per-lab instance API under `/api/labs/:id/instances`: **POST** (launch or reuse existing),
+  **GET** (current instance), **POST .../extend** (+15 min), **DELETE** (terminate).
+- **Registry = Docker labels** (`zaplabs.*`) — no separate DB. Server-authoritative SEC_LEVEL is
+  read from the container's `zaplabs.level` label (never trusted from the client).
+- **Routing:** MVP publishes a host port `34000–34999` (`ROUTING_MODE=port`, the working default);
+  a Traefik mode exists (`docker-compose.yml`) but couldn't be live-verified on this preview
+  Docker build (Traefik 3.5's docker client gets a bare 400 from API 1.55). Works on a standard host.
+- **Reaper** every 30s expires old instances. **Caps:** `MAX_INSTANCES` (20) global +
+  `MAX_INSTANCES_PER_USER` (3); reuse of an existing (user,lab) instance is never capped (429 on breach).
+- **Runtime hardening:** `DEFAULT_RUNTIME = {memoryMb:128, pidsLimit:128, readonlyRootfs:true}`,
+  cap-drop ALL, no-new-privileges. Per-lab overrides via `container.runtime` in `server/labs.js`
+  (DB labs use `{memoryMb:256, readonlyRootfs:false, pidsLimit:256}` for a writable PGDATA).
+  `removeContainer` uses `remove({force:true, v:true})` to drop the postgres base image's anon volume.
+- `manager.missingImages()` + `init()` log any un-built images at boot with the build command.
+- **Isolated network:** labs with `isolated:true` join a dedicated `zaplabs_isolated` bridge.
+  (True egress-blocking needs a standard Linux host; on Docker Desktop/WSL2 segmentation applies
+  but egress isn't fully blocked — a deploy-host property, not a code issue.)
+
+### 4.3 Scoring — `server/scoring.js` (pure, unit-tested)
+- Each lab has 3 scored levels. `low=3, medium=3, high=lab.points−6` (sums to full points).
+- A lab is `status:'completed'` only when **all three** are solved (any order).
+- `impossible` is **excluded** (`LEVELS = ['low','medium','high']`) — it can never score.
+- `applySolve(row, solvedLevel, totalPoints)` merges a newly-solved level into the user's row
+  (handles legacy pre-per-level `completed` rows). `user_progress` has a `levels` jsonb column
+  (migration `supabase_lab_levels.sql`).
+
+### 4.4 Catalog split (important invariant)
+- `server/labs.js` = **server truth**: title, points, **flag**, and `container {image, slug,
+  isolated, dir, runtime}`. Flags live here and **never reach the client bundle**.
+- `js/labs-data.js` = **client catalog**: titles, points, difficulty, per-tier `security` labels,
+  progressive `hints`, and the `impossible` descriptor. **No flags.** 20 labs are declared here
+  (ids 1–20); only those with a container in `server/labs.js` are launchable (others show "SOON").
+
+### 4.5 Supabase
+- `.env` holds real `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `RESEND_API_KEY`.
+  `CONFIGURED = !!(SUPABASE_URL && SERVICE_KEY && !SERVICE_KEY.startsWith('your_'))`.
+- **`supabase_setup.sql` is the SINGLE canonical migration** — run this one file in the Supabase
+  SQL editor and it builds/secures every table (`users`, `user_progress`, `user_wallet`,
+  `user_unlocks`, `audit_logs`) + the signup trigger + the coin back-fill. Idempotent &
+  non-destructive; supersedes the older piecemeal files (grants / lab_levels / audit_logs /
+  zap_coins / lockdown, which are kept only for history). **Validated** by running it against a
+  real Postgres with stubbed Supabase `auth` (clean run, idempotent re-run, trigger + backfill
+  math + grants all asserted).
+- **RLS invariant (enforced by that script):** clients (anon key + JWT) get **select-own only** on
+  `users`/`user_progress`/`user_wallet`/`user_unlocks`; **every write goes through the server
+  (service role, bypasses RLS)**. `audit_logs` additionally allows client insert of own/anon
+  events. This closed two real holes found 2026-07-11: (1) `user_progress` was client-writable →
+  players could forge their own scores; (2) the `users` table had a `FOR ALL USING
+  (auth.role()='authenticated')` policy → **any logged-in user could read AND edit every other
+  user's profile, including their own `role`** (IDOR + privilege escalation). The client never
+  reads/writes `public.users` (name/email come from the auth object), so locking it broke nothing.
+
+### 4.6 ZAP coins economy (added 2026-07-11)
+A coin currency that gates the full walkthrough so students practise before reading the answer.
+- **Coins are SEPARATE from points.** *Points* = the `score` column (drives rank/level/XP/leaderboard);
+  *coins* = the `user_wallet` currency. A solve awards both independently (toast shows `+X pts · +N coins`).
+- **Rules:** every user starts with **200** coins; solving a level pays **low +10 / medium +20 /
+  high +30** (once each, idempotent); a lab's full **walkthrough costs 50 coins** (per lab, unlock
+  once, view forever). Config lives in `server/coins.js` (`STARTING_COINS`, `WALKTHROUGH_COST`,
+  `LEVEL_REWARD`, `coinsForLevels`) — unit-tested (`server/coins.test.js`).
+- **Storage (Supabase, `supabase_zap_coins.sql`):** `user_wallet(user_id pk, coins, updated_at)` +
+  `user_unlocks(user_id, lab_id, pk(user_id,lab_id))`. RLS = read-own for `authenticated`; **all
+  mutations go through the server with the service role** (client can't mint/spend). The migration
+  **back-fills** every existing user: `200 + retroactive` (10/30/30 per already-completed level, read
+  from `user_progress.levels`), `on conflict do nothing`.
+- **Server (`server/wallet.js` = service-role coin store; wired in `server/index.js`):**
+  `GET /api/wallet` (balance + owned unlocks), `POST /api/labs/:id/unlock` (spend 50; idempotent,
+  402 if insufficient), and **`GET /api/labs/:id/solution` is now AUTH-GATED** — it 401s without a
+  token and 402s (`needsUnlock`) until bought (previously it served the SOLUTION.md to anyone).
+  Wallet lazily created with 200 on first touch (covers pre-existing users). Coins awarded inside
+  `POST /api/labs/:id/submit` from `applySolve().newLevels` (best-effort; a wallet hiccup never fails
+  a saved solve); the submit payload now carries `coinsAwarded` + `coins`.
+- **Client (`js/app-spa.js`):** `this.wallet = {coins, unlocks:Set}` loaded in `renderDashboard`;
+  balance shown in the dashboard hero pill (`.hero-coins`) and inside the launch modal; the
+  walkthrough button reads "Unlock walkthrough (50 coins)" → confirm → `POST /unlock` → reveal, or
+  "Full walkthrough" if owned; solve toast shows `+N coins`. `dev/unconfigured` serves walkthroughs
+  free so local dev isn't blocked.
+- **DEPLOY STEP:** run `supabase_zap_coins.sql` in the Supabase SQL editor once. Until then, authed
+  coin endpoints 502 (tables missing) and the walkthrough shows "not available".
+
+---
+
+## 5. The lab pattern (the reusable recipe)
+
+Every web lab follows the **same structure**, reified in `labs/_template/`. To make a new lab:
+`cp -r labs/_template labs/NN-...`, customize, then register in three places.
+
+### 5.1 Four-tier SEC_LEVEL model (CONVENTION)
+- `low` / `medium` / `high` — all **solvable** (harder each tier), **scored**, required for completion.
+- `impossible` — the **secure reference build** with no known bypass: **unscored, no flag** ("study
+  the fix"). Every lab must implement `SEC_LEVEL=impossible` and add `impossible:noflag` to its smoke.
+
+### 5.2 Per-lab file layout
+```
+labs/NN-name/
+├─ web/                    # Vite + React 18 + TypeScript + Tailwind v3 (PostCSS, NO CDN) SPA
+│   ├─ src/App.tsx, main.tsx, index.css, api.ts, components/<View>.tsx
+│   ├─ index.html, package.json, package-lock.json, tailwind.config.js, postcss.config.js,
+│   │  vite.config.ts (base:'./', proxies /api→:3000 in dev), tsconfig.json
+├─ src/server.ts           # Fastify JSON API + @fastify/static serving public/ with SPA fallback
+├─ src/db.ts               # (DB labs) node-postgres against embedded PostgreSQL
+├─ scripts/copy-public.mjs # cpSync web/dist → public
+├─ Dockerfile              # multi-stage: web build → server tsc → runtime
+├─ entrypoint.sh           # (DB labs) initdb + pg_ctl start → exec node
+├─ smoke.sh                # SMOKE_CASES + smoke_solve() + SMOKE_NEG + smoke_block()
+├─ SOLUTION.md             # detailed 8-section beginner walkthrough
+├─ package.json (+lock), tsconfig.json, .dockerignore
+```
+- **Server** (`src/server.ts`): Fastify + `@fastify/static` (root=public, `wildcard:false`, and
+  `index:false` if you declare your own `GET /`). SPA fallback: non-`/api` GET → `index.html`.
+  Endpoints accept **JSON *and* form bodies** so Burp/curl/hydra/sqlmap work.
+- **The vulnerability lives server-side** and is toggled by `SEC_LEVEL` (low/medium/high/impossible).
+- **Build:** `npm run build` = build:web (vite) → build:server (tsc) → copy:public. All Dockerfiles
+  use `npm ci` (lockfiles enforced). Each lab (and the template) ships its own lockfiles.
+
+### 5.3 Embedded PostgreSQL (DB labs 3/4/5)
+Real **PostgreSQL 16 inside the lab container** (so sqlmap fingerprints/dumps for real):
+- Runtime stage `FROM postgres:16-alpine` + `RUN apk add --no-cache nodejs`; `ENV PGDATA=/pgdata`
+  (outside the base image's declared VOLUME); `USER postgres`; HEALTHCHECK `start-period=25s`
+  probing `127.0.0.1` (BusyBox wget prefers ::1 but the app binds IPv4).
+- `entrypoint.sh`: first boot runs `initdb --auth=trust --no-sync`; `pg_ctl start`
+  (`listen 127.0.0.1`, `shared_buffers=32MB`, `fsync=off`); then `exec node dist/server.js`.
+- `db.ts`: `pg.Pool` → 127.0.0.1:5432, trust auth, `waitForPg()` retry loop, parameterized
+  idempotent seed. `queryRaw(sql)` = injectable path; `queryParams(sql, values)` = safe path.
+- Smoke `wait_healthy` bumped to 120 tries (60s) for DB cold-boot.
+
+### 5.4 smoke.sh convention
+- `SMOKE_CASES="low:flag medium:flag high:flag impossible:noflag"`.
+- `smoke_solve <base_url> <level>` runs the exploit, echoes the captured `FLAG{...}` (or nothing).
+- **Negatives:** `SMOKE_NEG="<levels>"` + `smoke_block(...)` run a weaker/cross-tier payload that
+  MUST be blocked (captures nothing) — proves each tier's defense actually holds.
+- The harness (`labs/smoke-test.sh`) has a `LABS=( "dir:image" )` registry (add a line per lab).
+
+### 5.5 SOLUTION.md convention
+Every lab ships a **detailed, beginner-teaching** SOLUTION.md (NOT a terse cheat-sheet). 8-section
+structure: concept + plain-words analogy → key technique → setup → low → medium → high (each with
+**Browser way** + **Terminal way** + "what just happened" + lesson) → impossible (the real fix) →
+glossary. Include real-tool usage (sqlmap/hydra/Burp) where relevant. Served in-app via
+`/api/labs/:id/solution` and rendered by a dependency-free `mdToHtml()` in `js/app-spa.js`.
+
+### 5.6 In-app hints/walkthrough
+`js/labs-data.js` gives each lab a progressive `hints[]` array. The launch modal ("// INTEL"
+section in `app-spa.js`) has **Show a hint** (reveals hints one at a time) and **Full walkthrough**
+(behind a confirm; fetches the SOLUTION.md and renders it). CSS in `css/deck.css` (`.launch-intel`).
+
+---
+
+## 6. Labs built so far (1–9)
+
+All use the React-SPA + Fastify-JSON pattern. Flag = admin's secret, extracted per tier.
+The nav bars in every lab are now **functional** (client-side tabs → real secondary pages), not
+dead text — see §7.
+
+### 6.1 XSS victim-bot engine: real Chromium (Playwright) — migrated 2026-07-16
+The XSS labs (6–9) originally simulated the victim (agent/moderator/reviewer/admin) with **jsdom**,
+which only executes a subset of real browser behaviour and forced jsdom-shaped payloads. They now
+open reported links in **real headless Chromium via Playwright**, so **every XSS vector behaves
+exactly as against a human** — `<script>`, `<img onerror>`, `<svg onload>`, `<details ontoggle>`,
+`fetch`/`Image`/XHR beacons all work; **CSP is truly enforced**; **HttpOnly** truly hides the cookie.
+- **Shared bot:** each lab has `src/bot.ts` exporting `botVisit({port,path,flag,httpOnly})` — one
+  lazily-launched `chromium.launch({args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu']})`
+  reused across visits; each visit is a fresh `browser.newContext()` (cookie-isolated) that adds the
+  `flag` cookie (HttpOnly on `impossible`) and `page.goto`s the link. `MAX_CONCURRENT_BOTS=2` kept.
+- **Container:** base `node:20-bookworm-slim` (glibc — Playwright doesn't support alpine/musl);
+  runtime installs Chromium via `npx playwright install --with-deps chromium` to `/ms-playwright`;
+  healthcheck uses `node -e fetch(...)` (no busybox wget on Debian). Dep `playwright@1.49.1` replaced
+  `jsdom`; lockfiles regenerated.
+- **Runtime profile (labs 6–9):** `{ memoryMb: 512, readonlyRootfs: false, pidsLimit: 512 }` —
+  Chromium needs a writable /tmp+profile and many pids. **Hardening preserved & verified:** cap-drop
+  ALL + no-new-privileges + `USER node` + isolated + ephemeral (Chromium runs fine under it).
+  Images ~2.0 GB each (Chromium bundled).
+- **Vector truth (probed in real Chromium):** parser-inserted `<script>`/`<img onerror>`/`<svg onload>`/
+  `<details ontoggle>` all fire; the `innerHTML` sink runs those handler elements + `<iframe srcdoc>`
+  but **not** a bare `<script>` (a real-browser rule). The vectors the labs already chose still fire,
+  so **tier logic and smoke were unchanged** — a pure engine/infra swap, each re-smoked **6/6**.
+- **Lab 08 CSP nonce:** its `impossible` /view now uses a **nonce-based CSP** (`script-src 'self'
+  'nonce-…'`) so the page's own textContent sink still renders while injected inline scripts are
+  blocked — real Chromium enforces CSP, unlike jsdom which ignored it.
+
+> Per-lab notes below still describe each lab's vuln/tiers; where they mention "jsdom" the engine is
+> now Chromium per §6.1, but the tiers, payloads, and teaching points are unchanged.
+
+### Lab 01 — Credential Stuffing · "CorpPortal" · 10 pts · `isolated:false`
+- Auth breach scenario. `POST /api/login` (JSON+form), `GET /api/me` (flag only for victim
+  `j.reyes@corp.local`), `GET /api/captcha`, `POST /api/logout`, `/dump.txt` (leaked combo list).
+- Tiers: low=no rate limit; medium=rate limit; high=rate limit+CAPTCHA (all let a valid login
+  through — defenses slow automation, not a correct first-try); **impossible=MFA** (correct leaked
+  password still blocked). UI "CorpPortal": split-screen login + dashboard; sidebar now routes
+  (Dashboard/Documents/Payroll/Directory/Settings). Smoke: low/med/high flag, impossible noflag, +1 neg.
+
+### Lab 02 — Session Fixation · "MailBox" webmail (purple) · 20 pts · `isolated:true`
+- Mechanic lives server-side (`currentSid`/`doLogin`/`adminVisit`). The URL-session sink fires on
+  the HTML navigations, so `GET /` and `GET /welcome` are explicit handlers (register static with
+  `index:false` to avoid the `GET /` collision). API: `GET /api/session` (flag if admin),
+  `POST /api/login` (admin bot posts here), `POST /api/report` (triggers the bot), `POST /api/logout`.
+- Tiers: low=SESSIONID from URL any page; medium=only `/welcome` is a sink; **high=session
+  regenerated on login BUT the remember-me token (RMEMBER) is minted from the pre-login fixed
+  session and never rotated → hijack via the persistent cookie**; impossible=random token+SameSite.
+  UI: added a folder rail (Inbox/Sent/Drafts/Archive/Spam). Smoke: 4 + 2 neg.
+
+### Lab 03 — Basic UNION SQL Injection · "ShopFront" store (emerald) · 15 pts · `isolated:true`
+- Embedded real PostgreSQL. `GET /api/products?q=` (low=raw concat, medium=blacklist strip
+  `union`/`select` once → bypass with `UNunionION`, high/impossible=parameterized $1);
+  `GET /api/legacy/products?category=` (raw concat; the high-tier sink; discoverable via
+  `/robots.txt`; absent on impossible). Prize = admin password via `UNION SELECT username,password
+  FROM users`. UI: search + legacy toggle + **rich product cards** (per-name price/rating/SVG
+  glyph, Add-to-cart, cart counter) + Deals/Orders(cart+checkout)/Support tabs. Smoke: 4 + 2 neg.
+
+### Lab 04 — Blind SQL Injection · "TrackPoint" tracker (indigo) · 25 pts · `isolated:true`
+- Embedded PostgreSQL. Single sink `GET /api/track?code=` returns **no data** — infer the admin
+  password bit by bit. Tiers = the 3 canonical blind techniques + the fix:
+  low=**boolean** (body says found:true/false); medium=content normalized but a **conditional
+  error** leaks (HTTP 500 vs 200); high=content+errors swallowed, only **timing** leaks
+  (`pg_sleep`); impossible=parameterized (teaches: hiding output ≠ fixing SQLi). UI "Response
+  inspector" surfaces HTTP/time/found so the oracle is visible in-browser; Ship(quote)/Rates/
+  Support tabs. SOLUTION has per-tier binary-search bash loops + `sqlmap --technique=BT`. Smoke: 4 + 2 neg.
+- **GOTCHA:** error-based payload MUST be `1/(SELECT 0)` NOT `1/0` — Postgres const-folds a bare
+  `1/0` at plan time and throws on EVERY request (even in an untaken CASE arm), so the 500-oracle
+  is always true. A sub-select divisor isn't constant → errors only at runtime when the guess is true.
+
+### Lab 05 — Second-Order SQL Injection · "Rolodex" directory (amber) · 40 pts · `isolated:true`
+- Embedded PostgreSQL. **The write is ALWAYS parameterized** (first-order form tests do nothing);
+  the vuln is on the **read** path that re-reads a stored value and concatenates it.
+  `POST /api/profile {displayName,title}` (param insert, per-tier validation) → returns `id`;
+  `GET /api/similar?id=&field=name|title` (the sink). Also an inline urlencoded content-type
+  parser (no dep) so `curl -d`/Burp form posts work.
+- Tiers: low=read raw-concat display_name → plant UNION in name, trigger "same name";
+  medium=read escapes only the **first** quote (`replace(/'/,"''")` non-global) → bypass with
+  **two** quotes `x'' UNION…`; high=display_name validated+parameterized (dead) but the **job
+  title** field was never fixed (unvalidated + raw read) → inject via title; impossible=all fields
+  validated + all reads parameterized. Prize via `UNION SELECT username,password FROM staff`.
+  UI "Rolodex": profile form (store) + "find colleagues" buttons (trigger) + flag banner +
+  Teams/Help tabs. SOLUTION covers the two-quote bypass + sqlmap `--second-url`. Smoke: 4 + 2 neg.
+
+### Lab 06 — Reflected XSS · "HelpHub" support portal (cyan) · 10 pts · `isolated:true` · no DB
+- **First XSS lab.** The flag = an admin agent's session cookie, stolen client-side. The vuln sink
+  is a **server-rendered HTML page** (`GET /search?q=`) that is *separate* from the React SPA (jsdom
+  won't execute Vite's `<script type=module>`, so the payload runs against server-rendered HTML). A
+  **jsdom-based admin-bot** (`agentVisit`) visits a reported `/search?q=…` link with a `flag=…`
+  cookie in its jar and executes any injected inline `<script>`; the payload exfiltrates
+  `document.cookie` to `GET /collect?c=…`, which the SPA's Agent Monitor tab polls (`/api/collected`).
+- Routes: `GET /search` (the sink; sets a strict CSP header on impossible), `GET /api/search` (safe
+  JSON, used by the SPA search box), `POST /api/report` (triggers `agentVisit`), `GET /collect`
+  (records exfil), `GET /api/collected`, `GET /healthz`. `src/server.ts` helpers: `encHtml()`,
+  `stripScript()` (single non-recursive `<script>` strip), `reflectBody(q)`, `reflectAnalytics(q)`.
+- Tiers: **low** = raw reflection into HTML body → `<script>…</script>`; **medium** = strips
+  `<script>` once (non-recursive) → bypass with nested `<scr<script>ipt>…</scr<script>ipt>`;
+  **high** = body IS html-encoded, but the query is also echoed **into a JS-string sink** in an
+  inline analytics script (`var HELP_QUERY = "…";`) → break out with `x";<payload>;//`; **impossible**
+  = contextual encoding + CSP + **HttpOnly** cookie (payload runs but can't read the cookie).
+  Exfil uses **XMLHttpRequest** (jsdom won't fire `<img onerror>`, won't fetch a detached
+  `new Image().src`, and has no `fetch`). UI "HelpHub": Help Center (search) / Knowledge Base /
+  Share with Agent (report form) / Agent Monitor (polls beacons, shows FlagBanner). Smoke: 4 + 2 neg.
+- **jsdom gotchas (locked via probes):** only inline `<script>` executes reliably; `fetch`
+  undefined; `<img onerror>`/detached `Image().src` don't fire; HttpOnly hides the cookie from
+  `document.cookie`. Runtime override `{memoryMb:256}` (jsdom is heavy; rootfs stays read-only —
+  no disk writes). Base image is `node:20-alpine` (~243 MB) — no embedded DB, so much smaller than
+  labs 3/4/5 (~531 MB, `postgres:16-alpine`); jsdom adds ~22 MB of `node_modules` over labs 1/2.
+
+### Lab 07 — Stored XSS · "Chatter" message board (rose) · 20 pts · `isolated:true` · no DB
+- **Second XSS lab; STORED (persistent).** Same jsdom admin-bot idea as Lab 6 but there is
+  **no attacker-controlled URL** — you POST a message that **persists**, and it fires whenever
+  the page is rendered. Flag = a **moderator's** session cookie, stolen client-side.
+- Routes: `POST /api/comments` (persist a message to an in-memory store, seeded, FIFO cap 200),
+  `GET /api/comments` (safe JSON feed the SPA renders — React auto-escapes, *not* the sink),
+  `GET /board` (the server-rendered moderation queue = the sink; sets a strict CSP on impossible),
+  `POST /api/review` (triggers `moderatorVisit()` — the bot opens the **fixed** `/board`, no URL
+  param), `GET /collect`, `GET /api/collected`, `GET /healthz`.
+- **Two server sinks** on `/board`: (a) each message **body**; (b) an inline **hydration** script
+  `window.__CHATTER__={…,"latest":"<latest msg>"}` (a "live counter"). Tiers: **low** = body raw
+  → `<script>` persists and runs; **medium** = strips `<script>` but the regex is **case-sensitive**
+  (dev forgot `/i`) → bypass with mixed case `<ScRiPt>…</ScRiPt>`; **high** = body IS HTML-encoded
+  (dead), but the hydration is built by **raw concatenation** → a stored `</script>` closes the
+  inline script at parse time → `</script><script>…</script>` **breakout** (a *parser-level*
+  `</script>` breakout, distinct from Lab 6's *JS-string* quote breakout); **impossible** = body
+  encoded + hydration via `JSON.stringify(msg).replace(/</g,'<')` + CSP + **HttpOnly** cookie.
+  Exfil uses **XMLHttpRequest** (same jsdom constraints as Lab 6). UI "Chatter": Message Board
+  (post + safe feed) / Summon Moderator (trigger) / Activity Monitor (beacons + FlagBanner).
+  Smoke: 4 tiers + 2 negatives = **6/6**.
+- **Key teaching point (probed):** naive `JSON.stringify` does **not** escape `<`/`/`, so a stored
+  `</script>` *still* breaks out — the real fix is the `<`→`<` escape. The hydration sink is
+  safe at low/medium/impossible and vulnerable **only at high**, so the medium negative (a lowercase
+  `<script>`, which a raw hydration would also close) can't leak. Base image `node:20-alpine` (jsdom,
+  no DB); runtime `{memoryMb:256}`, rootfs stays read-only.
+
+### Lab 08 — DOM-based XSS · "Driftpad" note-sharer (violet) · 25 pts · `isolated:true` · no DB
+- **First DOM-based XSS.** The bug is entirely client-side: an inline script on the
+  server-rendered `GET /view` page reads **`location.hash`** (the source — a URL fragment that
+  is *never sent to the server*) and writes it to **`element.innerHTML`** (the sink). The server
+  does **zero reflection** — it ships identical HTML to everyone. Flag = a **reviewer** bot's
+  session cookie, stolen client-side.
+- Routes: `GET /view` (the sink page; per-tier inline `sinkScript()`; CSP on impossible),
+  `POST /api/report` (bot opens the attacker's `/view#…` link — the `#fragment` is preserved as
+  the payload), `GET /collect`, `GET /api/collected`, `GET /healthz`. SPA "Driftpad": Compose
+  (builds a `/view#<encoded note>` link) / Share with Reviewer (trigger) / Activity Monitor.
+- **Executing vector = `<svg onload>`** (locked by probes: `innerHTML` never runs a bare
+  `<script>`, and jsdom won't fire `<img onerror>`, but **does** fire `<svg onload>` and
+  `<details ontoggle>`). Tiers: **low** = `innerHTML = decodeURIComponent(hash)` raw →
+  `<svg onload=…>`; **medium** = decode then strip `<script>`/`<svg>` tags → bypass with the
+  **forgotten** `<details open ontoggle=…>`; **high** = strip tags + `on\w+=` handlers **but on
+  the still-encoded fragment, decoding afterwards** (order bug) → URL-encode the payload so
+  `onload%3D` slips the filter and `decodeURIComponent` revives it; **impossible** = `textContent`
+  sink (never parses HTML) + CSP + HttpOnly. Smoke: 4 tiers + 2 negatives = **6/6** (the smoke
+  encodes two ways — full vs `=`-literal — to drive the high solve vs high negative).
+- **Key lesson:** DOM XSS is fixed at the **sink** (`textContent`), not with tag denylists or
+  encoding. Base image `node:20-alpine` (jsdom, no DB); `{memoryMb:256}`; the reviewer-bot
+  endpoint is concurrency-capped (`MAX_CONCURRENT_BOTS`, same guard as labs 6/7).
+
+### Lab 09 — Filter-Bypass XSS · "Sentinel" WAF-guarded help center (rose/red) · 35 pts · `isolated:true` · no DB
+- **Last XSS lab; REFLECTED behind a WAF.** Same jsdom admin-bot + XHR-exfil pattern as labs 6–8,
+  but the whole lab is about **out-encoding a filter**, not finding the sink. `GET /s?q=` reflects
+  the query into a server-rendered results page (**raw HTML on every scored tier**); a homegrown
+  **"Sentinel WAF"** (`wafBlocks()`) inspects each request first and returns a "🛡 blocked" page on a
+  match. Flag = a support-admin's session cookie. Routes: `GET /s` (the WAF-guarded sink; CSP on
+  impossible), `POST /api/report` (admin bot `adminVisit`), `GET /collect`, `GET /api/collected`,
+  `GET /healthz`. `MAX_CONCURRENT_BOTS=2` (same guard as 06/07/08).
+- Tiers (each beaten by a cleverer **encoding** trick): **low** = WAF blocks only `/<script/i` →
+  use another vector `<svg onload=…>`; **medium** = blocks `<script>/<svg>/<img>` + `on\w+=` (no
+  space) → whitespace before `=`: `<details open ontoggle =…>`; **high** = keeps medium rules (the
+  space gap stays open) + a **data-loss content rule** blocking `document`/`cookie` → keep the space
+  handler AND **entity-encode the keywords in the attribute VALUE**
+  `encodeURIComponent(docum&#101;nt.cooki&#101;)` (two encodings stacked); **impossible** =
+  contextual output-encode of the reflection (the real fix) + CSP + **HttpOnly**. Smoke: 4 tiers +
+  2 neg = **6/6** (medium blocks the low `<svg onload>`; high blocks medium's cleartext
+  `document.cookie`).
+- **KEY jsdom fact locked by probe:** HTML entities decode in attribute **VALUES** but **NOT** in
+  attribute/tag **NAMES** — an initial high design with the entity in the handler *name*
+  (`ontoggl&#101;=`) did **not** fire (failed smoke); moving the entity into the *value* fixed it.
+  `<svg onload>`, `<details open ontoggle>`, space-before-`=`, slash-separator, and entity-in-value
+  all execute; `<img onerror>` and a bare injected `<script>` do **not**. (Engine note: the bot is
+  now real Chromium per §6.1; these payloads all fire there too — tiers unchanged.)
+
+### Lab 10 — IDOR / Horizontal Privilege Escalation · "Vaultly" document vault (teal) · 15 pts · `isolated:true` · no DB · no bot
+- **First non-XSS lab; first IDOR (broken object-level authorization / OWASP API #1).** No DB and
+  **no victim bot** — the attacker reads the data directly, so it's a lightweight stack: cloned
+  Lab 01 (Fastify + `@fastify/cookie` + React, **`node:20-alpine`**), dropped `@fastify/rate-limit`.
+  Uses the **DEFAULT hardened runtime** (128 MB, read-only rootfs, cap-drop ALL) — no
+  `container.runtime` override. In-memory 4 users + 8 documents (ids 1001–1008, **sequential on
+  purpose**); the learner holds only `demo`/`demo123`; the exec `a.moreau`'s document **id 1007**
+  carries the flag (you reach her *data*, not her login).
+- Two object paths: `GET /api/documents/:id` and `GET /api/documents/ref/:ref` where
+  `ref = base64url(id)` (**deliberately reversible**). Tiers: **low** = no auth + no ownership check
+  (enumerate ids); **medium** = auth **required** (401 without a session) but still no ownership check
+  → *authentication ≠ authorization* (the `demo` login suffices); **high** = the `/:id` path is finally
+  ownership-checked (403), **but the share-ref path was forgotten** (no owner check) and the ref is
+  forgeable → `base64url("1007")="MTAwNw"` via `/ref/`; **impossible** = ownership checked against the
+  **server session** on **both** paths → always 403. UI "Vaultly": login gate → My Vault (own docs,
+  reveals the id/ref scheme) → Open Document (fetch by id or ref, shows the **HTTP status like Burp**)
+  + FlagBanner. Smoke: 4 tiers + 2 neg = **6/6** (medium neg = no-auth →401; high neg = authed direct
+  `/:id` →403). SOLUTION teaches enumeration (Burp Intruder), the authn/authz distinction, decoding
+  your own ref to forge the victim's, and "authorize every path against the session."
+
+### Hardening pass (2026-07-11)
+- **Labs 06 & 07 — unbounded jsdom bot concurrency.** `agentVisit`/`moderatorVisit` spawned a
+  full jsdom realm (several–tens of MB) per `POST /api/report` / `POST /api/review` with no cap —
+  a burst of parallel trigger calls could OOM the 256 MB container (attacker self-DoS). Added
+  `MAX_CONCURRENT_BOTS = 2` + a `botsInFlight` counter; the visit fn returns `false` at capacity
+  (no spawn) and the route replies **429** `{ok:false, message:"…busy, try again…"}`. Server-only;
+  smoke fires triggers sequentially so it stays green. Verified: labs 6&7 re-smoked **12/12**, and a
+  burst of 10 parallel `/api/review` → exactly `{200:2, 429:8}`. (Lab 2's bot uses lightweight
+  `fetch`, not jsdom, so it was left alone.)
+- **Labs 01 & 02 — unbounded in-memory maps** (`failures`, `sessions`, `rememberTokens`) never
+  evicted → memory could grow to the 128 MB cap under a long hydra/sqlmap run. Added a FIFO `cap()`
+  helper (`while (m.size > max) m.delete(m.keys().next().value)`), MAX=2000, called after each
+  `.set()`. Ephemeral+reaper made this low-risk, but now bounded.
+- **Lab 05 — username collisions:** `insertProfile` used `Math.random().toString(36).slice(2,8)`
+  (~1 B space, no uniqueness constraint). Now `user_<seq36>_<rand>` via a monotonic `userSeq++`
+  counter — collision-free within an instance. Cosmetic (didn't affect the exploit) but tidy.
+
+---
+
+## 7. UI-completeness pass (2026-07-10)
+
+User feedback: nav items were dead static text; apps felt like mockups. Made **every** lab SPA's
+navigation functional (client-side tab/view state, **no backend change**) so they feel like real
+apps. All flag-surfacing logic preserved. Details per lab in §6 (Lab 1 sidebar routes, Lab 2 folder
+rail, Lab 3 rich cards + cart + tabs, Lab 4 Ship/Rates/Support, Lab 5 Teams/Help + the profile flow).
+Frontend-only → rebuilt all images + full smoke stayed green.
+
+---
+
+## 8. Errors encountered & fixes (chronological-ish)
+
+1. **@fastify/static "Method 'GET' already declared for route '/'" (Lab 2)** — static
+   auto-registers `GET /`; collided with the explicit sink-bearing `GET /`. **Fix:** register
+   static with `index:false`. (Lab 1 didn't hit it — no `/` route.)
+2. **Lab 2 fixation returned no flags initially** — root cause was the above crash (server never
+   started). Fixed by `index:false`.
+3. **Lab 2 high was unsolvable (a bug)** — session regenerates on login. **Fix:** made the
+   remember-me token (RMEMBER) mint from the fixed pre-login session and never rotate → the
+   intended high-tier hijack. Every scored level must be solvable.
+4. **tailwind typo** `'#2a3purposely'` in Lab 1 → `'#2a3546'`.
+5. **Lab 3 pg-mem broken seed loop** → rewritten; later **pg-mem replaced by real PostgreSQL**
+   (user chose "embed Postgres") so real sqlmap works. Introduced the per-lab runtime overrides.
+6. **Supabase completions didn't persist (points/streak stayed 0)** — the `service_role` had **no
+   grants on `public.user_progress`** (403 on read/write). **Fix:** `supabase_user_progress_grants.sql`
+   now also `grant select, insert, update ... to service_role;` (run in Supabase SQL editor).
+   Aggravating bug: submit handler didn't check the REST write's `.ok`, so a 403 was reported to the
+   client as `{ok:true}` with a fake "+points" toast — now every PostgREST `.ok` is checked (502 on fail).
+7. **Lab 4 error-based tier: `1/0` const-folding** — see §6 Lab 04 gotcha. **Fix:** `1/(SELECT 0)`.
+   Found because the medium smoke extracted all `~` (0x7e) — the 500-oracle was always true.
+8. **Lab 3 rendered a BLANK page after the UI pass (2026-07-10)** — in `StoreView` `meta()`, the
+   swatch index used a **signed** shift `(h >> 3) % SWATCHES.length`; `h` is a uint32 hash, so with
+   the high bit set `h>>3` goes negative → `neg % 4` negative → `SWATCHES[-2]` undefined →
+   destructuring `[grad,ink]` throws "undefined is not iterable" → whole React tree unmounts → blank.
+   **Fix:** unsigned shift `h >>> 3`. Only Lab 3 had hashing/computed-index destructuring.
+9. **Background "node server" tasks report `failed exit 127` on teardown** — a harness artifact,
+   not a real failure. The server works while running; use `Start-Process` to detach it.
+10. **WSL Ubuntu can't reach the Docker daemon** — integration off. Worked around with a PowerShell
+    smoke port; now Git Bash is installed and is the way (`labs/smoke-test.sh`).
+11. **Lab 6 ENGAGE button didn't open the launch modal (2026-07-11)** — the launch modal in
+    `js/app-spa.js` builds via `innerHTML`, interpolating per-tier `security` labels. Lab 6's medium
+    label `'Strips <script> (non-recursive)'` contains a literal `<script>` which corrupted the
+    modal markup → downstream elements became null → `hintBtn.addEventListener` threw → `launchLab()`
+    aborted before adding the `show` class → invisible modal. **Fix:** added a module-scoped
+    `escHtml()` helper and escaped `lab.title` and each tier `s.label` before interpolation.
+    (The pre-existing `esc` helper was scoped *inside* `mdToHtml`, not reachable at module level.)
+
+---
+
+## 9. Debugging techniques discovered (reusable)
+
+- **Headless React render to catch browser-only crashes** (no console access): `vite build`
+  doesn't type/runtime-check, so runtime throws only show in the browser. To catch them, bundle the
+  real component with **esbuild** (stub `.css` + the `../api` module, bundle React in for a single
+  instance) and **SSR via `react-dom/server.node.js` `renderToString`**. Reuse a sibling lab's
+  `web/node_modules` via esbuild `nodePaths` when the target lab's deps aren't installed. On Windows,
+  static ESM imports need `file:///` URLs and `import(pathToFileURL(x).href)`. Scripts saved in the
+  session scratchpad as `ssrtest*.mjs`. This is how bug #8 was pinpointed (initial render OK, but a
+  `ProductCard` grid threw with an exact `meta()` stack).
+- **After an image rebuild the running instance is stale** — the manager reuses a user's instance,
+  so the user must Terminate + relaunch (or wait for the reaper) to get the new image.
+
+---
+
+## 10. Verification status
+
+- **Full bash smoke: 59/59** (40 positive + 19 negative) across labs 1–10 — re-run in full this
+  session (labs 6–9 on real Chromium, lab 10 new). Full command:
+  `& "C:\Program Files\Git\bin\bash.exe" -lc "cd /d/ascii-matrix-bg && bash labs/smoke-test.sh"`
+- Scoring + coins unit tests: `node --test server/*.test.js` (11/11: scoring 8, coins 3).
+- Server catalog live at `:3000` shows labs 1–10 with `hasContainer:true`; `/api/labs/10/solution`
+  serves the walkthrough (8 sections, coin-gated → 401 unauth); no flag leaks in the client bundle.
+- All 9 images built. Labs 3–5 embed a real PostgreSQL (~531 MB); labs 1/2 are
+  `node:20-alpine` (~221–250 MB); **labs 6–9 now bundle real Chromium (Playwright) and are
+  `node:20-bookworm-slim` at ~2.0 GB each** (see §6.1 — the victim bots are a real browser now).
+
+---
+
+## 11. Roadmap / what to do next
+
+- **git init is DEFERRED by the user** — the repo is NOT under version control; ALL work is
+  untracked. Offer it again; don't do it without confirmation. When doing it: `.env`, `.env.json`,
+  `*.db` are already in `.gitignore` and must NEVER be committed.
+- **SQL-injection module (labs 3–5) COMPLETE. XSS module (labs 6–9) COMPLETE. IDOR module STARTED:
+  Lab 10 (Horizontal Privilege Escalation, 15 pts) is DONE.** Next in the roadmap: **Lab 11 — Vertical
+  Privilege Escalation (user → admin, 25 pts)** — reuse Lab 10's session/objects pattern; the vuln is
+  a **missing role check** on privileged endpoints (low = no role check, medium = client-controlled
+  role, high = a forgotten admin route, impossible = server-side RBAC). After IDOR: file upload
+  (12), path traversal (13), etc. `js/labs-data.js` declares ids 11–20 as stubs.
+- **Machine labs (Proxmox VMs)** untouched — a later phase.
+- **Traefik routing** works on a standard Linux host but not on this preview Docker build; the
+  default `port` mode is fully working for local/dev.
+
+To build the next lab: `cp -r labs/10-idor labs/NN-...` for another authz lab (e.g. Lab 11 vertical
+priv-esc — same Fastify+cookie+React, `node:20-alpine`, no DB/bot), or `cp -r labs/09-filter-bypass-xss`
+for a Chromium-bot XSS-style lab, or `cp -r labs/05-second-order-injection` for a DB lab. Strip
+`node_modules dist public web/node_modules web/dist`, implement the 4 tiers + `impossible`, write
+`smoke.sh` (with `SMOKE_NEG`) and a detailed `SOLUTION.md`, register in `server/labs.js` (id, container),
+`js/labs-data.js` (real tiers + hints + impossible), and `labs/smoke-test.sh` (add the `LABS` line),
+then `bash labs/smoke-test.sh NN`. **Reuse the jsdom admin-bot pattern** (bot visit → inline-`<script>`
+execution → XHR exfil to `/collect` → HttpOnly on impossible). jsdom primitives already locked
+(scratchpad probes): inline `<script>` runs (any case), `</script>` breakout runs, `<`→`<`
+escaping blocks it, but **no `fetch`, no `<img onerror>`, no `<script type=module>`**. Remember:
+`node:20-alpine` runtime, `{memoryMb:256}`, and **escape any tier `security` label containing HTML**
+in `js/labs-data.js` or it corrupts the launch modal (see §8 bug #11).
+
+---
+
+## 12. Security & operational constraints
+
+- `.env` / `.env.json` hold **real secrets** (Supabase service key, Resend key). Gitignored. NEVER
+  commit or echo them.
+- SOLUTION.md files contain only `FLAG{...}` **placeholders** — safe to serve publicly. **Real flags
+  are per-instance random**, injected via the `FLAG` env at container launch, and never in the client
+  bundle or in `js/labs-data.js`.
+- The lab containers are hardened (cap-drop ALL, no-new-privileges, ephemeral, mem/pids limits,
+  read-only rootfs except DB labs which need a writable PGDATA).
+
+---
+
+## 13. Persistent memory (auto-memory index)
+
+Two memory files live in `C:\Users\kavin\.claude\projects\D--ascii-matrix-bg\memory\` (loaded each
+session via `MEMORY.md`):
+
+1. **`labs-containerization.md`** (type: project) — the full plan + progress log for making the labs
+   real containerized targets: locked decisions (Docker+Dockerode / Proxmox split, Fastify+React+PG
+   stack), the 4-tier convention, the realistic-UI pattern, per-lab build notes for labs 1–5, the
+   embedded-Postgres recipe + runtime overrides, the UI-completeness pass, the Lab-3 blank-page bug +
+   the SSR debug technique, the Lab-4 `1/0` const-fold gotcha, and the "use bash `labs/smoke-test.sh`
+   via Git Bash" note. This is the richest source; read it first.
+2. **`progress-save-service-role-grant.md`** (type: project) — RESOLVED. Why completions didn't
+   persist (service_role lacked grants on `user_progress`) and the fix (run the updated
+   `supabase_user_progress_grants.sql`). Includes the false-`{ok:true}` submit bug fix.
+
+---
+
+## 14. Quick start for a new session
+
+```powershell
+# 1. Confirm Docker + Git Bash
+& "C:\Program Files\Docker\Docker\resources\bin\docker.exe" version --format '{{.Server.Version}}'
+Test-Path "C:\Program Files\Git\bin\bash.exe"
+
+# 2. Start the platform (detached)
+Start-Process -FilePath "node" -ArgumentList "server/index.js" -WorkingDirectory "D:\ascii-matrix-bg" -WindowStyle Hidden
+Invoke-WebRequest http://localhost:3000/api/labs/catalog -UseBasicParsing | Select-Object -Expand Content
+
+# 3. Build + smoke a lab (or all)
+& "C:\Program Files\Git\bin\bash.exe" -lc "cd /d/ascii-matrix-bg && bash labs/smoke-test.sh"   # expect 59/59
+
+# 4. To add a lab: cp -r labs/10-idor labs/11-... ; implement; register in 3 files; smoke it.
+```
+
+*End of handoff. When in doubt, read `labs/_template/README.md` for the lab recipe and
+`server/labs.js` + `js/labs-data.js` for how a lab is wired into the platform.*

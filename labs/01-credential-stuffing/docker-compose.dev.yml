@@ -1,0 +1,14 @@
+# Run this lab standalone while authoring it. The real platform launches the
+# image per-user via lab-manager (Dockerode) + Traefik; this is just for dev.
+#
+#   docker compose -f docker-compose.dev.yml up --build
+#   open http://localhost:3000   (change SEC_LEVEL to test medium/high)
+services:
+  lab-01:
+    build: .
+    image: zaplabs/lab-01
+    ports:
+      - "3000:3000"
+    environment:
+      SEC_LEVEL: "low"        # low | medium | high
+      FLAG: "FLAG{cred_stuffing_dev_local}"

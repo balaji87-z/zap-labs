@@ -1,0 +1,375 @@
+import { supabase } from './supabase.js';
+import { calculatePasswordStrength } from './password-strength.js';
+import { logAuditEvent } from './audit.js';
+import { logger } from './logger.js';
+import { ParticleSystem } from './particles.js';
+
+const TOAST_ICONS = {
+  success: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l6 6L20 6"/></svg>',
+  error: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+};
+
+export class FormHandler {
+  constructor(particleSystem) {
+    this.particleSystem = particleSystem;
+    this.togglePassword = document.getElementById('togglePassword');
+    this.passwordInput = document.getElementById('passwordInput');
+    this.emailInput = document.getElementById('emailInput');
+    this.loginForm = document.getElementById('loginForm');
+    this.loginBtn = document.getElementById('loginBtn');
+    this.emailError = document.getElementById('emailError');
+    this.passwordError = document.getElementById('passwordError');
+    this.capsLockWarning = document.getElementById('capsLockWarning');
+    this.toast = document.getElementById('toast');
+    this.toastIcon = this.toast.querySelector('.toast-icon');
+    this.toastMessage = this.toast.querySelector('.toast-message');
+    this.strengthBar = document.getElementById('strengthBar');
+    this.strengthLabel = document.getElementById('strengthLabel');
+    this.forgotModal = document.getElementById('forgotModal');
+    this.forgotForm = document.getElementById('forgotForm');
+    this.forgotEmail = document.getElementById('forgotEmail');
+    this.isRegisterMode = false;
+
+    this.init();
+  }
+
+  init() {
+    logger.debug('FormHandler initializing');
+
+    this.togglePassword.addEventListener('click', () => this.handleTogglePassword());
+    this.passwordInput.addEventListener('keyup', (e) => this.handleCapsLock(e));
+    this.passwordInput.addEventListener('input', () => this.updatePasswordStrength());
+    this.emailInput.addEventListener('input', () => this.validateEmailRealtime());
+    this.loginForm.addEventListener('submit', (e) => this.handleSubmit(e));
+
+    const toggleLink = document.getElementById('authToggle');
+    if (toggleLink) {
+      toggleLink.addEventListener('click', (e) => {
+        e.preventDefault();
+        this.toggleMode();
+      });
+    }
+
+    const forgotLink = document.getElementById('forgotPassword');
+    if (forgotLink) {
+      forgotLink.addEventListener('click', (e) => {
+        e.preventDefault();
+        this.showForgotModal();
+      });
+    }
+
+    const cancelForgot = document.getElementById('cancelForgot');
+    if (cancelForgot) {
+      cancelForgot.addEventListener('click', () => this.hideForgotModal());
+    }
+
+    if (this.forgotForm) {
+      this.forgotForm.addEventListener('submit', (e) => this.handleForgotPassword(e));
+    }
+
+    this.checkExistingSession();
+    logger.debug('FormHandler initialized');
+  }
+
+  toggleMode() {
+    this.isRegisterMode = !this.isRegisterMode;
+    const title = document.querySelector('.login-card h2');
+    const subtitle = document.querySelector('.login-card .subtitle');
+    const btn = this.loginBtn.querySelector('.btn-text');
+    const toggleLink = document.getElementById('authToggle');
+    const usernameField = document.getElementById('usernameField');
+
+    if (this.isRegisterMode) {
+      title.textContent = 'CREATE ACCOUNT';
+      subtitle.textContent = 'join the network';
+      btn.textContent = 'REGISTER';
+      toggleLink.textContent = 'Sign in';
+      if (usernameField) usernameField.style.display = 'block';
+    } else {
+      title.textContent = 'SYSTEM ACCESS';
+      subtitle.textContent = 'authenticate to proceed';
+      btn.textContent = 'INITIALIZE LINK';
+      toggleLink.textContent = 'Sign up';
+      if (usernameField) usernameField.style.display = 'none';
+    }
+
+    this.clearErrors();
+  }
+
+  async checkExistingSession() {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session) {
+        logger.info('Existing session found');
+        this.showDashboard();
+      }
+    } catch (err) {
+      logger.warn('Session check failed', { error: err.message });
+    }
+  }
+
+  showDashboard() {
+    window.location.href = '/app.html';
+  }
+
+  async handleLogout() {
+    await logAuditEvent('logout');
+    await supabase.auth.signOut();
+    localStorage.removeItem('zaplabs_token');
+    location.reload();
+  }
+
+  showToast(message, type = 'success') {
+    this.toast.className = `toast ${type}`;
+    this.toastIcon.innerHTML = type === 'success' ? TOAST_ICONS.success : TOAST_ICONS.error;
+    this.toastMessage.textContent = message;
+    this.toast.classList.add('show');
+    setTimeout(() => this.toast.classList.remove('show'), 3000);
+  }
+
+  handleTogglePassword() {
+    const type = this.passwordInput.type === 'password' ? 'text' : 'password';
+    this.passwordInput.type = type;
+    this.togglePassword.textContent = type === 'password' ? 'SHOW' : 'HIDE';
+  }
+
+  handleCapsLock(e) {
+    if (e && typeof e.getModifierState === 'function') {
+      if (e.getModifierState('CapsLock')) {
+        this.capsLockWarning.classList.add('visible');
+      } else {
+        this.capsLockWarning.classList.remove('visible');
+      }
+    }
+  }
+
+  updatePasswordStrength() {
+    const result = calculatePasswordStrength(this.passwordInput.value);
+    this.strengthBar.style.width = `${result.percentage}%`;
+    this.strengthBar.style.backgroundColor = result.color;
+    this.strengthLabel.textContent = result.label;
+    this.strengthLabel.style.color = result.color;
+  }
+
+  validateEmailRealtime() {
+    this.emailError.textContent = '';
+    this.emailInput.classList.remove('error', 'success');
+
+    if (this.emailInput.value && !this.emailInput.value.includes('@')) {
+      this.emailError.textContent = 'invalid format';
+    } else if (this.emailInput.value && this.emailInput.value.includes('@')) {
+      this.emailInput.classList.add('success');
+    }
+  }
+
+  clearErrors() {
+    this.emailInput.classList.remove('error', 'success');
+    this.passwordInput.classList.remove('error', 'success');
+    this.emailError.textContent = '';
+    this.passwordError.textContent = '';
+  }
+
+  showForgotModal() {
+    this.forgotModal.classList.add('show');
+  }
+
+  hideForgotModal() {
+    this.forgotModal.classList.remove('show');
+    this.forgotEmail.value = '';
+  }
+
+  async handleForgotPassword(e) {
+    e.preventDefault();
+    const email = this.forgotEmail.value;
+
+    if (!email || !email.includes('@')) {
+      this.showToast('Please enter a valid email', 'error');
+      return;
+    }
+
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: `${window.location.origin}/reset.html`,
+      });
+
+      if (error) throw error;
+
+      await logAuditEvent('password_reset_request', { email });
+      this.showToast('Reset link sent to your email', 'success');
+      this.hideForgotModal();
+    } catch (err) {
+      this.showToast(err.message, 'error');
+    }
+  }
+
+  async handleSubmit(e) {
+    e.preventDefault();
+    this.clearErrors();
+
+    if (this.isRegisterMode) {
+      await this.handleRegister();
+    } else {
+      await this.handleLogin();
+    }
+  }
+
+  async handleLogin() {
+    if (!this.validateEmail() || !this.validatePassword()) {
+      return;
+    }
+
+    this.loginBtn.classList.add('loading');
+    this.loginBtn.disabled = true;
+
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: this.emailInput.value,
+        password: this.passwordInput.value,
+      });
+
+      if (error) {
+        await logAuditEvent('failed_login', {
+          email: this.emailInput.value,
+          reason: error.message,
+        });
+        throw error;
+      }
+
+      await logAuditEvent('login');
+      logger.info('Login successful', { userId: data.user?.id });
+
+      this.loginBtn.classList.remove('loading');
+      this.loginBtn.classList.add('success');
+      this.loginBtn.querySelector('.btn-text').textContent = 'LINK ESTABLISHED';
+      this.showToast('Access granted', 'success');
+      this.particleSystem.create();
+
+      setTimeout(() => this.showDashboard(), 1500);
+    } catch (err) {
+      logger.error('Login failed', { error: err.message });
+      this.loginBtn.classList.remove('loading');
+      this.loginBtn.disabled = false;
+      this.showToast(err.message, 'error');
+    }
+  }
+
+  async handleRegister() {
+    const usernameInput = document.getElementById('usernameInput');
+    const username = usernameInput ? usernameInput.value : '';
+    const email = this.emailInput.value;
+    const password = this.passwordInput.value;
+
+    if (!username || username.length < 3) {
+      this.showToast('Username must be at least 3 characters', 'error');
+      return;
+    }
+
+    // Defense-in-depth against stored XSS: usernames are shown across the app, so
+    // restrict them to a safe charset (letters, digits, _ . -) up to 24 chars.
+    // Output is still HTML-escaped everywhere it renders — this is the second layer.
+    if (!/^[A-Za-z0-9_.-]{3,24}$/.test(username)) {
+      this.showToast('Username: 3–24 chars, letters/numbers/_.- only', 'error');
+      return;
+    }
+
+    if (!this.validateEmail() || !this.validatePassword()) {
+      return;
+    }
+
+    this.loginBtn.classList.add('loading');
+    this.loginBtn.disabled = true;
+
+    try {
+      logger.info('Attempting signup', { email });
+
+      const { data, error } = await supabase.auth.signUp({
+        email: email,
+        password: password,
+      });
+
+      logger.info('Signup response', { data, error });
+
+      if (error) {
+        throw error;
+      }
+
+      if (data?.user?.identities?.length === 0) {
+        throw new Error('Email already registered');
+      }
+
+      await logAuditEvent('register');
+
+      this.loginBtn.classList.remove('loading');
+      this.loginBtn.classList.add('success');
+      this.loginBtn.querySelector('.btn-text').textContent = 'ACCOUNT CREATED';
+      this.showToast('Account created! Check your email to verify.', 'success');
+      this.particleSystem.create();
+
+      setTimeout(() => {
+        this.toggleMode();
+        this.resetForm();
+      }, 2000);
+    } catch (err) {
+      logger.error('Registration failed', { error: err.message, full: err });
+
+      let errorMsg = 'Registration failed';
+      if (err.message?.includes('already registered')) {
+        errorMsg = 'Email already registered';
+      } else if (err.message?.includes('valid email')) {
+        errorMsg = 'Invalid email format';
+      } else if (err.message?.includes('password')) {
+        errorMsg = 'Password too weak';
+      } else if (err.status === 500) {
+        errorMsg = 'Server error. Please try again later.';
+      }
+
+      this.loginBtn.classList.remove('loading');
+      this.loginBtn.disabled = false;
+      this.showToast(errorMsg, 'error');
+    }
+  }
+
+  validateEmail() {
+    if (!this.emailInput.value) {
+      this.emailInput.classList.add('error');
+      this.emailError.textContent = 'required';
+      return false;
+    } else if (!this.emailInput.value.includes('@')) {
+      this.emailInput.classList.add('error');
+      this.emailError.textContent = 'invalid format';
+      return false;
+    }
+    this.emailInput.classList.add('success');
+    return true;
+  }
+
+  validatePassword() {
+    if (!this.passwordInput.value) {
+      this.passwordInput.classList.add('error');
+      this.passwordError.textContent = 'required';
+      return false;
+    } else if (this.passwordInput.value.length < 6) {
+      this.passwordInput.classList.add('error');
+      this.passwordError.textContent = 'min 6 characters';
+      return false;
+    }
+    this.passwordInput.classList.add('success');
+    return true;
+  }
+
+  resetForm() {
+    this.loginBtn.classList.remove('success');
+    this.loginBtn.disabled = false;
+    this.loginBtn.querySelector('.btn-text').textContent = 'INITIALIZE LINK';
+    this.emailInput.classList.remove('success');
+    this.passwordInput.classList.remove('success');
+    this.emailInput.value = '';
+    this.passwordInput.value = '';
+    this.emailError.textContent = '';
+    this.passwordError.textContent = '';
+    this.strengthBar.style.width = '0%';
+    this.strengthLabel.textContent = '';
+  }
+}
+
+new FormHandler(new ParticleSystem('particlesCanvas'));

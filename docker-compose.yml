@@ -1,0 +1,50 @@
+# Traefik reverse proxy for ZAP-LABS container labs (ROUTING_MODE=traefik).
+# Watches the Docker socket and auto-routes any container the lab-manager launches
+# with `traefik.*` labels — no per-instance host ports, one public entrypoint.
+#
+#   docker network create zaplabs_net        # once (the server also ensures it)
+#   docker compose up -d                      # start Traefik
+#   ROUTING_MODE=traefik npm start            # run the app in traefik mode
+#
+# Lab URLs become  http://lab-<id>-<token>.labs.localhost  (\*.localhost -> 127.0.0.1
+# in Chromium/Firefox, so no hosts-file edits needed for local dev).
+# Traefik dashboard (dev only): http://localhost:8080/dashboard/
+name: zaplabs-infra
+services:
+  traefik:
+    image: traefik:v3.5
+    container_name: zaplabs-traefik
+    restart: unless-stopped
+    # NOTE: On this dev machine the Docker Engine is a preview build (Server
+    # 29.6.1 / API 1.55, MinAPI 1.40) that is *newer than Traefik 3.5's Docker
+    # client* — its provider returns a bare "400 Bad Request" and no routes appear.
+    # This is an environment quirk, not a config bug: the labels the lab-manager
+    # emits are correct and route fine on a standard Docker host (API ~1.47), which
+    # is where Traefik actually runs in deployment (Proxmox VM / VPS). Until then,
+    # run the app in the default `port` routing mode (no ROUTING_MODE env).
+    # The pin below is the usual guard for newer daemons; it does not cure API 1.55.
+    environment:
+      - DOCKER_API_VERSION=1.44
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=zaplabs_net
+      - --entrypoints.web.address=:80
+      - --api.dashboard=true
+      - --api.insecure=true       # dev only — exposes the dashboard on :8080
+      - --log.level=INFO
+    ports:
+      - "80:80"
+      - "8080:8080"               # dashboard (dev); drop in production
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - zaplabs_net
+
+# External so it is shared with the lab containers the manager attaches. Create it
+# once with `docker network create zaplabs_net` (the server also auto-creates it in
+# traefik mode on boot).
+networks:
+  zaplabs_net:
+    name: zaplabs_net
+    external: true

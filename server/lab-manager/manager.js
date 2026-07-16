@@ -1,0 +1,372 @@
+// Lab manager — the orchestration backbone. Turns a "launch" request into a
+// per-user, hardened, TTL'd Docker container and hands back a URL. Docker itself
+// is the registry: every managed container carries `zaplabs.*` labels, so state
+// survives a manager restart (reconciled by listing containers). Expiry is kept
+// in a small in-memory map (labels are immutable on a running container) seeded
+// from the label on discovery, so it also survives restarts.
+//
+// Routing has two modes (env ROUTING_MODE):
+//   port    (default) — publish a host port; URL = http://localhost:<port>.
+//                       Zero dependencies, great for local single-host dev.
+//   traefik           — no host port; container joins an internal network and
+//                       carries Traefik labels; URL = http://lab-<id>-<token>.<domain>.
+//                       For real deployments (one entry point + TLS + isolation).
+const crypto = require('crypto');
+const { docker } = require('./docker');
+// Single server-side catalog (points/flag/container infra). `container.isolated`
+// puts the container on a dedicated segmented network with outbound NAT disabled
+// (no internet egress on a standard Docker host; on Docker Desktop/WSL2 the
+// segmentation applies but egress isn't fully blocked — full no-egress lands with
+// Traefik's internal network). Use it for labs where an exploited container
+// reaching the internet is a risk (SSRF, command injection, bots on localhost).
+const CATALOG = require('../labs');
+
+const TTL_MS = 30 * 60 * 1000;      // 30 min default lifetime
+const EXTEND_MS = 15 * 60 * 1000;   // +15 min per extend
+const PORT_MIN = 34000;
+const PORT_MAX = 34999;
+const CONTAINER_PORT = '3000/tcp';
+
+const ROUTING_MODE = process.env.ROUTING_MODE === 'traefik' ? 'traefik' : 'port';
+const LAB_NETWORK = process.env.LAB_NETWORK || 'zaplabs_net';
+const ISOLATED_NETWORK = process.env.LAB_ISOLATED_NETWORK || 'zaplabs_isolated';
+const LAB_DOMAIN = process.env.LAB_DOMAIN || 'labs.localhost';
+const TRAEFIK_PORT = String(process.env.TRAEFIK_PORT || '80');
+
+// Resource guardrails: never run more than MAX_INSTANCES containers on the host,
+// nor more than MAX_PER_USER per user. Reusing an existing instance for the same
+// (user, lab) never counts against these — only creating a NEW container does.
+const MAX_INSTANCES = Number(process.env.MAX_INSTANCES || 20);
+const MAX_PER_USER = Number(process.env.MAX_INSTANCES_PER_USER || 3);
+
+// containerId -> expiresAt(ms). Seeded from the zaplabs.expires label on discovery.
+const expiryOverride = new Map();
+
+function imageFor(labId) {
+  return CATALOG[labId]?.container?.image || null;
+}
+function slugFor(labId) {
+  return CATALOG[labId]?.container?.slug || `lab${labId}`;
+}
+function isolatedFor(labId) {
+  return !!CATALOG[labId]?.container?.isolated;
+}
+// Per-lab runtime hardening, merged over the default profile. Most labs run the
+// tightest profile (128MB, read-only rootfs). A lab that needs more — e.g. lab 03
+// embeds a real PostgreSQL and must write PGDATA — declares an override in
+// labs.js (container.runtime). CPU stays fixed at 0.5 vCPU for all.
+const DEFAULT_RUNTIME = { memoryMb: 128, pidsLimit: 128, readonlyRootfs: true };
+function runtimeFor(labId) {
+  return { ...DEFAULT_RUNTIME, ...(CATALOG[labId]?.container?.runtime || {}) };
+}
+function genFlag(labId) {
+  return `FLAG{${slugFor(labId)}_${crypto.randomBytes(4).toString('hex')}}`;
+}
+function genToken() {
+  return crypto.randomBytes(5).toString('hex');
+}
+
+async function imageExists(image) {
+  try {
+    await docker.getImage(image).inspect();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// All containers this manager owns (running or not).
+async function listManaged() {
+  return docker.listContainers({
+    all: true,
+    filters: JSON.stringify({ label: ['zaplabs.managed=1'] }),
+  });
+}
+
+function labelExpiry(c) {
+  const override = expiryOverride.get(c.Id);
+  if (override) return override;
+  const fromLabel = Number(c.Labels?.['zaplabs.expires']);
+  return Number.isFinite(fromLabel) ? fromLabel : 0;
+}
+
+function describe(c) {
+  return {
+    id: c.Id,
+    labId: Number(c.Labels?.['zaplabs.lab']),
+    userId: c.Labels?.['zaplabs.user'],
+    level: c.Labels?.['zaplabs.level'] || 'low',
+    url: c.Labels?.['zaplabs.url'] || null,
+    status: c.State, // 'running', 'exited', ...
+    expiresAt: labelExpiry(c),
+  };
+}
+
+async function findForUserLab(userId, labId, { runningOnly = false } = {}) {
+  const list = await listManaged();
+  const match = list.filter(
+    (c) =>
+      c.Labels?.['zaplabs.user'] === userId &&
+      Number(c.Labels?.['zaplabs.lab']) === Number(labId) &&
+      (!runningOnly || c.State === 'running'),
+  );
+  return match.length ? describe(match[0]) : null;
+}
+
+async function pickPort() {
+  const list = await listManaged();
+  const used = new Set();
+  for (const c of list) for (const p of c.Ports || []) if (p.PublicPort) used.add(p.PublicPort);
+  for (let i = 0; i < 50; i++) {
+    const port = Math.floor(Math.random() * (PORT_MAX - PORT_MIN + 1)) + PORT_MIN;
+    if (!used.has(port)) return port;
+  }
+  throw new Error('No free port available');
+}
+
+// Ensure a named bridge network exists. Idempotent. `opts` are driver options
+// (e.g. disabling masquerade for an egress-restricted isolated network).
+async function ensureBridge(name, opts = {}) {
+  const nets = await docker.listNetworks({ filters: JSON.stringify({ name: [name] }) });
+  if (nets.find((n) => n.Name === name)) return;
+  try {
+    await docker.createNetwork({ Name: name, Driver: 'bridge', Options: opts });
+  } catch (e) {
+    if (!/already exists/i.test(e.message || '')) throw e;
+  }
+}
+
+// Ensure the internal lab network exists (traefik mode only). Idempotent.
+let networkEnsured = false;
+async function ensureNetwork() {
+  if (ROUTING_MODE !== 'traefik' || networkEnsured) return;
+  await ensureBridge(LAB_NETWORK);
+  networkEnsured = true;
+}
+
+// Ensure the isolated (egress-restricted) network for `isolated: true` labs.
+// masquerade off = no outbound NAT → no internet egress on a standard Docker
+// host (Docker Desktop/WSL2 doesn't fully honor this, but the segmentation from
+// the host + other labs still applies). Idempotent.
+let isolatedEnsured = false;
+async function ensureIsolatedNetwork() {
+  if (isolatedEnsured) return;
+  await ensureBridge(ISOLATED_NETWORK, { 'com.docker.network.bridge.enable_ip_masquerade': 'false' });
+  isolatedEnsured = true;
+}
+
+// Build per-mode routing: the container's HostConfig bits, extra labels, and the
+// public URL to hand back. Isolated labs (port mode) join the segmented network.
+async function buildRouting(labId) {
+  if (ROUTING_MODE === 'traefik') {
+    await ensureNetwork();
+    const token = genToken();
+    const host = `lab-${labId}-${token}.${LAB_DOMAIN}`;
+    const router = `lab-${labId}-${token}`;
+    const url = TRAEFIK_PORT === '80' ? `http://${host}` : `http://${host}:${TRAEFIK_PORT}`;
+    return {
+      url,
+      hostConfig: { NetworkMode: LAB_NETWORK },
+      exposedPorts: { [CONTAINER_PORT]: {} },
+      labels: {
+        'traefik.enable': 'true',
+        [`traefik.http.routers.${router}.rule`]: `Host(\`${host}\`)`,
+        [`traefik.http.routers.${router}.entrypoints`]: 'web',
+        [`traefik.http.services.${router}.loadbalancer.server.port`]: '3000',
+      },
+    };
+  }
+  // port mode: publish a host port; isolated labs sit on the segmented network.
+  const port = await pickPort();
+  const hostConfig = { PortBindings: { [CONTAINER_PORT]: [{ HostPort: String(port) }] } };
+  if (isolatedFor(labId)) {
+    await ensureIsolatedNetwork();
+    hostConfig.NetworkMode = ISOLATED_NETWORK;
+  }
+  return {
+    url: `http://localhost:${port}`,
+    hostConfig,
+    exposedPorts: { [CONTAINER_PORT]: {} },
+    labels: {},
+  };
+}
+
+async function removeContainer(id) {
+  expiryOverride.delete(id);
+  try {
+    // v:true also drops the container's anonymous volumes — e.g. lab 03's base
+    // postgres image declares a VOLUME we don't use; without this they'd pile up.
+    await docker.getContainer(id).remove({ force: true, v: true });
+  } catch { /* already gone */ }
+}
+
+// Launch (or return the existing running instance) for (user, lab).
+async function launch(userId, labId, level) {
+  const image = imageFor(labId);
+  if (!image) throw Object.assign(new Error('This lab has no container yet'), { code: 'NO_IMAGE' });
+  if (!(await imageExists(image)))
+    throw Object.assign(new Error(`Image ${image} not built`), { code: 'IMAGE_MISSING' });
+
+  // One instance per (user, lab): reuse if already running.
+  const existing = await findForUserLab(userId, labId, { runningOnly: true });
+  if (existing) return { ...existing, reused: true };
+
+  // Clear any stale exited container for this pair before creating a new one.
+  const stale = await findForUserLab(userId, labId);
+  if (stale) await removeContainer(stale.id);
+
+  // Capacity guardrails (only creating a NEW container is gated).
+  const running = (await listManaged()).filter((c) => c.State === 'running');
+  if (running.length >= MAX_INSTANCES)
+    throw Object.assign(new Error(`Server is at capacity (${MAX_INSTANCES} labs running) — try again shortly`), { code: 'CAP_GLOBAL' });
+  if (running.filter((c) => c.Labels?.['zaplabs.user'] === String(userId)).length >= MAX_PER_USER)
+    throw Object.assign(new Error(`You already have ${MAX_PER_USER} labs running — terminate one first`), { code: 'CAP_USER' });
+
+  const lvl = ['low', 'medium', 'high', 'impossible'].includes(level) ? level : 'low';
+  const flag = genFlag(labId);
+  const expiresAt = Date.now() + TTL_MS;
+  const rt = runtimeFor(labId);
+
+  // pickPort() has a check-then-use gap: two concurrent launches can pick the same
+  // host port and the second start() fails with "port is already allocated".
+  // Rebuild routing (fresh port) and retry a few times to close that race.
+  let container = null;
+  let routing;
+  for (let attempt = 1; ; attempt++) {
+    routing = await buildRouting(labId);
+    try {
+      container = await docker.createContainer({
+        Image: image,
+        Env: [`SEC_LEVEL=${lvl}`, `FLAG=${flag}`, 'PORT=3000'],
+        Labels: {
+          'zaplabs.managed': '1',
+          'zaplabs.user': String(userId),
+          'zaplabs.lab': String(labId),
+          'zaplabs.level': lvl,
+          'zaplabs.flag': flag,
+          'zaplabs.url': routing.url,
+          'zaplabs.expires': String(expiresAt),
+          ...routing.labels,
+        },
+        ExposedPorts: routing.exposedPorts,
+        HostConfig: {
+          ...routing.hostConfig,
+          Memory: rt.memoryMb * 1024 * 1024,
+          NanoCpus: 5 * 1e8, // 0.5 vCPU
+          PidsLimit: rt.pidsLimit,
+          CapDrop: ['ALL'],
+          SecurityOpt: ['no-new-privileges'],
+          ReadonlyRootfs: rt.readonlyRootfs,
+          Tmpfs: { '/tmp': '' },
+          RestartPolicy: { Name: 'no' },
+        },
+      });
+      await container.start();
+      break;
+    } catch (e) {
+      if (container) { try { await container.remove({ force: true }); } catch { /* ignore */ } container = null; }
+      const portClash = /port is already allocated|address already in use|Bind for/i.test(e.message || '');
+      if (portClash && attempt < 5) continue; // race — try a different port
+      throw e;
+    }
+  }
+
+  expiryOverride.set(container.id, expiresAt);
+  return {
+    id: container.id,
+    labId: Number(labId),
+    userId: String(userId),
+    level: lvl,
+    url: routing.url,
+    status: 'running',
+    expiresAt,
+    reused: false,
+  };
+}
+
+async function current(userId, labId) {
+  return findForUserLab(userId, labId, { runningOnly: true });
+}
+
+async function terminate(userId, labId) {
+  const inst = await findForUserLab(userId, labId);
+  if (!inst) return false;
+  await removeContainer(inst.id);
+  return true;
+}
+
+async function extend(userId, labId) {
+  const inst = await findForUserLab(userId, labId, { runningOnly: true });
+  if (!inst) return null;
+  const next = Math.max(inst.expiresAt, Date.now()) + EXTEND_MS;
+  expiryOverride.set(inst.id, next);
+  return { ...inst, expiresAt: next };
+}
+
+// The flag a submission for (user, lab) must match — read from the live instance.
+async function flagForUserLab(userId, labId) {
+  const meta = await instanceMeta(userId, labId);
+  return meta?.flag || null;
+}
+
+// The live instance's flag AND the difficulty it was launched at. The level is
+// SERVER-AUTHORITATIVE for per-level scoring — it comes from the container's
+// label, not the client, so a player can't claim a level they didn't launch.
+async function instanceMeta(userId, labId) {
+  const list = await listManaged();
+  const match = list.find(
+    (c) =>
+      c.Labels?.['zaplabs.user'] === userId &&
+      Number(c.Labels?.['zaplabs.lab']) === Number(labId),
+  );
+  if (!match) return null;
+  return {
+    id: match.Id,
+    flag: match.Labels?.['zaplabs.flag'] || null,
+    level: match.Labels?.['zaplabs.level'] || 'low',
+  };
+}
+
+// Reaper: remove expired containers. Runs on an interval + once at boot.
+async function reap() {
+  const now = Date.now();
+  const list = await listManaged();
+  for (const c of list) {
+    const exp = labelExpiry(c);
+    if (exp && exp < now) await removeContainer(c.Id);
+  }
+}
+
+function startReaper(intervalMs = 30 * 1000) {
+  reap().catch(() => {});
+  return setInterval(() => reap().catch(() => {}), intervalMs);
+}
+
+// Preflight: which declared lab images are NOT built locally? A missing image means
+// that lab's launch fails with IMAGE_MISSING, so surface it loudly at boot with the
+// fix. Returns the list of missing "image (lab N)" strings.
+async function missingImages() {
+  const missing = [];
+  for (const [id, l] of Object.entries(CATALOG)) {
+    const img = l.container?.image;
+    if (img && !(await imageExists(img))) missing.push(`${img} (lab ${id})`);
+  }
+  return missing;
+}
+
+// One-time boot init (ensures the lab network in traefik mode; reports missing images).
+async function init() {
+  if (ROUTING_MODE === 'traefik') await ensureNetwork();
+  try {
+    const missing = await missingImages();
+    if (missing.length) {
+      console.warn(`[lab-manager] ${missing.length} lab image(s) not built — launches will fail for: ${missing.join(', ')}`);
+      console.warn('[lab-manager] build them with:  bash labs/build-all.sh');
+    }
+  } catch { /* Docker may be unavailable at boot; ignore */ }
+}
+
+module.exports = {
+  imageFor, launch, current, terminate, extend, flagForUserLab, instanceMeta,
+  startReaper, init, missingImages, TTL_MS, routingMode: ROUTING_MODE, labNetwork: LAB_NETWORK,
+};

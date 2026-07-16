@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ZAP-LABS</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/dashboard.css">
+  <link rel="stylesheet" href="css/deck.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.18/dist/lenis.min.js"></script>
+  <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- Persistent background canvas (Three.js scene, or ASCII video fallback) - never reloaded -->
+  <canvas id="bgCanvas"></canvas>
+  <div class="scanline-overlay"></div>
+  <!-- Celebration particle layer: above content, below toasts -->
+  <canvas id="fxCanvas"></canvas>
+
+  <!-- Persistent sidebar navigation -->
+  <nav class="sidebar">
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 32 32" width="26" height="26"><rect x="2" y="2" width="28" height="28" rx="8" fill="none" stroke="var(--accent)" stroke-width="2"/><path d="M19 6 L11 18 H15.5 L13 26 L23 13 H17.5 Z" fill="var(--accent)"/></svg>
+    </div>
+    <a href="#" class="nav-item active" data-page="dashboard" aria-label="Dashboard" aria-current="page">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+      <span class="nav-tooltip">Dashboard</span>
+    </a>
+    <a href="#" class="nav-item" data-page="labs" aria-label="Labs">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+      <span class="nav-tooltip">Labs</span>
+    </a>
+    <a href="#" class="nav-item" data-page="leaderboard" aria-label="Leaderboard">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 21h8m-4-4v4m-4-8a4 4 0 1 1 8 0c0 2-2 3-4 4m-2-4h4m-6-8h8l-2 6h-4l-2-6z"/></svg>
+      <span class="nav-tooltip">Leaderboard</span>
+    </a>
+    <a href="#" class="nav-item" data-page="profile" aria-label="Profile">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+      <span class="nav-tooltip">Profile</span>
+    </a>
+  </nav>
+
+  <!-- Camera rig: scene-level 3D transform target. Sidebar stays outside so it never moves. -->
+  <div class="camera" id="cameraRig">
+    <!-- Dynamic content area -->
+    <main class="main" id="mainContent"></main>
+  </div>
+
+  <script type="module" src="js/app-spa.js"></script>
+</body>
+</html>

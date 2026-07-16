@@ -1,0 +1,28 @@
+{
+  "name": "zaplabs-lab-04-blind-sql-injection",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ZAP-LABS vulnerable target — Blind SQL Injection (lab 4)",
+  "main": "dist/server.js",
+  "scripts": {
+    "build:web": "npm --prefix web install && npm --prefix web run build",
+    "build:server": "tsc",
+    "copy:public": "node scripts/copy-public.mjs",
+    "build": "npm run build:web && npm run build:server && npm run copy:public",
+    "start": "node dist/server.js",
+    "dev:server": "tsx watch src/server.ts",
+    "dev:web": "npm --prefix web run dev",
+    "dev": "tsx watch src/server.ts"
+  },
+  "dependencies": {
+    "@fastify/static": "^8.0.4",
+    "fastify": "^5.2.1",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.11.10",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

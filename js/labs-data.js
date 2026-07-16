@@ -1,0 +1,418 @@
+export const SECURITY_LEVELS = {
+  LOW: 'low',
+  MEDIUM: 'medium',
+  HIGH: 'high',
+};
+
+export const SECURITY_DESCRIPTIONS = {
+  low: { label: 'Low', color: '#44ff44', desc: 'Fewer protections, easier to exploit' },
+  medium: { label: 'Medium', color: '#ffaa00', desc: 'Basic security filters enabled' },
+  high: { label: 'High', color: '#ff4444', desc: 'Full security protections active' },
+  // Unscored, not required for completion — the secure reference build with no
+  // known bypass. Launch it to confirm the attack fails and study the fix.
+  impossible: { label: 'Impossible', color: '#7c8aa0', desc: 'Secure reference — no known bypass' },
+};
+
+// Icons live in js/icons.js (moduleIcon(id)) — SVG, not emoji, so they
+// theme with design tokens and render identically across platforms.
+export const MODULES = [
+  { id: 'auth', name: 'Authentication' },
+  { id: 'sqli', name: 'SQL Injection' },
+  { id: 'xss', name: 'XSS' },
+  { id: 'idor', name: 'IDOR' },
+  { id: 'upload', name: 'File Upload' },
+  { id: 'traversal', name: 'Path Traversal' },
+  { id: 'cmdi', name: 'Command Injection' },
+  { id: 'ssrf', name: 'SSRF' },
+  { id: 'jwt', name: 'JWT' },
+  { id: 'logic', name: 'Business Logic' },
+];
+
+export const LABS = [
+  // Authentication
+  {
+    id: 1,
+    module: 'auth',
+    title: 'Credential Stuffing',
+    description: 'Exploit weak passwords via automated login attempts',
+    difficulty: 'easy',
+    points: 10,
+    security: {
+      low: { label: 'No rate limit', protections: [] },
+      medium: { label: 'Rate limit 10/min', protections: ['rate_limit'] },
+      high: { label: 'Rate limit + CAPTCHA', protections: ['rate_limit', 'captcha'] },
+      impossible: { label: 'MFA required', protections: ['mfa'] },
+    },
+    hints: [
+      'The site hosts something it should not at /dump.txt — go read it.',
+      'Only one @corp.local account reused its leaked password. Find that exact email:password pair.',
+      'Log in with that pair, then open the dashboard — the flag is revealed to the victim. Rate limit and CAPTCHA never trigger because your first attempt is the correct one.',
+    ],
+  },
+  {
+    id: 2,
+    module: 'auth',
+    title: 'Session Fixation',
+    description: 'Hijack user session via fixed session ID',
+    difficulty: 'medium',
+    points: 20,
+    security: {
+      low: { label: 'Session ID trusted from URL', protections: [] },
+      medium: { label: 'URL trusted only on /welcome', protections: ['scoped_sink'] },
+      high: { label: 'Regenerated, but remember-me reuses it', protections: ['regeneration'] },
+      impossible: { label: 'Random token + SameSite=Strict', protections: ['regeneration', 'random_token', 'samesite_strict'] },
+    },
+    hints: [
+      'Your session ID can be set straight from the URL: visit ?SESSIONID=anything and watch your cookie change.',
+      'Use the "Share a page with the admin" box to make the admin bot log in while using a session ID you chose. On medium, the URL is only trusted on the /welcome page.',
+      'Then reload with that same SESSIONID cookie. On high the session is regenerated on login — ride the remember-me cookie (RMEMBER) instead, which reuses your fixed value.',
+    ],
+  },
+
+  // SQL Injection
+  {
+    id: 3,
+    module: 'sqli',
+    title: 'Basic UNION Injection',
+    description: 'Extract data using UNION SELECT',
+    difficulty: 'easy',
+    points: 15,
+    security: {
+      low: { label: 'Raw string concatenation', protections: [] },
+      medium: { label: 'Keyword blacklist (bypassable)', protections: ['blacklist'] },
+      high: { label: 'Parameterized — but a legacy endpoint isn’t', protections: ['prepared_stmt'] },
+      impossible: { label: 'All parameterized, no legacy', protections: ['prepared_stmt', 'no_legacy'] },
+    },
+    hints: [
+      'The product search drops your text straight into a SQL query. Start by typing a single quote \' and see if it errors.',
+      'Use UNION SELECT to bolt a second query on. The search returns 2 columns, so your UNION must select 2 columns too.',
+      'Pull username, password FROM users — the admin password is the flag. On medium, keywords are stripped once (interleave them: UNunionION). On high the main search is safe — check /robots.txt for a forgotten legacy endpoint.',
+    ],
+  },
+  {
+    id: 4,
+    module: 'sqli',
+    title: 'Blind SQL Injection',
+    description: 'Extract data bit by bit without visible output',
+    difficulty: 'medium',
+    points: 25,
+    security: {
+      low: { label: 'Boolean oracle — response text differs', protections: [] },
+      medium: { label: 'Text hidden, but errors leak', protections: ['error_based'] },
+      high: { label: 'Silent — only timing leaks', protections: ['time_based'] },
+      impossible: { label: 'Parameterized — no channel at all', protections: ['prepared_stmt'] },
+    },
+    hints: [
+      'The tracking lookup never returns the secret — you can only ask yes/no questions. Inject a boolean like \' OR 1=1-- - and watch the response flip between "found" and "not found".',
+      'Ask about the admin password one character at a time: \' OR ascii(substr((SELECT password FROM users WHERE username=\'admin\'),1,1))>77-- -. Binary-search each character. On medium the found/not-found text is gone — force a conditional error instead (CASE WHEN (…) THEN 1/0 ELSE 0 END) and watch for an HTTP 500.',
+      'On high even errors are swallowed — the only tell left is time. Use CASE WHEN (…) THEN pg_sleep(0.5) ELSE ... and measure the delay. This is exactly what sqlmap automates: point it at /api/track?code= and let it dump the users table.',
+    ],
+  },
+  {
+    id: 5,
+    module: 'sqli',
+    title: 'Second-Order Injection',
+    description: 'Inject via stored data that executes on retrieval',
+    difficulty: 'hard',
+    points: 40,
+    security: {
+      low: { label: 'Stored value read raw', protections: [] },
+      medium: { label: 'Escapes only the first quote', protections: ['escaping'] },
+      high: { label: 'Name fixed — job title isn’t', protections: ['validation', 'prepared_stmt'] },
+      impossible: { label: 'All fields validated + parameterized', protections: ['validation', 'prepared_stmt'] },
+    },
+    hints: [
+      'The profile form is safe on its own — your input is stored exactly as typed (quotes and all). The bug is on the READ path: save a payload, then use “find colleagues” to make the app re-read and concatenate it.',
+      'Set your display name to  x\' UNION SELECT username, password FROM staff-- -  then click “Same display name”: the admin’s password rides back as a colleague. On medium the escape only doubles the FIRST quote — start your payload with two quotes:  x\'\' UNION …',
+      'On high the display name is validated and read via a bound parameter — dead. But the Job title field was never fixed: put the same UNION payload in the title and click “Same job title”. sqlmap can automate this once you point it at the stored field.',
+    ],
+  },
+
+  // XSS
+  {
+    id: 6,
+    module: 'xss',
+    title: 'Reflected XSS',
+    description: 'Inject script via URL parameters',
+    difficulty: 'easy',
+    points: 10,
+    security: {
+      low: { label: 'No encoding — raw reflection', protections: [] },
+      medium: { label: 'Strips <script> (non-recursive)', protections: ['blacklist'] },
+      high: { label: 'Body encoded — but a JS context isn’t', protections: ['html_encode'] },
+      impossible: { label: 'Contextual encoding + CSP + HttpOnly', protections: ['contextual_encode', 'csp', 'httponly'] },
+    },
+    hints: [
+      'The help search echoes your text straight into the results page. Open /search?q=<b>hi</b> and view source — on low your HTML is reflected unescaped. Try <script>alert(1)</script>.',
+      'You can’t alert yourself the flag — it lives in a support agent’s session cookie. Steal it: <script>new XMLHttpRequest().open(\'GET\',\'/collect?c=\'+encodeURIComponent(document.cookie));…</script>, then use "Share with Agent" to make the bot open your /search?q= link, and watch the Agent Monitor tab.',
+      'On medium the word-for-word <script> tag is stripped once — nest it so a strip rebuilds it: <scr<script>ipt>…</scr<script>ipt>. On high the body is HTML-encoded (dead), but your query is also dropped into an inline var HELP_QUERY = "…" — break out of the JS string with  ";<your code>//  . Impossible encodes every context, adds a CSP, and marks the cookie HttpOnly.',
+    ],
+  },
+  {
+    id: 7,
+    module: 'xss',
+    title: 'Stored XSS',
+    description: 'Persist a script that runs in a moderator’s browser',
+    difficulty: 'medium',
+    points: 20,
+    security: {
+      low: { label: 'Stored & rendered raw', protections: [] },
+      medium: { label: 'Strips <script> — but case-sensitive', protections: ['blacklist'] },
+      high: { label: 'Body encoded — but an inline <script> isn’t', protections: ['html_encode'] },
+      impossible: { label: 'Contextual encoding + CSP + HttpOnly', protections: ['contextual_encode', 'csp', 'httponly'] },
+    },
+    hints: [
+      'The board saves your message and a moderator later opens /board to review it. Post a message, open the "moderator\'s board view", and view source — on low your HTML is stored and rendered unescaped. Try <script>alert(1)</script>.',
+      'You can’t alert yourself the flag — it lives in the moderator’s session cookie. Steal it: <script>new XMLHttpRequest().open(\'GET\',\'/collect?c=\'+encodeURIComponent(document.cookie));…</script>, then hit "Summon Moderator" so the bot opens the board, and watch the Activity Monitor tab.',
+      'On medium the <script> filter is case-sensitive — mixed case slips through: <ScRiPt>…</ScRiPt>. On high the body is HTML-encoded (dead), but the latest message is also concatenated into an inline var __CHATTER__ script — inject a  </script>  to close it and add your own <script>. (Even JSON.stringify wouldn’t save that — it doesn’t escape "<".) Impossible encodes every context, adds a CSP, and marks the cookie HttpOnly.',
+    ],
+  },
+  {
+    id: 8,
+    module: 'xss',
+    title: 'DOM-based XSS',
+    description: 'Payload in the URL #fragment, executed by client-side JS',
+    difficulty: 'medium',
+    points: 25,
+    security: {
+      low: { label: 'hash → innerHTML, raw', protections: [] },
+      medium: { label: 'Strips <script>/<svg> tags', protections: ['blacklist'] },
+      high: { label: 'Handler filter — but runs before decode', protections: ['handler_filter'] },
+      impossible: { label: 'textContent sink + CSP + HttpOnly', protections: ['safe_sink', 'csp', 'httponly'] },
+    },
+    hints: [
+      'This note lives in the link’s #fragment, and the /view page’s own JavaScript reads location.hash and does out.innerHTML = it. The fragment is never sent to the server — it’s a DOM sink. Open /view#<b>hi</b> and view source.',
+      'innerHTML won’t run a bare <script>, so use an element whose handler auto-fires: <svg onload="…">. Steal the reviewer’s cookie: <svg onload="new XMLHttpRequest().open(\'GET\',\'/collect?c=\'+encodeURIComponent(document.cookie));…">, then use "Share with Reviewer" and watch the Activity Monitor tab.',
+      'Medium strips <script>/<svg> tags — switch to a forgotten element: <details open ontoggle="…">. High also strips on…= handlers BUT it filters the still-URL-encoded fragment and decodes afterwards, so URL-encode your payload (onload%3D slips past) and decodeURIComponent revives it. Impossible renders with textContent (never HTML) + CSP + HttpOnly.',
+    ],
+  },
+  {
+    id: 9,
+    module: 'xss',
+    title: 'Filter Bypass XSS',
+    description: 'Out-encode a homegrown WAF to land a reflected XSS',
+    difficulty: 'hard',
+    points: 35,
+    security: {
+      low: { label: 'WAF blocks the <script> keyword', protections: ['blacklist'] },
+      medium: { label: 'Blocks <svg>/<img> tags + on…= handlers', protections: ['blacklist', 'handler_filter'] },
+      high: { label: 'Handler filter + document/cookie content rule', protections: ['handler_filter', 'content_filter'] },
+      impossible: { label: 'Contextual output encoding + CSP + HttpOnly', protections: ['contextual_encode', 'csp', 'httponly'] },
+    },
+    hints: [
+      'Sentinel reflects your search term into the results page at /s?q=…, but a WAF inspects the request first and shows a "🛡 blocked" page if it matches a rule. Search for <b>hi</b> and View Source: on low your HTML is reflected raw. The flag is the support admin’s session cookie — steal it, don’t alert yourself.',
+      'On low the WAF only blocks the literal <script> tag, so use a different vector. innerHTML/reflection won’t auto-run a bare <script> in the bot anyway — use an element with an auto-firing handler: <svg onload="var x=new XMLHttpRequest();x.open(\'GET\',\'/collect?c=\'+encodeURIComponent(document.cookie));x.send()">. Report the /s?q=… link and watch the Threat Monitor tab.',
+      'Medium adds <svg>/<img> and the pattern on\\w+= to the blacklist — beat it by putting a space before the "=" (HTML allows it): <details open ontoggle ="…">. High keeps that gap but adds a data-loss rule blocking any request that mentions document or cookie. The WAF never HTML-decodes, and browsers DO decode entities inside attribute values, so smuggle the keywords: encodeURIComponent(docum&#101;nt.cooki&#101;) — two encodings stacked (space handler + entity value). Impossible HTML-encodes the reflection (the real fix), adds a CSP and an HttpOnly cookie — nothing parses as a tag.',
+    ],
+  },
+
+  // IDOR
+  {
+    id: 10,
+    module: 'idor',
+    title: 'Horizontal Privilege Escalation',
+    description: "Read another user's documents by changing the object reference",
+    difficulty: 'easy',
+    points: 15,
+    security: {
+      low: { label: 'No auth, no ownership check', protections: [] },
+      medium: { label: 'Login required — but no ownership check', protections: ['auth_check'] },
+      high: { label: 'Ownership checked on id — but not the share ref', protections: ['ownership'] },
+      impossible: { label: 'Ownership enforced on every path (session)', protections: ['ownership', 'session_authz'] },
+    },
+    hints: [
+      'Vaultly is a document vault. Sign in with demo / demo123, open "My Vault", and note that each file has a numeric id (yours are 1001, 1003) and a share "reference". The confidential file you want is the executive\'s — id 1007. Use the "Open Document" tab to fetch a document by id.',
+      'This is IDOR — the server hands back objects without checking you own them. On low the id endpoint needs no login at all: GET /api/documents/1007 straight from curl. On medium you must be logged in, but ANY account works (authentication ≠ authorization) — log in as demo and request 1007 anyway. Enumerate ids 1001–1010 to see everyone\'s files.',
+      "On high the /:id path finally checks ownership (1007 → 403), but the share-ref path was forgotten AND the ref is just base64url of the id. Decode your own file's ref to learn the scheme, then forge the victim's: printf 1007 | basenc --base64url → MTAwNw, and GET /api/documents/ref/MTAwNw. Impossible checks ownership against your session on BOTH paths, so every forged id/ref returns 403.",
+    ],
+  },
+  {
+    id: 11,
+    module: 'idor',
+    title: 'Vertical Privilege Escalation',
+    description: 'Access admin resources as regular user',
+    difficulty: 'medium',
+    points: 25,
+    security: {
+      low: { label: 'No role check', protections: [] },
+      medium: { label: 'Basic role check', protections: ['role_check'] },
+      high: { label: 'RBAC + audit log', protections: ['rbac', 'audit'] },
+    },
+  },
+
+  // File Upload
+  {
+    id: 12,
+    module: 'upload',
+    title: 'Unrestricted Upload',
+    description: 'Upload malicious files without validation',
+    difficulty: 'easy',
+    points: 10,
+    security: {
+      low: { label: 'No validation', protections: [] },
+      medium: { label: 'Extension blacklist', protections: ['blacklist'] },
+      high: { label: 'Content inspection + sandbox', protections: ['content_check', 'sandbox'] },
+    },
+  },
+  {
+    id: 13,
+    module: 'upload',
+    title: 'Content-Type Bypass',
+    description: 'Bypass file type restrictions',
+    difficulty: 'medium',
+    points: 20,
+    security: {
+      low: { label: 'No check', protections: [] },
+      medium: { label: 'MIME check', protections: ['mime_check'] },
+      high: { label: 'Full file analysis', protections: ['deep_analysis'] },
+    },
+  },
+
+  // Path Traversal
+  {
+    id: 14,
+    module: 'traversal',
+    title: 'Basic Directory Traversal',
+    description: 'Access files outside web root',
+    difficulty: 'easy',
+    points: 10,
+    security: {
+      low: { label: 'No validation', protections: [] },
+      medium: { label: 'Basic sanitize', protections: ['sanitize'] },
+      high: { label: 'Chroot + allowlist', protections: ['chroot', 'allowlist'] },
+    },
+  },
+  {
+    id: 15,
+    module: 'traversal',
+    title: 'Null Byte Bypass',
+    description: 'Bypass path validation with null bytes',
+    difficulty: 'medium',
+    points: 20,
+    security: {
+      low: { label: 'No filter', protections: [] },
+      medium: { label: 'Basic filter', protections: ['basic_filter'] },
+      high: { label: 'Multi-layer validation', protections: ['multi_layer'] },
+    },
+  },
+
+  // Command Injection
+  {
+    id: 16,
+    module: 'cmdi',
+    title: 'Basic OS Command Injection',
+    description: 'Execute system commands via input',
+    difficulty: 'medium',
+    points: 25,
+    security: {
+      low: { label: 'Direct execution', protections: [] },
+      medium: { label: 'Basic escaping', protections: ['escaping'] },
+      high: { label: 'Parameterized APIs only', protections: ['no_shell'] },
+    },
+  },
+  {
+    id: 17,
+    module: 'cmdi',
+    title: 'Blind Command Injection',
+    description: 'Execute commands without visible output',
+    difficulty: 'hard',
+    points: 40,
+    security: {
+      low: { label: 'No output filtering', protections: [] },
+      medium: { label: 'Timeout + limited output', protections: ['timeout'] },
+      high: { label: 'Sandbox + no shell', protections: ['sandbox', 'no_shell'] },
+    },
+  },
+
+  // SSRF
+  {
+    id: 18,
+    module: 'ssrf',
+    title: 'Internal Service Discovery',
+    description: 'Access internal services via server',
+    difficulty: 'hard',
+    points: 45,
+    security: {
+      low: { label: 'No URL validation', protections: [] },
+      medium: { label: 'Blacklist IPs', protections: ['ip_blacklist'] },
+      high: { label: 'Allowlist + DNS validation', protections: ['allowlist', 'dns_check'] },
+    },
+  },
+
+  // JWT
+  {
+    id: 19,
+    module: 'jwt',
+    title: 'JWT Manipulation',
+    description: 'Exploit JWT vulnerabilities (alg:none, etc.)',
+    difficulty: 'hard',
+    points: 40,
+    security: {
+      low: { label: 'alg:none allowed', protections: [] },
+      medium: { label: 'Signature required', protections: ['signature'] },
+      high: { label: 'Strong secret + expiry', protections: ['strong_secret', 'expiry'] },
+    },
+  },
+
+  // Business Logic
+  {
+    id: 20,
+    module: 'logic',
+    title: 'Price Manipulation',
+    description: 'Exploit race condition or logic flaw',
+    difficulty: 'hard',
+    points: 45,
+    security: {
+      low: { label: 'No validation', protections: [] },
+      medium: { label: 'Basic range check', protections: ['range_check'] },
+      high: { label: 'Server-side verification', protections: ['server_verify'] },
+    },
+  },
+];
+
+// Machine Labs — deployable virtual machines (front-end only for now; the
+// deploy/backend orchestration lands later). `role` drives the chip colour:
+// attacker (green) vs target (red).
+export const MACHINES = [
+  {
+    id: 'kali', name: 'Kali Linux', icon: 'terminal', os: 'LINUX', role: 'attacker',
+    desc: 'Full offensive toolkit — Metasploit, Burp Suite, nmap, and 600+ tools preloaded.',
+    specs: '2 vCPU · 4 GB RAM',
+  },
+  {
+    id: 'vulnhub', name: 'VulnHub Machines', icon: 'target', os: 'LINUX', role: 'target',
+    desc: 'Community boot-to-root vulnerable VMs to practice full exploitation chains.',
+    specs: '1 vCPU · 2 GB RAM',
+  },
+  {
+    id: 'winserver', name: 'Windows Server', icon: 'server', os: 'WINDOWS', role: 'target',
+    desc: 'Active Directory lab — enumerate, escalate privileges, and pivot across a domain.',
+    specs: '4 vCPU · 8 GB RAM',
+  },
+  {
+    id: 'winmachine', name: 'Windows Machine', icon: 'windows', os: 'WINDOWS', role: 'target',
+    desc: 'Standalone Windows workstation for privilege escalation and post-exploitation.',
+    specs: '2 vCPU · 4 GB RAM',
+  },
+];
+
+export function getLabsByModule(moduleId) {
+  return LABS.filter(lab => lab.module === moduleId);
+}
+
+export function getLabById(id) {
+  return LABS.find(lab => lab.id === id);
+}
+
+export function getDifficultyColor(difficulty) {
+  const colors = {
+    easy: '#44ff44',
+    medium: '#ffaa00',
+    hard: '#ff4444',
+  };
+  return colors[difficulty] || '#888';
+}
+
+export function getTotalPoints() {
+  return LABS.reduce((sum, lab) => sum + lab.points, 0);
+}

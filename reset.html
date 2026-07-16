@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reset Password - ZAP-LABS</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/auth.css">
+</head>
+<body>
+  <div class="auth-ambient" aria-hidden="true"></div>
+  <div class="scanline-overlay" aria-hidden="true"></div>
+
+  <main class="auth-card">
+    <div class="auth-logo" aria-hidden="true">
+      <svg viewBox="0 0 32 32" width="24" height="24"><path d="M19 6 L11 18 H15.5 L13 26 L23 13 H17.5 Z" fill="currentColor"/></svg>
+    </div>
+    <h1 class="auth-title">Reset Password</h1>
+    <p class="auth-sub">Set a new passphrase for your account</p>
+
+    <form id="resetForm" novalidate>
+      <div class="field">
+        <label for="newPassword">New Password</label>
+        <div class="input-wrapper">
+          <span class="input-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/></svg>
+          </span>
+          <input type="password" id="newPassword" placeholder="••••••••••••" autocomplete="new-password">
+          <button type="button" class="toggle-password" id="togglePassword" aria-label="Show password">SHOW</button>
+        </div>
+        <div class="strength-bar"><div class="strength-fill" id="strengthFill"></div></div>
+        <span class="strength-label" id="strengthLabel"></span>
+      </div>
+
+      <div class="field">
+        <label for="confirmPassword">Confirm Password</label>
+        <div class="input-wrapper">
+          <span class="input-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/></svg>
+          </span>
+          <input type="password" id="confirmPassword" placeholder="••••••••••••" autocomplete="new-password">
+        </div>
+      </div>
+
+      <button type="submit" class="auth-btn" id="submitBtn">
+        <span class="btn-text">Update Password</span>
+        <span class="btn-spinner" aria-hidden="true"></span>
+      </button>
+    </form>
+
+    <p class="auth-message" id="message" role="alert" aria-live="assertive"></p>
+    <a href="/" class="auth-link">← Back to login</a>
+  </main>
+
+  <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+  <script type="module">
+    import { supabase } from './js/supabase.js';
+    import { calculatePasswordStrength } from './js/password-strength.js';
+
+    const form = document.getElementById('resetForm');
+    const passwordInput = document.getElementById('newPassword');
+    const confirmInput = document.getElementById('confirmPassword');
+    const strengthFill = document.getElementById('strengthFill');
+    const strengthLabel = document.getElementById('strengthLabel');
+    const message = document.getElementById('message');
+    const submitBtn = document.getElementById('submitBtn');
+    const btnText = submitBtn.querySelector('.btn-text');
+    const togglePassword = document.getElementById('togglePassword');
+
+    function setMessage(text, kind) {
+      message.textContent = text;
+      message.className = 'auth-message' + (kind ? ' ' + kind : '');
+    }
+
+    togglePassword.addEventListener('click', () => {
+      const show = passwordInput.type === 'password';
+      passwordInput.type = show ? 'text' : 'password';
+      togglePassword.textContent = show ? 'HIDE' : 'SHOW';
+      togglePassword.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    });
+
+    passwordInput.addEventListener('input', () => {
+      const result = calculatePasswordStrength(passwordInput.value);
+      strengthFill.style.width = `${result.percentage}%`;
+      strengthFill.style.backgroundColor = result.color;
+      strengthLabel.textContent = result.label;
+      strengthLabel.style.color = result.color;
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+
+      if (passwordInput.value.length < 6) {
+        setMessage('Password must be at least 6 characters', 'error');
+        passwordInput.focus();
+        return;
+      }
+
+      if (passwordInput.value !== confirmInput.value) {
+        setMessage('Passwords do not match', 'error');
+        confirmInput.focus();
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.classList.add('loading');
+      btnText.textContent = 'Updating…';
+      setMessage('', null);
+
+      try {
+        const { error } = await supabase.auth.updateUser({
+          password: passwordInput.value,
+        });
+
+        if (error) throw error;
+
+        setMessage('Password updated successfully!', 'success');
+        form.style.display = 'none';
+      } catch (err) {
+        setMessage(err.message, 'error');
+        submitBtn.disabled = false;
+        submitBtn.classList.remove('loading');
+        btnText.textContent = 'Update Password';
+      }
+    });
+  </script>
+</body>
+</html>
