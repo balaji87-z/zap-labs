@@ -1,0 +1,46 @@
+{
+  "name": "ZAP-LABS",
+
+  // Node 20 base (matches the control plane + labs). Docker-in-Docker gives the Codespace
+  // its own dockerd so the lab-manager can build images and spawn/teardown lab containers
+  // exactly like it does locally.
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:20-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "version": "latest",
+      "moby": true,
+      "dockerDashComposeVersion": "v2"
+    }
+  },
+
+  // Request a HIGH-spec machine. hostRequirements is a *minimum*; Codespaces provisions the
+  // smallest enabled machine that satisfies it. 8 cores / 32 GB / 128 GB comfortably runs the
+  // control plane plus many concurrent Chromium-heavy XSS labs and holds ~4 GB of images +
+  // build cache. NOTE: an 8-core machine burns the free 60 core-hours/month in ~7.5h of
+  // wall-clock — stop the Codespace when idle. To go bigger, bump to cpus:16 / memory:"64gb".
+  // If creation ever fails on availability, lower `storage` (e.g. "64gb") first.
+  "hostRequirements": {
+    "cpus": 8,
+    "memory": "32gb",
+    "storage": "128gb"
+  },
+
+  // The control plane. Launched labs publish extra host ports (34000-34999) which Codespaces
+  // auto-forwards as they open; make an individual lab's port Public in the Ports panel to
+  // share it. Port 3000 is the app itself.
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": {
+      "label": "ZAP-LABS control plane",
+      "onAutoForward": "openPreview"
+    }
+  },
+
+  // One-time (on create): install control-plane deps, wait for dockerd, build every lab image.
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  // Every start: (re)launch the control plane on :3000, detached.
+  "postStartCommand": "bash .devcontainer/start.sh",
+  "waitFor": "postCreateCommand",
+
+  "remoteUser": "node"
+}
