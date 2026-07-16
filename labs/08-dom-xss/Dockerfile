@@ -8,7 +8,7 @@ RUN npm run build          # -> /web/dist
 
 # ── server build stage: compile the Fastify TS API ──
 # Debian (glibc) base so the Playwright package installs cleanly; skip the browser
-# download here (types are all tsc needs — the browser is installed in the runtime stage).
+# download here (types are all tsc needs — the browser lives in the shared base image).
 FROM node:20-bookworm-slim AS build
 WORKDIR /app
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
@@ -17,16 +17,15 @@ RUN npm ci
 COPY src ./src
 RUN npm run build:server   # -> /app/dist
 
-# ── runtime stage: Node + real Chromium (Playwright) for the victim bot ──
-FROM node:20-bookworm-slim
+# ── runtime stage: shared Chromium base (Playwright) — see labs/_base-chromium ──
+# Chromium + its OS deps are inherited from zaplabs/base-chromium (built once, shared by
+# labs 06–09) instead of installed per-image. The harness builds that base first.
+FROM zaplabs/base-chromium
 WORKDIR /app
-ENV NODE_ENV=production SEC_LEVEL=low PORT=3000 \
-    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright HOME=/home/node
+ENV NODE_ENV=production SEC_LEVEL=low PORT=3000 HOME=/home/node
 COPY package*.json ./
-# Install prod deps (browser download skipped), then fetch just Chromium + its OS deps.
-RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --omit=dev \
- && npx playwright install --with-deps chromium \
- && npm cache clean --force
+# Install prod deps only; the browser is already present (PLAYWRIGHT_BROWSERS_PATH from base).
+RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY --from=web /web/dist ./public
 USER node

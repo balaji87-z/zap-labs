@@ -38,6 +38,24 @@ LABS=(
 port=39000
 pass=0; fail=0
 
+# Build the shared Chromium base image (labs/_base-chromium) if any lab about to build
+# depends on it (its Dockerfile does `FROM zaplabs/base-chromium`) and it isn't present.
+# Built once, then shared across the XSS labs' runtime layers.
+ensure_base_image() {
+  local need=0 d
+  for entry in "${LABS[@]}"; do
+    d="${entry%%:*}"
+    [ -n "$FILTER" ] && [[ "$d" != *"$FILTER"* ]] && continue
+    if [ -f "$ROOT/$d/Dockerfile" ] && grep -q '^FROM zaplabs/base-chromium' "$ROOT/$d/Dockerfile"; then need=1; fi
+  done
+  [ "$need" -eq 1 ] || return 0
+  if ! "$DOCKER" image inspect zaplabs/base-chromium >/dev/null 2>&1; then
+    echo "== building shared base image zaplabs/base-chromium (Chromium — first build only) =="
+    "$DOCKER" build -t zaplabs/base-chromium "$ROOT/_base-chromium" >/dev/null || { echo "  BASE BUILD FAILED"; exit 1; }
+  fi
+}
+ensure_base_image
+
 wait_healthy() { # base_url
   # Up to 60s: some labs boot a real DB (initdb + start) before the app is ready.
   for _ in $(seq 1 120); do curl -sf -o /dev/null "$1/healthz" && return 0; sleep 0.5; done
