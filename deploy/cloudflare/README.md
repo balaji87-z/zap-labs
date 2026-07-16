@@ -8,8 +8,10 @@ internet over Cloudflare's free edge — **no credit card, no server bill**. Two
 | **Quick tunnel** | none | none | random `*.trycloudflare.com` (changes each run) | demos, showing people, your own use — *start here* |
 | **Named tunnel** | free CF account | a domain in Cloudflare | stable `labs.yourdomain.com` | a persistent address |
 
-Both run `cloudflared` on your PC pointing at the control plane on `localhost:3000`. Keep the
-lab-manager in **port mode** (the default; Traefik isn't verified on the Windows preview Docker build).
+Both run `cloudflared` on your PC pointing at the control plane on `localhost:3000`, which runs in
+**`ROUTING_MODE=proxy`** so it reverse-proxies every launched lab under the same origin
+(`/i/<token>/`). That means **one tunnel serves the UI *and* every lab** — no wildcard domain, no
+Traefik. `quick-tunnel.ps1` sets this for you.
 
 ---
 
@@ -36,22 +38,21 @@ cloudflared tunnel --url http://localhost:3000
 
 ---
 
-## ⚠️ Launched labs aren't reachable through a single :3000 tunnel
+## How launched labs stay reachable (the single-origin reverse proxy)
 
-The tunnel exposes the **app UI** on `:3000` — people can browse, sign in, and see the labs. But
-launching a lab starts a container on a **per-instance port in 34000–34999**, and a single tunnel
-to `:3000` does not route to those ports, so an external user can't open the launched lab.
+`ROUTING_MODE=proxy` makes the control plane hand back a **relative** URL `/i/<token>/` for each
+launched lab and reverse-proxy it to that lab's container. So the tunnel to `:3000` covers
+everything — the UI *and* every launched lab — with no wildcard domain and no Traefik.
 
-For **your own** use it's fine (everything is on `localhost` on your PC). To let **other people
-launch and reach labs**, one of:
+To make the labs' absolute paths work under the `/i/<token>/` prefix, the proxy injects a `<base>`
+tag plus a tiny shim that rewrites absolute `fetch`/`XHR`/`sendBeacon` URLs to include the prefix
+(so even the XSS labs' exfil keeps working through the tunnel). On the `impossible` tiers it adds
+the shim's nonce to the lab's CSP so the shim runs while the lab's own script-blocking stays intact.
+See `server/lab-manager/proxy.js`.
 
-1. **Single-port reverse proxy (recommended for the PC+tunnel case).** Have the control plane
-   proxy each instance through `:3000` (e.g. `/i/<instance>/…` → `localhost:34xxx`) so one tunnel
-   serves the UI *and* every lab — no domain, no Traefik. (Ask to have this added; it's a
-   control-plane change, not done yet.)
-2. **Named tunnel + wildcard + Traefik.** Put labs behind Traefik on a real domain
-   (`*.labs.yourdomain.com`) and tunnel Traefik's entrypoint. Cleanest, but needs a domain and a
-   Docker host where Traefik works (a Linux box, not the Windows preview build).
+This is opt-in: without `ROUTING_MODE=proxy` the app is unchanged (default `port` mode, direct
+`http://localhost:<port>` lab URLs). On a real Linux host you'd instead use `ROUTING_MODE=traefik`
+with a wildcard domain.
 
 ---
 
@@ -73,8 +74,8 @@ launch and reach labs**, one of:
 6. Run it: `cloudflared tunnel run zaplabs` (install as a Windows service with
    `cloudflared service install` to keep it up across reboots).
 
-The same per-lab-port caveat applies until the reverse proxy (option 1 above) or a
-wildcard+Traefik setup (option 2) is in place.
+Keep `ROUTING_MODE=proxy` set for the named tunnel too, so launched labs are served under the
+same hostname (`labs.yourdomain.com/i/<token>/`).
 
 ---
 

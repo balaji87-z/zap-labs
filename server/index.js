@@ -5,6 +5,7 @@ const LAB_FLAGS = require('./labs');
 const makeAuth = require('./lab-manager/auth');
 const labManagerRoutes = require('./lab-manager/routes');
 const manager = require('./lab-manager/manager');
+const { makeLabProxy } = require('./lab-manager/proxy');
 const { pingDocker } = require('./lab-manager/docker');
 const { applySolve } = require('./scoring');
 const { WALKTHROUGH_COST, coinsForLevels } = require('./coins');
@@ -27,6 +28,12 @@ const SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
 const CONFIGURED = !!(SUPABASE_URL && SERVICE_KEY && !SERVICE_KEY.startsWith('your_'));
 
 const app = express();
+
+// Lab reverse proxy (ROUTING_MODE=proxy). MUST be mounted before express.json so it can
+// stream raw request bodies straight to the container. Only matches /i/<token>/… — inert
+// in the default port/traefik modes (no instance carries a proxy token). See proxy.js.
+app.use('/i/:token', makeLabProxy(manager));
+
 // Cap request bodies: submit/manager payloads are tiny; a large body is only ever
 // abuse (memory pressure). 64kb is comfortably above any legitimate request.
 app.use(express.json({ limit: '64kb' }));

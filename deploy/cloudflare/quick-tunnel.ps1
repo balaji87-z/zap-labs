@@ -8,12 +8,13 @@
 # Stop it with Ctrl+C (that closes the tunnel; the random *.trycloudflare.com URL is
 # one-shot — a fresh URL is minted each run).
 #
-# NOTE: this exposes the app UI on :3000. Launched labs use per-instance ports
-# (34000-34999) that a single :3000 tunnel does NOT route to — see deploy/cloudflare/README.md.
+# Runs the control plane in ROUTING_MODE=proxy so launched labs are served under the SAME
+# origin (/i/<token>/) and are reachable through this one tunnel — not just the app UI.
 
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $AppUrl   = 'http://localhost:3000'
+$env:ROUTING_MODE = 'proxy'   # single-origin reverse proxy — see deploy/cloudflare/README.md
 
 Write-Host '== ZAP-LABS Cloudflare quick tunnel ==' -ForegroundColor Cyan
 
@@ -31,8 +32,13 @@ if (-not $cf) {
 # 2) Start the control plane if nothing is answering on :3000.
 $up = $false
 try { $up = (Invoke-WebRequest "$AppUrl/api/labs/catalog" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 } catch { $up = $false }
+if ($up) {
+  Write-Host 'A control plane is already running on :3000.' -ForegroundColor Yellow
+  Write-Host 'If it was NOT started with ROUTING_MODE=proxy, launched labs won''t be reachable —' -ForegroundColor Yellow
+  Write-Host 'stop it and re-run this script so it starts in proxy mode.' -ForegroundColor Yellow
+}
 if (-not $up) {
-  Write-Host 'Starting ZAP-LABS control plane (node server/index.js)...' -ForegroundColor Yellow
+  Write-Host 'Starting ZAP-LABS control plane (ROUTING_MODE=proxy)...' -ForegroundColor Yellow
   Start-Process -FilePath 'node' -ArgumentList 'server/index.js' -WorkingDirectory $RepoRoot -WindowStyle Hidden
   for ($i = 0; $i -lt 30; $i++) {
     Start-Sleep -Milliseconds 500
