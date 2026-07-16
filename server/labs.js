@@ -142,4 +142,18 @@ module.exports = {
       dir: '10-idor',
     },
   },
+  11: {
+    title: 'Vertical Privilege Escalation',
+    points: 25,
+    flag: 'FLAG{privesc_pwned}',
+    // Broken function-level authorization (OWASP API #5): a member invokes admin-only
+    // endpoints. Like lab 10 it's Fastify + in-memory objects, no DB and no bot, so it runs
+    // on the DEFAULT hardened runtime (128 MB, read-only rootfs, cap-drop ALL, ephemeral).
+    container: {
+      image: 'zaplabs/lab-11',
+      slug: 'privesc_vertical',
+      isolated: true,
+      dir: '11-vertical-privesc',
+    },
+  },
 };

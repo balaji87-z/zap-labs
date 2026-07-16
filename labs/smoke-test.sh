@@ -33,6 +33,7 @@ LABS=(
   "08-dom-xss:zaplabs/lab-08"
   "09-filter-bypass-xss:zaplabs/lab-09"
   "10-idor:zaplabs/lab-10"
+  "11-vertical-privesc:zaplabs/lab-11"
 )
 
 port=39000

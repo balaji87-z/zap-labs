@@ -230,14 +230,22 @@ export const LABS = [
     id: 11,
     module: 'idor',
     title: 'Vertical Privilege Escalation',
-    description: 'Access admin resources as regular user',
+    description: 'Invoke admin-only functions as a regular member',
     difficulty: 'medium',
     points: 25,
     security: {
-      low: { label: 'No role check', protections: [] },
-      medium: { label: 'Basic role check', protections: ['role_check'] },
-      high: { label: 'RBAC + audit log', protections: ['rbac', 'audit'] },
+      low: { label: 'No role check on admin endpoints', protections: [] },
+      medium: { label: 'Role check trusts a client header', protections: ['role_check'] },
+      high: { label: 'Session role check — but a legacy route forgot it', protections: ['session_role'] },
+      impossible: { label: 'Central RBAC on every privileged route', protections: ['rbac', 'session_authz'] },
     },
+    hints: [
+      'Meridian is a team console. Sign in with demo / demo123 — you are a "member". Open the Admin Console tab: those endpoints (like /api/admin/settings, which holds the org integration master key) are meant for admins only. Probe them and watch the HTTP status the server returns.',
+      'This is vertical privilege escalation — the server fails to check your ROLE on privileged functions. On low there is no role check at all: as a logged-in member, GET /api/admin/settings returns the secrets. On medium a check exists but it trusts the gateway header X-User-Role — set the "Act as" selector to admin (or send -H "X-User-Role: admin") and you are treated as one. Authentication is not authorization, and a role the client can set is no check.',
+      "On high the role is checked against your server session, so /api/admin/* returns 403 for a member — but a forgotten legacy route was never guarded. Check /robots.txt: it leaks /api/internal/. GET /api/internal/settings returns the same secrets with no role check. Impossible enforces one central RBAC rule off the session on every /api/admin/ and /api/internal/ route, so forged headers and legacy aliases all return 403.",
+    ],
+    impossible:
+      'A single server-side RBAC pre-handler guards EVERY privileged route (/api/admin/* and /api/internal/*), deriving the role from the trusted session — never from a client header, and with no un-guarded alias. Every escalation attempt returns 403. Lesson: enforce function-level authorization centrally, from the session, on every privileged endpoint — a per-route check you must remember to add will eventually be forgotten.',
   },
 
   // File Upload
