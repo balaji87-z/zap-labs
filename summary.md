@@ -5,10 +5,10 @@
 > test it, every notable bug and its fix, and what to do next — without re-deriving it all.
 >
 > **Repo root:** `D:\ascii-matrix-bg`  ·  **Platform:** Windows 11, PowerShell 7  ·  **Date of this snapshot:** 2026-07-16
-> **Status:** Labs 1–10 complete and verified — full bash suite **59/59**; real-browser SPA smoke **10/10** (§10).
+> **Status:** Labs 1–11 complete and verified — full bash suite **65/65**; real-browser SPA smoke **11/11** (§10).
 > SQL-injection module (labs 3–5) done; **XSS module COMPLETE** — **Lab 6 (Reflected)** + **Lab 7 (Stored)** +
-> **Lab 8 (DOM-based)** + **Lab 9 (Filter-bypass)** built. **IDOR module started — Lab 10 (Horizontal
-> priv-esc) built** (first non-XSS lab).
+> **Lab 8 (DOM-based)** + **Lab 9 (Filter-bypass)** built. **Access-control module: Lab 10 (Horizontal
+> priv-esc / IDOR) + Lab 11 (Vertical priv-esc / broken function-level authz) built** (first non-XSS labs).
 > **XSS victim bots migrated jsdom → real headless Chromium (Playwright)** so every XSS vector
 > behaves like a real browser (§6.1); labs 6–9 re-smoked 6/6 each.
 > Labs 1/2/5 hardened (unbounded-map caps, username uniqueness); ZAP-coins economy added (§4.6).
@@ -306,7 +306,7 @@ section in `app-spa.js`) has **Show a hint** (reveals hints one at a time) and *
 
 ---
 
-## 6. Labs built so far (1–9)
+## 6. Labs built so far (1–11)
 
 All use the React-SPA + Fastify-JSON pattern. Flag = admin's secret, extracted per tier.
 The nav bars in every lab are now **functional** (client-side tabs → real secondary pages), not
@@ -518,6 +518,27 @@ exactly as against a human** — `<script>`, `<img onerror>`, `<svg onload>`, `<
   `/:id` →403). SOLUTION teaches enumeration (Burp Intruder), the authn/authz distinction, decoding
   your own ref to forge the victim's, and "authorize every path against the session."
 
+### Lab 11 — Vertical Privilege Escalation · "Meridian" ops console (amber) · 25 pts · `isolated:true` · no DB · no bot
+- **Second access-control lab; broken FUNCTION-level authorization (OWASP API #5).** Sibling to
+  Lab 10 (object-level → function-level authz). Cloned Lab 10 (Fastify + `@fastify/cookie` + React,
+  **`node:20-alpine`**, DEFAULT hardened runtime, no override). In-memory 4 users (`demo`/`demo123`
+  = **member**; `s.harlow` = **admin**, password unknown to the learner) + 4 projects + one org-settings
+  object whose `integrationMasterKey` **carries the flag**. A low-privileged member invokes admin-only
+  *functions* — gaining admin *capability*, not admin *credentials*.
+- Privileged endpoints `GET /api/admin/users`, `GET /api/admin/settings` (the flag), and a legacy
+  alias `GET /api/internal/settings`. One helper `authorizeAdmin(req, routeGuarded)` returns the
+  per-tier HTTP decision (200/401/403). Tiers: **low** = no role check (any logged-in member reads
+  the secrets — *authn ≠ authz*); **medium** = role read from a **client-controlled header**
+  `X-User-Role` (the "gateway" role the backend wrongly trusts) → send `X-User-Role: admin`; **high** =
+  role checked against the **server session** on `/api/admin/*` (member → 403) **but the legacy
+  `/api/internal/settings` alias was never guarded** (`routeGuarded=false`) → hit it directly (leaked
+  via `/robots.txt`); **impossible** = one central RBAC decision off the session on **every**
+  `/api/admin/*` + `/api/internal/*` route → always 403. UI "Meridian": login gate → My Projects
+  (member view) + Admin Console (an "Act as (X-User-Role)" selector + a Burp-like endpoint prober
+  showing HTTP status) + FlagBanner. Smoke: 4 tiers + 2 neg = **6/6** (medium neg = plain authed
+  member →403; high neg = forged header on the guarded route →403). SOLUTION teaches authn/authz,
+  never trusting a client-set role, the forgotten-route class of bug, and central deny-by-default RBAC.
+
 ### Hardening pass (2026-07-11)
 - **Labs 06 & 07 — unbounded jsdom bot concurrency.** `agentVisit`/`moderatorVisit` spawned a
   full jsdom realm (several–tens of MB) per `POST /api/report` / `POST /api/review` with no cap —
@@ -603,19 +624,19 @@ Frontend-only → rebuilt all images + full smoke stayed green.
 
 ## 10. Verification status
 
-- **Full bash smoke: 59/59** (40 positive + 19 negative) across labs 1–10 — re-run in full this
-  session (labs 6–9 on real Chromium, lab 10 new). Full command:
+- **Full bash smoke: 65/65** (44 positive + 21 negative) across labs 1–11 — lab 11 added this
+  session (6/6). Full command:
   `& "C:\Program Files\Git\bin\bash.exe" -lc "cd /d/ascii-matrix-bg && bash labs/smoke-test.sh"`
-- **Real-browser SPA smoke: 10/10** — a host-side Playwright driver (`spa-smoke.mjs` in the session
+- **Real-browser SPA smoke: 11/11** — a host-side Playwright driver (`spa-smoke.mjs` in the session
   scratchpad) runs each container, loads `/` in real Chromium, and asserts the SPA actually rendered
   (`#root` non-empty, brand text present, no uncaught JS errors) — catches blank-page/React crashes
   the curl exploit smoke can't see (precedent: the Lab-3 blank-page bug §8#8). Labs 01 & 10 log one
-  benign `console.error` (a pre-login fetch/favicon 404), not a crash.
+  benign `console.error` (a pre-login fetch/favicon 404), not a crash; lab 11 renders clean.
 - Scoring + coins unit tests: `node --test server/*.test.js` (11/11: scoring 8, coins 3). The new
   in-memory locks were separately verified (serialize, FIFO, self-drain) via a scratch script.
-- Server catalog live at `:3000` shows labs 1–10 with `hasContainer:true`; `/api/labs/10/solution`
+- Server catalog live at `:3000` shows labs 1–11 with `hasContainer:true`; `/api/labs/11/solution`
   serves the walkthrough (8 sections, coin-gated → 401 unauth); no flag leaks in the client bundle.
-- All 10 images built. Labs 3–5 embed a real PostgreSQL (~531 MB); labs 1/2/10 are
+- All 11 images built. Labs 3–5 embed a real PostgreSQL (~531 MB); labs 1/2/10/11 are
   `node:20-alpine` (~221–250 MB); **labs 6–9 run real Chromium (Playwright) on `node:20-bookworm-slim`,
   now sharing one `zaplabs/base-chromium` layer** (disk total 3.70 GB — see §6.1 dedup note).
 
@@ -628,18 +649,21 @@ Frontend-only → rebuilt all images + full smoke stayed green.
   the dedup/hardening commits this session). `.env`, `.env.json`, `*.db`, `node_modules/`, build
   output are in a hardened `.gitignore` and verified NOT tracked (no secrets in history). `gh` is
   the git credential helper (see §2). Keep committing/pushing only when the user asks.
-- **SQL-injection module (labs 3–5) COMPLETE. XSS module (labs 6–9) COMPLETE. IDOR module STARTED:
-  Lab 10 (Horizontal Privilege Escalation, 15 pts) is DONE.** Next in the roadmap: **Lab 11 — Vertical
-  Privilege Escalation (user → admin, 25 pts)** — reuse Lab 10's session/objects pattern; the vuln is
-  a **missing role check** on privileged endpoints (low = no role check, medium = client-controlled
-  role, high = a forgotten admin route, impossible = server-side RBAC). After IDOR: file upload
-  (12), path traversal (13), etc. `js/labs-data.js` declares ids 11–20 as stubs.
+- **SQL-injection module (labs 3–5) COMPLETE. XSS module (labs 6–9) COMPLETE. Access-control module:
+  Lab 10 (Horizontal Privilege Escalation / IDOR, 15 pts) + Lab 11 (Vertical Privilege Escalation /
+  broken function-level authz, 25 pts) are DONE.** Next in the roadmap: **Lab 12 — Unrestricted File
+  Upload (10 pts)** — new module; the vuln is accepting an attacker-controlled file with no validation
+  (low = no validation, medium = extension blacklist → bypass, high = content inspection + sandbox,
+  impossible = the real fix). Needs an upload endpoint + storage; consider whether a served/executed
+  upload path is in scope. After upload: content-type bypass (13), path traversal, etc.
+  `js/labs-data.js` declares ids 12–20 as stubs.
 - **Machine labs (Proxmox VMs)** untouched — a later phase.
 - **Traefik routing** works on a standard Linux host but not on this preview Docker build; the
   default `port` mode is fully working for local/dev.
 
-To build the next lab: `cp -r labs/10-idor labs/NN-...` for another authz lab (e.g. Lab 11 vertical
-priv-esc — same Fastify+cookie+React, `node:20-alpine`, no DB/bot), or `cp -r labs/09-filter-bypass-xss`
+To build the next lab: `cp -r labs/11-vertical-privesc labs/NN-...` (or `labs/10-idor`) for another
+authz/stateful lab — same Fastify+cookie+React, `node:20-alpine`, no DB/bot, and both already show the
+Burp-like endpoint-prober UI pattern; or `cp -r labs/09-filter-bypass-xss`
 for a Chromium-bot XSS-style lab, or `cp -r labs/05-second-order-injection` for a DB lab. Strip
 `node_modules dist public web/node_modules web/dist`, implement the 4 tiers + `impossible`, write
 `smoke.sh` (with `SMOKE_NEG`) and a detailed `SOLUTION.md`, register in `server/labs.js` (id, container),
@@ -694,9 +718,9 @@ Start-Process -FilePath "node" -ArgumentList "server/index.js" -WorkingDirectory
 Invoke-WebRequest http://localhost:3000/api/labs/catalog -UseBasicParsing | Select-Object -Expand Content
 
 # 3. Build + smoke a lab (or all)
-& "C:\Program Files\Git\bin\bash.exe" -lc "cd /d/ascii-matrix-bg && bash labs/smoke-test.sh"   # expect 59/59
+& "C:\Program Files\Git\bin\bash.exe" -lc "cd /d/ascii-matrix-bg && bash labs/smoke-test.sh"   # expect 65/65
 
-# 4. To add a lab: cp -r labs/10-idor labs/11-... ; implement; register in 3 files; smoke it.
+# 4. To add a lab: cp -r labs/11-vertical-privesc labs/12-... ; implement; register in 3 files; smoke it.
 ```
 
 *End of handoff. When in doubt, read `labs/_template/README.md` for the lab recipe and
