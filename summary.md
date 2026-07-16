@@ -5,13 +5,16 @@
 > test it, every notable bug and its fix, and what to do next — without re-deriving it all.
 >
 > **Repo root:** `D:\ascii-matrix-bg`  ·  **Platform:** Windows 11, PowerShell 7  ·  **Date of this snapshot:** 2026-07-16
-> **Status:** Labs 1–10 complete and verified — full bash suite **59/59**.
+> **Status:** Labs 1–10 complete and verified — full bash suite **59/59**; real-browser SPA smoke **10/10** (§10).
 > SQL-injection module (labs 3–5) done; **XSS module COMPLETE** — **Lab 6 (Reflected)** + **Lab 7 (Stored)** +
 > **Lab 8 (DOM-based)** + **Lab 9 (Filter-bypass)** built. **IDOR module started — Lab 10 (Horizontal
 > priv-esc) built** (first non-XSS lab).
 > **XSS victim bots migrated jsdom → real headless Chromium (Playwright)** so every XSS vector
 > behaves like a real browser (§6.1); labs 6–9 re-smoked 6/6 each.
 > Labs 1/2/5 hardened (unbounded-map caps, username uniqueness); ZAP-coins economy added (§4.6).
+> **Now under git + pushed to a PRIVATE GitHub repo** (`balaji87-z/zap-labs`); **Chromium deduped into a
+> shared base image** (~5 GB reclaimed, §6.1); **control-plane hardened** (rate-limit, body cap, wider flag,
+> concurrency races closed — §4.7).
 
 ---
 
@@ -34,7 +37,11 @@ ffuf, sqlmap, nmap) work against these because they are real HTTP services.
 
 ## 2. Environment & tooling (READ THIS FIRST)
 
-- **Primary working dir:** `D:\ascii-matrix-bg` (this is NOT a git repo — see §11).
+- **Primary working dir:** `D:\ascii-matrix-bg` (**now a git repo**, `main`, pushed to the private
+  GitHub repo `balaji87-z/zap-labs` — see §11).
+- **`gh` CLI** at `C:\Program Files\GitHub CLI\gh.exe` (not on PATH), authenticated as `balaji87-z`.
+  Git is configured to use it as the credential helper (`gh auth setup-git`), so `git push` is
+  non-interactive; push over HTTPS is just slow — run it backgrounded if it exceeds 2 min.
 - **Shell:** PowerShell 7 (`pwsh`). `&&`/`||` work.
 - **Docker CLI is NOT on PATH.** Invoke via the full path:
   `C:\Program Files\Docker\Docker\resources\bin\docker.exe`
@@ -208,6 +215,30 @@ A coin currency that gates the full walkthrough so students practise before read
 - **DEPLOY STEP:** run `supabase_zap_coins.sql` in the Supabase SQL editor once. Until then, authed
   coin endpoints 502 (tables missing) and the walkthrough shows "not available".
 
+### 4.7 Control-plane hardening (added 2026-07-16, from a targeted code-read of `index.js`/`manager.js`)
+Seven findings, all fixed. **No new deps; all locks/limiters are in-memory** — correct for the
+**single-process** control plane (if ever scaled horizontally, move rate-limit + progress-merge to
+Postgres RPC/row-locks and the capacity reservation to a shared store).
+- **Body cap** — `express.json({ limit: '64kb' })` (was unbounded → memory-pressure vector).
+- **`/submit` rate limit** — in-memory sliding window, **30 attempts / 60 s per caller** (keyed on the
+  auth header/IP) → **429** + `Retry-After`; throttles flag brute-force. Helper `rateLimiter()` in `index.js`.
+- **Flag entropy** — `genFlag` widened `randomBytes(4)`→`randomBytes(16)` (**32-bit → 128-bit**).
+- **Lost-update race on `user_progress`** — the submit flow is a read-modify-write (merge the solved
+  level into `levels`/`score`); two concurrent level solves could clobber each other. Fixed with a
+  **per-`(user,lab)` FIFO async mutex** (`withProgressLock` in `index.js`) around the read→write;
+  keys self-GC when their chain drains. Verified serialization (max-concurrency 1, FIFO, drains).
+- **Capacity-cap TOCTOU in `launch()`** — the running-count check and the container create/start
+  weren't atomic → a burst could overshoot `MAX_INSTANCES`/`MAX_PER_USER`. Fixed with a **global
+  in-proc launch lock** (`withLaunchLock`) serializing the capacity-gated section (`launchLocked`).
+- **`instanceMeta`/`findForUserLab` pick-first** — when a `(user,lab)` has duplicate containers (a
+  fresh running one + a leftover exited one), it now uses a shared **`pickBest()`** that prefers the
+  **running** container, then the **most recently created** — so `/submit` never validates against a
+  stale container's old flag/level.
+- **Post-launch health gate** — `launch()` now waits for the new container's Docker HEALTHCHECK to
+  report `healthy` (15 s cap, best-effort) **before** returning its URL, so a fast user can't hit a
+  still-booting app/DB. Runs **outside** the launch lock (doesn't stall other launches); reused
+  instances skip it; images with no healthcheck / a slow boot return anyway (never blocks forever).
+
 ---
 
 ## 5. The lab pattern (the reusable recipe)
@@ -292,13 +323,20 @@ exactly as against a human** — `<script>`, `<img onerror>`, `<svg onload>`, `<
   reused across visits; each visit is a fresh `browser.newContext()` (cookie-isolated) that adds the
   `flag` cookie (HttpOnly on `impossible`) and `page.goto`s the link. `MAX_CONCURRENT_BOTS=2` kept.
 - **Container:** base `node:20-bookworm-slim` (glibc — Playwright doesn't support alpine/musl);
-  runtime installs Chromium via `npx playwright install --with-deps chromium` to `/ms-playwright`;
   healthcheck uses `node -e fetch(...)` (no busybox wget on Debian). Dep `playwright@1.49.1` replaced
   `jsdom`; lockfiles regenerated.
+- **Chromium deduped into a shared base image (2026-07-16):** Chromium + OS deps (~1.5 GB) are no
+  longer installed per-lab. They live once in **`labs/_base-chromium`** (`zaplabs/base-chromium`,
+  `npx playwright@1.49.1 install --with-deps chromium` → `/ms-playwright`); each lab's runtime stage
+  does **`FROM zaplabs/base-chromium`** so Docker shares the layers across labs 6–9. `build-all.sh`
+  and `smoke-test.sh` gained `ensure_base_image()` (grep lab Dockerfiles for the `FROM`, build the
+  base first on demand). **`docker system df` total 8.70 GB → 3.70 GB (~5 GB reclaimed).** Note:
+  `docker images` still shows ~2 GB per lab because it double-counts shared layers per row — the
+  `system df` TOTAL is the true figure.
 - **Runtime profile (labs 6–9):** `{ memoryMb: 512, readonlyRootfs: false, pidsLimit: 512 }` —
   Chromium needs a writable /tmp+profile and many pids. **Hardening preserved & verified:** cap-drop
   ALL + no-new-privileges + `USER node` + isolated + ephemeral (Chromium runs fine under it).
-  Images ~2.0 GB each (Chromium bundled).
+  On-disk footprint is now dominated by the **shared** Chromium base (see the dedup note above).
 - **Vector truth (probed in real Chromium):** parser-inserted `<script>`/`<img onerror>`/`<svg onload>`/
   `<details ontoggle>` all fire; the `innerHTML` sink runs those handler elements + `<iframe srcdoc>`
   but **not** a bare `<script>` (a real-browser rule). The vectors the labs already chose still fire,
@@ -568,20 +606,28 @@ Frontend-only → rebuilt all images + full smoke stayed green.
 - **Full bash smoke: 59/59** (40 positive + 19 negative) across labs 1–10 — re-run in full this
   session (labs 6–9 on real Chromium, lab 10 new). Full command:
   `& "C:\Program Files\Git\bin\bash.exe" -lc "cd /d/ascii-matrix-bg && bash labs/smoke-test.sh"`
-- Scoring + coins unit tests: `node --test server/*.test.js` (11/11: scoring 8, coins 3).
+- **Real-browser SPA smoke: 10/10** — a host-side Playwright driver (`spa-smoke.mjs` in the session
+  scratchpad) runs each container, loads `/` in real Chromium, and asserts the SPA actually rendered
+  (`#root` non-empty, brand text present, no uncaught JS errors) — catches blank-page/React crashes
+  the curl exploit smoke can't see (precedent: the Lab-3 blank-page bug §8#8). Labs 01 & 10 log one
+  benign `console.error` (a pre-login fetch/favicon 404), not a crash.
+- Scoring + coins unit tests: `node --test server/*.test.js` (11/11: scoring 8, coins 3). The new
+  in-memory locks were separately verified (serialize, FIFO, self-drain) via a scratch script.
 - Server catalog live at `:3000` shows labs 1–10 with `hasContainer:true`; `/api/labs/10/solution`
   serves the walkthrough (8 sections, coin-gated → 401 unauth); no flag leaks in the client bundle.
-- All 9 images built. Labs 3–5 embed a real PostgreSQL (~531 MB); labs 1/2 are
-  `node:20-alpine` (~221–250 MB); **labs 6–9 now bundle real Chromium (Playwright) and are
-  `node:20-bookworm-slim` at ~2.0 GB each** (see §6.1 — the victim bots are a real browser now).
+- All 10 images built. Labs 3–5 embed a real PostgreSQL (~531 MB); labs 1/2/10 are
+  `node:20-alpine` (~221–250 MB); **labs 6–9 run real Chromium (Playwright) on `node:20-bookworm-slim`,
+  now sharing one `zaplabs/base-chromium` layer** (disk total 3.70 GB — see §6.1 dedup note).
 
 ---
 
 ## 11. Roadmap / what to do next
 
-- **git init is DEFERRED by the user** — the repo is NOT under version control; ALL work is
-  untracked. Offer it again; don't do it without confirmation. When doing it: `.env`, `.env.json`,
-  `*.db` are already in `.gitignore` and must NEVER be committed.
+- **git DONE (2026-07-16, with the user's explicit approval):** repo is under version control on
+  `main` and pushed to the **private** GitHub repo `balaji87-z/zap-labs` (initial 329-file commit +
+  the dedup/hardening commits this session). `.env`, `.env.json`, `*.db`, `node_modules/`, build
+  output are in a hardened `.gitignore` and verified NOT tracked (no secrets in history). `gh` is
+  the git credential helper (see §2). Keep committing/pushing only when the user asks.
 - **SQL-injection module (labs 3–5) COMPLETE. XSS module (labs 6–9) COMPLETE. IDOR module STARTED:
   Lab 10 (Horizontal Privilege Escalation, 15 pts) is DONE.** Next in the roadmap: **Lab 11 — Vertical
   Privilege Escalation (user → admin, 25 pts)** — reuse Lab 10's session/objects pattern; the vuln is
