@@ -9,7 +9,8 @@
 > SQL-injection module (labs 3–5) done; **XSS module COMPLETE** — **Lab 6 (Reflected)** + **Lab 7 (Stored)** +
 > **Lab 8 (DOM-based)** + **Lab 9 (Filter-bypass)** built. **Access-control module: Lab 10 (Horizontal
 > priv-esc / IDOR) + Lab 11 (Vertical priv-esc / broken function-level authz) built** (first non-XSS labs).
-> **Upload module started: Lab 12 (Unrestricted File Upload → server-side RCE) built** (6/6 smoke).
+> **Upload module started: Lab 12 (Unrestricted File Upload → SSTI → RCE, "Snapline") built** (6/6 smoke);
+> given a real-app pass — drag-drop file upload, served-back uploads + file manager, quota (§6).
 > **XSS victim bots migrated jsdom → real headless Chromium (Playwright)** so every XSS vector
 > behaves like a real browser (§6.1); labs 6–9 re-smoked 6/6 each.
 > Labs 1/2/5 hardened (unbounded-map caps, username uniqueness); ZAP-coins economy added (§4.6).
@@ -546,31 +547,41 @@ exactly as against a human** — `<script>`, `<img onerror>`, `<svg onload>`, `<
   member →403; high neg = forged header on the guarded route →403). SOLUTION teaches authn/authz,
   never trusting a client-set role, the forgotten-route class of bug, and central deny-by-default RBAC.
 
-### Lab 12 — Unrestricted File Upload · "Snapline" report-automation portal (sky blue) · 10 pts · `isolated:true` · no DB · no bot
-- **First upload lab; unrestricted file upload → server-side RCE.** Snapline runs uploaded "report
-  generator" files server-side (`vm.runInNewContext`) and returns their output — the Node analog of a
-  webshell. Cloned Lab 11 (Fastify + `@fastify/cookie` + React, **`node:20-alpine`**, DEFAULT hardened
-  runtime, no override; uploads live in the writable tmpfs `/tmp`). Added dep **`@fastify/multipart`**.
-  Login `demo`/`demo123`. The flag is the server's `FLAG` env — any executed upload reads
-  `process.env.FLAG`. `POST /api/upload` accepts **multipart** (field `file`, browser/Burp) **and a
-  raw body** (`?filename=`/`X-Filename`, so plain curl works — see the smoke note below).
-- Tiers: **low** = no validation, upload `report.js` = `process.env.FLAG` → executed, flag returned;
-  **medium** = extension **blacklist** (`.js/.mjs/.cjs/.ts/.sh`) but **not lower-cased** → upload the
-  same bytes as `report.JS`; **high** = **content inspection** (rejects literal
-  `process`/`require`/`constructor`/`global`/`eval`/`import`) **+ `vm` sandbox** (only `data`/`Math`/
-  `Date`/`JSON`) — beat both by (a) building banned words from pieces and (b) escaping via a **host
-  object leaked into the sandbox**: `data['con'+'structor']['con'+'structor']('return this.pro'+'cess.env.FLAG')()`
-  (a host-realm object's `.constructor.constructor` is the host `Function` → host global → real
-  `process`); **impossible** = uploads are **never executed** (stored as inert data, report from a
-  fixed template) → nothing runs. Smoke: 4 tiers + 2 neg = **6/6** (medium neg = plain `.js` → blocked;
-  high neg = literal `process`/`constructor` → content-filter blocked). SOLUTION teaches webshell/RCE,
-  why denylists leak (allowlist + never execute), substring-filter bypass, the `vm` sandbox escape,
-  and the real fix (treat uploads as opaque untrusted data, never interpret as code).
+### Lab 12 — Unrestricted File Upload / SSTI · "Snapline" report-automation portal (sky blue) · 10 pts · `isolated:true` · no DB · no bot
+- **First upload lab; unrestricted upload → Server-Side Template Injection → RCE.** Snapline renders
+  uploaded report **templates** (`${…}` expressions) server-side via a small `vm`-backed engine, so an
+  uploaded template is uploaded code — a far more realistic product story than "eval your .js" (think
+  invoice/report builders). Cloned Lab 11 (Fastify + `@fastify/cookie` + React, **`node:20-alpine`**,
+  DEFAULT hardened runtime, no override; uploads in tmpfs `/tmp`). Added dep **`@fastify/multipart`**.
+  Login `demo`/`demo123`. Flag = server `FLAG` env; any evaluated `${…}` reads `process.env.FLAG`.
+  `POST /api/upload` accepts **multipart** (field `file`, browser/Burp) **and a raw body**
+  (`?filename=`/`X-Filename`, so plain curl works — see the gotcha below).
+- Tiers: **low** = no validation → `${process.env.FLAG}` evaluated; **medium** = extension **blacklist**
+  (`.tmpl/.ejs/.hbs/.js/…`) but **not lower-cased** → upload as `report.TMPL`; **high** = **content
+  inspection** (rejects literal `process`/`require`/`constructor`/`global`/`eval`/`import`) **+ `vm`
+  sandbox** (only `data`/`Math`/`Date`/`JSON`) — beat both by (a) building banned words from pieces and
+  (b) escaping via a **host object leaked into the sandbox**:
+  `${data['con'+'structor']['con'+'structor']('return this.pro'+'cess.env.FLAG')()}` (host-realm
+  object's `.constructor.constructor` = host `Function` → host global → real `process`); **impossible**
+  = **logic-less** rendering — `${…}` is a data-path lookup only (`${total}` works, `${process.env.FLAG}`
+  → empty), never evaluated. Smoke: 4 tiers + 2 neg = **6/6** (medium neg = plain `.js` → blocked; high
+  neg = literal `process`/`constructor` → content-filter blocked). SOLUTION teaches SSTI/RCE, why
+  denylists leak (allowlist), substring-filter bypass, the `vm` sandbox escape, and the real fix
+  (logic-less templating — never evaluate an uploaded template).
+- **Real-app pass (2026-07-21, on user request "make it real-world"):** the SPA now has a real
+  **drag-and-drop `<input type=file>` dropzone** (+ an "advanced" paste editor) instead of a filename
+  textbox; a **file manager** side panel lists your uploads (size/MIME/time, `download raw`, storage
+  **quota** meter); uploads are **served back** — `GET /api/reports` (list+quota), `/:id` (rendered
+  output), `/:id/raw` (download, served **defensively** as `text/plain`+`nosniff`+attachment so the
+  retrieval path isn't a second vuln — served-content/MIME-sniff is Lab 13's job). Per-analyst quota
+  (25 files / 1 MB). The RCE-`process.exit` footgun is neutered via a `process` facade (env still
+  readable) so a fumbled payload can't kill the instance — RCE itself is unchanged.
 - **GOTCHA (host quirk, not a lab bug):** this box's **mingw curl 8.21.0 `-F` (multipart) is silently
-  broken** (HTTP 000, no output) — but the server is correct (browser `FormData`/`fetch` → 200). So
-  the endpoint also accepts a **raw-body** upload and `smoke.sh` uses `curl --data-binary @file
-  '…/upload?filename=NAME'` instead of `-F`. SOLUTION still shows `-F` (works on Kali/normal curl) plus
-  the raw alternative. Verified locally (all 4 tiers via tsx) **before** the Docker smoke.
+  broken** (HTTP 000, no output) — but the server is correct (browser `FormData`/`fetch` → 200, and a
+  headless-Chromium SSR/render check of the studio passed). So the endpoint also accepts a **raw-body**
+  upload and `smoke.sh` uses `curl --data-binary @file '…/upload?filename=NAME'` instead of `-F`.
+  SOLUTION shows both. Verified locally (all 4 tiers via tsx + `ReportStudio` SSR render) **before** the
+  Docker smoke.
 
 ### Hardening pass (2026-07-11)
 - **Labs 06 & 07 — unbounded jsdom bot concurrency.** `agentVisit`/`moderatorVisit` spawned a
@@ -684,7 +695,8 @@ Frontend-only → rebuilt all images + full smoke stayed green.
   the git credential helper (see §2). Keep committing/pushing only when the user asks.
 - **SQL-injection module (labs 3–5) COMPLETE. XSS module (labs 6–9) COMPLETE. Access-control module:
   Lab 10 (IDOR, 15 pts) + Lab 11 (Vertical priv-esc, 25 pts) DONE. Upload module STARTED: Lab 12 —
-  Unrestricted File Upload (10 pts, "Snapline", upload → server-side RCE via `vm`) is DONE (6/6).**
+  Unrestricted File Upload (10 pts, "Snapline", upload → SSTI → RCE via a `vm`-backed `${…}` template
+  engine; real drag-drop UI + file manager + quota) is DONE (6/6).**
   Next in the roadmap: **Lab 13 — Content-Type Bypass (20 pts)** — sibling of Lab 12 in the upload
   module; the stub (`js/labs-data.js` id 13) declares low = no check, medium = **MIME check** (bypass
   by forging the `Content-Type`/magic bytes), high = **full file analysis** (deep content/polyglot

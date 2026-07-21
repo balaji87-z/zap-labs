@@ -1,32 +1,28 @@
 // ZAP-LABS · Lab 12 — Unrestricted File Upload ("Snapline" report-automation portal).
 //
-// Snapline lets team members upload small "report generator" scripts; the server RUNS an
-// uploaded report against the latest metrics and returns the rendered output. That server-
-// side execution of an attacker-supplied file is the vulnerability class — the Node-stack
-// equivalent of dropping a webshell into a PHP upload folder and browsing to it. The flag is
-// injected per instance via FLAG and lives in the server's environment, so ANY code that the
-// server executes can read it (`process.env.FLAG`).
+// Snapline is a templated-report engine: analysts upload a report TEMPLATE containing `${…}`
+// expressions, and the server renders it against the latest metrics. Because those expressions
+// are evaluated as code, an uploaded template is really uploaded code — Server-Side Template
+// Injection (SSTI, CWE-1336), the realistic form of "unrestricted file upload → RCE" (think of
+// an invoice/report builder that lets you drop in a template). The flag is the server's FLAG
+// env, reachable by any expression the server can be tricked into evaluating (process.env.FLAG).
 //
 // SEC_LEVEL — every scored level (low/medium/high) is SOLVABLE; `impossible` is a secure
 // reference with no bypass (unscored, "study the fix"):
-//   low    — NO validation at all. Whatever you upload is executed as a report script with
-//            full capability (process/require in scope). Upload a one-liner that returns
-//            process.env.FLAG and the server hands it back. (Never execute uploads.)
-//   medium — an extension BLACKLIST rejects executable types (.js/.mjs/.cjs/.ts/.sh), but
-//            the check compares the raw extension without lower-casing it — so "payload.JS"
-//            slips through and is still executed. (Denylists are leaky; one missed case =
-//            full bypass. Allowlist + never execute.)
-//   high   — CONTENT INSPECTION rejects uploads whose text contains dangerous identifiers
-//            (process, require, constructor, …), and execution is moved into a vm SANDBOX
-//            with only benign helpers. Two holes: (1) the content filter matches literal
-//            substrings, so building the words by string concatenation slips it; (2) a HOST
-//            object (`data`) is passed into the sandbox, and its .constructor chain reaches
-//            the host realm — the classic vm sandbox escape. Combine both to reach process.
-//   impossible — uploads are NEVER executed. They are stored as inert bytes and the report is
-//            rendered from a fixed server template (the file is parsed as data, never run).
-//            No payload executes, so the flag is unreachable. The lesson: treat uploaded
-//            files as opaque, untrusted DATA — validate by allowlist, store outside any
-//            executable/served path, and never interpret their contents as code.
+//   low    — templates are rendered with NO restriction: `${…}` runs with full scope
+//            (process/require in reach). Upload a template of `${process.env.FLAG}`.
+//   medium — an extension BLACKLIST rejects template/script types (.tmpl/.ejs/.hbs/.js/…), but
+//            the check compares the raw extension without lower-casing it, so `report.TMPL`
+//            slips through and is still rendered. (Denylists leak; one missed case = bypass.)
+//   high   — CONTENT INSPECTION rejects templates whose text contains dangerous identifiers
+//            (process, require, constructor, …), and expressions are evaluated in a vm SANDBOX
+//            exposing only benign helpers. Two holes: the filter matches literal substrings
+//            (build the words by concatenation), and a HOST object (`data`) is passed into the
+//            sandbox, so its .constructor chain reaches the host realm (classic vm escape).
+//   impossible — LOGIC-LESS rendering: `${…}` is treated as a DATA-PATH lookup only (resolved
+//            against the report data by key), never evaluated as code. No expression executes,
+//            so no payload runs. Lesson: don't execute templates — use logic-less templating,
+//            treat uploads as opaque data, validate by allowlist, never interpret content as code.
 
 import path from 'path';
 import fs from 'fs';
@@ -44,19 +40,48 @@ const PORT = Number(process.env.PORT || 3000);
 const FLAG = process.env.FLAG || 'FLAG{unrestricted_upload_local_dev}';
 const PUBLIC_DIR = process.env.PUBLIC_DIR || path.join(process.cwd(), 'public');
 const UPLOAD_DIR = process.env.UPLOAD_DIR || '/tmp/snapline-uploads';
-const MAX_UPLOAD = 256 * 1024; // 256 KB — reports are tiny
+const MAX_UPLOAD = 256 * 1024;      // 256 KB per template
+const QUOTA_FILES = 25;             // per-analyst file count cap
+const QUOTA_BYTES = 1024 * 1024;    // per-analyst total-bytes cap
 
-// ── The medium-tier extension denylist. INTENTIONAL BUG: the comparison uses the raw
-//    extension without lower-casing, so an upper/mixed-case extension (payload.JS) is not
-//    matched and still gets executed. ──
-const BLOCKED_EXT = ['js', 'mjs', 'cjs', 'ts', 'sh'];
+// ── The medium-tier extension denylist. INTENTIONAL BUG: compared without lower-casing, so an
+//    upper/mixed-case extension (report.TMPL) is not matched and is still rendered. ──
+const BLOCKED_EXT = ['tmpl', 'ejs', 'hbs', 'mustache', 'njk', 'js', 'mjs', 'cjs'];
 
-// ── The high-tier content denylist. Reject an upload whose text contains any of these
-//    dangerous identifiers as a literal substring. Escapable by never letting the literal
-//    appear (e.g. 'con'+'structor', 'pro'+'cess'). ──
+// ── The high-tier content denylist. Reject a template whose text contains any of these as a
+//    literal substring. Escapable by never letting the literal appear ('con'+'structor'). ──
 const BLOCKED_TOKENS = ['process', 'require', 'constructor', 'global', 'child_process', 'eval', 'import'];
 
-// ── Seed users (in-memory; role is irrelevant here — any valid session may upload). Only the
+// The report data an uploaded template is rendered against. `total` is pre-aggregated so even a
+// logic-less template can show it. This is a HOST-realm object — which is exactly why leaking it
+// into the high-tier vm sandbox enables the constructor-chain escape.
+function reportData() {
+  const metrics = [12, 47, 8, 93];
+  return { orgName: 'Snapline', total: metrics.reduce((a, b) => a + b, 0), metrics, generatedAt: new Date().toISOString() };
+}
+
+// A trimmed `process` facade for the executing tiers: exposes `env` (so ${process.env.FLAG}
+// works — the intended solve) but neuters the accidental footgun `${process.exit()}` that would
+// kill the container mid-session. `require` is still present, so low/medium remain genuine RCE
+// (require('child_process') etc.) — that IS the vulnerability; the facade just avoids a trivial
+// self-DoS, not the RCE itself.
+function procFacade() {
+  return {
+    env: process.env,
+    platform: process.platform, arch: process.arch,
+    version: process.version, versions: process.versions, pid: process.pid,
+    cwd: () => process.cwd(),
+    exit: () => { throw new Error('process.exit is disabled in the report engine'); },
+  };
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  txt: 'text/plain', tmpl: 'text/plain', md: 'text/markdown', csv: 'text/csv',
+  json: 'application/json', js: 'application/javascript', mjs: 'application/javascript',
+  html: 'text/html', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', pdf: 'application/pdf',
+};
+
+// ── Seed users (in-memory; role is irrelevant — any valid session may upload). Only the
 //    throwaway `demo` account's credentials are meant to be known (shown on the login page). ──
 interface User { id: string; username: string; password: string; name: string; }
 const USERS: User[] = [
@@ -66,14 +91,17 @@ const USERS: User[] = [
 ];
 const userById = new Map(USERS.map((u) => [u.id, u]));
 
-// Uploaded-report metadata (in-memory, capped so a long fuzz can't grow it unbounded).
-interface Report { id: string; owner: string; filename: string; executed: boolean; when: number; }
+// Uploaded reports (in-memory, capped). We keep the raw bytes so the file can be served back.
+interface Report {
+  id: string; owner: string; filename: string; size: number; mime: string;
+  executed: boolean; blocked: boolean; output: string; content: Buffer; when: number;
+}
 const REPORTS: Report[] = [];
-const MAX_REPORTS = 500;
+const MAX_REPORTS_GLOBAL = 2000;
 
 const sessions = new Map<string, string>(); // sid -> userId
 const MAX_SESSIONS = 2000;
-function cap<T>(arr: T[], max: number) { while (arr.length > max) arr.shift(); }
+function capArr<T>(arr: T[], max: number) { while (arr.length > max) arr.shift(); }
 function capMap<K, V>(m: Map<K, V>, max: number) { while (m.size > max) m.delete(m.keys().next().value as K); }
 
 function extOf(name: string): string {
@@ -81,52 +109,56 @@ function extOf(name: string): string {
   const i = base.lastIndexOf('.');
   return i >= 0 ? base.slice(i + 1) : '';
 }
-
-function stringifyResult(r: any): string {
-  if (r === undefined) return '(report produced no output)';
-  if (typeof r === 'string') return r;
-  try { return JSON.stringify(r); } catch { return String(r); }
+function mimeOf(name: string): string {
+  return MIME_BY_EXT[extOf(name).toLowerCase()] || 'application/octet-stream';
+}
+function stringifyValue(v: any): string {
+  if (v === undefined || v === null) return '';
+  if (typeof v === 'string') return v;
+  try { return JSON.stringify(v); } catch { return String(v); }
 }
 
-// Render a report WITHOUT executing the upload (impossible tier). The file is treated as
-// opaque data: if it parses as JSON we surface a safe field summary, otherwise we just note
-// it was stored. No code path runs the contents, so nothing can read the flag.
-function renderInertReport(filename: string, content: string): string {
-  let out = `Stored "${filename}" (${Buffer.byteLength(content)} bytes) as an inert attachment — no code was executed. `;
-  try {
-    const parsed = JSON.parse(content);
-    const keys = parsed && typeof parsed === 'object' ? Object.keys(parsed).slice(0, 8) : [];
-    out += keys.length ? `Parsed report fields: ${keys.join(', ')}.` : 'Parsed as data.';
-  } catch {
-    out += 'Content saved verbatim; the file was not interpreted.';
+// Resolve a dotted/indexed path (e.g. "orgName", "metrics[0]", "a.b.c") against the data object.
+// Used ONLY by the logic-less (impossible) renderer — anything that isn't a plain path (parens,
+// operators, quotes → i.e. code) fails the shape check and yields '' without evaluating.
+const PATH_RE = /^[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*|\[\d+\])*$/;
+function resolvePath(expr: string, data: any): string {
+  const clean = expr.trim();
+  if (!PATH_RE.test(clean)) return '';
+  let cur: any = data;
+  for (const key of clean.replace(/\[(\d+)\]/g, '.$1').split('.')) {
+    if (cur == null) return '';
+    cur = cur[key];
   }
-  return out;
+  return stringifyValue(cur);
 }
 
-// Execute an uploaded report script per tier and return its rendered output.
-function runReport(code: string, level: Level): string {
-  try {
-    if (level === 'high') {
-      // "Sandboxed": a fresh vm context with only benign helpers. BUG: a HOST object
-      // (`data`) is passed in — its .constructor chain reaches the host realm, so the
-      // sandbox is escapable. Combined with the content filter, the intended solve builds
-      // the escape identifiers by string concatenation to avoid the denylist.
-      const data = { metrics: [12, 47, 8, 93], generatedAt: new Date().toISOString() };
-      const sandbox: Record<string, unknown> = { data, Math, Date, JSON, console: { log() {} } };
-      const r = vm.runInNewContext(String(code), sandbox, { timeout: 1000 });
-      return stringifyResult(r);
+const EXPR_RE = /\$\{([^}]*)\}/g;
+
+// Render a report template per tier. Returns the rendered string; `executed` is false only for
+// the logic-less (impossible) path.
+function renderTemplate(tpl: string, level: Level): { output: string; executed: boolean } {
+  const data = reportData();
+  if (level === 'impossible') {
+    // Logic-less: every ${…} is a data-path lookup, never code.
+    return { output: tpl.replace(EXPR_RE, (_m, e) => resolvePath(String(e), data)), executed: false };
+  }
+  // Executing tiers: evaluate each ${…} expression in a vm context.
+  const sandbox: Record<string, unknown> =
+    level === 'high'
+      // "Sandboxed": only benign helpers + the (host-realm) data — no process/require. The data
+      // object is the leak that makes the sandbox escapable.
+      ? { ...data, data, Math, Date, JSON, console: { log() {} } }
+      // low/medium: full scope, no isolation — process (facade) + require are reachable (SSTI→RCE).
+      : { ...data, data, process: procFacade(), require, Buffer, Math, Date, JSON, console: { log() {} } };
+  const output = tpl.replace(EXPR_RE, (_m, e) => {
+    try {
+      return stringifyValue(vm.runInNewContext(String(e), sandbox, { timeout: 1000 }));
+    } catch (err: any) {
+      return `[render error: ${err?.message || err}]`;
     }
-    // low / medium: run with FULL capability and NO isolation — process/require are in
-    // scope, so uploaded code has complete server access (upload → RCE). The completion
-    // value of the script (or module.exports) becomes the rendered report.
-    const sandbox: Record<string, unknown> = {
-      process, require, Buffer, console: { log() {} }, module: { exports: {} }, exports: {},
-    };
-    const r = vm.runInNewContext(String(code), sandbox, { timeout: 1000 });
-    return stringifyResult(r !== undefined ? r : (sandbox.module as any).exports);
-  } catch (e: any) {
-    return `report error: ${e?.message || e}`;
-  }
+  });
+  return { output, executed: true };
 }
 
 type Outcome =
@@ -137,19 +169,25 @@ function processUpload(filename: string, content: string, level: Level): Outcome
   if (level === 'medium') {
     const ext = extOf(filename); // BUG: not lower-cased → mixed-case extension bypasses
     if (BLOCKED_EXT.includes(ext)) {
-      return { blocked: true, status: 400, reason: `Blocked file type ".${ext}" — executable report scripts are not allowed.` };
+      return { blocked: true, status: 400, reason: `Blocked file type ".${ext}" — report templates of that type are not allowed.` };
     }
   }
   if (level === 'high') {
     const hit = BLOCKED_TOKENS.find((t) => content.includes(t));
     if (hit) {
-      return { blocked: true, status: 400, reason: `Report rejected: content inspection flagged a disallowed identifier ("${hit}").` };
+      return { blocked: true, status: 400, reason: `Template rejected: content inspection flagged a disallowed identifier ("${hit}").` };
     }
   }
-  if (level === 'impossible') {
-    return { blocked: false, executed: false, output: renderInertReport(filename, content) };
-  }
-  return { blocked: false, executed: true, output: runReport(content, level) };
+  const { output, executed } = renderTemplate(content, level);
+  return { blocked: false, executed, output };
+}
+
+function reportView(r: Report) {
+  return {
+    id: r.id, filename: r.filename, size: r.size, mime: r.mime,
+    executed: r.executed, blocked: r.blocked, when: r.when,
+    url: `/api/reports/${r.id}/raw`,
+  };
 }
 
 async function main() {
@@ -161,8 +199,7 @@ async function main() {
   await app.register(fstatic, { root: PUBLIC_DIR, wildcard: false });
 
   // Accept a RAW-body upload too (not just multipart), so plain HTTP tools work: the request
-  // body IS the file and the name comes from ?filename= or an X-Filename header. Keeps the
-  // browser's multipart form working while letting curl/Burp/sqlmap POST a body directly.
+  // body IS the file and the name comes from ?filename= or an X-Filename header.
   app.addContentTypeParser(
     ['application/octet-stream', 'text/plain', 'application/javascript', 'text/javascript'],
     { parseAs: 'buffer' },
@@ -203,25 +240,49 @@ async function main() {
     return { ok: true, user: { id: u.id, name: u.name, username: u.username } };
   });
 
-  // ── The recent-reports feed (own uploads) — lets the UI show what ran. ──
+  // ── File manager: list own uploaded reports (metadata + a share/download URL). ──
   app.get('/api/reports', async (req, reply) => {
     const u = currentUser(req);
     if (!u) return reply.status(401).send({ ok: false, message: 'Sign in to view reports.' });
-    const mine = REPORTS.filter((r) => r.owner === u.id).slice(-20).reverse();
-    return { ok: true, reports: mine };
+    const mine = REPORTS.filter((r) => r.owner === u.id).slice(-50).reverse().map(reportView);
+    const used = REPORTS.filter((r) => r.owner === u.id).reduce((n, r) => n + r.size, 0);
+    return { ok: true, reports: mine, quota: { files: QUOTA_FILES, bytes: QUOTA_BYTES, usedBytes: used, usedFiles: mine.length } };
   });
 
-  // ── The upload → run endpoint (the vulnerable surface). Accepts multipart field "file";
-  //    validates + executes per tier; returns the rendered report output. ──
+  // ── View one report: metadata + the rendered output. ──
+  app.get('/api/reports/:id', async (req, reply) => {
+    const u = currentUser(req);
+    if (!u) return reply.status(401).send({ ok: false, message: 'Sign in to view reports.' });
+    const r = REPORTS.find((x) => x.id === (req.params as any).id && x.owner === u.id);
+    if (!r) return reply.status(404).send({ ok: false, message: 'Report not found.' });
+    return { ok: true, report: { ...reportView(r), output: r.output } };
+  });
+
+  // ── Download the raw uploaded template. Served DEFENSIVELY (as an attachment, text/plain,
+  //    nosniff) so the retrieval path itself never becomes a second vuln (served active content
+  //    / MIME sniffing is Lab 13's subject, not this lab's). ──
+  app.get('/api/reports/:id/raw', async (req, reply) => {
+    const u = currentUser(req);
+    if (!u) return reply.status(401).send({ ok: false, message: 'Sign in to download reports.' });
+    const r = REPORTS.find((x) => x.id === (req.params as any).id && x.owner === u.id);
+    if (!r) return reply.status(404).send({ ok: false, message: 'Report not found.' });
+    reply
+      .header('content-type', 'text/plain; charset=utf-8')
+      .header('x-content-type-options', 'nosniff')
+      .header('content-disposition', `attachment; filename="${path.basename(r.filename)}"`);
+    return reply.send(r.content);
+  });
+
+  // ── The upload → render endpoint (the vulnerable surface). Accepts multipart field "file"
+  //    (browser/Burp) OR a raw body (curl/sqlmap); validates + renders per tier. ──
   app.post('/api/upload', async (req, reply) => {
     const u = currentUser(req);
-    if (!u) return reply.status(401).send({ ok: false, message: 'Sign in to upload a report.' });
+    if (!u) return reply.status(401).send({ ok: false, message: 'Sign in to upload a report template.' });
 
     let buf: Buffer;
     let filename: string;
     const ct = String(req.headers['content-type'] || '');
     if (ct.startsWith('multipart/')) {
-      // Browser / Burp multipart form (field name "file").
       let part: any;
       try { part = await (req as any).file(); } catch (e: any) {
         return reply.status(413).send({ ok: false, message: `Upload rejected: ${e?.message || 'too large'}.` });
@@ -230,30 +291,40 @@ async function main() {
       try { buf = await part.toBuffer(); } catch {
         return reply.status(413).send({ ok: false, message: `Upload exceeds ${MAX_UPLOAD} bytes.` });
       }
-      filename = String(part.filename || 'report.bin');
+      filename = String(part.filename || 'report.tmpl');
     } else {
-      // Raw-body upload: the request body IS the file; name from ?filename= or X-Filename.
       const raw = (req as any).body;
       buf = Buffer.isBuffer(raw) ? raw : Buffer.from(typeof raw === 'string' ? raw : String(raw ?? ''));
-      if (!buf.length) return reply.status(400).send({ ok: false, message: 'Empty upload — send the file as the request body, or a multipart "file" field.' });
+      if (!buf.length) return reply.status(400).send({ ok: false, message: 'Empty upload — send the template as the request body, or a multipart "file" field.' });
       if (buf.length > MAX_UPLOAD) return reply.status(413).send({ ok: false, message: `Upload exceeds ${MAX_UPLOAD} bytes.` });
-      filename = String((req.query as any)?.filename || req.headers['x-filename'] || 'report.bin');
+      filename = String((req.query as any)?.filename || req.headers['x-filename'] || 'report.tmpl');
     }
+
+    // Per-analyst quota (realistic; also bounds memory).
+    const owned = REPORTS.filter((r) => r.owner === u.id);
+    const usedBytes = owned.reduce((n, r) => n + r.size, 0);
+    if (owned.length >= QUOTA_FILES || usedBytes + buf.length > QUOTA_BYTES) {
+      return reply.status(413).send({ ok: false, message: 'Storage quota exceeded — delete older reports.' });
+    }
+
     const content = buf.toString('utf8');
-
     const outcome = processUpload(filename, content, SEC_LEVEL);
-
-    // Persist bytes to the upload dir (best-effort; realism only — the exploit runs in-proc).
     const id = randomBytes(6).toString('hex');
     try { fs.writeFileSync(path.join(UPLOAD_DIR, `${id}_${path.basename(filename)}`), buf); } catch { /* ignore */ }
 
-    if (outcome.blocked) {
-      return reply.status(outcome.status).send({ ok: false, id, filename, blocked: true, message: outcome.reason });
-    }
+    const rec: Report = {
+      id, owner: u.id, filename, size: buf.length, mime: mimeOf(filename),
+      executed: outcome.blocked ? false : outcome.executed,
+      blocked: outcome.blocked, output: outcome.blocked ? '' : outcome.output,
+      content: buf, when: Date.now(),
+    };
+    REPORTS.push(rec);
+    capArr(REPORTS, MAX_REPORTS_GLOBAL);
 
-    REPORTS.push({ id, owner: u.id, filename, executed: outcome.executed, when: Date.now() });
-    cap(REPORTS, MAX_REPORTS);
-    return { ok: true, id, filename, executed: outcome.executed, output: outcome.output };
+    if (outcome.blocked) {
+      return reply.status(outcome.status).send({ ok: false, ...reportView(rec), blocked: true, message: outcome.reason });
+    }
+    return { ok: true, ...reportView(rec), output: outcome.output };
   });
 
   app.get('/healthz', async () => ({ ok: true, level: SEC_LEVEL }));

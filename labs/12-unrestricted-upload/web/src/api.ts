@@ -7,14 +7,25 @@ export interface User {
   username: string;
 }
 
-export interface Report {
+export interface ReportMeta {
   id: string;
   filename: string;
+  size: number;
+  mime: string;
   executed: boolean;
+  blocked?: boolean;
   when: number;
+  url: string;
 }
 
-/** Result of the upload → run request — surfaces the HTTP status so the UI reads like Burp. */
+export interface Quota {
+  files: number;
+  bytes: number;
+  usedFiles: number;
+  usedBytes: number;
+}
+
+/** Result of the upload → render request — surfaces the HTTP status so the UI reads like Burp. */
 export interface UploadResult {
   ok: boolean;
   status: number;
@@ -51,21 +62,35 @@ export async function logout(): Promise<void> {
   await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' });
 }
 
-/** The analyst's recent uploaded reports (works for every tier). */
-export async function myReports(): Promise<Report[]> {
+/** List the analyst's uploaded report templates + storage quota. */
+export async function myReports(): Promise<{ reports: ReportMeta[]; quota: Quota | null }> {
   const res = await fetch('/api/reports', { credentials: 'same-origin' });
   const data = await asJson(res);
-  return Array.isArray(data.reports) ? data.reports : [];
+  return { reports: Array.isArray(data.reports) ? data.reports : [], quota: data.quota ?? null };
 }
 
-/**
- * Upload a report file (multipart field "file"). The server validates per SEC_LEVEL and, on
- * the vulnerable tiers, EXECUTES it and returns the rendered output — the exploit surface.
- */
-export async function uploadReport(filename: string, content: string): Promise<UploadResult> {
+/** Fetch one report's metadata + rendered output. */
+export async function getReport(id: string): Promise<any | null> {
+  const res = await fetch(`/api/reports/${id}`, { credentials: 'same-origin' });
+  if (!res.ok) return null;
+  const data = await asJson(res);
+  return data.report ?? null;
+}
+
+async function postUpload(file: File): Promise<UploadResult> {
   const fd = new FormData();
-  fd.append('file', new Blob([content], { type: 'application/octet-stream' }), filename);
+  fd.append('file', file, file.name);
   const res = await fetch('/api/upload', { method: 'POST', credentials: 'same-origin', body: fd });
   const data = await asJson(res);
   return { ok: res.ok, status: res.status, data };
+}
+
+/** Upload a real File chosen from disk / dropped in (multipart, like a browser form). */
+export function uploadFile(file: File): Promise<UploadResult> {
+  return postUpload(file);
+}
+
+/** Upload a template typed/pasted in the "advanced" editor, as if it were a file. */
+export function uploadTemplate(filename: string, content: string): Promise<UploadResult> {
+  return postUpload(new File([content], filename || 'report.tmpl', { type: 'text/plain' }));
 }
