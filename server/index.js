@@ -9,6 +9,8 @@ const { pingDocker } = require('./lab-manager/docker');
 const { applySolve } = require('./scoring');
 const { WALKTHROUGH_COST, coinsForLevels } = require('./coins');
 const makeWallet = require('./wallet');
+const { rateLimiter } = require('./ratelimit');
+const { makeKeyedMutex } = require('./locks');
 
 // ── Minimal .env loader (no dotenv dependency) ──
 (function loadEnv() {
@@ -32,44 +34,13 @@ const app = express();
 // abuse (memory pressure). 64kb is comfortably above any legitimate request.
 app.use(express.json({ limit: '64kb' }));
 
-// Minimal in-memory sliding-window rate limiter (no dep). Keyed per caller; used to
-// throttle flag brute-force on /submit. Single-process control plane, so a Map is fine.
-function rateLimiter({ windowMs, max }) {
-  const hits = new Map(); // key -> number[] (timestamps within window)
-  return (req, res, next) => {
-    const key = (req.headers.authorization || req.ip || 'anon').slice(0, 200);
-    const now = Date.now();
-    const arr = (hits.get(key) || []).filter((t) => now - t < windowMs);
-    if (arr.length >= max) {
-      res.setHeader('Retry-After', Math.ceil(windowMs / 1000));
-      return res.status(429).json({ ok: false, error: 'Too many attempts — slow down' });
-    }
-    arr.push(now);
-    hits.set(key, arr);
-    if (hits.size > 5000) for (const [k, v] of hits) if (v.every((t) => now - t >= windowMs)) hits.delete(k);
-    next();
-  };
-}
+// Throttle flag brute-force on /submit: 30 attempts / 60s per caller (see ./ratelimit).
 const submitLimiter = rateLimiter({ windowMs: 60_000, max: 30 });
 
-// Per-(user,lab) mutex for the progress read-modify-write. Two concurrent solves of
-// different levels of the same lab both read the same row and the second PATCH would
-// otherwise clobber the first (lost update). Single-process control plane → an in-memory
-// keyed FIFO lock serializes them. Keys self-GC when their chain drains.
-const progressChains = new Map();
-async function withProgressLock(key, fn) {
-  const prev = progressChains.get(key) || Promise.resolve();
-  let done;
-  const next = new Promise((r) => { done = r; }); // never rejects — released in finally
-  progressChains.set(key, next);
-  try {
-    await prev;
-    return await fn();
-  } finally {
-    done();
-    if (progressChains.get(key) === next) progressChains.delete(key);
-  }
-}
+// Per-(user,lab) FIFO mutex for the progress read-modify-write: two concurrent level solves
+// of the same lab both read the same row and the second PATCH would otherwise clobber the
+// first (lost update). Serialized per key; keys self-GC when idle (see ./locks).
+const withProgressLock = makeKeyedMutex();
 
 // Shared auth resolver (Supabase JWT → user id) for the manager + submit routes.
 const resolveUserId = makeAuth({ SUPABASE_URL, SERVICE_KEY, CONFIGURED });
@@ -264,7 +235,7 @@ app.post('/api/labs/:id/submit', submitLimiter, async (req, res) => {
     console.error('[submit] progress save FAILED:', e.message);
     return res.status(502).json({
       ok: false,
-      error: 'Flag correct, but the server could not save your progress (database permissions). Run supabase_user_progress_grants.sql / supabase_lab_levels.sql, then retry.',
+      error: 'Flag correct, but the server could not save your progress (database permissions). Run supabase_setup.sql in the Supabase SQL editor, then retry.',
     });
   }
 

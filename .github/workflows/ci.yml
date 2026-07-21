@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Fast feedback: control-plane + scoring/coins unit tests.
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  # Typecheck every lab's Fastify server + React SPA so a shared-code change (bot.ts,
+  # api patterns, the scaffold) can't silently break a lab. One job per lab, in parallel.
+  labs-typecheck:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        lab:
+          - 01-credential-stuffing
+          - 02-session-fixation
+          - 03-sql-injection
+          - 04-blind-sql-injection
+          - 05-second-order-injection
+          - 06-reflected-xss
+          - 07-stored-xss
+          - 08-dom-xss
+          - 09-filter-bypass-xss
+          - 10-idor
+          - 11-vertical-privesc
+          - 12-unrestricted-upload
+          - 13-content-type-bypass
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1' # bot labs pull the playwright package, not the browser
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Server typecheck
+        working-directory: labs/${{ matrix.lab }}
+        run: |
+          npm ci
+          npx tsc --noEmit
+      - name: Web typecheck
+        working-directory: labs/${{ matrix.lab }}/web
+        run: |
+          npm ci
+          npx tsc --noEmit
+
+  # Full exploit smoke (builds every image + runs the Chromium bots). Heavy (~15–30 min),
+  # so it's manual — trigger from the Actions tab when you want end-to-end verification.
+  smoke:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Free some disk (prune preinstalled images)
+        run: docker image prune -af || true
+      - name: Build + smoke all labs
+        run: bash labs/smoke-test.sh

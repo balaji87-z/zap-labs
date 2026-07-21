@@ -705,8 +705,8 @@ Frontend-only → rebuilt all images + full smoke stayed green.
   (`#root` non-empty, brand text present, no uncaught JS errors) — catches blank-page/React crashes
   the curl exploit smoke can't see (precedent: the Lab-3 blank-page bug §8#8). Labs 01 & 10 log one
   benign `console.error` (a pre-login fetch/favicon 404), not a crash; lab 11 renders clean.
-- Scoring + coins unit tests: `node --test server/*.test.js` (11/11: scoring 8, coins 3). The new
-  in-memory locks were separately verified (serialize, FIFO, self-drain) via a scratch script.
+- Unit tests: `npm test` → **29/29** (scoring 8, coins 3, **rate-limiter 4, keyed-mutex/locks 5,
+  wallet 5, manager pickBest 4** — the control-plane suite added 2026-07-21, see §15).
 - Server catalog live at `:3000` shows labs 1–13 with `hasContainer:true`; `/api/labs/13/solution`
   serves the walkthrough (8 sections, coin-gated → 401 unauth); no flag leaks in the client bundle.
 - All 13 images built. Labs 3–5 embed a real PostgreSQL (~531 MB); labs 1/2/10/11/12 are
@@ -794,10 +794,35 @@ Start-Process -FilePath "node" -ArgumentList "server/index.js" -WorkingDirectory
 Invoke-WebRequest http://localhost:3000/api/labs/catalog -UseBasicParsing | Select-Object -Expand Content
 
 # 3. Build + smoke a lab (or all)
-& "C:\Program Files\Git\bin\bash.exe" -lc "cd /d/ascii-matrix-bg && bash labs/smoke-test.sh"   # expect 65/65
+& "C:\Program Files\Git\bin\bash.exe" -lc "cd /d/ascii-matrix-bg && bash labs/smoke-test.sh"   # expect 77/77
 
-# 4. To add a lab: cp -r labs/11-vertical-privesc labs/12-... ; implement; register in 3 files; smoke it.
+# 4. To add a lab: cp -r labs/13-content-type-bypass labs/14-... ; implement; register in 3 files; smoke it.
 ```
+
+---
+
+## 15. Platform-hardening pass (P1, 2026-07-21)
+
+From a whole-codebase review, the highest-leverage non-lab improvements:
+- **CI added** — `.github/workflows/ci.yml`: a `unit` job (`npm test`), a `labs-typecheck` matrix
+  (server + web `tsc --noEmit` per lab, so a shared-code change can't silently break a lab), and a
+  manual `smoke` job (`workflow_dispatch`, builds every image + runs the Chromium bots).
+- **Control-plane now unit-tested (11 → 29)** — extracted the inline `rateLimiter` → `server/ratelimit.js`
+  and the per-(user,lab) progress mutex → `server/locks.js` (`makeKeyedMutex`), both now used by
+  `index.js`; exported `manager.pickBest`. New tests: `ratelimit.test.js` (4), `locks.test.js` (5,
+  serialize/FIFO/self-GC/reject-without-wedge), `wallet.test.js` (5, spend idempotency / insufficient /
+  getState, via a fake-PostgREST `global.fetch`), `lab-manager/manager.test.js` (4, pickBest). `npm test`
+  glob widened to include `server/lab-manager/*.test.js`.
+- **Cleanups** — removed the **unused `claude` dependency** (root `package.json` + lockfile); added a
+  root **`README.md`** (the repo had none); consolidated the 6 `supabase_*.sql` files → kept the canonical
+  **`supabase_setup.sql`** at root, moved the 5 superseded ones to **`supabase/legacy/`** (+ a README);
+  updated the `/submit` DB-permission error string to point at `supabase_setup.sql`.
+- **Still open (P2/P3 from the review):** de-dup the lab scaffold (`bot.ts` is byte-identical across
+  labs 06–09+13; `FlagBanner`/api/Dockerfile heavy copy-paste) → a `create-lab` scaffolder or shared
+  package; rate-limit launch/terminate (only `/submit` is limited); commit the `spa-smoke.mjs` render
+  driver; a documented TLS/prod deploy path (Cloudflare kit was removed, Traefik unverified); build the
+  Proxmox machine-lab orchestration (front-end only today); split the 1513-line `app-spa.js` + add an
+  instructor/admin dashboard.
 
 *End of handoff. When in doubt, read `labs/_template/README.md` for the lab recipe and
 `server/labs.js` + `js/labs-data.js` for how a lab is wired into the platform.*

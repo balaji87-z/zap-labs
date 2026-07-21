@@ -427,4 +427,5 @@ module.exports = {
   imageFor, launch, current, terminate, extend, flagForUserLab, instanceMeta,
   startReaper, init, missingImages, TTL_MS,
   routingMode: ROUTING_MODE, labNetwork: LAB_NETWORK,
+  pickBest, // exported for unit testing (instance selection among duplicates)
 };
