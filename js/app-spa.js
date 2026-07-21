@@ -645,11 +645,12 @@ class SPA {
               <span class="labs-cover-text">
                 <span class="holo-kicker">// CATEGORY</span>
                 <span class="labs-cover-title">Machine Labs</span>
-                <span class="labs-cover-sub"><b>${MACHINES.length}</b> virtual machines</span>
+                <span class="labs-cover-sub"><b>${MACHINES.length}</b> virtual machines · coming soon</span>
               </span>
               <span class="labs-cover-cta"><span class="labs-cover-cta-txt">OPEN</span><span class="labs-cover-chevron" aria-hidden="true">${icon('chevron')}</span></span>
             </button>
             <div class="labs-catalog-body" id="machineBody" hidden>
+              <p style="margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--text2)">Machine labs (full VMs — Kali, VulnHub, Windows AD) are on the roadmap and can't be deployed yet. The web-app labs above are live.</p>
               <div class="labs-list">${MACHINES.map(m => this.renderMachineRow(m)).join('')}</div>
             </div>
           </article>
@@ -714,13 +715,11 @@ class SPA {
     // Start buttons (labs) + deploy buttons (machines)
     this.bindStartButtons(container);
 
-    // Machine deploy — front-end only for now (backend orchestration lands later).
+    // Machine labs have no orchestration yet (VMs need Proxmox + console/VPN — a later phase).
+    // Be honest rather than faking a deploy: no celebration, no "deploying" — just say it's coming.
     container.querySelectorAll('.machine-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        const m = MACHINES.find(x => x.id === btn.dataset.machineId);
-        const r = btn.getBoundingClientRect();
-        celebrate(r.left + r.width / 2, r.top + r.height / 2, 12);
-        this.notifications.show(`Deploying: ${m?.name || 'Machine'} …`, 'info');
+        this.notifications.show('Machine labs (Kali, VulnHub, Windows AD) are on the roadmap — not available yet.', 'info');
       });
     });
   }
@@ -1171,8 +1170,8 @@ class SPA {
           </div>
         </div>
         <div class="lab-row-end">
-          <span class="lab-state">○ OFFLINE</span>
-          <button class="hud-btn machine-btn" data-machine-id="${m.id}">DEPLOY</button>
+          <span class="lab-state">○ ROADMAP</span>
+          <button class="hud-btn machine-btn" data-machine-id="${m.id}" aria-disabled="true">COMING SOON</button>
         </div>
       </div>
     `;
