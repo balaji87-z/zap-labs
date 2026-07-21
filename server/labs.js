@@ -170,4 +170,20 @@ module.exports = {
       dir: '12-unrestricted-upload',
     },
   },
+  13: {
+    title: 'Content-Type Bypass',
+    points: 20,
+    flag: 'FLAG{content_type_bypass_pwned}',
+    // Runs a real Chromium moderator bot (Playwright) that opens reported uploads at /u/:id, so
+    // uploaded active content (HTML/SVG) executes exactly as in a human's browser. Chromium needs
+    // a writable rootfs + more memory/pids. Still isolated + cap-drop ALL + no-new-privileges +
+    // ephemeral. Same profile as labs 06–09; inherits the shared zaplabs/base-chromium image.
+    container: {
+      image: 'zaplabs/lab-13',
+      slug: 'content_type_bypass',
+      isolated: true,
+      dir: '13-content-type-bypass',
+      runtime: { memoryMb: 512, readonlyRootfs: false, pidsLimit: 512 },
+    },
+  },
 };

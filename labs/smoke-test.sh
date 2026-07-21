@@ -35,6 +35,7 @@ LABS=(
   "10-idor:zaplabs/lab-10"
   "11-vertical-privesc:zaplabs/lab-11"
   "12-unrestricted-upload:zaplabs/lab-12"
+  "13-content-type-bypass:zaplabs/lab-13"
 )
 
 port=39000

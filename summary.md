@@ -5,12 +5,13 @@
 > test it, every notable bug and its fix, and what to do next — without re-deriving it all.
 >
 > **Repo root:** `D:\ascii-matrix-bg`  ·  **Platform:** Windows 11, PowerShell 7  ·  **Date of this snapshot:** 2026-07-16
-> **Status:** Labs 1–12 complete and verified — full bash suite **71/71**; real-browser SPA smoke **12/12** (§10).
+> **Status:** Labs 1–13 complete and verified — full bash suite **77/77**; real-browser SPA smoke **13/13** (§10).
 > SQL-injection module (labs 3–5) done; **XSS module COMPLETE** — **Lab 6 (Reflected)** + **Lab 7 (Stored)** +
 > **Lab 8 (DOM-based)** + **Lab 9 (Filter-bypass)** built. **Access-control module: Lab 10 (Horizontal
 > priv-esc / IDOR) + Lab 11 (Vertical priv-esc / broken function-level authz) built** (first non-XSS labs).
-> **Upload module started: Lab 12 (Unrestricted File Upload → SSTI → RCE, "Snapline") built** (6/6 smoke);
-> given a real-app pass — drag-drop file upload, served-back uploads + file manager, quota (§6).
+> **Upload module: Lab 12 (Unrestricted File Upload → SSTI → RCE, "Snapline") + Lab 13 (Content-Type
+> Bypass → stored XSS via uploaded SVG, "Pixelvault", real Chromium moderator bot) built** (6/6 each);
+> Lab 12 given a real-app pass — drag-drop file upload, served-back uploads + file manager, quota (§6).
 > **XSS victim bots migrated jsdom → real headless Chromium (Playwright)** so every XSS vector
 > behaves like a real browser (§6.1); labs 6–9 re-smoked 6/6 each.
 > Labs 1/2/5 hardened (unbounded-map caps, username uniqueness); ZAP-coins economy added (§4.6).
@@ -120,7 +121,8 @@ D:\ascii-matrix-bg\
 │   ├─ 09-filter-bypass-xss\    # Chromium admin-bot WAF-bypass reflected-XSS lab (no DB)
 │   ├─ 10-idor\                 # IDOR / horizontal priv-esc "Vaultly" (no DB, no bot, node:20-alpine)
 │   ├─ 11-vertical-privesc\     # BFLA / vertical priv-esc "Meridian" (no DB, no bot, node:20-alpine)
-│   └─ 12-unrestricted-upload\  # Unrestricted upload → RCE "Snapline" (no DB, no bot, node:20-alpine)
+│   ├─ 12-unrestricted-upload\  # Unrestricted upload → SSTI/RCE "Snapline" (no DB, no bot, node:20-alpine)
+│   └─ 13-content-type-bypass\  # Content-type bypass → stored XSS "Pixelvault" (Chromium moderator bot)
 ├─ docs\labs-architecture.md, docs\labs\lab-01-credential-stuffing.md
 └─ models\, videos\        # 3D/media assets for the marketing SPA
 ```
@@ -583,6 +585,33 @@ exactly as against a human** — `<script>`, `<img onerror>`, `<svg onload>`, `<
   SOLUTION shows both. Verified locally (all 4 tiers via tsx + `ReportStudio` SSR render) **before** the
   Docker smoke.
 
+### Lab 13 — Content-Type Bypass · "Pixelvault" image host (fuchsia) · 20 pts · `isolated:true` · no DB · Chromium moderator bot
+- **Second upload lab; content-type bypass → stored XSS via uploaded active content.** Pixelvault
+  serves uploads at `/u/:id`; a **real Chromium moderator bot** (Playwright, shared `src/bot.ts` from
+  labs 6–9) opens a reported upload carrying the flag as its session cookie. Bypass the type check to
+  store active content (HTML/SVG) that runs same-origin in the moderator's browser and beacons
+  `document.cookie` to `/collect`. Cloned Lab 12's upload infra (multipart **+ raw catch-all** body so
+  any `Content-Type` can be sent) + grafted lab-09's Chromium bot/collect. Runtime = the labs-6–9
+  profile (`{memoryMb:512, readonlyRootfs:false, pidsLimit:512}`, `node:20-bookworm-slim` +
+  `zaplabs/base-chromium`). Login `demo`/`demo123`.
+- Tiers (the type gate on `/api/upload` + how `/u/:id` serves): **low** = no check, served by
+  extension → upload `.html` with a `<script>` beacon; **medium** = must **claim** `image/*` and it
+  serves that claimed type → forge `image/svg+xml` on an `<svg><script>…</script></svg>` (SVG is an
+  image AND active); **high** = **sniffs the real bytes** (magic numbers), requires a recognized image,
+  serves detected type + `nosniff` → the header-forge is dead but a **genuinely valid SVG** still
+  passes and still runs (same payload); **impossible** = **raster allowlist** (PNG/JPEG/GIF by magic
+  bytes), SVG/HTML rejected, served `attachment`+`application/octet-stream`+`nosniff`+sandbox CSP,
+  moderator cookie **HttpOnly**. Smoke: 4 tiers + 2 neg = **6/6** (medium neg = `text/html` upload →
+  rejected; high neg = HTML body forged as `image/svg+xml` → byte analysis rejects). **Key lesson: SVG
+  is a valid image AND active content**, defeating both "trust the header" and "verify the bytes" —
+  the fix is an inert-raster allowlist + serving uploads as downloads from an isolated origin + HttpOnly.
+- **Recon/UI:** SPA has a drag-drop uploader + a **"Craft a raw upload"** panel (set filename +
+  Content-Type + body — the attacker toolkit), a gallery with **Report to moderator**, and a
+  **Moderation monitor** polling `/api/collected` → FlagBanner. Verified: server+web `tsc` clean;
+  local per-tier upload/sniff/serve-header checks; `Studio` SSR render (no throw); Docker smoke 6/6
+  with the real bot. (Hints in `js/labs-data.js` contain literal `<script>`/`<svg>` payload text —
+  safe because the launch modal renders hints via `textContent`, not `innerHTML`.)
+
 ### Hardening pass (2026-07-11)
 - **Labs 06 & 07 — unbounded jsdom bot concurrency.** `agentVisit`/`moderatorVisit` spawned a
   full jsdom realm (several–tens of MB) per `POST /api/report` / `POST /api/review` with no cap —
@@ -668,7 +697,7 @@ Frontend-only → rebuilt all images + full smoke stayed green.
 
 ## 10. Verification status
 
-- **Full bash smoke: 71/71** (48 positive + 23 negative) across labs 1–12 — lab 12 added this
+- **Full bash smoke: 77/77** (52 positive + 25 negative) across labs 1–13 — lab 13 added this
   session (6/6). Full command:
   `& "C:\Program Files\Git\bin\bash.exe" -lc "cd /d/ascii-matrix-bg && bash labs/smoke-test.sh"`
 - **Real-browser SPA smoke: 11/11** — a host-side Playwright driver (`spa-smoke.mjs` in the session
@@ -678,11 +707,11 @@ Frontend-only → rebuilt all images + full smoke stayed green.
   benign `console.error` (a pre-login fetch/favicon 404), not a crash; lab 11 renders clean.
 - Scoring + coins unit tests: `node --test server/*.test.js` (11/11: scoring 8, coins 3). The new
   in-memory locks were separately verified (serialize, FIFO, self-drain) via a scratch script.
-- Server catalog live at `:3000` shows labs 1–12 with `hasContainer:true`; `/api/labs/12/solution`
+- Server catalog live at `:3000` shows labs 1–13 with `hasContainer:true`; `/api/labs/13/solution`
   serves the walkthrough (8 sections, coin-gated → 401 unauth); no flag leaks in the client bundle.
-- All 12 images built. Labs 3–5 embed a real PostgreSQL (~531 MB); labs 1/2/10/11/12 are
-  `node:20-alpine` (~221–250 MB); **labs 6–9 run real Chromium (Playwright) on `node:20-bookworm-slim`,
-  now sharing one `zaplabs/base-chromium` layer** (disk total 3.70 GB — see §6.1 dedup note).
+- All 13 images built. Labs 3–5 embed a real PostgreSQL (~531 MB); labs 1/2/10/11/12 are
+  `node:20-alpine` (~221–250 MB); **labs 6–9 + 13 run real Chromium (Playwright) on
+  `node:20-bookworm-slim`, sharing one `zaplabs/base-chromium` layer** (see §6.1 dedup note).
 
 ---
 
@@ -694,16 +723,16 @@ Frontend-only → rebuilt all images + full smoke stayed green.
   output are in a hardened `.gitignore` and verified NOT tracked (no secrets in history). `gh` is
   the git credential helper (see §2). Keep committing/pushing only when the user asks.
 - **SQL-injection module (labs 3–5) COMPLETE. XSS module (labs 6–9) COMPLETE. Access-control module:
-  Lab 10 (IDOR, 15 pts) + Lab 11 (Vertical priv-esc, 25 pts) DONE. Upload module STARTED: Lab 12 —
-  Unrestricted File Upload (10 pts, "Snapline", upload → SSTI → RCE via a `vm`-backed `${…}` template
-  engine; real drag-drop UI + file manager + quota) is DONE (6/6).**
-  Next in the roadmap: **Lab 13 — Content-Type Bypass (20 pts)** — sibling of Lab 12 in the upload
-  module; the stub (`js/labs-data.js` id 13) declares low = no check, medium = **MIME check** (bypass
-  by forging the `Content-Type`/magic bytes), high = **full file analysis** (deep content/polyglot
-  inspection), impossible = the real fix. `cp -r labs/12-unrestricted-upload labs/13-content-type-bypass`
-  is the natural base (same multipart+raw upload + `vm` runner; make the gate MIME/magic-byte based
-  instead of extension/content-token based). After that: path traversal (14), etc.
-  `js/labs-data.js` declares ids 13–20 as stubs.
+  Lab 10 (IDOR, 15 pts) + Lab 11 (Vertical priv-esc, 25 pts) DONE. Upload module: Lab 12 —
+  Unrestricted File Upload (10 pts, "Snapline", SSTI → RCE) + Lab 13 — Content-Type Bypass (20 pts,
+  "Pixelvault", content-type bypass → stored XSS via uploaded SVG, real Chromium moderator bot) are
+  DONE (6/6 each).** Next in the roadmap: **Lab 14 — Basic Directory Traversal (10 pts)** — new
+  "traversal" module; the stub (`js/labs-data.js` id 14) declares low = no validation, medium = basic
+  sanitize (bypass, e.g. double-encoding / nested `....//`), high = chroot + allowlist, impossible =
+  the real fix. A path-traversal file-read endpoint (`GET /api/file?path=…` serving from a base dir,
+  the flag in a sibling file outside the intended dir); no DB/bot, so `cp -r labs/10-idor` or
+  `labs/11-vertical-privesc` (light `node:20-alpine`, Burp-like prober UI) is the natural base.
+  `js/labs-data.js` declares ids 14–20 as stubs.
 - **Machine labs (Proxmox VMs)** untouched — a later phase.
 - **Traefik routing** works on a standard Linux host but not on this preview Docker build; the
   default `port` mode is fully working for local/dev.
