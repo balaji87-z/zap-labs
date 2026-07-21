@@ -301,18 +301,31 @@ app.post('/api/labs/:id/submit', submitLimiter, async (req, res) => {
   return res.json(payload);
 });
 
+// Liveness/health for load balancers, uptime monitors & container orchestrators. Fast and
+// dependency-free (never blocks on Docker/Supabase): reports the process is up + whether the
+// Supabase backend is configured. Per-lab containers have their own /healthz.
+app.get('/healthz', (_req, res) => {
+  res.json({ ok: true, configured: CONFIGURED, uptime: Math.round(process.uptime()) });
+});
+
 // Static SPA (after the API so /api routes aren't shadowed).
 app.use(express.static(path.join(__dirname, '..')));
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, async () => {
-  console.log(`ZAP-LABS server on http://localhost:${PORT}`);
-  console.log(`  labs API: ${CONFIGURED ? 'ready' : 'NOT configured — set SUPABASE_SERVICE_KEY in .env'}`);
-  const dockerUp = await pingDocker();
-  console.log(`  lab-manager: ${dockerUp ? 'Docker reachable — container labs live' : 'Docker NOT reachable — start Docker Desktop to launch labs'}`);
-  if (dockerUp) {
-    console.log(`  routing: ${manager.routingMode}${manager.routingMode === 'traefik' ? ` (network ${manager.labNetwork} — Traefik must be up)` : ' (published host ports)'}`);
-    try { await manager.init(); } catch (e) { console.log(`  routing init warning: ${e.message}`); }
-    manager.startReaper(); // reap expired instances every 30s (+ once now)
-  }
-});
+// Only start listening when run directly (`node server/index.js`) — importing the module
+// (e.g. from an integration test) yields the configured app without binding a port.
+if (require.main === module) {
+  const PORT = process.env.PORT || 3000;
+  app.listen(PORT, async () => {
+    console.log(`ZAP-LABS server on http://localhost:${PORT}`);
+    console.log(`  labs API: ${CONFIGURED ? 'ready' : 'NOT configured — set SUPABASE_SERVICE_KEY in .env'}`);
+    const dockerUp = await pingDocker();
+    console.log(`  lab-manager: ${dockerUp ? 'Docker reachable — container labs live' : 'Docker NOT reachable — start Docker Desktop to launch labs'}`);
+    if (dockerUp) {
+      console.log(`  routing: ${manager.routingMode}${manager.routingMode === 'traefik' ? ` (network ${manager.labNetwork} — Traefik must be up)` : ' (published host ports)'}`);
+      try { await manager.init(); } catch (e) { console.log(`  routing init warning: ${e.message}`); }
+      manager.startReaper(); // reap expired instances every 30s (+ once now)
+    }
+  });
+}
+
+module.exports = app;

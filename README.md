@@ -38,7 +38,8 @@ npm install
 npm start                 # http://localhost:3000  (server/index.js)
 ```
 
-Set secrets in a gitignored `.env` (`SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `RESEND_API_KEY`) to enable
+`GET /healthz` → `{ok, configured, uptime}` is a fast liveness probe for load balancers / uptime
+monitors. Set secrets in a gitignored `.env` (`SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `RESEND_API_KEY`) to enable
 auth/scoring/coins; without them the app runs in a local dev mode (walkthroughs free, no persistence).
 Apply the database schema once by running **`supabase_setup.sql`** in the Supabase SQL editor (the
 single canonical migration; older piecemeal files live in `supabase/legacy/`).

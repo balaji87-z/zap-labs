@@ -24,6 +24,15 @@ jobs:
       - run: npm test
       - name: Shared lab files in sync
         run: node labs/sync-shared.mjs --check
+      - name: Lab catalog (docs/labs.md) up to date
+        run: node docs/gen-labs.mjs && git diff --exit-code docs/labs.md
+      - name: No secret/data files tracked
+        run: |
+          if git ls-files | grep -E '(^|/)(\.env|\.env\.local|\.env\.json)$|\.(db|sqlite)$'; then
+            echo "::error::a secret/data file is tracked — remove it (git rm --cached) and keep it gitignored"; exit 1
+          fi
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
 
   # Typecheck every lab's Fastify server + React SPA so a shared-code change (bot.ts,
   # api patterns, the scaffold) can't silently break a lab. One job per lab, in parallel.

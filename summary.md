@@ -705,8 +705,10 @@ Frontend-only → rebuilt all images + full smoke stayed green.
   (`#root` non-empty, brand text present, no uncaught JS errors) — catches blank-page/React crashes
   the curl exploit smoke can't see (precedent: the Lab-3 blank-page bug §8#8). Labs 01 & 10 log one
   benign `console.error` (a pre-login fetch/favicon 404), not a crash; lab 11 renders clean.
-- Unit tests: `npm test` → **39/39** (scoring 8, coins 3, rate-limiter 4, keyed-mutex/locks 5,
-  wallet 5, manager pickBest 4 [P1], **markdown 6, admin-overview 4** [P3] — see §15).
+- Tests: `npm test` → **48/48** (scoring 8, coins 3, rate-limiter 4, locks 5, wallet 5, pickBest 4
+  [P1]; markdown 6, admin-overview 4 [P3]; **9 end-to-end control-plane tests** [P3-followup] that boot
+  the real Express app and drive /submit, /wallet, /admin, catalog, /healthz + rate-limit over HTTP with
+  a faked Supabase + stubbed Docker — see §15).
 - Server catalog live at `:3000` shows labs 1–13 with `hasContainer:true`; `/api/labs/13/solution`
   serves the walkthrough (8 sections, coin-gated → 401 unauth); no flag leaks in the client bundle.
 - All 13 images built. Labs 3–5 embed a real PostgreSQL (~531 MB); labs 1/2/10/11/12 are
@@ -852,9 +854,22 @@ From a whole-codebase review, the highest-leverage non-lab improvements:
   registration snippets (it doesn't auto-edit the catalogs). Tested by generating + removing a throwaway.
 - **Docs** — `docs/gen-labs.mjs` generates **`docs/labs.md`** (always-current catalog of all 20 labs
   from `js/labs-data.js` + `server/labs.js`); added **`docs/README.md`** as the docs index.
+### P3 follow-up (2026-07-21, "e2e test + CI polish + health")
+- **End-to-end control-plane test** — `server/index.test.js` boots the REAL Express app (index.js now
+  `module.exports = app` + guards `listen` behind `require.main === module`) and drives it over HTTP with
+  a **delegating fake `fetch`** (calls to the fake Supabase backend are stubbed; calls to our own server
+  pass through to real fetch) + a **stubbed manager**. 9 tests: /healthz, catalog (asserts no `flag`
+  leak), /submit (401 no-token / 401 bad-token / ok:false wrong-flag / correct-flag → points+coins),
+  admin overview (401/403/200), /wallet, and the /submit 429 rate limit. Closes the "wiring untested" gap.
+- **Platform `GET /healthz`** — fast, dependency-free liveness (`{ok, configured, uptime}`) for LBs /
+  uptime monitors / orchestrators (was only per-lab before). A prerequisite for the deferred deploy work.
+- **CI guards added** to the `unit` job: **docs-drift** (`gen-labs.mjs` + `git diff --exit-code
+  docs/labs.md` so the catalog can't go stale), a **no-secret-files-tracked** guard, and **`npm audit`
+  --omit=dev --audit-level=high**. (All verified locally: in-sync / clean / 0 vulns.)
 - **Still open (deferred, P2 #7 + beyond):** deploy story — TLS/prod path (Cloudflare kit removed,
   Traefik unverified) + Proxmox machine-lab orchestration (front-end only) — *user will handle later*;
-  a fuller `app-spa.js` split + a11y/mobile pass (needs browser verification).
+  a fuller `app-spa.js` split + a11y/mobile pass (needs browser verification); `.env.json` is gitignored
+  but referenced by no code (dead/legacy — safe to drop).
 
 *End of handoff. When in doubt, read `labs/_template/README.md` for the lab recipe and
 `server/labs.js` + `js/labs-data.js` for how a lab is wired into the platform.*
