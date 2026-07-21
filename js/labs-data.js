@@ -297,14 +297,22 @@ export const LABS = [
     id: 14,
     module: 'traversal',
     title: 'Basic Directory Traversal',
-    description: 'Access files outside web root',
+    description: 'Escape the document root to read a file that should be off-limits',
     difficulty: 'easy',
     points: 10,
     security: {
       low: { label: 'No validation', protections: [] },
-      medium: { label: 'Basic sanitize', protections: ['sanitize'] },
-      high: { label: 'Chroot + allowlist', protections: ['chroot', 'allowlist'] },
+      medium: { label: 'Strips ../ (once)', protections: ['sanitize'] },
+      high: { label: 'Strips ../ recursively, then double-decodes', protections: ['sanitize', 'decode_bug'] },
+      impossible: { label: 'Canonicalize + confine to the root', protections: ['canonicalize', 'confine'] },
     },
+    hints: [
+      'Docket is a document portal. Sign in with demo / demo123 and open a document — the reader fetches GET /api/read?path=welcome.txt. The path is not confined to the document folder, so ../ climbs out of it. Check /robots.txt: it mentions a private/ area. The flag lives in a file next to the public docs, at ../private/flag.txt.',
+      'On low there is no validation: ?path=../private/flag.txt reads it (and ../../../../etc/passwd works too). On medium the app strips ../ but only once, so nest it: ....//private/flag.txt — removing the inner ../ leaves a live ../.',
+      'On high the strip is recursive (....// is fully removed) but the app then decodes the path a SECOND time — a double-decode bug. Double-URL-encode so no literal ../ ever appears for the stripper and the extra decode revives it: ?path=%252e%252e%252fprivate%252fflag.txt. Impossible decodes fully, path.resolve()s, then confines to the root with a trailing separator, so every escape returns 403.',
+    ],
+    impossible:
+      'The path is decoded, canonicalized with path.resolve(), and then confined to the document root by requiring resolved === root || resolved.startsWith(root + path.sep) — with the trailing separator, so a sibling like /docs_private can\'t sneak past a prefix check. Any path that resolves outside the root returns 403. Lesson: never build a file path by concatenating user input; canonicalize first, then verify the result is inside an allowed base (or serve only an allowlist of known files) — stripping ../ is a leaky denylist.',
   },
   {
     id: 15,

@@ -5,13 +5,14 @@
 > test it, every notable bug and its fix, and what to do next — without re-deriving it all.
 >
 > **Repo root:** `D:\ascii-matrix-bg`  ·  **Platform:** Windows 11, PowerShell 7  ·  **Date of this snapshot:** 2026-07-16
-> **Status:** Labs 1–13 complete and verified — full bash suite **77/77**; real-browser SPA smoke **13/13** (§10).
+> **Status:** Labs 1–14 complete and verified — full bash suite **83/83**; real-browser SPA smoke **14/14** (§10).
 > SQL-injection module (labs 3–5) done; **XSS module COMPLETE** — **Lab 6 (Reflected)** + **Lab 7 (Stored)** +
 > **Lab 8 (DOM-based)** + **Lab 9 (Filter-bypass)** built. **Access-control module: Lab 10 (Horizontal
 > priv-esc / IDOR) + Lab 11 (Vertical priv-esc / broken function-level authz) built** (first non-XSS labs).
 > **Upload module: Lab 12 (Unrestricted File Upload → SSTI → RCE, "Snapline") + Lab 13 (Content-Type
 > Bypass → stored XSS via uploaded SVG, "Pixelvault", real Chromium moderator bot) built** (6/6 each);
 > Lab 12 given a real-app pass — drag-drop file upload, served-back uploads + file manager, quota (§6).
+> **Traversal module started: Lab 14 (Basic Directory Traversal, "Docket") built** (6/6 smoke).
 > **XSS victim bots migrated jsdom → real headless Chromium (Playwright)** so every XSS vector
 > behaves like a real browser (§6.1); labs 6–9 re-smoked 6/6 each.
 > Labs 1/2/5 hardened (unbounded-map caps, username uniqueness); ZAP-coins economy added (§4.6).
@@ -122,7 +123,8 @@ D:\ascii-matrix-bg\
 │   ├─ 10-idor\                 # IDOR / horizontal priv-esc "Vaultly" (no DB, no bot, node:20-alpine)
 │   ├─ 11-vertical-privesc\     # BFLA / vertical priv-esc "Meridian" (no DB, no bot, node:20-alpine)
 │   ├─ 12-unrestricted-upload\  # Unrestricted upload → SSTI/RCE "Snapline" (no DB, no bot, node:20-alpine)
-│   └─ 13-content-type-bypass\  # Content-type bypass → stored XSS "Pixelvault" (Chromium moderator bot)
+│   ├─ 13-content-type-bypass\  # Content-type bypass → stored XSS "Pixelvault" (Chromium moderator bot)
+│   └─ 14-directory-traversal\  # Path traversal file-read "Docket" (no DB, no bot, node:20-alpine)
 ├─ docs\labs-architecture.md, docs\labs\lab-01-credential-stuffing.md
 └─ models\, videos\        # 3D/media assets for the marketing SPA
 ```
@@ -612,6 +614,27 @@ exactly as against a human** — `<script>`, `<img onerror>`, `<svg onload>`, `<
   with the real bot. (Hints in `js/labs-data.js` contain literal `<script>`/`<svg>` payload text —
   safe because the launch modal renders hints via `textContent`, not `innerHTML`.)
 
+### Lab 14 — Basic Directory Traversal · "Docket" document portal (lime) · 10 pts · `isolated:true` · no DB · no bot
+- **First traversal lab (new "traversal" module); path traversal → arbitrary file read (CWE-22).**
+  `GET /api/read?path=` serves a file from the doc root without confining the path, so `../` climbs out.
+  Cloned Lab 11 (Fastify + `@fastify/cookie` + React, **`node:20-alpine`**, DEFAULT hardened runtime).
+  Login `demo`/`demo123`. On boot the server seeds `/tmp/docket/docs/*.txt` (public) and writes the
+  FLAG to `/tmp/docket/private/flag.txt`; the target is **`../private/flag.txt`** (a sibling of the doc
+  root). `/robots.txt` leaks `private/` and a 404 echoes the attempted absolute path (recon aids).
+- Tiers (three genuinely distinct traversal encodings): **low** = no check → `../private/flag.txt`;
+  **medium** = strips `../` **once** (non-recursive) → nest it `....//private/flag.txt` (one strip
+  leaves a live `../`); **high** = strips `../` **recursively** (kills `....//`) **but then decodes the
+  path a second time** (double-decode bug) → **double-URL-encode** `%252e%252e%252fprivate%252fflag.txt`
+  (framework decodes once → `%2e%2e%2f`, no literal `../` for the stripper; the extra decode revives it);
+  **impossible** = `decodeURIComponent → path.resolve → confine` (`resolved === ROOT ||
+  resolved.startsWith(ROOT + path.sep)` — trailing sep so a sibling-prefix dir can't sneak past) → 403.
+  Smoke: 4 tiers + 2 neg = **6/6** (medium neg = plain `../` stripped; high neg = `....//` recursively
+  stripped). SOLUTION teaches nesting, the double-decode class, and canonicalize-then-confine / allowlist.
+- **Key point:** stripping `../` is a leaky denylist (nest it / double-encode it); the fix is to
+  canonicalize the path *once* then verify the resolved result is inside the base — or serve an
+  allowlist of known files. Files live under the writable tmpfs `/tmp` so the rootfs stays read-only.
+  Verified: server+web `tsc` clean; all 4 tiers locally via tsx; `Reader` SSR render; Docker smoke 6/6.
+
 ### Hardening pass (2026-07-11)
 - **Labs 06 & 07 — unbounded jsdom bot concurrency.** `agentVisit`/`moderatorVisit` spawned a
   full jsdom realm (several–tens of MB) per `POST /api/report` / `POST /api/review` with no cap —
@@ -697,7 +720,7 @@ Frontend-only → rebuilt all images + full smoke stayed green.
 
 ## 10. Verification status
 
-- **Full bash smoke: 77/77** (52 positive + 25 negative) across labs 1–13 — lab 13 added this
+- **Full bash smoke: 83/83** (56 positive + 27 negative) across labs 1–14 — lab 14 added this
   session (6/6). Full command:
   `& "C:\Program Files\Git\bin\bash.exe" -lc "cd /d/ascii-matrix-bg && bash labs/smoke-test.sh"`
 - **Real-browser SPA smoke: 11/11** — a host-side Playwright driver (`spa-smoke.mjs` in the session
@@ -709,9 +732,9 @@ Frontend-only → rebuilt all images + full smoke stayed green.
   [P1]; markdown 6, admin-overview 4 [P3]; **9 end-to-end control-plane tests** [P3-followup] that boot
   the real Express app and drive /submit, /wallet, /admin, catalog, /healthz + rate-limit over HTTP with
   a faked Supabase + stubbed Docker — see §15).
-- Server catalog live at `:3000` shows labs 1–13 with `hasContainer:true`; `/api/labs/13/solution`
+- Server catalog live at `:3000` shows labs 1–14 with `hasContainer:true`; `/api/labs/14/solution`
   serves the walkthrough (8 sections, coin-gated → 401 unauth); no flag leaks in the client bundle.
-- All 13 images built. Labs 3–5 embed a real PostgreSQL (~531 MB); labs 1/2/10/11/12 are
+- All 14 images built. Labs 3–5 embed a real PostgreSQL (~531 MB); labs 1/2/10/11/12/14 are
   `node:20-alpine` (~221–250 MB); **labs 6–9 + 13 run real Chromium (Playwright) on
   `node:20-bookworm-slim`, sharing one `zaplabs/base-chromium` layer** (see §6.1 dedup note).
 
@@ -728,13 +751,13 @@ Frontend-only → rebuilt all images + full smoke stayed green.
   Lab 10 (IDOR, 15 pts) + Lab 11 (Vertical priv-esc, 25 pts) DONE. Upload module: Lab 12 —
   Unrestricted File Upload (10 pts, "Snapline", SSTI → RCE) + Lab 13 — Content-Type Bypass (20 pts,
   "Pixelvault", content-type bypass → stored XSS via uploaded SVG, real Chromium moderator bot) are
-  DONE (6/6 each).** Next in the roadmap: **Lab 14 — Basic Directory Traversal (10 pts)** — new
-  "traversal" module; the stub (`js/labs-data.js` id 14) declares low = no validation, medium = basic
-  sanitize (bypass, e.g. double-encoding / nested `....//`), high = chroot + allowlist, impossible =
-  the real fix. A path-traversal file-read endpoint (`GET /api/file?path=…` serving from a base dir,
-  the flag in a sibling file outside the intended dir); no DB/bot, so `cp -r labs/10-idor` or
-  `labs/11-vertical-privesc` (light `node:20-alpine`, Burp-like prober UI) is the natural base.
-  `js/labs-data.js` declares ids 14–20 as stubs.
+  DONE (6/6 each). Traversal module STARTED: Lab 14 — Basic Directory Traversal (10 pts, "Docket",
+  `../` file read with plain/`....//`/double-encoding tiers) is DONE (6/6).** Next in the roadmap:
+  **Lab 15 — Null Byte Bypass (20 pts)** — sibling traversal lab; the stub (`js/labs-data.js` id 15)
+  extends traversal with a null-byte/extension-suffix twist (e.g. the reader appends a fixed extension
+  and a `%00`/alternate-encoding trick truncates or bypasses it). `cp -r labs/14-directory-traversal`
+  is the natural base (same reader + tmpfs doc store). After that: cmdi (16–17), etc.
+  `js/labs-data.js` declares ids 15–20 as stubs.
 - **Machine labs (Proxmox VMs)** untouched — a later phase.
 - **Traefik routing** works on a standard Linux host but not on this preview Docker build; the
   default `port` mode is fully working for local/dev.

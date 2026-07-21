@@ -186,4 +186,18 @@ module.exports = {
       runtime: { memoryMb: 512, readonlyRootfs: false, pidsLimit: 512 },
     },
   },
+  14: {
+    title: 'Basic Directory Traversal',
+    points: 10,
+    flag: 'FLAG{directory_traversal_pwned}',
+    // Path-traversal file reader (GET /api/read?path=). Fastify + in-memory, no DB and no bot, so
+    // it runs on the DEFAULT hardened runtime (128 MB, read-only rootfs + writable /tmp for the
+    // seeded document store, cap-drop ALL, no-new-privileges, ephemeral). No override.
+    container: {
+      image: 'zaplabs/lab-14',
+      slug: 'directory_traversal',
+      isolated: true,
+      dir: '14-directory-traversal',
+    },
+  },
 };

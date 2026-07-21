@@ -36,6 +36,7 @@ LABS=(
   "11-vertical-privesc:zaplabs/lab-11"
   "12-unrestricted-upload:zaplabs/lab-12"
   "13-content-type-bypass:zaplabs/lab-13"
+  "14-directory-traversal:zaplabs/lab-14"
 )
 
 port=39000
