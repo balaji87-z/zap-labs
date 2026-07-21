@@ -81,4 +81,4 @@ have a single source of truth in **`labs/_shared/`** — edit there, then `node 
 - Lab containers are hardened: cap-drop ALL, no-new-privileges, ephemeral, mem/pids limits, read-only
   rootfs (except where a DB/Chromium needs a writable path), and an isolated network.
 - Flag submission is validated **server-side** with the service role; RLS keeps clients select-own only.
-- `.env` / `.env.json` hold real secrets — gitignored, never commit.
+- `.env` holds real secrets — gitignored, never commit.

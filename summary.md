@@ -90,7 +90,7 @@ D:\ascii-matrix-bg\
 ├─ style.css, favicon.svg
 ├─ package.json            # zap-labs; deps: express, dockerode, claude; scripts: start/dev/test/smoke
 ├─ docker-compose.yml      # traefik v3.5 + zaplabs_net (ROUTING_MODE=traefik; default is 'port')
-├─ .env / .env.json        # SECRETS (Supabase service key, Resend key) — gitignored, NEVER commit
+├─ .env                    # SECRETS (Supabase service key, Resend key) — gitignored, NEVER commit
 ├─ supabase_*.sql          # DB migrations to run in the Supabase SQL editor
 ├─ js\                     # front-end modules (ES modules, no bundler)
 │   ├─ app-spa.js          # the main SPA controller (lab list, launch modal, hints/walkthrough)
@@ -757,7 +757,7 @@ in `js/labs-data.js` or it corrupts the launch modal (see §8 bug #11).
 
 ## 12. Security & operational constraints
 
-- `.env` / `.env.json` hold **real secrets** (Supabase service key, Resend key). Gitignored. NEVER
+- `.env` holds **real secrets** (Supabase service key, Resend key). Gitignored. NEVER
   commit or echo them.
 - SOLUTION.md files contain only `FLAG{...}` **placeholders** — safe to serve publicly. **Real flags
   are per-instance random**, injected via the `FLAG` env at container launch, and never in the client
@@ -866,10 +866,21 @@ From a whole-codebase review, the highest-leverage non-lab improvements:
 - **CI guards added** to the `unit` job: **docs-drift** (`gen-labs.mjs` + `git diff --exit-code
   docs/labs.md` so the catalog can't go stale), a **no-secret-files-tracked** guard, and **`npm audit`
   --omit=dev --audit-level=high**. (All verified locally: in-sync / clean / 0 vulns.)
+### P3 follow-up 2 (2026-07-21, "SPA extraction + housekeeping")
+- **More `app-spa.js` pure logic extracted + tested** — `renderLineChart` + a now-injectable
+  `weeklyPoints` moved to **`js/charts.js`** (imported back; `getWeeklyPoints()` delegates), with
+  **`js/charts.test.js`** (4). Also added **`js/gamification.test.js`** (5) covering the existing but
+  untested pure progression math (`getRank`/`getNextRankInfo`/`getLevel`/`getStreak`) — it imports
+  cleanly in Node (its DOM deps only touch the DOM inside constructors). `npm test` → **57/57**.
+- **Housekeeping** — deleted the dead **`.env.json`** (keys `JWT_SECRET/PORT/DB_PATH` were for the
+  abandoned sqlite/JWT backend; zero code refs; current app uses `.env`+Supabase) and fixed the docs
+  that claimed it held live secrets. Fixed a **Docker anonymous-volume leak**: `labs/smoke-test.sh` now
+  `docker rm -f -v` (was `-f`), so postgres-lab anon volumes are cleaned per run (they had accumulated
+  to ~139 dangling volumes; run `docker volume prune -f` once to reclaim existing ones).
 - **Still open (deferred, P2 #7 + beyond):** deploy story — TLS/prod path (Cloudflare kit removed,
   Traefik unverified) + Proxmox machine-lab orchestration (front-end only) — *user will handle later*;
-  a fuller `app-spa.js` split + a11y/mobile pass (needs browser verification); `.env.json` is gitignored
-  but referenced by no code (dead/legacy — safe to drop).
+  a fuller `app-spa.js` DOM-controller split + a11y/mobile pass and a client build/minify for
+  `three-bg.js` (all need browser verification, not attempted here).
 
 *End of handoff. When in doubt, read `labs/_template/README.md` for the lab recipe and
 `server/labs.js` + `js/labs-data.js` for how a lab is wired into the platform.*

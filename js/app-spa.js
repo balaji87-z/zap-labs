@@ -7,6 +7,7 @@ import { DashboardDeck } from './deck.js';
 import { moduleIcon, badgeIcon, icon } from './icons.js';
 import { initMotion, initChromeMotion, teardownMotion } from './deck-motion.js';
 import { escHtml, mdToHtml } from './markdown.js';
+import { renderLineChart, weeklyPoints } from './charts.js';
 
 // Coin cost to unlock a lab's full walkthrough. Display-only default — the server
 // (server/coins.js WALKTHROUGH_COST) is authoritative on the actual charge and echoes
@@ -126,39 +127,7 @@ function transitionPage(container, html, callback, dir = navDir) {
   };
 }
 
-// ================================================================
-// CHART HELPERS
-// ================================================================
-// Single-series charts use one hue (the brand accent) — no legend needed,
-// per dataviz guidance: a lone series' identity is already named by the title.
-function renderLineChart(points) {
-  if (points.length < 2) return '<div class="chart-empty">Not enough data yet</div>';
-  const max = Math.max(...points.map(p => p.value), 1);
-  const width = 100;
-  const height = 60;
-  const stepX = width / (points.length - 1);
-
-  const coords = points.map((p, i) => ({ ...p, x: i * stepX, y: height - (p.value / max) * height }));
-  const pathPoints = coords.map(c => `${c.x},${c.y}`).join(' ');
-  const areaPoints = `0,${height} ${pathPoints} ${width},${height}`;
-
-  return `
-    <div class="line-chart">
-      <svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" class="line-chart-svg">
-        <defs>
-          <linearGradient id="chartGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.28"/>
-            <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>
-          </linearGradient>
-        </defs>
-        <polygon points="${areaPoints}" fill="url(#chartGrad)"/>
-        <polyline points="${pathPoints}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="100" class="line-chart-path"/>
-        ${coords.map(c => `<circle cx="${c.x}" cy="${c.y}" r="2.6" fill="var(--accent)" stroke="var(--card-b)" stroke-width="1.5" class="line-chart-dot" tabindex="0" data-label="${c.label}" data-value="${c.value}"/>`).join('')}
-      </svg>
-      <div class="chart-labels">${points.map(p => `<span>${p.label}</span>`).join('')}</div>
-    </div>
-  `;
-}
+// Chart helpers (renderLineChart, weeklyPoints) live in ./charts.js — pure + unit-tested.
 
 // Probe WebGL on a throwaway canvas — never #bgCanvas, since a canvas is
 // permanently bound to the first context type requested from it.
@@ -625,19 +594,7 @@ class SPA {
   }
 
   getWeeklyPoints() {
-    const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    const now = new Date();
-    const data = [];
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date(now);
-      d.setDate(d.getDate() - i);
-      const dayStr = d.toISOString().split('T')[0];
-      const pts = this.progress
-        .filter(p => p.completed_at && p.completed_at.startsWith(dayStr))
-        .reduce((sum, p) => sum + (p.score || 0), 0);
-      data.push({ label: days[d.getDay()], value: pts });
-    }
-    return data;
+    return weeklyPoints(this.progress);
   }
 
   // ================================================================

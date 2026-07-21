@@ -84,16 +84,16 @@ for entry in "${LABS[@]}"; do
     flag="FLAG{smoke_$(date +%s)_${RANDOM}}"
     p=$((port++)); base="http://localhost:$p"; name="smoke_${dir}_${level}"
 
-    "$DOCKER" rm -f "$name" >/dev/null 2>&1
+    "$DOCKER" rm -f -v "$name" >/dev/null 2>&1
     "$DOCKER" run -d --name "$name" -e "SEC_LEVEL=$level" -e "FLAG=$flag" -p "$p:3000" "$image" >/dev/null
 
     if ! wait_healthy "$base"; then
       echo "  [$level] FAIL — container never became healthy"; fail=$((fail + 1))
-      "$DOCKER" rm -f "$name" >/dev/null 2>&1; continue
+      "$DOCKER" rm -f -v "$name" >/dev/null 2>&1; continue
     fi
 
     captured="$(smoke_solve "$base" "$level")"
-    "$DOCKER" rm -f "$name" >/dev/null 2>&1
+    "$DOCKER" rm -f -v "$name" >/dev/null 2>&1
 
     if [ "$expect" = "flag" ]; then
       if [ "$captured" = "$flag" ]; then echo "  [$level] PASS — exploit captured the injected flag"; pass=$((pass + 1))
@@ -113,16 +113,16 @@ for entry in "${LABS[@]}"; do
       flag="FLAG{smoke_$(date +%s)_${RANDOM}}"
       p=$((port++)); base="http://localhost:$p"; name="smokeneg_${dir}_${level}"
 
-      "$DOCKER" rm -f "$name" >/dev/null 2>&1
+      "$DOCKER" rm -f -v "$name" >/dev/null 2>&1
       "$DOCKER" run -d --name "$name" -e "SEC_LEVEL=$level" -e "FLAG=$flag" -p "$p:3000" "$image" >/dev/null
 
       if ! wait_healthy "$base"; then
         echo "  [$level neg] FAIL — container never became healthy"; fail=$((fail + 1))
-        "$DOCKER" rm -f "$name" >/dev/null 2>&1; continue
+        "$DOCKER" rm -f -v "$name" >/dev/null 2>&1; continue
       fi
 
       captured="$(smoke_block "$base" "$level")"
-      "$DOCKER" rm -f "$name" >/dev/null 2>&1
+      "$DOCKER" rm -f -v "$name" >/dev/null 2>&1
 
       if [ -z "$captured" ]; then echo "  [$level neg] PASS — weaker payload correctly blocked"; pass=$((pass + 1))
       else echo "  [$level neg] FAIL — weaker payload leaked '$captured'"; fail=$((fail + 1)); fi
