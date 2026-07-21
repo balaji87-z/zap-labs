@@ -5,6 +5,12 @@
 //   DELETE /api/labs/:id/instances/current                    -> terminate
 const express = require('express');
 const manager = require('./manager');
+const { rateLimiter } = require('../ratelimit');
+
+// Throttle instance-lifecycle MUTATIONS (launch/extend/terminate) so a caller can't thrash
+// container churn (repeated launch→terminate). Reads (GET current) are unlimited. Keyed per
+// caller (auth header / IP), same limiter used for /submit. 40/60s is generous for real use.
+const lifecycleLimiter = rateLimiter({ windowMs: 60_000, max: 40 });
 
 // Only expose client-relevant fields (never the flag / container id).
 function publicView(inst) {
@@ -31,7 +37,7 @@ module.exports = function labManagerRoutes(resolveUserId) {
     return userId;
   };
 
-  r.post('/:id/instances', async (req, res) => {
+  r.post('/:id/instances', lifecycleLimiter, async (req, res) => {
     const labId = parseInt(req.params.id, 10);
     if (!manager.imageFor(labId))
       return res.status(404).json({ ok: false, error: 'No container exists for this lab yet' });
@@ -57,7 +63,7 @@ module.exports = function labManagerRoutes(resolveUserId) {
     return res.json({ ok: true, instance: publicView(inst) });
   });
 
-  r.post('/:id/instances/current/extend', async (req, res) => {
+  r.post('/:id/instances/current/extend', lifecycleLimiter, async (req, res) => {
     const labId = parseInt(req.params.id, 10);
     const userId = await auth(req, res);
     if (!userId) return;
@@ -66,7 +72,7 @@ module.exports = function labManagerRoutes(resolveUserId) {
     return res.json({ ok: true, instance: publicView(inst) });
   });
 
-  r.delete('/:id/instances/current', async (req, res) => {
+  r.delete('/:id/instances/current', lifecycleLimiter, async (req, res) => {
     const labId = parseInt(req.params.id, 10);
     const userId = await auth(req, res);
     if (!userId) return;

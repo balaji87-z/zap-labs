@@ -1,9 +1,8 @@
 import { useState } from 'react';
 
-// Canonical "you captured the flag" panel shared by every lab. When the exploit
-// exposes a FLAG value, render <FlagBanner flag={flag} /> to give a consistent
-// capture → copy → "submit in ZAP-LABS" experience. Style it with the lab's `brand`
-// accent (set in tailwind.config.js).
+// Canonical "you captured the flag" panel shared by every lab. When the exploit exposes a
+// FLAG value, render <FlagBanner flag={flag} /> for a consistent capture → copy → "submit
+// in ZAP-LABS" experience. Styled with the lab's `brand` accent (tailwind.config.js).
 export default function FlagBanner({
   flag,
   heading = 'Protected value exposed',
@@ -37,16 +36,16 @@ export default function FlagBanner({
           </code>
           <button
             onClick={copy}
-            className="shrink-0 rounded-lg bg-brand px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-soft"
+            className="shrink-0 rounded-lg bg-brand px-4 py-2.5 text-sm font-semibold text-ink-950 transition hover:bg-brand-soft"
           >
             {copied ? 'Copied!' : 'Copy flag'}
           </button>
         </div>
         <p className="mt-5 rounded-lg border border-white/5 bg-white/[0.02] px-4 py-3 text-sm leading-relaxed text-slate-300">
           <span className="font-semibold text-white">Next step:</span> return to{' '}
-          <span className="font-semibold text-brand-soft">ZAP-LABS</span> and paste this
-          flag into the lab's <span className="font-semibold">Submit</span> box to score.
-          This page only reveals the flag — ZAP-LABS validates it.
+          <span className="font-semibold text-brand-soft">ZAP-LABS</span> and paste this flag into the lab's{' '}
+          <span className="font-semibold">Submit</span> box to score. This page only reveals the flag — ZAP-LABS
+          validates it.
         </p>
       </div>
     </section>

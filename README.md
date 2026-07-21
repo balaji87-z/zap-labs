@@ -52,6 +52,8 @@ bash labs/build-all.sh [filter]
 bash labs/smoke-test.sh [filter]      # e.g. '12' runs only lab 12; no filter = all (77 checks)
 
 npm test                              # unit tests: scoring, coins, rate-limiter, locks, wallet, pickBest
+node labs/sync-shared.mjs --check     # fail if any lab's shared file drifted from labs/_shared/
+node labs/spa-smoke.mjs [filter]      # real-browser render check (needs built images + npx playwright install chromium)
 ```
 
 ## Add a lab
@@ -61,7 +63,9 @@ npm test                              # unit tests: scoring, coins, rate-limiter
 `labs/05-second-order-injection` for a DB lab), strip build artefacts, implement the 4 tiers +
 `impossible`, write `smoke.sh` (with `SMOKE_NEG`) and a detailed `SOLUTION.md`, then register in
 **three** places: `server/labs.js` (flag + container), `js/labs-data.js` (tiers + hints + impossible),
-and `labs/smoke-test.sh` (the `LABS` line). See `labs/_template/` and `summary.md` §5.
+and `labs/smoke-test.sh` (the `LABS` line). See `labs/_template/` and `summary.md` §5. Files common
+to many labs (`bot.ts`, `FlagBanner.tsx`, `postcss`/`tsconfig`/`.dockerignore`, `copy-public.mjs`)
+have a single source of truth in **`labs/_shared/`** — edit there, then `node labs/sync-shared.mjs`.
 
 ## Security model
 

@@ -817,12 +817,26 @@ From a whole-codebase review, the highest-leverage non-lab improvements:
   root **`README.md`** (the repo had none); consolidated the 6 `supabase_*.sql` files → kept the canonical
   **`supabase_setup.sql`** at root, moved the 5 superseded ones to **`supabase/legacy/`** (+ a README);
   updated the `/submit` DB-permission error string to point at `supabase_setup.sql`.
-- **Still open (P2/P3 from the review):** de-dup the lab scaffold (`bot.ts` is byte-identical across
-  labs 06–09+13; `FlagBanner`/api/Dockerfile heavy copy-paste) → a `create-lab` scaffolder or shared
-  package; rate-limit launch/terminate (only `/submit` is limited); commit the `spa-smoke.mjs` render
-  driver; a documented TLS/prod deploy path (Cloudflare kit was removed, Traefik unverified); build the
-  Proxmox machine-lab orchestration (front-end only today); split the 1513-line `app-spa.js` + add an
-  instructor/admin dashboard.
+### P2 pass (2026-07-21, "all of P2 except deploy")
+- **Lab-scaffold de-dup + drift guard** — `labs/_shared/` is now the single source of truth for the
+  files that were copy-pasted across labs (`bot.ts` [06–09,13], `FlagBanner.tsx` [06–13],
+  `copy-public.mjs`, `web/postcss.config.js`, `web/tsconfig.json`, `.dockerignore` [all]). Each lab still
+  needs a physical copy (per-lab Docker build context), so `labs/sync-shared.mjs` propagates them
+  (`--check` mode fails CI on drift — wired into the `unit` job). Running it reconciled the **2 drifted
+  `FlagBanner.tsx` versions** (06–09 had `text-white` on the copy button; canonicalised to the newer
+  `text-ink-950` — cosmetic; rebuild 06–09 images to see it). Per-lab files that legitimately differ
+  (tailwind accent, vite dev-proxy, server/api/App) are not managed.
+- **Launch/terminate rate-limited** — `server/lab-manager/routes.js` now puts the shared `rateLimiter`
+  (40/60s per caller) on the lifecycle *mutations* (launch/extend/terminate); reads are unlimited. Was
+  only `/submit` before, so a caller could thrash container churn.
+- **`labs/spa-smoke.mjs` committed** — the real-browser render driver (was scratchpad-only): runs each
+  built image, opens `/` in Chromium (Playwright, now a root devDep), asserts `#root` non-empty + no
+  uncaught page error (catches blank-page/render crashes the curl smoke can't). Wired into the manual
+  CI `smoke` job (build-all → spa-smoke → exploit smoke). *Couldn't run locally — this box's Playwright
+  browser binaries are missing/stubbed (same env quirk as the curl `-F` issue); it's CI-runnable.*
+- **Still open (deferred / P3):** deploy story — TLS/prod path (Cloudflare kit removed, Traefik
+  unverified) + Proxmox machine-lab orchestration (front-end only today) — *user will handle later*;
+  split the 1513-line `app-spa.js`; instructor/admin dashboard; a `create-lab` scaffolder.
 
 *End of handoff. When in doubt, read `labs/_template/README.md` for the lab recipe and
 `server/labs.js` + `js/labs-data.js` for how a lab is wired into the platform.*

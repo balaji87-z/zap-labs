@@ -22,6 +22,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Shared lab files in sync
+        run: node labs/sync-shared.mjs --check
 
   # Typecheck every lab's Fastify server + React SPA so a shared-code change (bot.ts,
   # api patterns, the scaffold) can't silently break a lab. One job per lab, in parallel.
@@ -62,8 +64,8 @@ jobs:
           npm ci
           npx tsc --noEmit
 
-  # Full exploit smoke (builds every image + runs the Chromium bots). Heavy (~15–30 min),
-  # so it's manual — trigger from the Actions tab when you want end-to-end verification.
+  # Full smoke (builds every image, renders each SPA in Chromium, runs the exploit bots).
+  # Heavy (~15–30 min), so it's manual — trigger from the Actions tab for end-to-end checks.
   smoke:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -72,7 +74,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+      - run: npm ci
+      - name: Install Chromium for the SPA render smoke
+        run: npx playwright install --with-deps chromium
       - name: Free some disk (prune preinstalled images)
         run: docker image prune -af || true
-      - name: Build + smoke all labs
+      - name: Build all lab images
+        run: bash labs/build-all.sh
+      - name: Real-browser SPA render smoke
+        run: node labs/spa-smoke.mjs
+      - name: Exploit smoke (all tiers + negatives)
         run: bash labs/smoke-test.sh
