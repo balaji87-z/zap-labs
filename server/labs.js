@@ -156,4 +156,18 @@ module.exports = {
       dir: '11-vertical-privesc',
     },
   },
+  12: {
+    title: 'Unrestricted File Upload',
+    points: 10,
+    flag: 'FLAG{unrestricted_upload_pwned}',
+    // Runs uploaded "report" files server-side (upload → RCE). Fastify + in-memory, no DB and
+    // no bot, so it runs on the DEFAULT hardened runtime (128 MB, read-only rootfs + writable
+    // /tmp for uploads, cap-drop ALL, no-new-privileges, ephemeral). No override.
+    container: {
+      image: 'zaplabs/lab-12',
+      slug: 'unrestricted_upload',
+      isolated: true,
+      dir: '12-unrestricted-upload',
+    },
+  },
 };

@@ -5,10 +5,11 @@
 > test it, every notable bug and its fix, and what to do next — without re-deriving it all.
 >
 > **Repo root:** `D:\ascii-matrix-bg`  ·  **Platform:** Windows 11, PowerShell 7  ·  **Date of this snapshot:** 2026-07-16
-> **Status:** Labs 1–11 complete and verified — full bash suite **65/65**; real-browser SPA smoke **11/11** (§10).
+> **Status:** Labs 1–12 complete and verified — full bash suite **71/71**; real-browser SPA smoke **12/12** (§10).
 > SQL-injection module (labs 3–5) done; **XSS module COMPLETE** — **Lab 6 (Reflected)** + **Lab 7 (Stored)** +
 > **Lab 8 (DOM-based)** + **Lab 9 (Filter-bypass)** built. **Access-control module: Lab 10 (Horizontal
 > priv-esc / IDOR) + Lab 11 (Vertical priv-esc / broken function-level authz) built** (first non-XSS labs).
+> **Upload module started: Lab 12 (Unrestricted File Upload → server-side RCE) built** (6/6 smoke).
 > **XSS victim bots migrated jsdom → real headless Chromium (Playwright)** so every XSS vector
 > behaves like a real browser (§6.1); labs 6–9 re-smoked 6/6 each.
 > Labs 1/2/5 hardened (unbounded-map caps, username uniqueness); ZAP-coins economy added (§4.6).
@@ -116,7 +117,9 @@ D:\ascii-matrix-bg\
 │   ├─ 07-stored-xss\           # jsdom moderator-bot stored-XSS lab (no DB)
 │   ├─ 08-dom-xss\              # jsdom reviewer-bot DOM-XSS lab (hash→innerHTML, no DB)
 │   ├─ 09-filter-bypass-xss\    # Chromium admin-bot WAF-bypass reflected-XSS lab (no DB)
-│   └─ 10-idor\                 # IDOR / horizontal priv-esc "Vaultly" (no DB, no bot, node:20-alpine)
+│   ├─ 10-idor\                 # IDOR / horizontal priv-esc "Vaultly" (no DB, no bot, node:20-alpine)
+│   ├─ 11-vertical-privesc\     # BFLA / vertical priv-esc "Meridian" (no DB, no bot, node:20-alpine)
+│   └─ 12-unrestricted-upload\  # Unrestricted upload → RCE "Snapline" (no DB, no bot, node:20-alpine)
 ├─ docs\labs-architecture.md, docs\labs\lab-01-credential-stuffing.md
 └─ models\, videos\        # 3D/media assets for the marketing SPA
 ```
@@ -543,6 +546,32 @@ exactly as against a human** — `<script>`, `<img onerror>`, `<svg onload>`, `<
   member →403; high neg = forged header on the guarded route →403). SOLUTION teaches authn/authz,
   never trusting a client-set role, the forgotten-route class of bug, and central deny-by-default RBAC.
 
+### Lab 12 — Unrestricted File Upload · "Snapline" report-automation portal (sky blue) · 10 pts · `isolated:true` · no DB · no bot
+- **First upload lab; unrestricted file upload → server-side RCE.** Snapline runs uploaded "report
+  generator" files server-side (`vm.runInNewContext`) and returns their output — the Node analog of a
+  webshell. Cloned Lab 11 (Fastify + `@fastify/cookie` + React, **`node:20-alpine`**, DEFAULT hardened
+  runtime, no override; uploads live in the writable tmpfs `/tmp`). Added dep **`@fastify/multipart`**.
+  Login `demo`/`demo123`. The flag is the server's `FLAG` env — any executed upload reads
+  `process.env.FLAG`. `POST /api/upload` accepts **multipart** (field `file`, browser/Burp) **and a
+  raw body** (`?filename=`/`X-Filename`, so plain curl works — see the smoke note below).
+- Tiers: **low** = no validation, upload `report.js` = `process.env.FLAG` → executed, flag returned;
+  **medium** = extension **blacklist** (`.js/.mjs/.cjs/.ts/.sh`) but **not lower-cased** → upload the
+  same bytes as `report.JS`; **high** = **content inspection** (rejects literal
+  `process`/`require`/`constructor`/`global`/`eval`/`import`) **+ `vm` sandbox** (only `data`/`Math`/
+  `Date`/`JSON`) — beat both by (a) building banned words from pieces and (b) escaping via a **host
+  object leaked into the sandbox**: `data['con'+'structor']['con'+'structor']('return this.pro'+'cess.env.FLAG')()`
+  (a host-realm object's `.constructor.constructor` is the host `Function` → host global → real
+  `process`); **impossible** = uploads are **never executed** (stored as inert data, report from a
+  fixed template) → nothing runs. Smoke: 4 tiers + 2 neg = **6/6** (medium neg = plain `.js` → blocked;
+  high neg = literal `process`/`constructor` → content-filter blocked). SOLUTION teaches webshell/RCE,
+  why denylists leak (allowlist + never execute), substring-filter bypass, the `vm` sandbox escape,
+  and the real fix (treat uploads as opaque untrusted data, never interpret as code).
+- **GOTCHA (host quirk, not a lab bug):** this box's **mingw curl 8.21.0 `-F` (multipart) is silently
+  broken** (HTTP 000, no output) — but the server is correct (browser `FormData`/`fetch` → 200). So
+  the endpoint also accepts a **raw-body** upload and `smoke.sh` uses `curl --data-binary @file
+  '…/upload?filename=NAME'` instead of `-F`. SOLUTION still shows `-F` (works on Kali/normal curl) plus
+  the raw alternative. Verified locally (all 4 tiers via tsx) **before** the Docker smoke.
+
 ### Hardening pass (2026-07-11)
 - **Labs 06 & 07 — unbounded jsdom bot concurrency.** `agentVisit`/`moderatorVisit` spawned a
   full jsdom realm (several–tens of MB) per `POST /api/report` / `POST /api/review` with no cap —
@@ -628,7 +657,7 @@ Frontend-only → rebuilt all images + full smoke stayed green.
 
 ## 10. Verification status
 
-- **Full bash smoke: 65/65** (44 positive + 21 negative) across labs 1–11 — lab 11 added this
+- **Full bash smoke: 71/71** (48 positive + 23 negative) across labs 1–12 — lab 12 added this
   session (6/6). Full command:
   `& "C:\Program Files\Git\bin\bash.exe" -lc "cd /d/ascii-matrix-bg && bash labs/smoke-test.sh"`
 - **Real-browser SPA smoke: 11/11** — a host-side Playwright driver (`spa-smoke.mjs` in the session
@@ -638,9 +667,9 @@ Frontend-only → rebuilt all images + full smoke stayed green.
   benign `console.error` (a pre-login fetch/favicon 404), not a crash; lab 11 renders clean.
 - Scoring + coins unit tests: `node --test server/*.test.js` (11/11: scoring 8, coins 3). The new
   in-memory locks were separately verified (serialize, FIFO, self-drain) via a scratch script.
-- Server catalog live at `:3000` shows labs 1–11 with `hasContainer:true`; `/api/labs/11/solution`
+- Server catalog live at `:3000` shows labs 1–12 with `hasContainer:true`; `/api/labs/12/solution`
   serves the walkthrough (8 sections, coin-gated → 401 unauth); no flag leaks in the client bundle.
-- All 11 images built. Labs 3–5 embed a real PostgreSQL (~531 MB); labs 1/2/10/11 are
+- All 12 images built. Labs 3–5 embed a real PostgreSQL (~531 MB); labs 1/2/10/11/12 are
   `node:20-alpine` (~221–250 MB); **labs 6–9 run real Chromium (Playwright) on `node:20-bookworm-slim`,
   now sharing one `zaplabs/base-chromium` layer** (disk total 3.70 GB — see §6.1 dedup note).
 
@@ -654,13 +683,15 @@ Frontend-only → rebuilt all images + full smoke stayed green.
   output are in a hardened `.gitignore` and verified NOT tracked (no secrets in history). `gh` is
   the git credential helper (see §2). Keep committing/pushing only when the user asks.
 - **SQL-injection module (labs 3–5) COMPLETE. XSS module (labs 6–9) COMPLETE. Access-control module:
-  Lab 10 (Horizontal Privilege Escalation / IDOR, 15 pts) + Lab 11 (Vertical Privilege Escalation /
-  broken function-level authz, 25 pts) are DONE.** Next in the roadmap: **Lab 12 — Unrestricted File
-  Upload (10 pts)** — new module; the vuln is accepting an attacker-controlled file with no validation
-  (low = no validation, medium = extension blacklist → bypass, high = content inspection + sandbox,
-  impossible = the real fix). Needs an upload endpoint + storage; consider whether a served/executed
-  upload path is in scope. After upload: content-type bypass (13), path traversal, etc.
-  `js/labs-data.js` declares ids 12–20 as stubs.
+  Lab 10 (IDOR, 15 pts) + Lab 11 (Vertical priv-esc, 25 pts) DONE. Upload module STARTED: Lab 12 —
+  Unrestricted File Upload (10 pts, "Snapline", upload → server-side RCE via `vm`) is DONE (6/6).**
+  Next in the roadmap: **Lab 13 — Content-Type Bypass (20 pts)** — sibling of Lab 12 in the upload
+  module; the stub (`js/labs-data.js` id 13) declares low = no check, medium = **MIME check** (bypass
+  by forging the `Content-Type`/magic bytes), high = **full file analysis** (deep content/polyglot
+  inspection), impossible = the real fix. `cp -r labs/12-unrestricted-upload labs/13-content-type-bypass`
+  is the natural base (same multipart+raw upload + `vm` runner; make the gate MIME/magic-byte based
+  instead of extension/content-token based). After that: path traversal (14), etc.
+  `js/labs-data.js` declares ids 13–20 as stubs.
 - **Machine labs (Proxmox VMs)** untouched — a later phase.
 - **Traefik routing** works on a standard Linux host but not on this preview Docker build; the
   default `port` mode is fully working for local/dev.

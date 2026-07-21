@@ -34,6 +34,7 @@ LABS=(
   "09-filter-bypass-xss:zaplabs/lab-09"
   "10-idor:zaplabs/lab-10"
   "11-vertical-privesc:zaplabs/lab-11"
+  "12-unrestricted-upload:zaplabs/lab-12"
 )
 
 port=39000

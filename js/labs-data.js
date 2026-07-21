@@ -252,15 +252,23 @@ export const LABS = [
   {
     id: 12,
     module: 'upload',
-    title: 'Unrestricted Upload',
-    description: 'Upload malicious files without validation',
+    title: 'Unrestricted File Upload',
+    description: 'Upload a file the server executes, and read its secrets',
     difficulty: 'easy',
     points: 10,
     security: {
-      low: { label: 'No validation', protections: [] },
-      medium: { label: 'Extension blacklist', protections: ['blacklist'] },
-      high: { label: 'Content inspection + sandbox', protections: ['content_check', 'sandbox'] },
+      low: { label: 'No validation — uploads are executed', protections: [] },
+      medium: { label: 'Extension blacklist (not case-folded)', protections: ['blacklist'] },
+      high: { label: 'Content inspection + vm sandbox', protections: ['content_check', 'sandbox'] },
+      impossible: { label: 'Uploads are never executed', protections: ['no_exec', 'allowlist'] },
     },
+    hints: [
+      'Snapline runs the "report generator" files you upload and returns their output. Sign in with demo / demo123, open Report studio, and notice the response says executed:true — the server is running your file. A benign report reads data.metrics; but if the server runs YOUR code, your code can read the server\'s secrets. The flag is the server\'s FLAG environment variable — process.env.FLAG.',
+      'This is unrestricted file upload → RCE. On low there is no check: upload a file whose body is just process.env.FLAG and the server returns it. On medium an extension blacklist rejects .js/.mjs/.cjs — but it never lower-cases the extension, so upload the same bytes as report.JS and it runs. Denylists are leaky; the fix is an allowlist and never executing uploads.',
+      'On high two defenses stack: content inspection blocks files whose text contains process/require/constructor/…, and execution moves into a vm sandbox. Beat the filter by never letting the banned words appear literally (build them by concatenation), and escape the sandbox through a host object leaked into it: data[\'con\'+\'structor\'][\'con\'+\'structor\'](\'return this.pro\'+\'cess.env.FLAG\')(). Impossible never executes the upload at all — it is stored as inert data, so no payload can run.',
+    ],
+    impossible:
+      'Uploaded files are never executed or interpreted as code — they are stored as opaque, untrusted DATA and any report is rendered from a fixed server-side template. In production you would also allowlist accepted types by real content sniffing, store uploads outside any executable/served path with random names, and serve them back only as attachments with X-Content-Type-Options: nosniff. Lesson: validation is defense-in-depth, but the actual fix for unrestricted upload is to never run the file.',
   },
   {
     id: 13,
