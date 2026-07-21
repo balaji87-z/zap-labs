@@ -705,8 +705,8 @@ Frontend-only → rebuilt all images + full smoke stayed green.
   (`#root` non-empty, brand text present, no uncaught JS errors) — catches blank-page/React crashes
   the curl exploit smoke can't see (precedent: the Lab-3 blank-page bug §8#8). Labs 01 & 10 log one
   benign `console.error` (a pre-login fetch/favicon 404), not a crash; lab 11 renders clean.
-- Unit tests: `npm test` → **29/29** (scoring 8, coins 3, **rate-limiter 4, keyed-mutex/locks 5,
-  wallet 5, manager pickBest 4** — the control-plane suite added 2026-07-21, see §15).
+- Unit tests: `npm test` → **39/39** (scoring 8, coins 3, rate-limiter 4, keyed-mutex/locks 5,
+  wallet 5, manager pickBest 4 [P1], **markdown 6, admin-overview 4** [P3] — see §15).
 - Server catalog live at `:3000` shows labs 1–13 with `hasContainer:true`; `/api/labs/13/solution`
   serves the walkthrough (8 sections, coin-gated → 401 unauth); no flag leaks in the client bundle.
 - All 13 images built. Labs 3–5 embed a real PostgreSQL (~531 MB); labs 1/2/10/11/12 are
@@ -834,9 +834,27 @@ From a whole-codebase review, the highest-leverage non-lab improvements:
   uncaught page error (catches blank-page/render crashes the curl smoke can't). Wired into the manual
   CI `smoke` job (build-all → spa-smoke → exploit smoke). *Couldn't run locally — this box's Playwright
   browser binaries are missing/stubbed (same env quirk as the curl `-F` issue); it's CI-runnable.*
-- **Still open (deferred / P3):** deploy story — TLS/prod path (Cloudflare kit removed, Traefik
-  unverified) + Proxmox machine-lab orchestration (front-end only today) — *user will handle later*;
-  split the 1513-line `app-spa.js`; instructor/admin dashboard; a `create-lab` scaffolder.
+### P3 pass (2026-07-21, "all of P3")
+- **`app-spa.js` slimmed + tested** — extracted the pure, DOM-free helpers (`escHtml`, `mdToHtml`) to
+  **`js/markdown.js`** (imported by `app-spa.js`), with **`js/markdown.test.js`** (6 tests). Made `js/`
+  an ESM dir (`js/package.json` `{"type":"module"}`) so browser modules are Node-unit-testable; widened
+  `npm test` to `js/*.test.js`. Verified the browser still loads it (`/js/markdown.js` → `text/javascript`).
+  A *full* dismantling of the DOM controller was deliberately NOT attempted — it's browser-only and this
+  box can't run a browser (Playwright binaries missing), so a big blind refactor was out of scope; this
+  is the safe, verifiable slice.
+- **Instructor/admin overview** — `GET /api/admin/overview` (role-gated: reads `users.role==='admin'`
+  server-side via the service role) returns live instances (new `manager.listInstances()`) + platform
+  completion stats. Pure aggregators in **`server/admin.js`** (`summarizeInstances`, `aggregateProgress`)
+  with **`server/admin.test.js`** (4). Standalone **`admin.html`** renders it (reuses shared `escHtml`).
+  Live-checked: 401 unauth / 200 catalog / admin.html served.
+- **`create-lab` scaffolder** — `node labs/create-lab.mjs <NN> <suffix> <slug> ["Title"]` clones
+  `labs/_template` (placeholders replaced, artefacts stripped, shared files synced) and prints the three
+  registration snippets (it doesn't auto-edit the catalogs). Tested by generating + removing a throwaway.
+- **Docs** — `docs/gen-labs.mjs` generates **`docs/labs.md`** (always-current catalog of all 20 labs
+  from `js/labs-data.js` + `server/labs.js`); added **`docs/README.md`** as the docs index.
+- **Still open (deferred, P2 #7 + beyond):** deploy story — TLS/prod path (Cloudflare kit removed,
+  Traefik unverified) + Proxmox machine-lab orchestration (front-end only) — *user will handle later*;
+  a fuller `app-spa.js` split + a11y/mobile pass (needs browser verification).
 
 *End of handoff. When in doubt, read `labs/_template/README.md` for the lab recipe and
 `server/labs.js` + `js/labs-data.js` for how a lab is wired into the platform.*

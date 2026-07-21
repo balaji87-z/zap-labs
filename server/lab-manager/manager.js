@@ -347,6 +347,14 @@ async function current(userId, labId) {
   return findForUserLab(userId, labId, { runningOnly: true });
 }
 
+// All managed instances, sanitized for an admin overview (no flags, no container ids).
+async function listInstances() {
+  const list = await listManaged();
+  return list.map(describe).map((d) => ({
+    labId: d.labId, userId: d.userId, level: d.level, status: d.status, expiresAt: d.expiresAt,
+  }));
+}
+
 async function terminate(userId, labId) {
   const inst = await findForUserLab(userId, labId);
   if (!inst) return false;
@@ -425,7 +433,7 @@ async function init() {
 
 module.exports = {
   imageFor, launch, current, terminate, extend, flagForUserLab, instanceMeta,
-  startReaper, init, missingImages, TTL_MS,
+  listInstances, startReaper, init, missingImages, TTL_MS,
   routingMode: ROUTING_MODE, labNetwork: LAB_NETWORK,
   pickBest, // exported for unit testing (instance selection among duplicates)
 };

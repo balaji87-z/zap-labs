@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin Overview - ZAP-LABS</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/dashboard.css">
+  <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+  <style>
+    .admin-wrap { max-width: 960px; margin: 0 auto; padding: 32px 20px 64px; }
+    .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; margin: 18px 0; }
+    .kpi { border: 1px solid var(--border, #2b2b36); border-radius: 14px; padding: 18px; background: rgba(255,255,255,.02); }
+    .kpi-value { font-size: 30px; font-weight: 700; color: var(--accent, #6cf); }
+    .kpi-label { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--text2, #9aa); margin-top: 4px; }
+    table.admin { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+    table.admin th, table.admin td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border, #2b2b36); }
+    table.admin th { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text2, #9aa); }
+    .muted { color: var(--text2, #9aa); }
+    .msg { border: 1px solid var(--border, #2b2b36); border-radius: 12px; padding: 24px; margin-top: 20px; }
+    code { font-family: 'JetBrains Mono', monospace; }
+  </style>
+</head>
+<body>
+  <main class="admin-wrap">
+    <div class="page-header">
+      <h1 class="page-title">Admin Overview</h1>
+      <p class="page-subtitle muted">Live lab instances and platform completion stats · <a href="dashboard.html" style="color:var(--accent)">← dashboard</a></p>
+    </div>
+    <div id="content"><p class="muted">Loading…</p></div>
+  </main>
+
+  <script type="module">
+    import { supabase } from './js/supabase.js';
+    import { escHtml } from './js/markdown.js';
+
+    const content = document.getElementById('content');
+    const short = (id) => (id ? String(id).slice(0, 8) : '—');
+    const when = (t) => (t ? new Date(t).toLocaleTimeString() : '—');
+
+    function renderPerLab(perLab, cols) {
+      const ids = Object.keys(perLab).sort((a, b) => Number(a) - Number(b));
+      if (!ids.length) return '<p class="muted">No data.</p>';
+      const head = cols.map((c) => `<th>${escHtml(c.label)}</th>`).join('');
+      const rows = ids.map((id) => `<tr><td>Lab ${escHtml(id)}</td>${cols.map((c) => `<td>${escHtml(String(c.get(perLab[id])))}</td>`).join('')}</tr>`).join('');
+      return `<table class="admin"><thead><tr><th>Lab</th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+    }
+
+    function render(data) {
+      const i = data.instances, s = data.stats;
+      content.innerHTML = `
+        <div class="kpi-row">
+          <div class="kpi"><div class="kpi-value">${escHtml(i.total)}</div><div class="kpi-label">Running instances</div></div>
+          <div class="kpi"><div class="kpi-value">${escHtml(s.totalUsers)}</div><div class="kpi-label">Users with progress</div></div>
+          <div class="kpi"><div class="kpi-value">${escHtml(s.totalCompletions)}</div><div class="kpi-label">Lab completions</div></div>
+        </div>
+        <h2 class="section-title">Live instances</h2>
+        ${i.list.length ? `<table class="admin"><thead><tr><th>Lab</th><th>User</th><th>Level</th><th>Expires</th></tr></thead><tbody>${
+          i.list.map((x) => `<tr><td>Lab ${escHtml(x.labId)}</td><td><code>${escHtml(short(x.userId))}</code></td><td>${escHtml(x.level)}</td><td class="muted">${escHtml(when(x.expiresAt))}</td></tr>`).join('')
+        }</tbody></table>` : '<p class="muted">No labs running right now.</p>'}
+        <h2 class="section-title" style="margin-top:26px">Per-lab progress</h2>
+        ${renderPerLab(s.perLab, [
+          { label: 'Completed', get: (v) => v.completed },
+          { label: 'In progress', get: (v) => v.inProgress },
+        ])}
+        <p class="muted" style="margin-top:18px;font-size:11px">Generated ${escHtml(data.generatedAt)}</p>`;
+    }
+
+    async function load() {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { window.location.href = '/'; return; }
+      try {
+        const res = await fetch('/api/admin/overview', { headers: { Authorization: `Bearer ${session.access_token}` } });
+        if (res.status === 403) { content.innerHTML = '<div class="msg"><b>Admin access required.</b><p class="muted">Your account role is not <code>admin</code>. Ask an operator to set <code>role=\'admin\'</code> on your row in <code>public.users</code>.</p></div>'; return; }
+        if (res.status === 503) { content.innerHTML = '<div class="msg"><b>Server not configured.</b><p class="muted">Set the Supabase service key to enable the admin overview.</p></div>'; return; }
+        if (!res.ok) { content.innerHTML = `<div class="msg">Could not load overview (HTTP ${res.status}).</div>`; return; }
+        render(await res.json());
+      } catch (e) {
+        content.innerHTML = `<div class="msg">Error: ${escHtml(e.message)}</div>`;
+      }
+    }
+    load();
+  </script>
+</body>
+</html>

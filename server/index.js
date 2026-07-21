@@ -11,6 +11,7 @@ const { WALKTHROUGH_COST, coinsForLevels } = require('./coins');
 const makeWallet = require('./wallet');
 const { rateLimiter } = require('./ratelimit');
 const { makeKeyedMutex } = require('./locks');
+const { summarizeInstances, aggregateProgress } = require('./admin');
 
 // ── Minimal .env loader (no dotenv dependency) ──
 (function loadEnv() {
@@ -135,6 +136,47 @@ app.post('/api/labs/:id/unlock', async (req, res) => {
     console.error('[unlock] purchase failed:', e.message);
     return res.status(502).json({ ok: false, error: 'Could not complete the purchase.' });
   }
+});
+
+// ── Instructor/admin overview (read-only). Gated on the caller's users.role === 'admin'
+//    (server-side, service role — the client can't set its own role). Shows live instances
+//    (from the manager) + platform completion stats (from user_progress). No flags exposed.
+async function isAdmin(userId) {
+  try {
+    const q = await fetch(`${SUPABASE_URL}/rest/v1/users?id=eq.${userId}&select=role`, {
+      headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` },
+    });
+    if (!q.ok) return false;
+    const rows = await q.json();
+    return Array.isArray(rows) && rows[0]?.role === 'admin';
+  } catch {
+    return false;
+  }
+}
+
+app.get('/api/admin/overview', async (req, res) => {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Server not configured.' });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  if (!(await isAdmin(userId))) return res.status(403).json({ ok: false, error: 'Admin access required' });
+
+  let instances = [];
+  try { instances = await manager.listInstances(); } catch { /* Docker down — empty */ }
+
+  let progressRows = [];
+  try {
+    const q = await fetch(`${SUPABASE_URL}/rest/v1/user_progress?select=user_id,lab_id,status`, {
+      headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` },
+    });
+    if (q.ok) progressRows = await q.json();
+  } catch { /* best-effort */ }
+
+  return res.json({
+    ok: true,
+    instances: summarizeInstances(instances),
+    stats: aggregateProgress(progressRows),
+    generatedAt: new Date().toISOString(),
+  });
 });
 
 // Lab instance lifecycle (launch/status/extend/terminate). Mounted before the

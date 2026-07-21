@@ -5,7 +5,8 @@ deliberately-vulnerable web apps as **per-user, ephemeral Docker containers**, e
 a per-instance `FLAG{…}`, and submit it back to score points, earn ZAP-coins, and climb a leaderboard.
 
 > **Deep dive:** `summary.md` is the full engineering handoff (architecture, every lab, every bug &
-> fix, verification status). This README is the front door.
+> fix, verification status). `docs/` has the generated lab catalog + architecture notes. This README
+> is the front door.
 
 ## What's here
 
@@ -56,9 +57,14 @@ node labs/sync-shared.mjs --check     # fail if any lab's shared file drifted fr
 node labs/spa-smoke.mjs [filter]      # real-browser render check (needs built images + npx playwright install chromium)
 ```
 
+Operators can open **`/admin.html`** for a read-only overview (live instances + completion stats),
+gated on a `role='admin'` row in `public.users`.
+
 ## Add a lab
 
-`cp -r` the closest sibling (`labs/12-unrestricted-upload` for a light upload/authz lab;
+Scaffold one with `node labs/create-lab.mjs <NN> <suffix> <slug> ["Title"]` (clones `labs/_template`,
+replaces placeholders, prints the registration snippets), or `cp -r` the closest sibling
+(`labs/12-unrestricted-upload` for a light upload/authz lab;
 `labs/13-content-type-bypass` or `labs/09-filter-bypass-xss` for a Chromium-bot XSS-style lab;
 `labs/05-second-order-injection` for a DB lab), strip build artefacts, implement the 4 tiers +
 `impossible`, write `smoke.sh` (with `SMOKE_NEG`) and a detailed `SOLUTION.md`, then register in
