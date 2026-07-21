@@ -15,6 +15,10 @@
 > **Now under git + pushed to a PRIVATE GitHub repo** (`balaji87-z/zap-labs`); **Chromium deduped into a
 > shared base image** (~5 GB reclaimed, §6.1); **control-plane hardened** (rate-limit, body cap, wider flag,
 > concurrency races closed — §4.7).
+> **Removed (2026-07-21):** the Cloudflare Tunnel deploy kit (`deploy/cloudflare/`) and the
+> `ROUTING_MODE=proxy` single-origin reverse proxy (`server/lab-manager/proxy.js` + its `/i/<token>/`
+> mount and manager branch), reverting commits `f9c2fed` and `47a4c26`. Routing is back to two modes:
+> **`port`** (default, local dev) and **`traefik`** (real Linux host). Tests still 11/11.
 
 ---
 

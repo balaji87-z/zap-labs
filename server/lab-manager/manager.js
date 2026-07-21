@@ -8,10 +8,6 @@
 // Routing has two modes (env ROUTING_MODE):
 //   port    (default) — publish a host port; URL = http://localhost:<port>.
 //                       Zero dependencies, great for local single-host dev.
-//   proxy             — publish a host port bound to 127.0.0.1, but hand back a
-//                       RELATIVE URL /i/<token>/ that the control plane reverse-
-//                       proxies to the container. One origin serves the UI + every
-//                       lab, so a single Cloudflare quick tunnel (no wildcard) works.
 //   traefik           — no host port; container joins an internal network and
 //                       carries Traefik labels; URL = http://lab-<id>-<token>.<domain>.
 //                       For real deployments (one entry point + TLS + isolation).
@@ -31,7 +27,7 @@ const PORT_MIN = 34000;
 const PORT_MAX = 34999;
 const CONTAINER_PORT = '3000/tcp';
 
-const ROUTING_MODE = ['traefik', 'proxy'].includes(process.env.ROUTING_MODE) ? process.env.ROUTING_MODE : 'port';
+const ROUTING_MODE = process.env.ROUTING_MODE === 'traefik' ? 'traefik' : 'port';
 const LAB_NETWORK = process.env.LAB_NETWORK || 'zaplabs_net';
 const ISOLATED_NETWORK = process.env.LAB_ISOLATED_NETWORK || 'zaplabs_isolated';
 const LAB_DOMAIN = process.env.LAB_DOMAIN || 'labs.localhost';
@@ -193,24 +189,6 @@ async function buildRouting(labId) {
         [`traefik.http.routers.${router}.entrypoints`]: 'web',
         [`traefik.http.services.${router}.loadbalancer.server.port`]: '3000',
       },
-    };
-  }
-  if (ROUTING_MODE === 'proxy') {
-    // Publish to 127.0.0.1 only (reachable by the control-plane proxy on the host, not
-    // directly from outside), and hand back a relative /i/<token>/ URL. The token is an
-    // unguessable per-instance handle stored as a label; the proxy resolves it → host port.
-    const port = await pickPort();
-    const token = genToken();
-    const hostConfig = { PortBindings: { [CONTAINER_PORT]: [{ HostIp: '127.0.0.1', HostPort: String(port) }] } };
-    if (isolatedFor(labId)) {
-      await ensureIsolatedNetwork();
-      hostConfig.NetworkMode = ISOLATED_NETWORK;
-    }
-    return {
-      url: `/i/${token}/`,
-      hostConfig,
-      exposedPorts: { [CONTAINER_PORT]: {} },
-      labels: { 'zaplabs.proxy': token },
     };
   }
   // port mode: publish a host port; isolated labs sit on the segmented network.
@@ -406,18 +384,6 @@ async function instanceMeta(userId, labId) {
   };
 }
 
-// Resolve a proxy-mode instance handle (zaplabs.proxy label) to its host port so the
-// control-plane reverse proxy can forward to it. Returns null if no running match.
-async function instanceByProxyToken(token) {
-  if (!token) return null;
-  const list = await listManaged();
-  const c = list.find((x) => x.Labels?.['zaplabs.proxy'] === token && x.State === 'running');
-  if (!c) return null;
-  const p = (c.Ports || []).find((x) => x.PrivatePort === 3000 && x.PublicPort);
-  if (!p) return null;
-  return { id: c.Id, port: p.PublicPort };
-}
-
 // Reaper: remove expired containers. Runs on an interval + once at boot.
 async function reap() {
   const now = Date.now();
@@ -459,6 +425,6 @@ async function init() {
 
 module.exports = {
   imageFor, launch, current, terminate, extend, flagForUserLab, instanceMeta,
-  instanceByProxyToken, startReaper, init, missingImages, TTL_MS,
+  startReaper, init, missingImages, TTL_MS,
   routingMode: ROUTING_MODE, labNetwork: LAB_NETWORK,
 };
