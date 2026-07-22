@@ -1482,7 +1482,9 @@ class SPA {
       </div>
       <div class="console-mode-note" id="consoleModeNote"></div>
       <div class="console-targets">${this.renderConsoleTargets()}</div>
-      <button class="hud-btn" id="consoleBare" type="button" title="Open the console with no target attached (practice / try commands)">Open console without a target</button>
+      ${this.targets.length
+        ? `<button class="console-bare-link" id="consoleBare" type="button" title="Open a blank console with no target (practice / manual work)">+ open a blank console (no target)</button>`
+        : `<button class="hud-btn" id="consoleBare" type="button" title="Open the console with no target attached (practice / try commands)">Open console without a target</button>`}
     `;
   }
 

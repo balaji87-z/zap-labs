@@ -1601,3 +1601,19 @@ body {
 .console-mode-btn.on span { color: var(--accent2); }
 .console-mode-note { font-family: var(--font), monospace; font-size: 11px; line-height: 1.5; color: var(--text2); min-height: 1px; }
 .console-mode-note.warn { color: #f5c542; }
+
+/* Secondary "blank console" affordance — muted when live targets exist so the per-target
+   Attack button reads as the primary action. */
+.console-bare-link {
+  align-self: flex-start;
+  background: none;
+  border: none;
+  padding: 4px 0;
+  color: var(--text2);
+  font-family: var(--font), monospace;
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0.7;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+.console-bare-link:hover { opacity: 1; color: var(--accent2); }
