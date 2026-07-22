@@ -55,6 +55,7 @@ function describe(c) {
     url: c.Labels?.['zaplabs.url'] || null,
     target: c.Labels?.['zaplabs.target'] || null,
     variant: c.Labels?.['zaplabs.variant'] || 'terminal',
+    imageId: c.ImageID || null, // to detect a box running a now-stale (rebuilt) image
     status: c.State,
     expiresAt: labelExpiry(c),
   };
@@ -116,15 +117,19 @@ async function launch(userId, target, variant) {
 }
 
 async function launchLocked(userId, target, vk, spec) {
-  // One box per user. Reuse a running box only when it's the SAME flavour AND already points
-  // at the requested target (or no new target was asked for) — the target is baked into the
-  // container (env/MOTD/Firefox autostart) at create time and can't be changed on a live box,
-  // so a different target means we must replace it. Otherwise you'd attach a new lab but the
-  // box would still show/attack the old one.
+  // One box per user. Reuse a running box only when it's the SAME flavour, already points at
+  // the requested target (or no new target was asked for), AND runs the CURRENT image. The
+  // target is baked into the container (env/MOTD/Firefox autostart) at create time and can't
+  // be changed on a live box, so a different target means replace. The image check makes a
+  // rebuild auto-heal: after `build-desktop.sh`, the next launch replaces a stale box instead
+  // of reusing the old one forever (the bug behind "still Java 17 / no target after a fix").
   const reqTarget = target || '';
+  let currentImageId = null;
+  try { currentImageId = (await docker.getImage(spec.image).inspect()).Id; } catch { /* image just checked to exist */ }
   const existing = await findForUser(userId, { runningOnly: true });
   const sameTarget = !reqTarget || (existing && existing.target === reqTarget);
-  if (existing && existing.variant === vk && sameTarget) return { ...existing, reused: true };
+  const sameImage = !currentImageId || !existing || existing.imageId === currentImageId;
+  if (existing && existing.variant === vk && sameTarget && sameImage) return { ...existing, reused: true };
   if (existing) await removeBox(existing.id);
 
   // Clear any stale exited box for this user.
