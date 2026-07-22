@@ -1,7 +1,8 @@
 #!/bin/bash
 # Printed at the top of every attacker-box session.
-C='\e[38;5;45m'; M='\e[38;5;213m'; D='\e[38;5;245m'; R='\e[0m'; B='\e[1m'
-echo -e "${C}${B}"
+# ANSI-C quoting → real ESC bytes, so both `echo` and the `cat` heredoc below render color.
+C=$'\e[38;5;45m'; M=$'\e[38;5;213m'; D=$'\e[38;5;245m'; R=$'\e[0m'; B=$'\e[1m'
+echo "${C}${B}"
 cat <<'BANNER'
   ______ _____ _____       __      _____  _____
  |___  //\   |  __ \      |  |    /\    _ \/ ____|

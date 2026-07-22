@@ -10,9 +10,10 @@ FROM alpine:3.20
 RUN apk add --no-cache \
       bash ttyd \
       curl wget openssl netcat-openbsd bind-tools \
-      nmap nmap-scripts sqlmap \
+      nmap nmap-scripts \
       python3 py3-pip py3-requests \
       jq git nano vim less coreutils grep sed gawk ncurses \
+  && pip install --no-cache-dir --break-system-packages sqlmap \
   && adduser -D -s /bin/bash hacker
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
