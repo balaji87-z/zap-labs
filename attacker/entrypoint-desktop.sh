@@ -30,6 +30,14 @@ sleep 1
 xterm -geometry 128x34+24+24 -fa 'DejaVu Sans Mono' -fs 11 -bg '#0a0e14' -fg '#c9d6e3' -e bash -l >/tmp/xterm.log 2>&1 &
 if [ -n "$TARGET" ]; then (sleep 2; firefox-esr --no-remote "$TARGET" >/tmp/firefox.log 2>&1 &) ; fi
 
+# Per-box capability: require a VNC password (from the manager's CONSOLE_TOKEN) so the box on
+# a guessable host port can't be driven without the secret. noVNC passes it via ?password=.
+# (Classic VNC auth uses the first 8 chars; both sides truncate the same way, so it matches.)
+VNCAUTH="-nopw"
+if [ -n "${CONSOLE_TOKEN}" ]; then
+  x11vnc -storepasswd "${CONSOLE_TOKEN}" /tmp/vncpass >/dev/null 2>&1 && VNCAUTH="-rfbauth /tmp/vncpass"
+fi
+
 # Stream the display: x11vnc (backgrounds itself) then websockify serving noVNC on $PORT.
-x11vnc -display :1 -forever -shared -nopw -rfbport 5900 -noxdamage -bg -quiet -o /tmp/x11vnc.log
+x11vnc -display :1 -forever -shared ${VNCAUTH} -rfbport 5900 -noxdamage -bg -quiet -o /tmp/x11vnc.log
 exec websockify --web=/usr/share/novnc "${PORT}" localhost:5900

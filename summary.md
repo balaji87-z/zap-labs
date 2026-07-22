@@ -924,8 +924,13 @@ labs from the browser without installing anything.
   extend), rate-limited, auth like the lab routes. Reaper started in `index.js` boot.
 - **SPA:** "⚡ Attack console" button in the launch modal's live-instance row → `openAttackConsole()`
   spins up (or reuses) the box, embeds ttyd full-screen (`.console-overlay`), pointed at the live
-  target. **NOTE:** the ttyd box has no auth (parity with lab targets — random high port, per-user,
-  ephemeral); acceptable for the training threat model, harden with a per-box token before public prod.
+  target. **Per-box auth token (2026-07-23):** the manager mints a 128-bit `CONSOLE_TOKEN` per box;
+  the terminal serves ttyd under `--base-path /<token>/` (no/wrong token → 404) and the desktop sets
+  it as the x11vnc VNC password (noVNC embeds `?password=<token>`). The token is returned only to the
+  authenticated owner in the launch response and echoed on reuse (from the `zaplabs.token` label).
+  Verified: `/token/` 200 while `/` and `/wrong/` 404 (+ bash spawns via `/token/ws`); desktop x11vnc
+  runs `-rfbauth` not `-nopw`. (Still no TLS — pair with 127.0.0.1 port-binding or a TLS gateway for a
+  real multi-user/remote deploy.)
 - **Labs-page launcher** (target-driven): the **Labs page** (under the catalog) lists your LIVE lab
   instances (`manager.listForUser` → `GET /api/attacker/targets`) with an Attack button each, plus
   "open without a target". You can't recon a lab that isn't running, so it attacks what IS running.

@@ -1579,11 +1579,12 @@ class SPA {
       const { data: { session } } = await supabase.auth.getSession();
       return { 'content-type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}` };
     };
-    // ttyd embeds at the box root; noVNC at /vnc.html with autoconnect. The desktop takes
-    // longer to bind (Xvfb + x11vnc + websockify), so wait longer before the first load.
+    // ttyd embeds under the secret /<token>/ base-path; noVNC at /vnc.html with the token as
+    // the VNC password. The desktop takes longer to bind (Xvfb + x11vnc + websockify), so wait
+    // longer before the first load.
     const embedUrl = (inst) => inst.variant === 'desktop'
-      ? `${inst.url}/vnc.html?autoconnect=true&resize=scale&reconnect=true`
-      : inst.url;
+      ? `${inst.url}/vnc.html?autoconnect=true&resize=scale&reconnect=true${inst.token ? `&password=${encodeURIComponent(inst.token)}` : ''}`
+      : `${inst.url}/${inst.token ? inst.token + '/' : ''}`;
     const mount = (inst) => {
       const delay = inst.variant === 'desktop' ? 5000 : 1300;
       statusEl.hidden = false; frame.hidden = true;

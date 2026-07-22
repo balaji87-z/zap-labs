@@ -15,8 +15,13 @@ alias ll='ls -la'
 [ -f ~/.motd.sh ] && bash ~/.motd.sh
 PROFILE
 
+# Per-box capability: serve everything under /<token>/ so the box on a guessable host port
+# still needs the secret (no token → 404). CONSOLE_TOKEN is injected by the manager.
+BASE=""
+[ -n "${CONSOLE_TOKEN}" ] && BASE="--base-path /${CONSOLE_TOKEN}"
+
 # --writable lets the browser send keystrokes; a login bash gives the MOTD + prompt.
 # Bind to all interfaces inside the container; the host only exposes the mapped port.
 # NB: keep the command last and use no bogus flags — an unrecognized ttyd option gets
 # folded into the "start command" and every session dies with execvp failed.
-exec ttyd --writable --port "${PORT}" --interface 0.0.0.0 /bin/bash -l
+exec ttyd --writable --port "${PORT}" --interface 0.0.0.0 ${BASE} /bin/bash -l

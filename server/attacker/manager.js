@@ -55,6 +55,7 @@ function describe(c) {
     url: c.Labels?.['zaplabs.url'] || null,
     target: c.Labels?.['zaplabs.target'] || null,
     variant: c.Labels?.['zaplabs.variant'] || 'terminal',
+    token: c.Labels?.['zaplabs.token'] || null,
     imageId: c.ImageID || null, // to detect a box running a now-stale (rebuilt) image
     status: c.State,
     expiresAt: labelExpiry(c),
@@ -142,6 +143,10 @@ async function launchLocked(userId, target, vk, spec) {
 
   const reachable = reachableTarget(target);
   const expiresAt = Date.now() + TTL_MS;
+  // Per-box secret so a box on a guessable host port still needs a capability to use it:
+  // the terminal serves ttyd under `/<token>/` (no token → 404); the desktop uses it as the
+  // noVNC/VNC password. Only the box's owner ever receives it (in the authed launch response).
+  const consoleToken = crypto.randomBytes(16).toString('hex');
 
   let container = null, port;
   for (let attempt = 1; ; attempt++) {
@@ -149,13 +154,14 @@ async function launchLocked(userId, target, vk, spec) {
     try {
       container = await docker.createContainer({
         Image: spec.image,
-        Env: [`PORT=3000`, `TARGET=${reachable}`],
+        Env: [`PORT=3000`, `TARGET=${reachable}`, `CONSOLE_TOKEN=${consoleToken}`],
         Labels: {
           'zaplabs.attacker': '1',
           'zaplabs.user': String(userId),
           'zaplabs.variant': vk,
           'zaplabs.url': `http://localhost:${port}`,
           'zaplabs.target': target || '',
+          'zaplabs.token': consoleToken,
           'zaplabs.expires': String(expiresAt),
         },
         ExposedPorts: { [CONTAINER_PORT]: {} },
@@ -184,7 +190,7 @@ async function launchLocked(userId, target, vk, spec) {
   }
 
   expiryOverride.set(container.id, expiresAt);
-  return { id: container.id, userId: String(userId), url: `http://localhost:${port}`, target: target || null, variant: vk, status: 'running', expiresAt, reused: false };
+  return { id: container.id, userId: String(userId), url: `http://localhost:${port}`, target: target || null, variant: vk, token: consoleToken, status: 'running', expiresAt, reused: false };
 }
 
 async function current(userId) { return findForUser(userId, { runningOnly: true }); }

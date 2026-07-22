@@ -14,7 +14,9 @@ const lifecycleLimiter = rateLimiter({ windowMs: 60_000, max: 30 });
 
 function publicView(box) {
   if (!box) return null;
-  return { url: box.url, target: box.target, variant: box.variant || 'terminal', status: box.status, expiresAt: box.expiresAt, reused: !!box.reused };
+  // token is the per-box capability secret — only ever returned to the authenticated owner
+  // who launched the box, and used by the client to build the console URL.
+  return { url: box.url, target: box.target, variant: box.variant || 'terminal', token: box.token || null, status: box.status, expiresAt: box.expiresAt, reused: !!box.reused };
 }
 
 module.exports = function attackerRoutes(resolveUserId) {
