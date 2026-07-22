@@ -926,9 +926,10 @@ labs from the browser without installing anything.
   spins up (or reuses) the box, embeds ttyd full-screen (`.console-overlay`), pointed at the live
   target. **NOTE:** the ttyd box has no auth (parity with lab targets — random high port, per-user,
   ephemeral); acceptable for the training threat model, harden with a per-box token before public prod.
-- **Dashboard launcher** (target-driven): the dashboard lists your LIVE lab instances
-  (`manager.listForUser` → `GET /api/attacker/targets`) with an Attack button each, plus "open
-  without a target". You can't recon a lab that isn't running, so it attacks what IS running.
+- **Labs-page launcher** (target-driven): the **Labs page** (under the catalog) lists your LIVE lab
+  instances (`manager.listForUser` → `GET /api/attacker/targets`) with an Attack button each, plus
+  "open without a target". You can't recon a lab that isn't running, so it attacks what IS running.
+  (`renderConsolePanel`/`bindConsolePanel`/`refreshLabsConsole`; moved here from the dashboard.)
 - **GUI desktop variant (2026-07-22):** a second flavour — `attacker/Dockerfile.desktop` →
   `zaplabs/attacker-desktop` (~3–4 GB): **noVNC** (Xvfb + fluxbox + x11vnc + websockify) streaming a
   Linux desktop with **Burp Suite CE + OWASP ZAP + Firefox** (Burp/ZAP launched from the terminal via

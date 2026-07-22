@@ -393,7 +393,7 @@ class SPA {
   // ================================================================
   async renderDashboard(container) {
     if (!container.innerHTML) container.innerHTML = this.renderDashboardSkeleton();
-    await Promise.all([this.loadProgress(), this.loadWallet(), this.loadAchievements(), this.loadSeason(), this.loadSeasonResults(), this.loadTargets()]);
+    await Promise.all([this.loadProgress(), this.loadWallet(), this.loadAchievements(), this.loadSeason(), this.loadSeasonResults()]);
     if (this.currentPage !== 'dashboard') return; // user navigated away before this resolved
     const completed = this.progress.filter(p => p.status === 'completed');
     // Points include partial per-level progress (every row's score), not just
@@ -536,21 +536,6 @@ class SPA {
           <div class="token-grid">${this.renderBadges(completed)}</div>
         </section>
 
-        <section class="deck-section deck-console-launch" data-nav="CONSOLE" data-depth="0.85">
-          <h2 class="sr-only">Attacker console</h2>
-          <article class="holo console-launch">
-            <div class="holo-kicker">${icon('terminal')} Attacker Console</div>
-            <p class="console-blurb">Attack a running target from the browser — no local tooling. Launch a lab from the <a href="#" data-goto="labs">Labs</a> page, then attack it from here.</p>
-            <div class="console-mode" role="radiogroup" aria-label="Console mode">
-              <button class="console-mode-btn on" data-variant="terminal" role="radio" aria-checked="true" type="button">${icon('terminal')} Terminal <span>curl · nmap · sqlmap</span></button>
-              <button class="console-mode-btn" data-variant="desktop" role="radio" aria-checked="false" type="button">${icon('crown')} Desktop GUI <span>Burp · ZAP · Firefox</span></button>
-            </div>
-            <div class="console-mode-note" id="consoleModeNote"></div>
-            <div class="console-targets">${this.renderConsoleTargets()}</div>
-            <button class="hud-btn" id="consoleBare" type="button" title="Open the console with no target attached (practice / try commands)">Open console without a target</button>
-          </article>
-        </section>
-
         <section class="deck-section deck-achievements" data-nav="ACHIEVEMENTS" data-depth="0.85">
           <h2 class="sr-only">Achievements & season</h2>
           <article class="holo ach-panel">
@@ -586,39 +571,6 @@ class SPA {
 
     // First-run CTA → jump straight into the Labs page.
     container.querySelector('#startFirstLab')?.addEventListener('click', () => this.navigate('labs'));
-
-    // Attacker console: pick a mode (terminal/desktop), then attack a target or open a bare box.
-    container.querySelector('[data-goto="labs"]')?.addEventListener('click', (e) => { e.preventDefault(); this.navigate('labs'); });
-    const modeNote = container.querySelector('#consoleModeNote');
-    const paintMode = () => {
-      container.querySelectorAll('.console-mode-btn').forEach(b => {
-        const on = b.dataset.variant === this.consoleVariant;
-        b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false');
-      });
-      if (modeNote) {
-        if (this.consoleVariant === 'desktop' && !this.consoleImages.desktop) {
-          modeNote.className = 'console-mode-note warn';
-          modeNote.textContent = 'Desktop image not built yet — run: bash attacker/build-desktop.sh';
-        } else if (this.consoleVariant === 'desktop') {
-          modeNote.className = 'console-mode-note';
-          modeNote.textContent = 'Full Linux desktop (Burp CE · ZAP · Firefox) streamed in the browser. Heavier — takes ~15s to boot.';
-        } else {
-          modeNote.className = 'console-mode-note';
-          modeNote.textContent = '';
-        }
-      }
-    };
-    container.querySelectorAll('.console-mode-btn').forEach(b => {
-      b.addEventListener('click', () => { this.consoleVariant = b.dataset.variant; paintMode(); });
-    });
-    paintMode();
-    container.querySelector('#consoleBare')?.addEventListener('click', () => this.openAttackConsole('', null, this.consoleVariant));
-    container.querySelectorAll('.ct-attack').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const lab = LABS.find(l => l.id === Number(btn.dataset.labId)) || null;
-        this.openAttackConsole(btn.dataset.url, lab, this.consoleVariant);
-      });
-    });
 
     // Waypoint focus no longer pops a HUD panel — the flythrough speaks for
     // itself and the transient popup read as an unwanted toast on scroll.
@@ -724,10 +676,17 @@ class SPA {
           </article>
         </section>
 
+        <section class="deck-section deck-console-launch" data-nav="CONSOLE" data-depth="0.75">
+          <h2 class="sr-only">Attacker console</h2>
+          <article class="holo console-launch" id="labsConsoleCard">${this.renderConsolePanel()}</article>
+        </section>
+
       </div>
     `, () => {
       this._labsContainer = container; // reused to refresh rows after a flag solve
       this.setupLabsEvents(container);
+      this.bindConsolePanel(container);   // works with current data immediately…
+      this.refreshLabsConsole(container); // …then loads live targets + image status and rebinds
       this.deck = new DashboardDeck(container);
       this.deck.init(this.bg);
       if (this.bg) this.bg.setDeck(this.deck);
@@ -1506,6 +1465,60 @@ class SPA {
       if (t.ok) this.targets = t.targets || [];
       if (s.ok && s.images) this.consoleImages = s.images;
     } catch { /* keep prior */ }
+  }
+
+  // The attacker-console panel (mode toggle + live targets + bare launch). Lives on the Labs
+  // page, under the catalog — you attack the labs you launch, so it sits with them.
+  renderConsolePanel() {
+    const on = (v) => this.consoleVariant === v;
+    return `
+      <div class="holo-kicker">${icon('terminal')} Attacker Console</div>
+      <p class="console-blurb">Attack a running target from the browser — no local tooling. Launch a lab above, then attack it here.</p>
+      <div class="console-mode" role="radiogroup" aria-label="Console mode">
+        <button class="console-mode-btn ${on('terminal') ? 'on' : ''}" data-variant="terminal" role="radio" aria-checked="${on('terminal')}" type="button">${icon('terminal')} Terminal <span>curl · nmap · sqlmap</span></button>
+        <button class="console-mode-btn ${on('desktop') ? 'on' : ''}" data-variant="desktop" role="radio" aria-checked="${on('desktop')}" type="button">${icon('crown')} Desktop GUI <span>Burp · ZAP · Firefox</span></button>
+      </div>
+      <div class="console-mode-note" id="consoleModeNote"></div>
+      <div class="console-targets">${this.renderConsoleTargets()}</div>
+      <button class="hud-btn" id="consoleBare" type="button" title="Open the console with no target attached (practice / try commands)">Open console without a target</button>
+    `;
+  }
+
+  // Wire the console panel's controls (mode toggle + attack/bare launch) within `scope`.
+  bindConsolePanel(scope) {
+    const modeNote = scope.querySelector('#consoleModeNote');
+    const paintMode = () => {
+      scope.querySelectorAll('.console-mode-btn').forEach(b => {
+        const sel = b.dataset.variant === this.consoleVariant;
+        b.classList.toggle('on', sel); b.setAttribute('aria-checked', sel ? 'true' : 'false');
+      });
+      if (modeNote) {
+        if (this.consoleVariant === 'desktop' && !this.consoleImages.desktop) {
+          modeNote.className = 'console-mode-note warn';
+          modeNote.textContent = 'Desktop image not built yet — run: bash attacker/build-desktop.sh';
+        } else if (this.consoleVariant === 'desktop') {
+          modeNote.className = 'console-mode-note';
+          modeNote.textContent = 'Full Linux desktop (Burp CE · ZAP · Firefox) streamed in the browser. Heavier — takes ~15s to boot.';
+        } else {
+          modeNote.className = 'console-mode-note'; modeNote.textContent = '';
+        }
+      }
+    };
+    scope.querySelectorAll('.console-mode-btn').forEach(b =>
+      b.addEventListener('click', () => { this.consoleVariant = b.dataset.variant; paintMode(); }));
+    paintMode();
+    scope.querySelector('#consoleBare')?.addEventListener('click', () => this.openAttackConsole('', null, this.consoleVariant));
+    scope.querySelectorAll('.ct-attack').forEach(btn => btn.addEventListener('click', () => {
+      const lab = LABS.find(l => l.id === Number(btn.dataset.labId)) || null;
+      this.openAttackConsole(btn.dataset.url, lab, this.consoleVariant);
+    }));
+  }
+
+  // Load live targets + image status, then (re)render the console card and rebind it.
+  async refreshLabsConsole(container) {
+    await this.loadTargets();
+    const card = container.querySelector('#labsConsoleCard');
+    if (card) { card.innerHTML = this.renderConsolePanel(); this.bindConsolePanel(container); }
   }
 
   // Rows of running targets, each with an "Attack" button; empty state when nothing's live.
