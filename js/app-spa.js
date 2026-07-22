@@ -817,7 +817,8 @@ class SPA {
               <span class="inst-timer" id="instTimer" title="time left">--:--</span>
             </div>
             <div class="inst-actions">
-              <button class="hud-btn accent" id="instConsole" type="button" title="Open an in-browser attacker terminal (curl, sqlmap, nmap…) pointed at this target">${icon('terminal')} Attack console</button>
+              <button class="hud-btn accent" id="instConsole" type="button" title="Open an in-browser terminal (curl, sqlmap, nmap…) pointed at this target">${icon('terminal')} Terminal</button>
+              <button class="hud-btn accent" id="instConsoleDesktop" type="button" title="Open a full Linux desktop GUI (Burp CE · ZAP · Firefox) pointed at this target">${icon('crown')} Desktop GUI</button>
               <button class="hud-btn" id="instExtend" type="button">+15 min</button>
               <button class="hud-btn danger" id="instTerminate" type="button">Terminate</button>
             </div>
@@ -1033,7 +1034,8 @@ class SPA {
       try { await fetch(`/api/labs/${lab.id}/instances/current`, { method: 'DELETE', headers: await authHeaders() }); } catch { /* ignore */ }
       showIdle('Instance terminated.');
     });
-    overlay.querySelector('#instConsole').addEventListener('click', () => this.openAttackConsole(liveUrl, lab));
+    overlay.querySelector('#instConsole').addEventListener('click', () => this.openAttackConsole(liveUrl, lab, 'terminal'));
+    overlay.querySelector('#instConsoleDesktop').addEventListener('click', () => this.openAttackConsole(liveUrl, lab, 'desktop'));
     // Labs with no container yet: disable launch, explain, and skip the resume
     // check (there can be no instance). Prevents a dead-end 404 on launch.
     if (!hasContainer) {
