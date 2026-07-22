@@ -852,6 +852,8 @@ class SPA {
       overlay.classList.remove('show');
       document.removeEventListener('keydown', onKey);
       setTimeout(() => overlay.remove(), 200);
+      // A lab may have been launched/terminated in here → refresh the console's target list.
+      if (this.currentPage === 'labs' && this._labsContainer) this.refreshLabsConsole(this._labsContainer);
     };
     const onKey = (e) => { if (e.key === 'Escape') close(); };
     document.addEventListener('keydown', onKey);

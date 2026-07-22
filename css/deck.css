@@ -1509,6 +1509,9 @@ body {
   padding: 20px;
   text-align: center;
 }
+/* The class sets display:flex, which beats the UA [hidden]{display:none}; without this the
+   status overlay stays over the iframe and swallows clicks/keystrokes (can't type in the box). */
+.console-status[hidden] { display: none; }
 .hud-btn.accent { border-color: var(--accent-border); color: var(--accent); }
 .hud-btn.accent:hover { background: var(--accent-dim); }
 

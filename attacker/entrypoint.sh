@@ -17,6 +17,6 @@ PROFILE
 
 # --writable lets the browser send keystrokes; a login bash gives the MOTD + prompt.
 # Bind to all interfaces inside the container; the host only exposes the mapped port.
-exec ttyd --writable --port "${PORT}" --interface 0.0.0.0 \
-  --title-format "ZAP-LABS attacker" \
-  bash -l
+# NB: keep the command last and use no bogus flags — an unrecognized ttyd option gets
+# folded into the "start command" and every session dies with execvp failed.
+exec ttyd --writable --port "${PORT}" --interface 0.0.0.0 /bin/bash -l
