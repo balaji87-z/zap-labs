@@ -150,6 +150,8 @@ class SPA {
     this.progress = [];
     this.catalog = {}; // id -> { points, hasContainer } from the server (single source of truth)
     this.wallet = { coins: null, unlocks: new Set() }; // ZAP coins + owned walkthroughs
+    this.achievements = { earned: [], catalog: [] };   // badge wall (server-evaluated)
+    this.season = { board: [], season: null };         // current-season leaderboard
     this.securityLevel = localStorage.getItem('security_level') || 'low';
     this.notifications = new Notifications();
     this.chartTooltip = new ChartTooltip();
@@ -387,7 +389,7 @@ class SPA {
   // ================================================================
   async renderDashboard(container) {
     if (!container.innerHTML) container.innerHTML = this.renderDashboardSkeleton();
-    await Promise.all([this.loadProgress(), this.loadWallet()]);
+    await Promise.all([this.loadProgress(), this.loadWallet(), this.loadAchievements(), this.loadSeason()]);
     if (this.currentPage !== 'dashboard') return; // user navigated away before this resolved
     const completed = this.progress.filter(p => p.status === 'completed');
     // Points include partial per-level progress (every row's score), not just
@@ -528,6 +530,18 @@ class SPA {
         <section class="deck-section" data-nav="BADGES" data-depth="0.85">
           <h2 class="sr-only">Badges</h2>
           <div class="token-grid">${this.renderBadges(completed)}</div>
+        </section>
+
+        <section class="deck-section deck-achievements" data-nav="ACHIEVEMENTS" data-depth="0.85">
+          <h2 class="sr-only">Achievements & season</h2>
+          <article class="holo ach-panel">
+            <div class="holo-kicker">Achievements <span class="ach-count">${this.achievements.earned.length}/${this.achievements.catalog.length || '—'}</span></div>
+            <div class="ach-grid">${this.renderAchievements()}</div>
+          </article>
+          <article class="holo season-panel">
+            <div class="holo-kicker">Weekly Season ${this.season.season ? `<span class="season-id">${escHtml(this.season.season.id)}</span>` : ''}</div>
+            <div class="season-board">${this.renderSeasonBoard()}</div>
+          </article>
         </section>
 
         <section class="deck-section" data-nav="LOG" data-depth="0.85">
@@ -790,6 +804,7 @@ class SPA {
               <span class="inst-timer" id="instTimer" title="time left">--:--</span>
             </div>
             <div class="inst-actions">
+              <button class="hud-btn accent" id="instConsole" type="button" title="Open an in-browser attacker terminal (curl, sqlmap, nmap…) pointed at this target">${icon('terminal')} Attack console</button>
               <button class="hud-btn" id="instExtend" type="button">+15 min</button>
               <button class="hud-btn danger" id="instTerminate" type="button">Terminate</button>
             </div>
@@ -930,6 +945,7 @@ class SPA {
     const timerEl = overlay.querySelector('#instTimer');
     const launchBtn = overlay.querySelector('#instLaunch');
     let expiresAt = 0;
+    let liveUrl = null; // the running target's URL — passed to the attacker console as its target
 
     const authHeaders = async () => {
       const { data: { session } } = await supabase.auth.getSession();
@@ -958,6 +974,7 @@ class SPA {
     };
     const showLive = (inst) => {
       expiresAt = inst.expiresAt;
+      liveUrl = inst.url;
       urlEl.href = inst.url;
       urlEl.textContent = `${inst.url} ↗`;
       idleView.hidden = true; liveView.hidden = false;
@@ -1001,6 +1018,7 @@ class SPA {
       try { await fetch(`/api/labs/${lab.id}/instances/current`, { method: 'DELETE', headers: await authHeaders() }); } catch { /* ignore */ }
       showIdle('Instance terminated.');
     });
+    overlay.querySelector('#instConsole').addEventListener('click', () => this.openAttackConsole(liveUrl, lab));
     // Labs with no container yet: disable launch, explain, and skip the resume
     // check (there can be no instance). Prevents a dead-end 404 on launch.
     if (!hasContainer) {
@@ -1065,8 +1083,18 @@ class SPA {
           ? `Lab complete: ${lab.title} (+${data.awarded} pts${coinBit})`
           : `${String(data.level || level).toUpperCase()} solved (+${data.awarded} pts${coinBit}) — ${left} level${left === 1 ? '' : 's'} left`;
         this.notifications.show(msg, 'success', 4000);
+        // First blood: this player was the FIRST to solve this level of this lab.
+        if (data.firstBlood) {
+          celebrate(window.innerWidth / 2, 120, 90);
+          setTimeout(() => this.notifications.show(`🩸 FIRST BLOOD — you're the first to solve the ${String(data.level || level).toUpperCase()} level of ${lab.title}!`, 'success', 6000), 500);
+        }
+        // Newly-unlocked achievements (server-evaluated).
+        (data.newAchievements || []).forEach((a, i) => {
+          setTimeout(() => this.notifications.show(`🏅 Achievement unlocked — ${a.name}: ${a.desc}`, 'success', 6000), 1000 + i * 900);
+        });
         ui.close();
         await this.loadProgress();
+        await this.loadAchievements();
         if (this._labsContainer) this.filterLabs(this._labsContainer);
       } else {
         ui.msg.className = 'launch-msg err';
@@ -1345,6 +1373,112 @@ class SPA {
   updateCoinHud() {
     const el = document.querySelector('.hero-coins b');
     if (el && this.wallet?.coins != null) el.textContent = this.wallet.coins;
+  }
+
+  // The signed-in user's achievement wall (earned + full catalog). Server-evaluated.
+  async loadAchievements() {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch('/api/achievements', { headers: { Authorization: `Bearer ${session?.access_token || ''}` } });
+      const data = await res.json();
+      if (data.ok) this.achievements = { earned: data.earned || [], catalog: data.catalog || [] };
+    } catch { /* keep prior on transient failure */ }
+  }
+
+  // Current-season leaderboard (public, sanitized to username + points).
+  async loadSeason() {
+    try {
+      const res = await fetch('/api/leaderboard/season');
+      const data = await res.json();
+      if (data.ok) this.season = { board: data.board || [], season: data.season || null };
+    } catch { /* keep prior */ }
+  }
+
+  // Achievement tiles: earned ones lit, locked ones dimmed with their unlock hint.
+  renderAchievements() {
+    const cat = this.achievements.catalog;
+    if (!cat.length) return '<div class="ach-empty">// achievements load when the server is configured</div>';
+    return cat.map(a => `
+      <div class="ach-tile ${a.earned ? 'earned' : 'locked'}" title="${escHtml(a.desc)}">
+        <span class="ach-ico" aria-hidden="true">${icon(a.icon) || icon('medal')}</span>
+        <span class="ach-name">${escHtml(a.name)}</span>
+        <span class="ach-desc">${escHtml(a.desc)}</span>
+      </div>`).join('');
+  }
+
+  // Weekly-season standings; empty state until someone scores this week.
+  renderSeasonBoard() {
+    const board = this.season.board;
+    if (!board.length) return '<div class="ach-empty">// no scores yet this season — solve a level to claim the top spot</div>';
+    const me = (this.user?.user_metadata?.username || this.user?.email?.split('@')[0] || '').toLowerCase();
+    return `<ol class="season-list">${board.map(row => `
+      <li class="season-row ${row.username.toLowerCase() === me ? 'is-me' : ''}">
+        <span class="season-rank">#${row.rank}</span>
+        <span class="season-name">${escHtml(row.username)}</span>
+        <span class="season-pts">${row.points}</span>
+      </li>`).join('')}</ol>`;
+  }
+
+  // In-browser attacker console: spin up (or reuse) a per-user ttyd terminal box preloaded
+  // with a pentest toolkit, pointed at `target` (the live lab URL), and embed it full-screen.
+  async openAttackConsole(target, lab) {
+    // Tear down any prior overlay so we never stack two consoles.
+    document.querySelector('.console-overlay')?.remove();
+    const overlay = document.createElement('div');
+    overlay.className = 'console-overlay';
+    overlay.innerHTML = `
+      <div class="console-shell">
+        <div class="console-bar">
+          <span class="console-title">${icon('terminal')} ATTACKER CONSOLE${lab ? ` · ${escHtml(lab.title)}` : ''}</span>
+          <span class="console-target">${target ? `target: ${escHtml(target)}` : 'no target attached'}</span>
+          <span class="console-spacer"></span>
+          <button class="hud-btn" id="consoleReconnect" type="button">Reconnect</button>
+          <button class="hud-btn danger" id="consoleKill" type="button">Terminate</button>
+          <button class="console-close" id="consoleClose" type="button" aria-label="Close">✕</button>
+        </div>
+        <div class="console-body">
+          <div class="console-status" id="consoleStatus">${icon('server')} spinning up your attacker box…</div>
+          <iframe class="console-frame" id="consoleFrame" title="Attacker terminal" hidden></iframe>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    requestAnimationFrame(() => overlay.classList.add('show'));
+
+    const statusEl = overlay.querySelector('#consoleStatus');
+    const frame = overlay.querySelector('#consoleFrame');
+    const close = () => { overlay.classList.remove('show'); setTimeout(() => overlay.remove(), 200); };
+    const authHeaders = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      return { 'content-type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}` };
+    };
+    const mount = (url) => {
+      // ttyd needs ~1s to bind; give it a beat, then embed. The iframe itself retries its
+      // websocket, and "Reconnect" reloads if the user got there first.
+      statusEl.hidden = false; frame.hidden = true;
+      setTimeout(() => { frame.src = url; frame.hidden = false; statusEl.hidden = true; }, 1300);
+    };
+
+    overlay.querySelector('#consoleClose').addEventListener('click', close);
+    overlay.querySelector('#consoleReconnect').addEventListener('click', () => { if (frame.src) frame.src = frame.src; });
+    overlay.querySelector('#consoleKill').addEventListener('click', async () => {
+      try { await fetch('/api/attacker/instance', { method: 'DELETE', headers: await authHeaders() }); } catch { /* ignore */ }
+      this.notifications.show('Attacker console terminated.', 'info', 2500);
+      close();
+    });
+
+    try {
+      const res = await fetch('/api/attacker/instance', {
+        method: 'POST', headers: await authHeaders(), body: JSON.stringify({ target: target || '' }),
+      });
+      const data = await res.json();
+      if (data.ok && data.instance) {
+        mount(data.instance.url);
+      } else {
+        statusEl.innerHTML = `⚠ ${escHtml(data.error || 'Could not start the console.')}`;
+      }
+    } catch {
+      statusEl.innerHTML = '⚠ Network error starting the console — is the server running?';
+    }
   }
 
   labHasContainer(labId) {

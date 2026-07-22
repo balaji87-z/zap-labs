@@ -905,5 +905,45 @@ From a whole-codebase review, the highest-leverage non-lab improvements:
   a fuller `app-spa.js` DOM-controller split + a11y/mobile pass and a client build/minify for
   `three-bg.js` (all need browser verification, not attempted here).
 
+## 16. Engagement features (2026-07-22): attacker console + achievements/first-blood/seasons
+
+Two flagship features added (npm test **57 → 68**; all pure logic unit-tested).
+
+### 16.1 In-browser attacker console (the "web Kali")
+Per-user, ephemeral **ttyd web terminal** preloaded with a pentest toolkit, so learners exploit
+labs from the browser without installing anything.
+- **Image `attacker/`** (`zaplabs/attacker`, alpine): `ttyd` + `curl/wget/nmap/sqlmap/nc/dig/openssl/
+  python3/jq/git` + a bundled `wordlist.txt` + a themed MOTD (`motd.sh`) that shows `$TARGET` and
+  example commands. **Build once: `bash attacker/build.sh`** (not built on this box yet).
+- **`server/attacker/manager.js`** — its own `zaplabs.attacker=1` label namespace + reaper (separate
+  from the lab manager). One box per user, `MAX_ATTACKERS=10`, TTL 30 min, port band **35000–35999**
+  (above the labs' 34xxx). Same hardening (cap-drop ALL, no-new-privileges, mem/pids caps, ephemeral).
+  Reaches host-published lab ports via `ExtraHosts: host.docker.internal:host-gateway`;
+  `reachableTarget()` rewrites `localhost/127.0.0.1` → `host.docker.internal` (unit-tested).
+- **`server/attacker/routes.js`** mounted at **`/api/attacker`** (`status`/`instance` GET/POST/DELETE/
+  extend), rate-limited, auth like the lab routes. Reaper started in `index.js` boot.
+- **SPA:** "⚡ Attack console" button in the launch modal's live-instance row → `openAttackConsole()`
+  spins up (or reuses) the box, embeds ttyd full-screen (`.console-overlay`), pointed at the live
+  target. **NOTE:** the ttyd box has no auth (parity with lab targets — random high port, per-user,
+  ephemeral); acceptable for the training threat model, harden with a per-box token before public prod.
+
+### 16.2 Achievements, first-blood & seasons
+- **Pure modules (unit-tested):** `server/achievements.js` (10 achievements + `evaluate(ctx)`/
+  `newlyEarned`), `server/seasons.js` (ISO-week `seasonId`/`currentSeason`). Tests: `achievements.test.js`
+  (5), `seasons.test.js` (4), `attacker/manager.test.js` (2).
+- **`server/achievements-store.js`** (service role, wallet.js pattern): `recordSolve()` claims first
+  blood (race-safe via the `first_bloods` composite PK), adds season points, and unlocks newly-earned
+  achievements; plus `getUserAchievements` / `getSeasonLeaderboard` / `getRecentFirstBloods` (usernames
+  joined server-side since `users` is select-own). All best-effort — a hiccup never fails a saved solve.
+- **Schema:** appended **section 7 to `supabase_setup.sql`** — `first_bloods`, `user_achievements`,
+  `season_scores` (server-write-only; `user_achievements` select-own; leaderboards via endpoints).
+  **DEPLOY STEP: re-run `supabase_setup.sql`** (idempotent) to create the three tables.
+- **Wiring:** `/submit` calls `recordSolve` (on a newly-solved level) and returns `firstBlood` +
+  `newAchievements` + `season`. New read endpoints: **`/api/achievements`**, **`/api/leaderboard/season`**,
+  **`/api/first-bloods`** (all degrade to empty when unconfigured — live-verified).
+- **SPA:** solve toasts for 🩸 first blood + 🏅 achievements; a dashboard **Achievements grid** +
+  **weekly-season leaderboard** panel (`renderAchievements`/`renderSeasonBoard`, CSS in `deck.css`).
+  Added icons `flag/shield/crown/star/bolt/blood` to `js/icons.js`.
+
 *End of handoff. When in doubt, read `labs/_template/README.md` for the lab recipe and
 `server/labs.js` + `js/labs-data.js` for how a lab is wired into the platform.*

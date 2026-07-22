@@ -1,0 +1,33 @@
+# ZAP-LABS attacker box — a per-user, ephemeral web terminal (ttyd) preloaded with a
+# pentest toolkit, so learners can exploit labs from the browser without their own Kali.
+# Hardened at runtime by the attacker-manager (cap-drop ALL, no-new-privileges, mem/pids
+# caps, TTL'd). Reaches lab targets over the host gateway (host.docker.internal).
+FROM alpine:3.20
+
+# Toolkit: shell + HTTP + recon + injection. Kept to what Alpine packages so the image
+# stays small and reproducible (no source builds). ffuf/gobuster aren't in Alpine, so
+# directory brute-forcing is covered by a bundled wordlist + curl loops (see MOTD).
+RUN apk add --no-cache \
+      bash ttyd \
+      curl wget openssl netcat-openbsd bind-tools \
+      nmap nmap-scripts sqlmap \
+      python3 py3-pip py3-requests \
+      jq git nano vim less coreutils grep sed gawk ncurses \
+  && adduser -D -s /bin/bash hacker
+
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY motd.sh /home/hacker/.motd.sh
+COPY wordlist.txt /home/hacker/wordlist.txt
+RUN chmod +x /usr/local/bin/entrypoint.sh /home/hacker/.motd.sh \
+  && chown -R hacker:hacker /home/hacker
+
+USER hacker
+WORKDIR /home/hacker
+ENV PORT=3000 TERM=xterm-256color
+EXPOSE 3000
+
+# ttyd serves the terminal over HTTP on / — a plain GET is a fine liveness probe.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=6 \
+  CMD wget -qO- "http://127.0.0.1:${PORT}" >/dev/null 2>&1 || exit 1
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

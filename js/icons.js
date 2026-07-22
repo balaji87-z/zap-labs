@@ -44,6 +44,12 @@ const NAMED = {
   server: S('<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/>'),
   terminal: S('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3"/><path d="M13 15h4"/>'),
   windows: S('<path d="M3 5.5 10.5 4v7.5H3Z"/><path d="M12.5 3.7 21 2.5v9h-8.5Z"/><path d="M3 12.5h7.5V20L3 18.5Z"/><path d="M12.5 12.5H21v9l-8.5-1.2Z"/>'),
+  flag:   S('<path d="M4 21V4"/><path d="M4 4h11l-1.5 4H20l-1.5 4H4"/>'),
+  shield: S('<path d="M12 3 5 6v5c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6Z"/>'),
+  crown:  S('<path d="M3 8l3.5 3L12 5l5.5 6L21 8l-2 10H5Z"/>'),
+  star:   S('<path d="M12 3.5 14.6 9l6 .5-4.6 3.9 1.5 5.9L12 15.9 6.5 19.2 8 13.4 3.4 9.5l6-.5Z"/>', { fill: 'currentColor', sw: 1.2 }),
+  bolt:   S('<path d="M13 2 4.5 13H11l-1 9 9.5-12H13Z"/>', { fill: 'currentColor', sw: 1.5 }),
+  blood:  S('<path d="M12 3c.6 3 3 4.6 3.9 6.8A5 5 0 1 1 7 12c0-1 .4-1.9.9-2.5C9 11 10 11 10 11c-.5-2.6.6-6 2-8Z"/>', { fill: 'currentColor', sw: 1.5 }),
 };
 
 export function moduleIcon(id) { return MODULE_ICONS[id] || NAMED.target; }

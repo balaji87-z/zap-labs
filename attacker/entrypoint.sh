@@ -1,0 +1,22 @@
+#!/bin/bash
+# Attacker-box entrypoint: wire the target into the shell env + MOTD, then hand the
+# user a real interactive bash over ttyd. The manager passes TARGET already rewritten
+# to something reachable from inside the container (host.docker.internal:<port>).
+set -e
+PORT="${PORT:-3000}"
+TARGET="${TARGET:-}"
+
+# A login shell sources ~/.bash_profile — print the MOTD and export TARGET there so
+# every session (and reconnect) sees it.
+cat > /home/hacker/.bash_profile <<PROFILE
+export TARGET="${TARGET}"
+export PS1='\[\e[38;5;45m\]zap\[\e[0m\]@\[\e[38;5;213m\]attacker\[\e[0m\]:\w\$ '
+alias ll='ls -la'
+[ -f ~/.motd.sh ] && bash ~/.motd.sh
+PROFILE
+
+# --writable lets the browser send keystrokes; a login bash gives the MOTD + prompt.
+# Bind to all interfaces inside the container; the host only exposes the mapped port.
+exec ttyd --writable --port "${PORT}" --interface 0.0.0.0 \
+  --title-format "ZAP-LABS attacker" \
+  bash -l

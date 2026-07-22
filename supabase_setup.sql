@@ -204,3 +204,61 @@ left join (
   group by user_id
 ) bf on bf.user_id = u.id
 on conflict (user_id) do nothing;
+
+-- =============================================================================
+-- 7) Achievements, first-blood & seasons — SERVER-WRITE ONLY. Read via server
+--    endpoints (service role): /api/achievements, /api/leaderboard/season,
+--    /api/first-bloods. The leaderboard join to usernames must happen server-side
+--    because public.users is select-own for clients.
+-- =============================================================================
+
+-- 7a) first_bloods — the FIRST solver of each (lab, level). The composite PK makes
+--     the claim race-safe: exactly one insert wins, everyone else gets a 409.
+create table if not exists public.first_bloods (
+  lab_id     integer not null,
+  level      text    not null,
+  user_id    uuid    not null references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (lab_id, level)
+);
+create index if not exists first_bloods_user_idx    on public.first_bloods(user_id);
+create index if not exists first_bloods_created_idx on public.first_bloods(created_at desc);
+
+-- 7b) user_achievements — one row per earned achievement (idempotent unlock).
+create table if not exists public.user_achievements (
+  user_id     uuid not null references auth.users(id) on delete cascade,
+  achievement text not null,
+  earned_at   timestamptz not null default now(),
+  primary key (user_id, achievement)
+);
+
+-- 7c) season_scores — per-(season, user) points earned within an ISO-week season
+--     (the weekly leaderboard; lifetime score in user_progress is untouched).
+create table if not exists public.season_scores (
+  season_id  text not null,
+  user_id    uuid not null references auth.users(id) on delete cascade,
+  points     integer not null default 0,
+  updated_at timestamptz not null default now(),
+  primary key (season_id, user_id)
+);
+create index if not exists season_scores_board_idx on public.season_scores(season_id, points desc);
+
+alter table public.first_bloods       enable row level security;
+alter table public.user_achievements  enable row level security;
+alter table public.season_scores      enable row level security;
+
+-- Clients may read their OWN achievements (own badge wall); first_bloods/season_scores
+-- are surfaced only through the sanitized server endpoints, so no client select policy.
+drop policy if exists "user_achievements select own" on public.user_achievements;
+create policy "user_achievements select own" on public.user_achievements
+  for select to authenticated using (auth.uid() = user_id);
+
+revoke insert, update, delete on public.first_bloods      from authenticated, anon;
+revoke insert, update, delete on public.user_achievements from authenticated, anon;
+revoke insert, update, delete on public.season_scores     from authenticated, anon;
+revoke select on public.first_bloods  from authenticated, anon;
+revoke select on public.season_scores from authenticated, anon;
+grant  select on public.user_achievements to authenticated;
+grant  select, insert, update, delete on public.first_bloods      to service_role;
+grant  select, insert, update, delete on public.user_achievements to service_role;
+grant  select, insert, update, delete on public.season_scores     to service_role;

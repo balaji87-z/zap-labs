@@ -1,0 +1,31 @@
+#!/bin/bash
+# Printed at the top of every attacker-box session.
+C='\e[38;5;45m'; M='\e[38;5;213m'; D='\e[38;5;245m'; R='\e[0m'; B='\e[1m'
+echo -e "${C}${B}"
+cat <<'BANNER'
+  ______ _____ _____       __      _____  _____
+ |___  //\   |  __ \      |  |    /\    _ \/ ____|
+    / //  \  | |__) |_____|  |   /  \  |_) | (___
+   / // /\ \ |  ___/______|  |  / /\ \ |  _ \\___ \
+  / // ____ \| |          |  |_/ ____ \| |_) |___) |
+ /_//_/    \_\_|          |____/_/    \_\____/_____/
+BANNER
+echo -e "${R}${D}          in-browser attacker console — real tools, real targets${R}\n"
+if [ -n "${TARGET}" ]; then
+  echo -e " ${B}TARGET${R}  \$TARGET = ${M}${TARGET}${R}"
+else
+  echo -e " ${D}No lab target attached — launch a lab first, then reopen the console.${R}"
+fi
+cat <<TIP
+
+ ${B}Toolkit${R}: curl  wget  nmap  sqlmap  nc  dig  openssl  python3  jq  git
+ ${B}Try${R}:
+   curl -i "\$TARGET/"                         # fingerprint the app
+   curl -s "\$TARGET/robots.txt"               # recon leaked paths
+   nmap -sV -p- \$(echo \$TARGET | sed -E 's#https?://##; s#/.*##')
+   sqlmap -u "\$TARGET/api/search?q=1" --batch  # automated SQLi
+   while read p; do curl -s -o /dev/null -w "%{http_code} \$p\\n" "\$TARGET/\$p"; done < ~/wordlist.txt
+
+ ${D}This box is yours, ephemeral, and expires automatically. Capture the FLAG{...}
+ then submit it back in ZAP-LABS to score.${R}
+TIP

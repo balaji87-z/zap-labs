@@ -5,13 +5,20 @@ const LAB_FLAGS = require('./labs');
 const makeAuth = require('./lab-manager/auth');
 const labManagerRoutes = require('./lab-manager/routes');
 const manager = require('./lab-manager/manager');
+const attackerRoutes = require('./attacker/routes');
+const attackerManager = require('./attacker/manager');
 const { pingDocker } = require('./lab-manager/docker');
 const { applySolve } = require('./scoring');
 const { WALKTHROUGH_COST, coinsForLevels } = require('./coins');
 const makeWallet = require('./wallet');
+const makeAchievements = require('./achievements-store');
 const { rateLimiter } = require('./ratelimit');
 const { makeKeyedMutex } = require('./locks');
 const { summarizeInstances, aggregateProgress } = require('./admin');
+
+// Number of labs that actually have a launchable target — the denominator for the
+// "complete every available lab" achievement (labs without a container can't be solved).
+const TOTAL_LABS = Object.values(LAB_FLAGS).filter((l) => l.container).length;
 
 // ── Minimal .env loader (no dotenv dependency) ──
 (function loadEnv() {
@@ -49,6 +56,9 @@ const resolveUserId = makeAuth({ SUPABASE_URL, SERVICE_KEY, CONFIGURED });
 // ZAP-coin store (service role). Coins are earned on solve and spent to unlock a
 // lab's full walkthrough — so students practise instead of reading the solution.
 const wallet = makeWallet({ SUPABASE_URL, SERVICE_KEY });
+
+// Achievements / first-blood / seasons store (service role, same pattern as the wallet).
+const achievements = makeAchievements({ SUPABASE_URL, SERVICE_KEY });
 
 // Public catalog: points + whether a container exists (NEVER flags). The client
 // uses this as the single source for per-level points and to grey out labs with
@@ -138,6 +148,43 @@ app.post('/api/labs/:id/unlock', async (req, res) => {
   }
 });
 
+// The signed-in user's achievement wall: earned + the full catalog (with earned flags).
+app.get('/api/achievements', async (req, res) => {
+  if (!CONFIGURED) return res.json({ ok: true, earned: [], catalog: [], configured: false });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  try {
+    return res.json({ ok: true, ...(await achievements.getUserAchievements(userId)), configured: true });
+  } catch (e) {
+    console.error('[achievements] load failed:', e.message);
+    return res.status(502).json({ ok: false, error: 'Could not load achievements.' });
+  }
+});
+
+// Current-season leaderboard (public read; sanitized to username + points). No auth needed —
+// it's a scoreboard — but harmless when unconfigured (returns empty).
+app.get('/api/leaderboard/season', async (_req, res) => {
+  if (!CONFIGURED) return res.json({ ok: true, board: [], season: null, configured: false });
+  try {
+    const limit = 20;
+    return res.json({ ok: true, ...(await achievements.getSeasonLeaderboard({ limit })), configured: true });
+  } catch (e) {
+    console.error('[leaderboard] load failed:', e.message);
+    return res.status(502).json({ ok: false, error: 'Could not load the leaderboard.' });
+  }
+});
+
+// Recent first bloods for the activity feed (public, sanitized).
+app.get('/api/first-bloods', async (_req, res) => {
+  if (!CONFIGURED) return res.json({ ok: true, firstBloods: [], configured: false });
+  try {
+    return res.json({ ok: true, firstBloods: await achievements.getRecentFirstBloods({ limit: 15 }), configured: true });
+  } catch (e) {
+    console.error('[first-bloods] load failed:', e.message);
+    return res.status(502).json({ ok: false, error: 'Could not load first bloods.' });
+  }
+});
+
 // ── Instructor/admin overview (read-only). Gated on the caller's users.role === 'admin'
 //    (server-side, service role — the client can't set its own role). Shows live instances
 //    (from the manager) + platform completion stats (from user_progress). No flags exposed.
@@ -182,6 +229,9 @@ app.get('/api/admin/overview', async (req, res) => {
 // Lab instance lifecycle (launch/status/extend/terminate). Mounted before the
 // submit route below and before static — all under /api/labs.
 app.use('/api/labs', labManagerRoutes(resolveUserId));
+
+// Per-user in-browser attacker console (ttyd web terminal + pentest toolkit).
+app.use('/api/attacker', attackerRoutes(resolveUserId));
 
 // ============================================================================
 // CONTROL PLANE (trusted zone): validate a submitted flag SERVER-SIDE and write
@@ -292,6 +342,22 @@ app.post('/api/labs/:id/submit', submitLimiter, async (req, res) => {
     payload.coins = null;
   }
 
+  // 3c) Record first-blood + season points + newly-earned achievements (best-effort:
+  //     the solve is already saved, so a hiccup here never fails it). Only runs when a
+  //     level was NEWLY solved (a repeat awards nothing → nothing to record).
+  if (!payload.already) {
+    try {
+      const rec = await achievements.recordSolve({
+        userId, labId, level: payload.level, awarded: payload.awarded, totalLabs: TOTAL_LABS,
+      });
+      payload.firstBlood = rec.firstBlood;
+      payload.newAchievements = rec.newAchievements;
+      payload.season = rec.season;
+    } catch (e) {
+      console.error('[submit] achievements record failed:', e.message);
+    }
+  }
+
   // 4) Auto-terminate the solved instance (best-effort; never fails the response).
   //    Set AUTO_TERMINATE_ON_SOLVE=false to keep the box up after a solve.
   if (process.env.AUTO_TERMINATE_ON_SOLVE !== 'false') {
@@ -324,6 +390,8 @@ if (require.main === module) {
       console.log(`  routing: ${manager.routingMode}${manager.routingMode === 'traefik' ? ` (network ${manager.labNetwork} — Traefik must be up)` : ' (published host ports)'}`);
       try { await manager.init(); } catch (e) { console.log(`  routing init warning: ${e.message}`); }
       manager.startReaper(); // reap expired instances every 30s (+ once now)
+      attackerManager.startReaper(); // reap expired attacker consoles too
+      console.log(`  attacker console: ${(await attackerManager.imageBuilt()) ? 'image ready' : 'image NOT built — run: bash attacker/build.sh'}`);
     }
   });
 }

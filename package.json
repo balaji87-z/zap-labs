@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node server/index.js",
-    "test": "node --test server/*.test.js server/lab-manager/*.test.js js/*.test.js",
+    "test": "node --test server/*.test.js server/lab-manager/*.test.js server/attacker/*.test.js js/*.test.js",
     "smoke": "bash labs/smoke-test.sh"
   },
   "keywords": [],
