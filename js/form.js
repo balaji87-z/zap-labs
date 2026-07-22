@@ -78,6 +78,7 @@ export class FormHandler {
     const btn = this.loginBtn.querySelector('.btn-text');
     const toggleLink = document.getElementById('authToggle');
     const usernameField = document.getElementById('usernameField');
+    const consentField = document.getElementById('consentField');
 
     if (this.isRegisterMode) {
       title.textContent = 'CREATE ACCOUNT';
@@ -85,12 +86,14 @@ export class FormHandler {
       btn.textContent = 'REGISTER';
       toggleLink.textContent = 'Sign in';
       if (usernameField) usernameField.style.display = 'block';
+      if (consentField) consentField.style.display = 'block';
     } else {
       title.textContent = 'SYSTEM ACCESS';
       subtitle.textContent = 'authenticate to proceed';
       btn.textContent = 'INITIALIZE LINK';
       toggleLink.textContent = 'Sign up';
       if (usernameField) usernameField.style.display = 'none';
+      if (consentField) consentField.style.display = 'none';
     }
 
     this.clearErrors();
@@ -273,6 +276,15 @@ export class FormHandler {
     }
 
     if (!this.validateEmail() || !this.validatePassword()) {
+      return;
+    }
+
+    // Public-launch requirement: explicit agreement to Terms + Privacy before an account is created.
+    const consent = document.getElementById('consentCheckbox');
+    if (consent && !consent.checked) {
+      this.showToast('Please accept the Terms & Privacy Policy to register', 'error');
+      const err = document.getElementById('consentError');
+      if (err) err.textContent = 'Required to create an account.';
       return;
     }
 

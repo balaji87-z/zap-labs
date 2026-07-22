@@ -981,5 +981,21 @@ threshold eval never grants it).
 - **SPA:** season panel shows the "win → champion + 100 coins" note + a **past-champions** list
   (`renderSeasonChampions`); the badge appears in the achievements grid. npm test **68 → 75**.
 
+## 17. Legal / consent UI (2026-07-23)
+Public-launch basics (all static/client-side — no server logic, no image rebuild):
+- **`privacy.html` + `terms.html`** — self-contained pages (shared `css/legal.css`) covering data
+  collected (email/username/progress/audit-logs incl. IP+UA), storage (localStorage only, no
+  tracking cookies), processors (Supabase/Resend), GDPR rights, and — critically for a hacking
+  platform — an **Acceptable-Use Policy** (only attack the provided labs; no unauthorised testing) +
+  liability disclaimer. Both carry a "template, not legal advice — have a lawyer review + fill the
+  `[…]` placeholders" banner.
+- **Signup consent checkbox** — `#consentField` in `index.html` (shown only in register mode via
+  `form.js` `toggleMode`); `handleRegister` blocks registration until it's checked. Footer `.legal-links`.
+- **Storage notice** — `js/cookie-notice.js` (self-injecting banner + styles, dismissal saved to
+  localStorage) included on `index.html` + `app.html`. Informational, NOT a consent gate — the app
+  uses only essential/functional storage (auth session + prefs), which is consent-exempt; add a real
+  consent gate only if analytics/tracking is ever introduced.
+- Verified: pages serve 200 (`/privacy.html`, `/terms.html`, `/css/legal.css`), JS clean, tests 77/77.
+
 *End of handoff. When in doubt, read `labs/_template/README.md` for the lab recipe and
 `server/labs.js` + `js/labs-data.js` for how a lab is wired into the platform.*

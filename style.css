@@ -641,3 +641,18 @@ body {
   border-color: rgba(255, 255, 255, 0.4);
   color: rgba(255, 255, 255, 0.8);
 }
+
+/* ── Signup consent checkbox + legal footer links ── */
+.consent-field { margin-top: 2px; }
+.consent-label {
+  align-items: flex-start;
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.6);
+}
+.consent-label .checkmark { flex: 0 0 14px; margin-top: 1px; }
+.consent-label a { color: var(--accent); text-decoration: none; }
+.consent-label a:hover { text-decoration: underline; }
+.legal-links { text-align: center; font-size: 11px; margin: 8px 0 0; }
+.legal-links a { color: rgba(255, 255, 255, 0.4); text-decoration: none; }
+.legal-links a:hover { color: var(--accent); }
