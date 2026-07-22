@@ -8,6 +8,9 @@
 const STARTING_COINS = 200;
 const WALKTHROUGH_COST = 50;
 
+// Paid to the #1 of a weekly season when it's settled at rollover (server/season-rollover.js).
+const SEASON_CHAMPION_COINS = 100;
+
 // Coins paid the FIRST time each level of a lab is solved.
 const LEVEL_REWARD = { low: 10, medium: 20, high: 30 };
 
@@ -17,4 +20,4 @@ function coinsForLevels(levels) {
   return levels.reduce((sum, l) => sum + (LEVEL_REWARD[l] || 0), 0);
 }
 
-module.exports = { STARTING_COINS, WALKTHROUGH_COST, LEVEL_REWARD, coinsForLevels };
+module.exports = { STARTING_COINS, WALKTHROUGH_COST, SEASON_CHAMPION_COINS, LEVEL_REWARD, coinsForLevels };

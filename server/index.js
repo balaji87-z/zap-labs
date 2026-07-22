@@ -12,6 +12,7 @@ const { applySolve } = require('./scoring');
 const { WALKTHROUGH_COST, coinsForLevels } = require('./coins');
 const makeWallet = require('./wallet');
 const makeAchievements = require('./achievements-store');
+const makeSeasonRollover = require('./season-rollover');
 const { rateLimiter } = require('./ratelimit');
 const { makeKeyedMutex } = require('./locks');
 const { summarizeInstances, aggregateProgress } = require('./admin');
@@ -59,6 +60,9 @@ const wallet = makeWallet({ SUPABASE_URL, SERVICE_KEY });
 
 // Achievements / first-blood / seasons store (service role, same pattern as the wallet).
 const achievements = makeAchievements({ SUPABASE_URL, SERVICE_KEY });
+
+// Weekly-season rollover: settles ended seasons (pays the champion). Runs on boot + hourly.
+const seasonRollover = makeSeasonRollover({ SUPABASE_URL, SERVICE_KEY, wallet });
 
 // Public catalog: points + whether a container exists (NEVER flags). The client
 // uses this as the single source for per-level points and to grey out labs with
@@ -171,6 +175,17 @@ app.get('/api/leaderboard/season', async (_req, res) => {
   } catch (e) {
     console.error('[leaderboard] load failed:', e.message);
     return res.status(502).json({ ok: false, error: 'Could not load the leaderboard.' });
+  }
+});
+
+// Past season champions ("hall of fame") — public, sanitized to username + reward.
+app.get('/api/leaderboard/season/results', async (_req, res) => {
+  if (!CONFIGURED) return res.json({ ok: true, results: [], configured: false });
+  try {
+    return res.json({ ok: true, results: await seasonRollover.getRecentResults({ limit: 8 }), configured: true });
+  } catch (e) {
+    console.error('[season-results] load failed:', e.message);
+    return res.status(502).json({ ok: false, error: 'Could not load season results.' });
   }
 });
 
@@ -384,6 +399,17 @@ if (require.main === module) {
   app.listen(PORT, async () => {
     console.log(`ZAP-LABS server on http://localhost:${PORT}`);
     console.log(`  labs API: ${CONFIGURED ? 'ready' : 'NOT configured — set SUPABASE_SERVICE_KEY in .env'}`);
+
+    // Weekly-season rollover: settle any ended-but-unsettled seasons now, then hourly.
+    // Independent of Docker (only needs Supabase). Best-effort — logged, retried next tick.
+    if (CONFIGURED) {
+      const runSettle = () => seasonRollover.settle()
+        .then((r) => { if (r.length) console.log(`  season rollover: settled ${r.length} season(s) — ${r.filter((x) => x.coins).length} champion(s) paid`); })
+        .catch((e) => console.error('  season rollover failed:', e.message));
+      runSettle();
+      setInterval(runSettle, 60 * 60 * 1000).unref(); // hourly; unref so it never holds the process open
+    }
+
     const dockerUp = await pingDocker();
     console.log(`  lab-manager: ${dockerUp ? 'Docker reachable — container labs live' : 'Docker NOT reachable — start Docker Desktop to launch labs'}`);
     if (dockerUp) {

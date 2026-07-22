@@ -36,4 +36,33 @@ function currentSeason(date = new Date()) {
   return { id: seasonId(date), start: start.toISOString(), end: end.toISOString() };
 }
 
-module.exports = { isoWeek, seasonId, weekStart, currentSeason };
+// Has the given season id already ended (i.e. it's before the current week)? Season ids
+// are zero-padded and lexically sortable, so a plain string compare is chronological.
+function hasEnded(id, date = new Date()) {
+  return String(id) < seasonId(date);
+}
+
+// Which season ids are ready to settle: those with recorded scores that have ENDED and
+// aren't already settled. Pure — the store feeds it the three id lists.
+function settleableSeasons(scoredIds, settledIds, date = new Date()) {
+  const settled = new Set(settledIds || []);
+  const out = new Set();
+  for (const id of scoredIds || []) if (id && hasEnded(id, date) && !settled.has(id)) out.add(id);
+  return [...out].sort();
+}
+
+// The winner of a settled season from its score rows. Highest points wins; ties break to
+// the EARLIEST to reach their total (updated_at), then user_id for determinism. Returns
+// null if there are no rows or nobody scored above zero (an empty season pays nobody).
+function pickWinner(rows) {
+  const scored = (rows || []).filter((r) => (r.points || 0) > 0);
+  if (!scored.length) return null;
+  return [...scored].sort((a, b) => {
+    if ((b.points || 0) !== (a.points || 0)) return (b.points || 0) - (a.points || 0);
+    const at = String(a.updated_at || ''), bt = String(b.updated_at || '');
+    if (at !== bt) return at < bt ? -1 : 1;                 // earlier reached the total
+    return String(a.user_id) < String(b.user_id) ? -1 : 1;  // stable final tiebreak
+  })[0];
+}
+
+module.exports = { isoWeek, seasonId, weekStart, currentSeason, hasEnded, settleableSeasons, pickWinner };

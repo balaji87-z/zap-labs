@@ -262,3 +262,19 @@ grant  select on public.user_achievements to authenticated;
 grant  select, insert, update, delete on public.first_bloods      to service_role;
 grant  select, insert, update, delete on public.user_achievements to service_role;
 grant  select, insert, update, delete on public.season_scores     to service_role;
+
+-- 7d) season_results — the settled outcome of each ended season (one row per season, the
+--     PK makes settlement idempotent so the champion is paid exactly once). SERVER-WRITE
+--     ONLY; surfaced via /api/leaderboard/season/results (sanitized).
+create table if not exists public.season_results (
+  season_id     text primary key,
+  winner_id     uuid references auth.users(id) on delete set null,
+  winner_points integer not null default 0,
+  reward_coins  integer not null default 0,
+  settled_at    timestamptz not null default now()
+);
+create index if not exists season_results_settled_idx on public.season_results(settled_at desc);
+
+alter table public.season_results enable row level security;
+revoke select, insert, update, delete on public.season_results from authenticated, anon;
+grant  select, insert, update, delete on public.season_results to service_role;

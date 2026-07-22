@@ -945,5 +945,23 @@ labs from the browser without installing anything.
   **weekly-season leaderboard** panel (`renderAchievements`/`renderSeasonBoard`, CSS in `deck.css`).
   Added icons `flag/shield/crown/star/bolt/blood` to `js/icons.js`.
 
+### 16.3 Season rollover rewards (weekly #1 payout)
+When an ISO-week season ends, it's **settled**: the #1 gets **100 coins** (`SEASON_CHAMPION_COINS`
+in `coins.js`) + the one-off **`season_champion`** badge (event achievement, `test:()=>false` so
+threshold eval never grants it).
+- **Pure (unit-tested):** `seasons.js` gained `hasEnded` / `settleableSeasons` / `pickWinner`
+  (highest points, tie → earliest `updated_at` → user_id). `season-rollover.test.js` (4) drives the
+  full settle against a fake PostgREST: pays once, **idempotent** (no double-pay), skips the current
+  week, empty season pays nobody.
+- **`server/season-rollover.js`** (service role + wallet): `settle()` finds ended-but-unsettled
+  seasons and, **claim-first** (insert `season_results` row → only the 201 winner pays; 409 loser
+  skips), pays coins + grants the badge. Idempotent & concurrency-safe; the rare crash-between-claim-
+  and-pay leaves settled-but-unpaid (safer than double-pay). `getRecentResults()` = hall of fame.
+- **Schema:** `supabase_setup.sql` **section 7d** adds `season_results` (PK season_id = the claim).
+- **Wiring:** `index.js` runs `seasonRollover.settle()` **on boot + hourly** (`.unref()`), independent
+  of Docker (needs only Supabase). New endpoint **`/api/leaderboard/season/results`**.
+- **SPA:** season panel shows the "win → champion + 100 coins" note + a **past-champions** list
+  (`renderSeasonChampions`); the badge appears in the achievements grid. npm test **68 → 75**.
+
 *End of handoff. When in doubt, read `labs/_template/README.md` for the lab recipe and
 `server/labs.js` + `js/labs-data.js` for how a lab is wired into the platform.*

@@ -152,6 +152,7 @@ class SPA {
     this.wallet = { coins: null, unlocks: new Set() }; // ZAP coins + owned walkthroughs
     this.achievements = { earned: [], catalog: [] };   // badge wall (server-evaluated)
     this.season = { board: [], season: null };         // current-season leaderboard
+    this.seasonResults = [];                            // past season champions (hall of fame)
     this.targets = [];                                  // my live lab instances (attacker-console targets)
     this.securityLevel = localStorage.getItem('security_level') || 'low';
     this.notifications = new Notifications();
@@ -390,7 +391,7 @@ class SPA {
   // ================================================================
   async renderDashboard(container) {
     if (!container.innerHTML) container.innerHTML = this.renderDashboardSkeleton();
-    await Promise.all([this.loadProgress(), this.loadWallet(), this.loadAchievements(), this.loadSeason(), this.loadTargets()]);
+    await Promise.all([this.loadProgress(), this.loadWallet(), this.loadAchievements(), this.loadSeason(), this.loadSeasonResults(), this.loadTargets()]);
     if (this.currentPage !== 'dashboard') return; // user navigated away before this resolved
     const completed = this.progress.filter(p => p.status === 'completed');
     // Points include partial per-level progress (every row's score), not just
@@ -552,6 +553,8 @@ class SPA {
           <article class="holo season-panel">
             <div class="holo-kicker">Weekly Season ${this.season.season ? `<span class="season-id">${escHtml(this.season.season.id)}</span>` : ''}</div>
             <div class="season-board">${this.renderSeasonBoard()}</div>
+            <div class="season-note">Top the board when the week ends to win ${icon('crown')} <b>Season Champion</b> + 100 coins.</div>
+            ${this.renderSeasonChampions()}
           </article>
         </section>
 
@@ -1413,6 +1416,27 @@ class SPA {
       const data = await res.json();
       if (data.ok) this.season = { board: data.board || [], season: data.season || null };
     } catch { /* keep prior */ }
+  }
+
+  // Past season champions (hall of fame) — populated by the weekly rollover.
+  async loadSeasonResults() {
+    try {
+      const res = await fetch('/api/leaderboard/season/results');
+      const data = await res.json();
+      if (data.ok) this.seasonResults = data.results || [];
+    } catch { /* keep prior */ }
+  }
+
+  renderSeasonChampions() {
+    if (!this.seasonResults.length) return '';
+    const rows = this.seasonResults.slice(0, 4).map(r => `
+      <li class="champ-row">
+        <span class="champ-crown" aria-hidden="true">${icon('crown')}</span>
+        <span class="champ-season">${escHtml(r.seasonId)}</span>
+        <span class="champ-name">${escHtml(r.username)}</span>
+        <span class="champ-pts">${r.points} pts</span>
+      </li>`).join('');
+    return `<div class="season-champions"><div class="champ-head">// PAST CHAMPIONS</div><ol class="champ-list">${rows}</ol></div>`;
   }
 
   // Achievement tiles: earned ones lit, locked ones dimmed with their unlock hint.

@@ -20,6 +20,9 @@ const ACHIEVEMENTS = [
   { key: 'grinder',       name: 'Grinder',         icon: 'bolt',   desc: 'Solve 25 levels in total.',                   test: (c) => c.solvedLevels >= 25 },
   { key: 'points_100',    name: 'Century',         icon: 'star',   desc: 'Reach 100 points.',                           test: (c) => c.totalPoints >= 100 },
   { key: 'points_250',    name: 'High Roller',     icon: 'star',   desc: 'Reach 250 points.',                           test: (c) => c.totalPoints >= 250 },
+  // Event badge: granted by the weekly season rollover (server/season-rollover.js), never
+  // by threshold eval — `test` returns false so `evaluate` can never auto-award it.
+  { key: 'season_champion', name: 'Season Champion', icon: 'crown', desc: 'Finish #1 on a weekly season leaderboard.', event: true, test: () => false },
 ];
 
 const BY_KEY = new Map(ACHIEVEMENTS.map((a) => [a.key, a]));

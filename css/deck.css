@@ -1544,3 +1544,31 @@ body {
   .console-target-row { grid-template-columns: 1fr auto; row-gap: 8px; }
   .ct-left { display: none; }
 }
+
+/* ── Season note + past champions (hall of fame) ──────────────────────────── */
+.season-note {
+  margin-top: 12px;
+  font-family: var(--font), monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text2);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.season-note b { color: var(--accent); }
+.season-champions { margin-top: 14px; border-top: 1px solid var(--deck-line); padding-top: 12px; }
+.champ-head { font-size: 10px; letter-spacing: 2px; color: var(--accent2); margin-bottom: 8px; font-family: var(--font), monospace; }
+.champ-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.champ-row {
+  display: grid;
+  grid-template-columns: 18px auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.champ-crown { color: #f5c542; display: inline-flex; }
+.champ-season { font-family: var(--font), monospace; font-size: 10px; color: var(--text2); }
+.champ-name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.champ-pts { font-family: var(--font), monospace; font-size: 11px; color: var(--accent); }
