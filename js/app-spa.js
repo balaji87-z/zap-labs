@@ -152,6 +152,7 @@ class SPA {
     this.wallet = { coins: null, unlocks: new Set() }; // ZAP coins + owned walkthroughs
     this.achievements = { earned: [], catalog: [] };   // badge wall (server-evaluated)
     this.season = { board: [], season: null };         // current-season leaderboard
+    this.targets = [];                                  // my live lab instances (attacker-console targets)
     this.securityLevel = localStorage.getItem('security_level') || 'low';
     this.notifications = new Notifications();
     this.chartTooltip = new ChartTooltip();
@@ -389,7 +390,7 @@ class SPA {
   // ================================================================
   async renderDashboard(container) {
     if (!container.innerHTML) container.innerHTML = this.renderDashboardSkeleton();
-    await Promise.all([this.loadProgress(), this.loadWallet(), this.loadAchievements(), this.loadSeason()]);
+    await Promise.all([this.loadProgress(), this.loadWallet(), this.loadAchievements(), this.loadSeason(), this.loadTargets()]);
     if (this.currentPage !== 'dashboard') return; // user navigated away before this resolved
     const completed = this.progress.filter(p => p.status === 'completed');
     // Points include partial per-level progress (every row's score), not just
@@ -532,6 +533,16 @@ class SPA {
           <div class="token-grid">${this.renderBadges(completed)}</div>
         </section>
 
+        <section class="deck-section deck-console-launch" data-nav="CONSOLE" data-depth="0.85">
+          <h2 class="sr-only">Attacker console</h2>
+          <article class="holo console-launch">
+            <div class="holo-kicker">${icon('terminal')} Attacker Console</div>
+            <p class="console-blurb">A browser terminal preloaded with curl · nmap · sqlmap · nc · dig · python3 — pointed straight at a running target. Launch a lab from the <a href="#" data-goto="labs">Labs</a> page, then attack it from here.</p>
+            <div class="console-targets">${this.renderConsoleTargets()}</div>
+            <button class="hud-btn" id="consoleBare" type="button" title="Open the console with no target attached (practice / try commands)">Open console without a target</button>
+          </article>
+        </section>
+
         <section class="deck-section deck-achievements" data-nav="ACHIEVEMENTS" data-depth="0.85">
           <h2 class="sr-only">Achievements & season</h2>
           <article class="holo ach-panel">
@@ -565,6 +576,16 @@ class SPA {
 
     // First-run CTA → jump straight into the Labs page.
     container.querySelector('#startFirstLab')?.addEventListener('click', () => this.navigate('labs'));
+
+    // Attacker console: attack a specific running target, or open a bare box.
+    container.querySelector('[data-goto="labs"]')?.addEventListener('click', (e) => { e.preventDefault(); this.navigate('labs'); });
+    container.querySelector('#consoleBare')?.addEventListener('click', () => this.openAttackConsole('', null));
+    container.querySelectorAll('.ct-attack').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const lab = LABS.find(l => l.id === Number(btn.dataset.labId)) || null;
+        this.openAttackConsole(btn.dataset.url, lab);
+      });
+    });
 
     // Waypoint focus no longer pops a HUD panel — the flythrough speaks for
     // itself and the transient popup read as an unwanted toast on scroll.
@@ -1417,6 +1438,35 @@ class SPA {
         <span class="season-name">${escHtml(row.username)}</span>
         <span class="season-pts">${row.points}</span>
       </li>`).join('')}</ol>`;
+  }
+
+  // The caller's live lab instances — the console's attackable targets.
+  async loadTargets() {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch('/api/attacker/targets', { headers: { Authorization: `Bearer ${session?.access_token || ''}` } });
+      const data = await res.json();
+      if (data.ok) this.targets = data.targets || [];
+    } catch { /* keep prior */ }
+  }
+
+  // Rows of running targets, each with an "Attack" button; empty state when nothing's live.
+  renderConsoleTargets() {
+    if (!this.targets.length) {
+      return '<div class="ach-empty">// no running targets — launch a lab first, then attack it here</div>';
+    }
+    return this.targets.map(t => {
+      const lab = LABS.find(l => l.id === t.labId);
+      const title = lab ? lab.title : `Lab ${t.labId}`;
+      const left = Math.max(0, Math.floor((t.expiresAt - Date.now()) / 60000));
+      return `
+        <div class="console-target-row">
+          <span class="ct-name">${escHtml(title)}</span>
+          <span class="ct-level">${escHtml(t.level || 'low')}</span>
+          <span class="ct-left">${left}m left</span>
+          <button class="hud-btn accent ct-attack" type="button" data-url="${escHtml(t.url)}" data-lab-id="${t.labId}">${icon('terminal')} Attack</button>
+        </div>`;
+    }).join('');
   }
 
   // In-browser attacker console: spin up (or reuse) a per-user ttyd terminal box preloaded

@@ -7,6 +7,7 @@
 //   DELETE /api/attacker/instance                     -> terminate
 const express = require('express');
 const manager = require('./manager');
+const labManager = require('../lab-manager/manager');
 const { rateLimiter } = require('../ratelimit');
 
 const lifecycleLimiter = rateLimiter({ windowMs: 60_000, max: 30 });
@@ -29,6 +30,16 @@ module.exports = function attackerRoutes(resolveUserId) {
     let built = false;
     try { built = await manager.imageBuilt(); } catch { /* docker down */ }
     return res.json({ ok: true, imageBuilt: built });
+  });
+
+  // The caller's live lab targets — the console attacks these (you can't recon a lab
+  // that isn't running, so the dashboard lists what IS running to point the box at).
+  r.get('/targets', async (req, res) => {
+    const userId = await auth(req, res);
+    if (!userId) return;
+    let targets = [];
+    try { targets = await labManager.listForUser(userId); } catch { /* docker down → none */ }
+    return res.json({ ok: true, targets });
   });
 
   r.post('/instance', lifecycleLimiter, async (req, res) => {

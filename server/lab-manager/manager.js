@@ -347,6 +347,16 @@ async function current(userId, labId) {
   return findForUserLab(userId, labId, { runningOnly: true });
 }
 
+// All of one user's RUNNING lab instances, sanitized (no flag / container id) — the
+// dashboard attacker console lists these as the targets you can attack.
+async function listForUser(userId) {
+  const list = await listManaged();
+  return list
+    .filter((c) => c.State === 'running' && c.Labels?.['zaplabs.user'] === String(userId))
+    .map(describe)
+    .map((d) => ({ labId: d.labId, url: d.url, level: d.level, expiresAt: d.expiresAt }));
+}
+
 // All managed instances, sanitized for an admin overview (no flags, no container ids).
 async function listInstances() {
   const list = await listManaged();
@@ -432,7 +442,7 @@ async function init() {
 }
 
 module.exports = {
-  imageFor, launch, current, terminate, extend, flagForUserLab, instanceMeta,
+  imageFor, launch, current, listForUser, terminate, extend, flagForUserLab, instanceMeta,
   listInstances, startReaper, init, missingImages, TTL_MS,
   routingMode: ROUTING_MODE, labNetwork: LAB_NETWORK,
   pickBest, // exported for unit testing (instance selection among duplicates)
