@@ -15,6 +15,12 @@ const PORT_MIN = 35000;   // above the labs' 34xxx band to reduce contention
 const PORT_MAX = 35999;
 const CONTAINER_PORT = '3000/tcp';
 const MAX_BOXES = Number(process.env.MAX_ATTACKERS || 10);
+// Bind published console ports to localhost only (see lab-manager PUBLISH_IP): the box is
+// reachable from the browser on the Docker host but not from the LAN. On top of the per-box
+// token, this closes network exposure for a local/single-host deploy. (On Docker Desktop the
+// console still reaches labs via host.docker.internal even when both are bound to 127.0.0.1 —
+// verified. On a native Linux host in port mode you'd set PUBLISH_IP=0.0.0.0 or use traefik.)
+const PUBLISH_IP = process.env.PUBLISH_IP || '127.0.0.1';
 
 // Two console flavours, both serving on container port 3000 (so routing is identical):
 //   terminal — a ttyd text terminal + CLI toolkit. Light: 512 MB.
@@ -166,7 +172,7 @@ async function launchLocked(userId, target, vk, spec) {
         },
         ExposedPorts: { [CONTAINER_PORT]: {} },
         HostConfig: {
-          PortBindings: { [CONTAINER_PORT]: [{ HostPort: String(port) }] },
+          PortBindings: { [CONTAINER_PORT]: [{ HostIp: PUBLISH_IP, HostPort: String(port) }] },
           // Reach host-published lab ports from inside the container.
           ExtraHosts: ['host.docker.internal:host-gateway'],
           Memory: spec.memoryMb * 1024 * 1024,

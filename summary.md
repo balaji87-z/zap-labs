@@ -929,8 +929,13 @@ labs from the browser without installing anything.
   it as the x11vnc VNC password (noVNC embeds `?password=<token>`). The token is returned only to the
   authenticated owner in the launch response and echoed on reuse (from the `zaplabs.token` label).
   Verified: `/token/` 200 while `/` and `/wrong/` 404 (+ bash spawns via `/token/ws`); desktop x11vnc
-  runs `-rfbauth` not `-nopw`. (Still no TLS — pair with 127.0.0.1 port-binding or a TLS gateway for a
-  real multi-user/remote deploy.)
+  runs `-rfbauth` not `-nopw`.
+- **Localhost-only port binding (2026-07-23):** both managers now publish host ports on
+  **`127.0.0.1`** by default (`PUBLISH_IP` env), so labs + consoles are reachable from the browser on
+  the Docker host but **not from the LAN**. Verified on Docker Desktop the console still reaches labs
+  via `host.docker.internal` even when both are 127.0.0.1-bound. For a remote/native-Linux deploy set
+  `PUBLISH_IP=0.0.0.0` (+ TLS/auth in front) or use `ROUTING_MODE=traefik`. (Token + localhost bind
+  close network exposure for local use; TLS is still the remaining piece for a public remote deploy.)
 - **Labs-page launcher** (target-driven): the **Labs page** (under the catalog) lists your LIVE lab
   instances (`manager.listForUser` → `GET /api/attacker/targets`) with an Attack button each, plus
   "open without a target". You can't recon a lab that isn't running, so it attacks what IS running.

@@ -28,6 +28,11 @@ const PORT_MAX = 34999;
 const CONTAINER_PORT = '3000/tcp';
 
 const ROUTING_MODE = process.env.ROUTING_MODE === 'traefik' ? 'traefik' : 'port';
+// Which host interface published lab ports bind to. Default 127.0.0.1 = local-only (the browser
+// runs on the Docker host, so localhost still works; nothing on the LAN can reach the labs). For a
+// real deployment where the browser is REMOTE from the Docker host, set PUBLISH_IP=0.0.0.0 (and put
+// TLS/auth in front) or use ROUTING_MODE=traefik.
+const PUBLISH_IP = process.env.PUBLISH_IP || '127.0.0.1';
 const LAB_NETWORK = process.env.LAB_NETWORK || 'zaplabs_net';
 const ISOLATED_NETWORK = process.env.LAB_ISOLATED_NETWORK || 'zaplabs_isolated';
 const LAB_DOMAIN = process.env.LAB_DOMAIN || 'labs.localhost';
@@ -193,7 +198,7 @@ async function buildRouting(labId) {
   }
   // port mode: publish a host port; isolated labs sit on the segmented network.
   const port = await pickPort();
-  const hostConfig = { PortBindings: { [CONTAINER_PORT]: [{ HostPort: String(port) }] } };
+  const hostConfig = { PortBindings: { [CONTAINER_PORT]: [{ HostIp: PUBLISH_IP, HostPort: String(port) }] } };
   if (isolatedFor(labId)) {
     await ensureIsolatedNetwork();
     hostConfig.NetworkMode = ISOLATED_NETWORK;
