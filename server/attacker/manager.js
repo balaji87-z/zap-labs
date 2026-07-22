@@ -9,7 +9,6 @@
 const crypto = require('crypto');
 const { docker } = require('../lab-manager/docker');
 
-const IMAGE = process.env.ATTACKER_IMAGE || 'zaplabs/attacker';
 const TTL_MS = Number(process.env.ATTACKER_TTL_MS || 30 * 60 * 1000); // 30 min
 const EXTEND_MS = 15 * 60 * 1000;
 const PORT_MIN = 35000;   // above the labs' 34xxx band to reduce contention
@@ -17,9 +16,17 @@ const PORT_MAX = 35999;
 const CONTAINER_PORT = '3000/tcp';
 const MAX_BOXES = Number(process.env.MAX_ATTACKERS || 10);
 
-// Attacker boxes need a writable fs (tool scratch, sqlmap output, ~/.bash_history) and
-// more headroom than a lab; still no extra Linux caps and no privilege escalation.
-const RUNTIME = { memoryMb: 512, pidsLimit: 512 };
+// Two console flavours, both serving on container port 3000 (so routing is identical):
+//   terminal — a ttyd text terminal + CLI toolkit. Light: 512 MB.
+//   desktop  — a full noVNC Linux desktop (Burp CE + ZAP + Firefox + CLI). Heavy: 2 GB +
+//              a bigger /dev/shm for the browser. Both need a writable fs (no readonly rootfs)
+//              but keep cap-drop ALL + no-new-privileges.
+const VARIANTS = {
+  terminal: { image: process.env.ATTACKER_IMAGE || 'zaplabs/attacker',                 memoryMb: 512,  pidsLimit: 512,  shmMb: 64 },
+  desktop:  { image: process.env.ATTACKER_DESKTOP_IMAGE || 'zaplabs/attacker-desktop',  memoryMb: 2048, pidsLimit: 1024, shmMb: 512 },
+};
+function normalizeVariant(v) { return VARIANTS[v] ? v : 'terminal'; }
+function specForVariant(v) { return VARIANTS[normalizeVariant(v)]; }
 
 const expiryOverride = new Map(); // containerId -> expiresAt(ms)
 
@@ -47,6 +54,7 @@ function describe(c) {
     userId: c.Labels?.['zaplabs.user'],
     url: c.Labels?.['zaplabs.url'] || null,
     target: c.Labels?.['zaplabs.target'] || null,
+    variant: c.Labels?.['zaplabs.variant'] || 'terminal',
     status: c.State,
     expiresAt: labelExpiry(c),
   };
@@ -99,16 +107,20 @@ function withLock(fn) {
   return prev.then(fn).finally(done);
 }
 
-async function launch(userId, target) {
-  if (!(await imageExists(IMAGE)))
-    throw Object.assign(new Error(`Image ${IMAGE} not built`), { code: 'IMAGE_MISSING' });
-  return withLock(() => launchLocked(userId, target));
+async function launch(userId, target, variant) {
+  const vk = normalizeVariant(variant);
+  const spec = specForVariant(vk);
+  if (!(await imageExists(spec.image)))
+    throw Object.assign(new Error(`Image ${spec.image} not built`), { code: 'IMAGE_MISSING', variant: vk });
+  return withLock(() => launchLocked(userId, target, vk, spec));
 }
 
-async function launchLocked(userId, target) {
-  // One box per user: reuse a running one.
+async function launchLocked(userId, target, vk, spec) {
+  // One box per user. Reuse a running box of the SAME flavour; if the user asks for a
+  // different flavour (terminal↔desktop), replace the old one.
   const existing = await findForUser(userId, { runningOnly: true });
-  if (existing) return { ...existing, reused: true };
+  if (existing && existing.variant === vk) return { ...existing, reused: true };
+  if (existing) await removeBox(existing.id);
 
   // Clear any stale exited box for this user.
   const stale = await findForUser(userId);
@@ -126,11 +138,12 @@ async function launchLocked(userId, target) {
     port = await pickPort();
     try {
       container = await docker.createContainer({
-        Image: IMAGE,
+        Image: spec.image,
         Env: [`PORT=3000`, `TARGET=${reachable}`],
         Labels: {
           'zaplabs.attacker': '1',
           'zaplabs.user': String(userId),
+          'zaplabs.variant': vk,
           'zaplabs.url': `http://localhost:${port}`,
           'zaplabs.target': target || '',
           'zaplabs.expires': String(expiresAt),
@@ -140,9 +153,10 @@ async function launchLocked(userId, target) {
           PortBindings: { [CONTAINER_PORT]: [{ HostPort: String(port) }] },
           // Reach host-published lab ports from inside the container.
           ExtraHosts: ['host.docker.internal:host-gateway'],
-          Memory: RUNTIME.memoryMb * 1024 * 1024,
-          NanoCpus: 5 * 1e8, // 0.5 vCPU
-          PidsLimit: RUNTIME.pidsLimit,
+          Memory: spec.memoryMb * 1024 * 1024,
+          NanoCpus: (vk === 'desktop' ? 15 : 5) * 1e8, // desktop gets 1.5 vCPU (GUI apps), terminal 0.5
+          PidsLimit: spec.pidsLimit,
+          ShmSize: spec.shmMb * 1024 * 1024, // browsers need a real /dev/shm
           CapDrop: ['ALL'],
           SecurityOpt: ['no-new-privileges'],
           Tmpfs: { '/tmp': '' },
@@ -160,7 +174,7 @@ async function launchLocked(userId, target) {
   }
 
   expiryOverride.set(container.id, expiresAt);
-  return { id: container.id, userId: String(userId), url: `http://localhost:${port}`, target: target || null, status: 'running', expiresAt, reused: false };
+  return { id: container.id, userId: String(userId), url: `http://localhost:${port}`, target: target || null, variant: vk, status: 'running', expiresAt, reused: false };
 }
 
 async function current(userId) { return findForUser(userId, { runningOnly: true }); }
@@ -193,9 +207,9 @@ function startReaper(intervalMs = 30 * 1000) {
   return setInterval(() => reap().catch(() => {}), intervalMs);
 }
 
-async function imageBuilt() { return imageExists(IMAGE); }
+async function imageBuilt(variant) { return imageExists(specForVariant(variant).image); }
 
 module.exports = {
   launch, current, terminate, extend, startReaper, imageBuilt, reachableTarget,
-  IMAGE, TTL_MS,
+  specForVariant, normalizeVariant, TTL_MS,
 };

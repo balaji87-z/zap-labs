@@ -14,7 +14,7 @@ const lifecycleLimiter = rateLimiter({ windowMs: 60_000, max: 30 });
 
 function publicView(box) {
   if (!box) return null;
-  return { url: box.url, target: box.target, status: box.status, expiresAt: box.expiresAt, reused: !!box.reused };
+  return { url: box.url, target: box.target, variant: box.variant || 'terminal', status: box.status, expiresAt: box.expiresAt, reused: !!box.reused };
 }
 
 module.exports = function attackerRoutes(resolveUserId) {
@@ -27,9 +27,11 @@ module.exports = function attackerRoutes(resolveUserId) {
   };
 
   r.get('/status', async (_req, res) => {
-    let built = false;
-    try { built = await manager.imageBuilt(); } catch { /* docker down */ }
-    return res.json({ ok: true, imageBuilt: built });
+    let terminal = false, desktop = false;
+    try { terminal = await manager.imageBuilt('terminal'); } catch { /* docker down */ }
+    try { desktop = await manager.imageBuilt('desktop'); } catch { /* docker down */ }
+    // imageBuilt kept for backward-compat (the terminal image).
+    return res.json({ ok: true, imageBuilt: terminal, images: { terminal, desktop } });
   });
 
   // The caller's live lab targets — the console attacks these (you can't recon a lab
@@ -46,11 +48,13 @@ module.exports = function attackerRoutes(resolveUserId) {
     const userId = await auth(req, res);
     if (!userId) return;
     try {
-      const box = await manager.launch(userId, (req.body && req.body.target) || '');
+      const box = await manager.launch(userId, (req.body && req.body.target) || '', (req.body && req.body.variant) || 'terminal');
       return res.json({ ok: true, instance: publicView(box) });
     } catch (e) {
-      if (e.code === 'IMAGE_MISSING')
-        return res.status(503).json({ ok: false, error: `${e.message} — run: bash attacker/build.sh` });
+      if (e.code === 'IMAGE_MISSING') {
+        const build = e.variant === 'desktop' ? 'bash attacker/build-desktop.sh' : 'bash attacker/build.sh';
+        return res.status(503).json({ ok: false, error: `${e.message} — run: ${build}` });
+      }
       if (e.code === 'CAP_GLOBAL')
         return res.status(429).json({ ok: false, error: e.message });
       return res.status(500).json({ ok: false, error: e.message || 'Launch failed' });

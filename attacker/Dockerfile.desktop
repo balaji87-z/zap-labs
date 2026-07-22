@@ -1,0 +1,51 @@
+# ZAP-LABS attacker DESKTOP — a full Linux GUI streamed to the browser via noVNC, with the
+# iconic web-pentest kit: Burp Suite Community + OWASP ZAP + Firefox, plus the same CLI tools
+# as the terminal box. Heavier than the ttyd terminal (Java + browser + desktop) — the manager
+# gives it 2 GB + a bigger /dev/shm and offers it as an opt-in "Desktop" console flavour.
+FROM debian:bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive TERM=xterm-256color DISPLAY=:1 \
+    ZAP_VERSION=2.17.0
+
+# Desktop stack (Xvfb + fluxbox + x11vnc + noVNC) · browser · Java (Burp/ZAP GUIs) · CLI toolkit.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      xvfb x11vnc fluxbox novnc websockify xterm \
+      firefox-esr \
+      default-jre \
+      curl wget nmap netcat-openbsd dnsutils openssl \
+      python3 python3-pip jq git ca-certificates procps \
+      fonts-dejavu \
+  && pip3 install --no-cache-dir --break-system-packages sqlmap \
+  && rm -rf /var/lib/apt/lists/*
+
+# OWASP ZAP (cross-platform tarball) → /opt/zap, wrapper `zap`.
+RUN wget -qO /tmp/zap.tar.gz "https://github.com/zaproxy/zaproxy/releases/download/v${ZAP_VERSION}/ZAP_${ZAP_VERSION}_Linux.tar.gz" \
+  && tar xzf /tmp/zap.tar.gz -C /opt \
+  && mv "/opt/ZAP_${ZAP_VERSION}" /opt/zap \
+  && rm /tmp/zap.tar.gz \
+  && printf '#!/bin/bash\nexec /opt/zap/zap.sh "$@"\n' > /usr/local/bin/zap && chmod +x /usr/local/bin/zap
+
+# Burp Suite Community (standalone jar) → /opt, wrapper `burp`.
+RUN wget -q -U 'Mozilla/5.0' -O /opt/burpsuite_community.jar \
+      "https://portswigger.net/burp/releases/download?product=community&type=Jar" \
+  && test -s /opt/burpsuite_community.jar \
+  && printf '#!/bin/bash\nexec java -jar /opt/burpsuite_community.jar "$@"\n' > /usr/local/bin/burp && chmod +x /usr/local/bin/burp
+
+RUN adduser --disabled-password --gecos '' --shell /bin/bash hacker
+COPY entrypoint-desktop.sh /usr/local/bin/entrypoint-desktop.sh
+COPY motd-desktop.sh /home/hacker/.motd.sh
+COPY wordlist.txt /home/hacker/wordlist.txt
+RUN chmod +x /usr/local/bin/entrypoint-desktop.sh /home/hacker/.motd.sh \
+  && chown -R hacker:hacker /home/hacker
+
+USER hacker
+WORKDIR /home/hacker
+ENV PORT=3000
+EXPOSE 3000
+
+# noVNC serves the desktop over HTTP — GET /vnc.html is a fine liveness probe. Longer
+# start-period: Xvfb + x11vnc + websockify take a few seconds to come up.
+HEALTHCHECK --interval=10s --timeout=4s --start-period=20s --retries=10 \
+  CMD wget -qO- "http://127.0.0.1:${PORT}/vnc.html" >/dev/null 2>&1 || exit 1
+
+ENTRYPOINT ["/usr/local/bin/entrypoint-desktop.sh"]

@@ -1572,3 +1572,29 @@ body {
 .champ-season { font-family: var(--font), monospace; font-size: 10px; color: var(--text2); }
 .champ-name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .champ-pts { font-family: var(--font), monospace; font-size: 11px; color: var(--accent); }
+
+/* ── Console mode toggle (terminal / desktop GUI) ─────────────────────────── */
+.console-mode { display: flex; gap: 8px; flex-wrap: wrap; }
+.console-mode-btn {
+  flex: 1 1 180px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--deck-line);
+  border-radius: 8px;
+  background: rgba(var(--accent-rgb), 0.03);
+  color: var(--text2);
+  font-family: 'Rajdhani', var(--font), sans-serif;
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.console-mode-btn span { font-family: var(--font), monospace; font-weight: 400; font-size: 10px; color: var(--text2); letter-spacing: 0; }
+.console-mode-btn:hover { border-color: var(--accent-border); }
+.console-mode-btn.on { border-color: var(--accent); background: var(--accent-dim); color: var(--accent); }
+.console-mode-btn.on span { color: var(--accent2); }
+.console-mode-note { font-family: var(--font), monospace; font-size: 11px; line-height: 1.5; color: var(--text2); min-height: 1px; }
+.console-mode-note.warn { color: #f5c542; }

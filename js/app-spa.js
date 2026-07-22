@@ -154,6 +154,8 @@ class SPA {
     this.season = { board: [], season: null };         // current-season leaderboard
     this.seasonResults = [];                            // past season champions (hall of fame)
     this.targets = [];                                  // my live lab instances (attacker-console targets)
+    this.consoleVariant = 'terminal';                   // 'terminal' (ttyd) or 'desktop' (noVNC GUI)
+    this.consoleImages = { terminal: false, desktop: false }; // which console images are built
     this.securityLevel = localStorage.getItem('security_level') || 'low';
     this.notifications = new Notifications();
     this.chartTooltip = new ChartTooltip();
@@ -538,7 +540,12 @@ class SPA {
           <h2 class="sr-only">Attacker console</h2>
           <article class="holo console-launch">
             <div class="holo-kicker">${icon('terminal')} Attacker Console</div>
-            <p class="console-blurb">A browser terminal preloaded with curl · nmap · sqlmap · nc · dig · python3 — pointed straight at a running target. Launch a lab from the <a href="#" data-goto="labs">Labs</a> page, then attack it from here.</p>
+            <p class="console-blurb">Attack a running target from the browser — no local tooling. Launch a lab from the <a href="#" data-goto="labs">Labs</a> page, then attack it from here.</p>
+            <div class="console-mode" role="radiogroup" aria-label="Console mode">
+              <button class="console-mode-btn on" data-variant="terminal" role="radio" aria-checked="true" type="button">${icon('terminal')} Terminal <span>curl · nmap · sqlmap</span></button>
+              <button class="console-mode-btn" data-variant="desktop" role="radio" aria-checked="false" type="button">${icon('crown')} Desktop GUI <span>Burp · ZAP · Firefox</span></button>
+            </div>
+            <div class="console-mode-note" id="consoleModeNote"></div>
             <div class="console-targets">${this.renderConsoleTargets()}</div>
             <button class="hud-btn" id="consoleBare" type="button" title="Open the console with no target attached (practice / try commands)">Open console without a target</button>
           </article>
@@ -580,13 +587,36 @@ class SPA {
     // First-run CTA → jump straight into the Labs page.
     container.querySelector('#startFirstLab')?.addEventListener('click', () => this.navigate('labs'));
 
-    // Attacker console: attack a specific running target, or open a bare box.
+    // Attacker console: pick a mode (terminal/desktop), then attack a target or open a bare box.
     container.querySelector('[data-goto="labs"]')?.addEventListener('click', (e) => { e.preventDefault(); this.navigate('labs'); });
-    container.querySelector('#consoleBare')?.addEventListener('click', () => this.openAttackConsole('', null));
+    const modeNote = container.querySelector('#consoleModeNote');
+    const paintMode = () => {
+      container.querySelectorAll('.console-mode-btn').forEach(b => {
+        const on = b.dataset.variant === this.consoleVariant;
+        b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false');
+      });
+      if (modeNote) {
+        if (this.consoleVariant === 'desktop' && !this.consoleImages.desktop) {
+          modeNote.className = 'console-mode-note warn';
+          modeNote.textContent = 'Desktop image not built yet — run: bash attacker/build-desktop.sh';
+        } else if (this.consoleVariant === 'desktop') {
+          modeNote.className = 'console-mode-note';
+          modeNote.textContent = 'Full Linux desktop (Burp CE · ZAP · Firefox) streamed in the browser. Heavier — takes ~15s to boot.';
+        } else {
+          modeNote.className = 'console-mode-note';
+          modeNote.textContent = '';
+        }
+      }
+    };
+    container.querySelectorAll('.console-mode-btn').forEach(b => {
+      b.addEventListener('click', () => { this.consoleVariant = b.dataset.variant; paintMode(); });
+    });
+    paintMode();
+    container.querySelector('#consoleBare')?.addEventListener('click', () => this.openAttackConsole('', null, this.consoleVariant));
     container.querySelectorAll('.ct-attack').forEach(btn => {
       btn.addEventListener('click', () => {
         const lab = LABS.find(l => l.id === Number(btn.dataset.labId)) || null;
-        this.openAttackConsole(btn.dataset.url, lab);
+        this.openAttackConsole(btn.dataset.url, lab, this.consoleVariant);
       });
     });
 
@@ -1464,13 +1494,17 @@ class SPA {
       </li>`).join('')}</ol>`;
   }
 
-  // The caller's live lab instances — the console's attackable targets.
+  // The caller's live lab instances (console targets) + which console images are built.
   async loadTargets() {
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      const res = await fetch('/api/attacker/targets', { headers: { Authorization: `Bearer ${session?.access_token || ''}` } });
-      const data = await res.json();
-      if (data.ok) this.targets = data.targets || [];
+      const auth = { Authorization: `Bearer ${session?.access_token || ''}` };
+      const [t, s] = await Promise.all([
+        fetch('/api/attacker/targets', { headers: auth }).then(r => r.json()).catch(() => ({})),
+        fetch('/api/attacker/status').then(r => r.json()).catch(() => ({})),
+      ]);
+      if (t.ok) this.targets = t.targets || [];
+      if (s.ok && s.images) this.consoleImages = s.images;
     } catch { /* keep prior */ }
   }
 
@@ -1493,17 +1527,18 @@ class SPA {
     }).join('');
   }
 
-  // In-browser attacker console: spin up (or reuse) a per-user ttyd terminal box preloaded
-  // with a pentest toolkit, pointed at `target` (the live lab URL), and embed it full-screen.
-  async openAttackConsole(target, lab) {
+  // In-browser attacker console: spin up (or reuse) a per-user box pointed at `target` (the
+  // live lab URL) and embed it full-screen. variant 'terminal' = ttyd; 'desktop' = noVNC GUI.
+  async openAttackConsole(target, lab, variant = 'terminal') {
     // Tear down any prior overlay so we never stack two consoles.
     document.querySelector('.console-overlay')?.remove();
     const overlay = document.createElement('div');
     overlay.className = 'console-overlay';
+    const isDesktop = variant === 'desktop';
     overlay.innerHTML = `
       <div class="console-shell">
         <div class="console-bar">
-          <span class="console-title">${icon('terminal')} ATTACKER CONSOLE${lab ? ` · ${escHtml(lab.title)}` : ''}</span>
+          <span class="console-title">${icon(isDesktop ? 'crown' : 'terminal')} ${isDesktop ? 'DESKTOP' : 'ATTACKER'} CONSOLE${lab ? ` · ${escHtml(lab.title)}` : ''}</span>
           <span class="console-target">${target ? `target: ${escHtml(target)}` : 'no target attached'}</span>
           <span class="console-spacer"></span>
           <button class="hud-btn" id="consoleReconnect" type="button">Reconnect</button>
@@ -1511,8 +1546,8 @@ class SPA {
           <button class="console-close" id="consoleClose" type="button" aria-label="Close">✕</button>
         </div>
         <div class="console-body">
-          <div class="console-status" id="consoleStatus">${icon('server')} spinning up your attacker box…</div>
-          <iframe class="console-frame" id="consoleFrame" title="Attacker terminal" hidden></iframe>
+          <div class="console-status" id="consoleStatus">${icon('server')} spinning up your ${isDesktop ? 'desktop (Burp · ZAP · Firefox — ~15s)' : 'attacker box'}…</div>
+          <iframe class="console-frame" id="consoleFrame" title="Attacker console" allow="clipboard-read; clipboard-write" hidden></iframe>
         </div>
       </div>`;
     document.body.appendChild(overlay);
@@ -1525,11 +1560,15 @@ class SPA {
       const { data: { session } } = await supabase.auth.getSession();
       return { 'content-type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}` };
     };
-    const mount = (url) => {
-      // ttyd needs ~1s to bind; give it a beat, then embed. The iframe itself retries its
-      // websocket, and "Reconnect" reloads if the user got there first.
+    // ttyd embeds at the box root; noVNC at /vnc.html with autoconnect. The desktop takes
+    // longer to bind (Xvfb + x11vnc + websockify), so wait longer before the first load.
+    const embedUrl = (inst) => inst.variant === 'desktop'
+      ? `${inst.url}/vnc.html?autoconnect=true&resize=scale&reconnect=true`
+      : inst.url;
+    const mount = (inst) => {
+      const delay = inst.variant === 'desktop' ? 5000 : 1300;
       statusEl.hidden = false; frame.hidden = true;
-      setTimeout(() => { frame.src = url; frame.hidden = false; statusEl.hidden = true; }, 1300);
+      setTimeout(() => { frame.src = embedUrl(inst); frame.hidden = false; statusEl.hidden = true; }, delay);
     };
 
     overlay.querySelector('#consoleClose').addEventListener('click', close);
@@ -1542,11 +1581,11 @@ class SPA {
 
     try {
       const res = await fetch('/api/attacker/instance', {
-        method: 'POST', headers: await authHeaders(), body: JSON.stringify({ target: target || '' }),
+        method: 'POST', headers: await authHeaders(), body: JSON.stringify({ target: target || '', variant }),
       });
       const data = await res.json();
       if (data.ok && data.instance) {
-        mount(data.instance.url);
+        mount(data.instance);
       } else {
         statusEl.innerHTML = `⚠ ${escHtml(data.error || 'Could not start the console.')}`;
       }

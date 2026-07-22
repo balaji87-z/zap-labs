@@ -926,6 +926,18 @@ labs from the browser without installing anything.
   spins up (or reuses) the box, embeds ttyd full-screen (`.console-overlay`), pointed at the live
   target. **NOTE:** the ttyd box has no auth (parity with lab targets — random high port, per-user,
   ephemeral); acceptable for the training threat model, harden with a per-box token before public prod.
+- **Dashboard launcher** (target-driven): the dashboard lists your LIVE lab instances
+  (`manager.listForUser` → `GET /api/attacker/targets`) with an Attack button each, plus "open
+  without a target". You can't recon a lab that isn't running, so it attacks what IS running.
+- **GUI desktop variant (2026-07-22):** a second flavour — `attacker/Dockerfile.desktop` →
+  `zaplabs/attacker-desktop` (~3–4 GB): **noVNC** (Xvfb + fluxbox + x11vnc + websockify) streaming a
+  Linux desktop with **Burp Suite CE + OWASP ZAP + Firefox** (Burp/ZAP launched from the terminal via
+  `burp`/`zap` wrappers). Same manager, selected by `variant` (`terminal`|`desktop`) in
+  `POST /api/attacker/instance`; `manager.specForVariant` picks image + runtime (desktop = 2 GB RAM,
+  1.5 vCPU, 512 MB shm; unit-tested). One box per user — asking for a different flavour replaces the
+  old one. SPA console panel has a **Terminal / Desktop GUI** toggle; desktop embeds
+  `/vnc.html?autoconnect`. Build with `bash attacker/build-desktop.sh`. `/api/attacker/status` now
+  reports `{images:{terminal,desktop}}` so the UI can flag an unbuilt image.
 
 ### 16.2 Achievements, first-blood & seasons
 - **Pure modules (unit-tested):** `server/achievements.js` (10 achievements + `evaluate(ctx)`/
