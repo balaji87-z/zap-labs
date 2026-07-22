@@ -116,10 +116,15 @@ async function launch(userId, target, variant) {
 }
 
 async function launchLocked(userId, target, vk, spec) {
-  // One box per user. Reuse a running box of the SAME flavour; if the user asks for a
-  // different flavour (terminal↔desktop), replace the old one.
+  // One box per user. Reuse a running box only when it's the SAME flavour AND already points
+  // at the requested target (or no new target was asked for) — the target is baked into the
+  // container (env/MOTD/Firefox autostart) at create time and can't be changed on a live box,
+  // so a different target means we must replace it. Otherwise you'd attach a new lab but the
+  // box would still show/attack the old one.
+  const reqTarget = target || '';
   const existing = await findForUser(userId, { runningOnly: true });
-  if (existing && existing.variant === vk) return { ...existing, reused: true };
+  const sameTarget = !reqTarget || (existing && existing.target === reqTarget);
+  if (existing && existing.variant === vk && sameTarget) return { ...existing, reused: true };
   if (existing) await removeBox(existing.id);
 
   // Clear any stale exited box for this user.

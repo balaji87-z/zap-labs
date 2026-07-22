@@ -31,6 +31,13 @@ RUN wget -q -U 'Mozilla/5.0' -O /opt/burpsuite_community.jar \
   && test -s /opt/burpsuite_community.jar \
   && printf '#!/bin/bash\nexec java -jar /opt/burpsuite_community.jar "$@"\n' > /usr/local/bin/burp && chmod +x /usr/local/bin/burp
 
+# Burp CE is compiled for Java 21+ (class-file 65); bookworm's default-jre is 17 and throws
+# UnsupportedClassVersionError. Add a Temurin 21 JRE and make it the default `java` (ZAP runs
+# on it too). Placed AFTER the Burp download so that big cached layer isn't invalidated.
+RUN wget -qO /tmp/jre21.tar.gz "https://api.adoptium.net/v3/binary/latest/21/ga/linux/x64/jre/hotspot/normal/eclipse" \
+  && mkdir -p /opt/jre21 && tar xzf /tmp/jre21.tar.gz -C /opt/jre21 --strip-components=1 && rm /tmp/jre21.tar.gz
+ENV JAVA_HOME=/opt/jre21 PATH=/opt/jre21/bin:${PATH}
+
 RUN adduser --disabled-password --gecos '' --shell /bin/bash hacker
 COPY entrypoint-desktop.sh /usr/local/bin/entrypoint-desktop.sh
 COPY motd-desktop.sh /home/hacker/.motd.sh
