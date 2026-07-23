@@ -1067,14 +1067,40 @@ labs from the browser without installing anything.
   "open without a target". You can't recon a lab that isn't running, so it attacks what IS running.
   (`renderConsolePanel`/`bindConsolePanel`/`refreshLabsConsole`; moved here from the dashboard.)
 - **GUI desktop variant (2026-07-22):** a second flavour — `attacker/Dockerfile.desktop` →
-  `zaplabs/attacker-desktop` (~3–4 GB): **noVNC** (Xvfb + fluxbox + x11vnc + websockify) streaming a
-  Linux desktop with **Burp Suite CE + OWASP ZAP + Firefox** (Burp/ZAP launched from the terminal via
-  `burp`/`zap` wrappers). Same manager, selected by `variant` (`terminal`|`desktop`) in
-  `POST /api/attacker/instance`; `manager.specForVariant` picks image + runtime (desktop = 2 GB RAM,
-  1.5 vCPU, 512 MB shm; unit-tested). One box per user — asking for a different flavour replaces the
-  old one. SPA console panel has a **Terminal / Desktop GUI** toggle; desktop embeds
-  `/vnc.html?autoconnect`. Build with `bash attacker/build-desktop.sh`. `/api/attacker/status` now
-  reports `{images:{terminal,desktop}}` so the UI can flag an unbuilt image.
+  `zaplabs/attacker-desktop` (~4 GB): **noVNC** (Xvfb + **XFCE session** + x11vnc + websockify) streaming a
+  Linux desktop with **Burp Suite CE + OWASP ZAP + Firefox** (Burp/ZAP also in the app menu, or launched
+  from the terminal via `burp`/`zap` wrappers on JRE 21). Same manager, selected by `variant`
+  (`terminal`|`desktop`) in `POST /api/attacker/instance`; `manager.specForVariant` picks image + runtime
+  (desktop = 2 GB RAM, 1.5 vCPU, 512 MB shm; unit-tested). One box per user — asking for a different
+  flavour replaces the old one. SPA console panel has a **Terminal / Desktop GUI** toggle; desktop embeds
+  `/vnc.html?autoconnect`. Build with `bash attacker/build-desktop.sh`. `/api/attacker/status` reports
+  `{images:{terminal,desktop}}` so the UI can flag an unbuilt image.
+- **Clipboard + interactive desktop pass (2026-07-23, commit `594fb68`):** copy-paste was broken/awkward
+  in both consoles, and the GUI was a bare grey fluxbox root window. Fixes:
+  - **Terminal (ttyd):** added `-t copyOnSelect=true` (+ `rightClickSelectsWord`, `fontSize=15`) and, more
+    importantly, **documented the clipboard keys that actually work in a cross-origin iframe** (SPA `:3000`
+    → box `:<port>`): **select + `Ctrl+Insert`** to copy, **`Shift+Insert` / `Ctrl+Shift+V`** to paste — the
+    *synchronous* keyboard clipboard events work cross-origin, whereas the *async* right-click /
+    `navigator.clipboard` paths are browser-blocked cross-origin. `Ctrl+C`/`Ctrl+V` are terminal signals,
+    not copy/paste — the #1 confusion. Shown in `motd.sh` + a new hint in the SPA console bar.
+  - **Desktop:** **fluxbox → a full XFCE session** (`xfce4-session xfwm4 xfce4-panel xfdesktop4
+    xfce4-terminal xfce4-settings thunar`) — panel, app menu, window decorations, right-click desktop menu,
+    settings, file manager. **Burp/ZAP app-menu launchers** added (`/usr/share/applications/*.desktop`).
+    **Clipboard bridged with `autocutsel`** (a daemon per PRIMARY + CLIPBOARD selection) so copy-paste works
+    inside the desktop and syncs with the **noVNC clipboard panel** (host↔desktop: expand the noVNC bar →
+    Clipboard). The XFCE apt layer is placed **after** the cached ZAP/Burp/JRE download layers in
+    `Dockerfile.desktop` so a UX change doesn't re-pull them (~+80 MB, 4.07 GB total). `XFCE_PANEL_MIGRATE_DEFAULT=1`
+    skips the first-run panel prompt on the headless box; HEALTHCHECK start-period bumped 20s→30s; SPA desktop
+    mount delay 5s→8s.
+  - **GOTCHA (boot hang, fixed):** `autocutsel -fork` did **not** detach on this build and ran in the
+    foreground → the entrypoint blocked after the first autocutsel and **only Xvfb + one autocutsel started**
+    (no XFCE/x11vnc/websockify, `/vnc.html` never 200). Fix: background autocutsel with `&` (drop `-fork`),
+    and move the `x11vnc -storepasswd` into the `if` CONDITION so a non-zero exit can't trip `set -e`.
+  - **Verified (services only):** terminal box token-gated (200 vs 404) + ttyd flags accepted; desktop box
+    brings up XFCE (xfwm4/panel/xfdesktop/xfsettingsd) + autocutsel + x11vnc(`-rfbauth`) + websockify,
+    `/vnc.html` 200 in ~4s, Burp/ZAP launchers present on JRE 21; `npm test` 77/77. **NOT verified:** the
+    actual in-browser clipboard round-trip (this box has no display / Playwright browser binaries) — the
+    daemons/flags are all in place but the click-level clipboard behaviour needs a real browser to confirm.
 
 ### 16.2 Achievements, first-blood & seasons
 - **Pure modules (unit-tested):** `server/achievements.js` (10 achievements + `evaluate(ctx)`/
