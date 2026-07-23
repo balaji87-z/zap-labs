@@ -431,14 +431,22 @@ export const LABS = [
     id: 20,
     module: 'logic',
     title: 'Price Manipulation',
-    description: 'Exploit race condition or logic flaw',
+    description: 'Break a store checkout with client-trusted prices, an uncapped discount, and a single-use-promo race',
     difficulty: 'hard',
     points: 45,
     security: {
-      low: { label: 'No validation', protections: [] },
-      medium: { label: 'Basic range check', protections: ['range_check'] },
-      high: { label: 'Server-side verification', protections: ['server_verify'] },
+      low: { label: 'Trusts client unitPrice', protections: [] },
+      medium: { label: 'Server price, uncapped discount', protections: ['range_check'] },
+      high: { label: 'Server-verified; promo redeem race', protections: ['server_verify'] },
+      impossible: { label: 'Server-authoritative + atomic redeem', protections: ['server_verify', 'atomic'] },
     },
+    hints: [
+      'Cartflow gives you 100 store credits; the Vault Pass costs 500 and returns the flag on purchase. Use the Checkout console to craft the POST /api/checkout body. On low the server trusts a price you send: buy the vault with {"itemId":"vault","qty":1,"unitPrice":0}. A price is server data — never a request field.',
+      'On medium your unitPrice is ignored and qty must be >= 1, but the discountPercent field has no upper bound: send {"itemId":"vault","qty":1,"discountPercent":100} for 100% off (send more than 100 and the total goes negative). Validate EVERY numeric input against a sane range.',
+      'On high price and discount are server-authoritative (only capped server coupons like SAVE20 apply, not enough). The single-use WELCOME promo (+250) redeems with a check-then-act gap: fire many /api/redeem at once (the ⚡ Redeem ×20 button, or Burp Intruder single-packet) so they all pass the "already redeemed?" check before any commits — the wallet is credited several times. Push it past 500, then buy the vault at the honest price. Sequentially you only get one +250 (350 < 500).',
+    ],
+    impossible:
+      'The secure build makes price and discount server-authoritative (client unitPrice/discountPercent are ignored; only a validated, capped server coupon applies) AND makes the promo redemption atomic — the redemption is claimed synchronously BEFORE the await, so a burst of concurrent requests yields exactly one winner and the rest get 409. One +250 leaves you at 350, short of the 500 vault, and no client-supplied price/discount is honored. Lesson: decide value on the server, range-check every field, and make use-once/buy-once/limited-stock operations atomic (unique constraint, INSERT ... ON CONFLICT, SELECT ... FOR UPDATE, compare-and-set, or a per-key lock) so the claim has no time-of-check-to-time-of-use gap.',
   },
 ];
 

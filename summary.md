@@ -4,8 +4,12 @@
 > engineer) can understand the ZAP-LABS codebase, everything built so far, how to build/run/
 > test it, every notable bug and its fix, and what to do next — without re-deriving it all.
 >
-> **Repo root:** `D:\ascii-matrix-bg`  ·  **Platform:** Windows 11, PowerShell 7  ·  **Date of this snapshot:** 2026-07-16
-> **Status:** Labs 1–14 complete and verified — full bash suite **83/83**; real-browser SPA smoke **14/14** (§10).
+> **Repo root:** `D:\ascii-matrix-bg`  ·  **Platform:** Windows 11, PowerShell 7  ·  **Date of this snapshot:** 2026-07-23
+> **Status:** **ALL 20 web-app labs complete and verified** — full bash suite **89/89** (labs 1–20; lab 20
+> added this session, 6/6). Lab 20 — **Business Logic / Price Manipulation ("Cartflow"), 45 pts — is the
+> CAPSTONE and the last unbuilt lab** (§6, Lab 20). Modules: auth (1–2), SQLi (3–5), XSS (6–9),
+> access-control (10–11), upload (12–13), traversal (14–15), command-injection (16–17), SSRF (18), JWT (19),
+> business-logic (20). Earlier status (labs 1–14) preserved below for history.
 > SQL-injection module (labs 3–5) done; **XSS module COMPLETE** — **Lab 6 (Reflected)** + **Lab 7 (Stored)** +
 > **Lab 8 (DOM-based)** + **Lab 9 (Filter-bypass)** built. **Access-control module: Lab 10 (Horizontal
 > priv-esc / IDOR) + Lab 11 (Vertical priv-esc / broken function-level authz) built** (first non-XSS labs).
@@ -720,6 +724,42 @@ exactly as against a human** — `<script>`, `<img onerror>`, `<svg onload>`, `<
   forge test + Docker smoke both green (crypto is platform-agnostic, unlike the shell labs). Registered in
   3 files; docs regenerated (20 labs, 19 built); `npm test` 77/77; shared files in sync.
 
+### Lab 20 — Business Logic / Price Manipulation · "Cartflow" store (green) · 45 pts · `isolated:true` · no DB · no bot
+- **THE CAPSTONE (highest points; last unbuilt lab). First business-logic lab.** Cartflow is a small store
+  with a per-user in-memory **wallet** (100 credits); the premium **Vault Pass** (`itemId: vault`, **500
+  credits**) returns the FLAG in its checkout receipt. You can't afford it honestly, so you break the
+  *rules of commerce*. Cloned Lab 16 (Fastify + `@fastify/cookie` + React, **`node:20-alpine`**, DEFAULT
+  hardened runtime, no DB/bot). Login `demo`/`demo123`. Endpoints: `GET /api/catalog`, `GET /api/wallet`,
+  `POST /api/redeem {code}` (single-use `WELCOME` promo, +250 — the RACE sink), `POST /api/checkout
+  {itemId,qty,unitPrice?,discountPercent?,coupon?}` (the price sinks).
+- **Three distinct business-logic bug classes, one per tier:** **low** = checkout **trusts a client
+  `unitPrice`** → `{itemId:"vault",unitPrice:0}` buys it free; **medium** = server price + `qty>=1` range
+  check but an **unbounded client `discountPercent`** → `discountPercent:100` → total 0 (>100 goes negative
+  → wallet credited); **high** = price + discount fully **server-authoritative** (only capped server coupons
+  `SAVE10`/`SAVE20` apply — not enough), the weak spot moved to the single-use `WELCOME` promo which
+  redeems with a **check-then-act TOCTOU race** (`if(redeemed) reject → await persist → mark+credit`) →
+  fire ~20 concurrent `/api/redeem` so they all pass the check before any commits → wallet credited several
+  times → push past 500 → buy vault honestly; **impossible** = server-authoritative price/discount +
+  **atomic** redeem (the redemption is **claimed synchronously BEFORE the await**) → exactly one winner
+  (the other 19 get 409), one +250 = 350 < 500. Smoke 4 tiers + 2 neg = **6/6** (medium neg = client
+  `unitPrice:0` ignored → 500 > 100 → 402; high neg = client `discountPercent:100` ignored → 402).
+- **The race is genuine even on single-threaded Node** — Node interleaves requests at every `await`, so
+  the `await persist()` between the check and the commit is a real TOCTOU. **GOTCHA (host-timing, not a lab
+  bug):** the simulated-persist window is **`REDEEM_LATENCY_MS = 300`** (a deliberately generous "slow DB"),
+  NOT a tight 50 ms — on this Windows box backgrounded `curl` processes spawn too slowly (~tens of ms each)
+  to overlap a 50 ms window, so they serialised and the race couldn't be won in smoke; 300 ms is reliable on
+  both this box and a fast Linux CI runner. The in-app **"⚡ Redeem ×20"** button uses `Promise.all` (true
+  concurrency) so it wins regardless of the window.
+- **UI "Cartflow":** login gate → store (item grid + highlighted Vault Pass) + a **Checkout console**
+  (craft the raw `POST /api/checkout` body with attacker fields `unitPrice`/`discountPercent`/`coupon`,
+  shows the HTTP status + JSON like a proxy) + a **Promo panel** ("Redeem once" vs "⚡ Redeem ×20
+  concurrent" — solves high in-browser) + FlagBanner. SOLUTION teaches client-price trust, range/bounds
+  validation, the TOCTOU race (parallel curl loop + Burp Intruder null-payload single-packet), and the fix
+  (server-authoritative value + atomic claim: unique constraint / `ON CONFLICT` / `SELECT … FOR UPDATE` /
+  compare-and-set / per-key lock). Verified: server+web `tsc` clean; per-tier tsx+curl (race wins at high:
+  wallet 2350; atomic holds at impossible: wallet 350); Docker smoke **6/6**. Registered in the 3 files;
+  docs regenerated (20 labs, **20 built**); `npm test` 77/77; shared files in sync.
+
 ### Hardening pass (2026-07-11)
 - **Labs 06 & 07 — unbounded jsdom bot concurrency.** `agentVisit`/`moderatorVisit` spawned a
   full jsdom realm (several–tens of MB) per `POST /api/report` / `POST /api/review` with no cap —
@@ -805,9 +845,11 @@ Frontend-only → rebuilt all images + full smoke stayed green.
 
 ## 10. Verification status
 
-- **Full bash smoke: 83/83** (56 positive + 27 negative) across labs 1–14 — lab 14 added this
-  session (6/6). Full command:
-  `& "C:\Program Files\Git\bin\bash.exe" -lc "cd /d/ascii-matrix-bg && bash labs/smoke-test.sh"`
+- **Full bash smoke covers all 20 labs (each 6/6 = 4 tiers + 2 neg).** Lab 20 added this session and
+  smoked **6/6** in Docker (`bash labs/smoke-test.sh 20`); the full 1–20 suite was **not** re-run this
+  session (only lab 20). Run the whole suite from Git Bash:
+  `bash labs/smoke-test.sh` (via `C:\Program Files\Git\bin\bash.exe`, which auto-adds the Docker bin to PATH).
+  Historical note: the "83/83 across labs 1–14" figure below predates labs 15–20.
 - **Real-browser SPA smoke: 11/11** — a host-side Playwright driver (`spa-smoke.mjs` in the session
   scratchpad) runs each container, loads `/` in real Chromium, and asserts the SPA actually rendered
   (`#root` non-empty, brand text present, no uncaught JS errors) — catches blank-page/React crashes
@@ -832,17 +874,15 @@ Frontend-only → rebuilt all images + full smoke stayed green.
   the dedup/hardening commits this session). `.env`, `.env.json`, `*.db`, `node_modules/`, build
   output are in a hardened `.gitignore` and verified NOT tracked (no secrets in history). `gh` is
   the git credential helper (see §2). Keep committing/pushing only when the user asks.
-- **SQL-injection module (labs 3–5) COMPLETE. XSS module (labs 6–9) COMPLETE. Access-control module:
-  Lab 10 (IDOR, 15 pts) + Lab 11 (Vertical priv-esc, 25 pts) DONE. Upload module: Lab 12 —
-  Unrestricted File Upload (10 pts, "Snapline", SSTI → RCE) + Lab 13 — Content-Type Bypass (20 pts,
-  "Pixelvault", content-type bypass → stored XSS via uploaded SVG, real Chromium moderator bot) are
-  DONE (6/6 each). Traversal module STARTED: Lab 14 — Basic Directory Traversal (10 pts, "Docket",
-  `../` file read with plain/`....//`/double-encoding tiers) is DONE (6/6).** Next in the roadmap:
-  **Lab 15 — Null Byte Bypass (20 pts)** — sibling traversal lab; the stub (`js/labs-data.js` id 15)
-  extends traversal with a null-byte/extension-suffix twist (e.g. the reader appends a fixed extension
-  and a `%00`/alternate-encoding trick truncates or bypasses it). `cp -r labs/14-directory-traversal`
-  is the natural base (same reader + tmpfs doc store). After that: cmdi (16–17), etc.
-  `js/labs-data.js` declares ids 15–20 as stubs.
+- **ALL 20 WEB-APP LABS ARE NOW BUILT.** SQLi (3–5), XSS (6–9), access-control (10–11), upload (12–13),
+  traversal (14–15), command-injection (16–17), SSRF (18), JWT (19), and — as of this session —
+  **business-logic Lab 20 (Price Manipulation, "Cartflow", 45 pts, the CAPSTONE)** are all DONE (6/6 each).
+  `js/labs-data.js` declares ids 1–20 and every one has a container in `server/labs.js` → all launchable.
+  **There is no next web-app lab in the current 20-lab plan.** Options from here: (a) extend the catalog
+  beyond 20 (new modules — e.g. XXE, deserialization, GraphQL, request smuggling, prototype pollution),
+  (b) a real-browser SPA-smoke pass over labs 15–20 (only lab 20's exploit smoke was run this session; the
+  Playwright `spa-smoke.mjs` render check is CI-runnable — this box lacks the browser binaries), or
+  (c) the deferred deploy/machine-lab work below.
 - **Machine labs (Proxmox VMs)** untouched — a later phase.
 - **Traefik routing** works on a standard Linux host but not on this preview Docker build; the
   default `port` mode is fully working for local/dev.

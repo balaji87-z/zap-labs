@@ -270,4 +270,19 @@ module.exports = {
       dir: '19-jwt-auth-bypass',
     },
   },
+  20: {
+    title: 'Business Logic / Price Manipulation',
+    points: 45,
+    flag: 'FLAG{price_manipulation_pwned}',
+    // Cartflow store checkout. Buy the 500-credit Vault Pass with only 100 credits by breaking
+    // business logic: client-trusted unitPrice (low), unbounded discountPercent (medium), and a
+    // check-then-act RACE on the single-use WELCOME promo (high). Fastify + in-memory, no DB/bot →
+    // DEFAULT hardened runtime. ISOLATED. The capstone (highest points).
+    container: {
+      image: 'zaplabs/lab-20',
+      slug: 'price_manipulation',
+      isolated: true,
+      dir: '20-price-manipulation',
+    },
+  },
 };
