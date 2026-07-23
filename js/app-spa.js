@@ -1563,12 +1563,14 @@ class SPA {
             ? '📋 host→desktop: open the noVNC bar (left) → Clipboard'
             : '📋 copy: select + Ctrl+Insert · paste: Shift+Insert'}</span>
           <span class="console-spacer"></span>
+          <span class="console-timer" id="consoleTimer" title="Session time remaining"></span>
+          <button class="hud-btn" id="consoleExtend" type="button">+15 min</button>
           <button class="hud-btn" id="consoleReconnect" type="button">Reconnect</button>
           <button class="hud-btn danger" id="consoleKill" type="button">Terminate</button>
           <button class="console-close" id="consoleClose" type="button" aria-label="Close">✕</button>
         </div>
         <div class="console-body">
-          <div class="console-status" id="consoleStatus">${icon('server')} spinning up your ${isDesktop ? 'desktop (Burp · ZAP · Firefox — ~15s)' : 'attacker box'}…</div>
+          <div class="console-status" id="consoleStatus">${icon('server')} spinning up your ${isDesktop ? 'desktop (Burp · ZAP · Firefox)…' : 'attacker box…'}</div>
           <iframe class="console-frame" id="consoleFrame" title="Attacker console" allow="clipboard-read; clipboard-write" hidden></iframe>
         </div>
       </div>`;
@@ -1577,27 +1579,67 @@ class SPA {
 
     const statusEl = overlay.querySelector('#consoleStatus');
     const frame = overlay.querySelector('#consoleFrame');
-    const close = () => { overlay.classList.remove('show'); setTimeout(() => overlay.remove(), 200); };
+    const timerEl = overlay.querySelector('#consoleTimer');
+    const extendBtn = overlay.querySelector('#consoleExtend');
+    let expiresAt = 0;        // ms epoch of the box's TTL
+    let autoExtending = false;
     const authHeaders = async () => {
       const { data: { session } } = await supabase.auth.getSession();
       return { 'content-type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}` };
     };
-    // ttyd embeds under the secret /<token>/ base-path; noVNC at /vnc.html with the token as
-    // the VNC password. The desktop takes longer to bind (Xvfb + x11vnc + websockify), so wait
-    // longer before the first load.
+
+    // Countdown: show time remaining and auto-extend once it drops under 3 min while the console is
+    // open (a box actively in use shouldn't be reaped out from under the user). Manual +15 too.
+    const doExtend = async () => {
+      try {
+        const r = await fetch('/api/attacker/instance/extend', { method: 'POST', headers: await authHeaders() });
+        const d = await r.json();
+        if (d.ok && d.instance) { expiresAt = d.instance.expiresAt; return true; }
+      } catch { /* ignore */ }
+      return false;
+    };
+    const renderTimer = () => {
+      if (!expiresAt) { timerEl.textContent = ''; return; }
+      const left = Math.max(0, expiresAt - Date.now());
+      const m = Math.floor(left / 60000), s = Math.floor((left % 60000) / 1000);
+      timerEl.textContent = `⏱ ${m}:${String(s).padStart(2, '0')}`;
+      timerEl.classList.toggle('low', left < 3 * 60000);
+      if (left < 3 * 60000 && left > 0 && !autoExtending) {
+        autoExtending = true;
+        doExtend().finally(() => { autoExtending = false; });
+      }
+    };
+    const timerInt = setInterval(renderTimer, 1000);
+
+    const close = () => {
+      clearInterval(timerInt);
+      overlay.classList.remove('show');
+      setTimeout(() => overlay.remove(), 200);
+    };
+
+    // ttyd embeds under the secret /<token>/ base-path; noVNC at /vnc.html with the token as the
+    // VNC password. The server health-gates the launch (returns only once the box is up), so only a
+    // small settle delay is needed before the first load; noVNC/ttyd reconnect covers any slack.
     const embedUrl = (inst) => inst.variant === 'desktop'
       ? `${inst.url}/vnc.html?autoconnect=true&resize=scale&reconnect=true${inst.token ? `&password=${encodeURIComponent(inst.token)}` : ''}`
       : `${inst.url}/${inst.token ? inst.token + '/' : ''}`;
     const mount = (inst) => {
-      // The XFCE desktop needs Xvfb + the session + x11vnc + websockify to bind; give it longer
-      // before the first iframe load (noVNC also has reconnect=true as a backstop).
-      const delay = inst.variant === 'desktop' ? 8000 : 1300;
+      expiresAt = inst.expiresAt || 0;
+      renderTimer();
+      const delay = inst.variant === 'desktop' ? 1500 : 300;
       statusEl.hidden = false; frame.hidden = true;
       setTimeout(() => { frame.src = embedUrl(inst); frame.hidden = false; statusEl.hidden = true; }, delay);
     };
 
     overlay.querySelector('#consoleClose').addEventListener('click', close);
     overlay.querySelector('#consoleReconnect').addEventListener('click', () => { if (frame.src) frame.src = frame.src; });
+    extendBtn.addEventListener('click', async () => {
+      extendBtn.disabled = true;
+      const ok = await doExtend();
+      this.notifications.show(ok ? 'Console extended +15 min.' : 'Could not extend the console.', ok ? 'success' : 'error', 2500);
+      renderTimer();
+      extendBtn.disabled = false;
+    });
     overlay.querySelector('#consoleKill').addEventListener('click', async () => {
       try { await fetch('/api/attacker/instance', { method: 'DELETE', headers: await authHeaders() }); } catch { /* ignore */ }
       this.notifications.show('Attacker console terminated.', 'info', 2500);

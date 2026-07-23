@@ -19,13 +19,15 @@ else
 fi
 cat <<TIP
 
- ${B}Toolkit${R}: curl  wget  nmap  sqlmap  nc  dig  openssl  python3  jq  git
+ ${B}Toolkit${R}: curl wget nmap sqlmap ffuf gobuster hydra john hashcat jwt_tool nikto nc dig
+ ${B}Wordlists${R}: ~/wordlists/ (web-common, raft-small-words, usernames-short, passwords-top10k)
  ${B}Try${R}:
    curl -i "\$TARGET/"                         # fingerprint the app
    curl -s "\$TARGET/robots.txt"               # recon leaked paths
    nmap -sV -p- \$(echo \$TARGET | sed -E 's#https?://##; s#/.*##')
    sqlmap -u "\$TARGET/api/search?q=1" --batch  # automated SQLi
-   while read p; do curl -s -o /dev/null -w "%{http_code} \$p\\n" "\$TARGET/\$p"; done < ~/wordlist.txt
+   ffuf -u "\$TARGET/FUZZ" -w ~/wordlists/web-common.txt -mc 200,301,302  # content discovery
+   hydra -l demo -P ~/wordlists/passwords-top10k.txt \$(echo \$TARGET|sed -E 's#https?://##;s#/.*##') http-post-form
 
  ${B}Clipboard${R}: select text to copy it · ${M}Ctrl+Insert${R} copy · ${M}Shift+Insert${R} or
  ${M}Ctrl+Shift+V${R} paste  (Ctrl+C/Ctrl+V are terminal signals, not copy/paste).

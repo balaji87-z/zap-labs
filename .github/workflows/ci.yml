@@ -101,3 +101,7 @@ jobs:
         run: node labs/spa-smoke.mjs
       - name: Exploit smoke (all tiers + negatives)
         run: bash labs/smoke-test.sh
+      - name: Build attacker console images
+        run: bash attacker/build.sh && bash attacker/build-desktop.sh
+      - name: Real-browser attacker-console smoke (ttyd + noVNC)
+        run: node attacker/console-smoke.mjs

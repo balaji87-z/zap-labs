@@ -1483,6 +1483,8 @@ body {
 }
 .console-target { font-size: 11px; color: var(--text2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40vw; }
 .console-spacer { flex: 1; }
+.console-timer { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text2); padding: 0 4px; white-space: nowrap; }
+.console-timer.low { color: #f87171; font-weight: 600; }
 .console-close {
   background: none;
   border: 1px solid var(--deck-line);

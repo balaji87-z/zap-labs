@@ -20,8 +20,9 @@ cat <<TIP
 
  ${B}GUI tools${R}: open the ${M}Applications menu${R} (top-left) → Burp Suite CE / OWASP ZAP /
    Firefox, or from this terminal: ${M}burp${R}  ${M}zap${R}  ${M}firefox-esr${R} "\$TARGET"
- ${B}Proxy tip${R}: point Firefox at 127.0.0.1:8080, then browse \$TARGET through Burp/ZAP.
- ${B}CLI${R}: curl  nmap  sqlmap  nc  dig  openssl  python3  jq  git
+ ${B}Proxy workflow${R}: start ${M}Burp${R} (or ZAP) → run ${M}trust-burp-ca${R} → open the
+   ${M}"Firefox (Burp proxy)"${R} launcher — it's preset to 127.0.0.1:8080 and trusts the CA.
+ ${B}CLI${R}: curl nmap sqlmap ffuf gobuster hydra john hashcat jwt_tool nikto  ·  ~/wordlists/
 
  ${B}Clipboard${R}: inside the desktop, copy/paste normally (xfce4-terminal = Ctrl+Shift+C /
    Ctrl+Shift+V). To paste FROM your host: expand the noVNC bar (tab on the left edge) →

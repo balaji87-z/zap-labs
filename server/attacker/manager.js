@@ -195,8 +195,28 @@ async function launchLocked(userId, target, vk, spec) {
     }
   }
 
+  // Health-gate: don't hand back a URL until the box's HEALTHCHECK reports healthy, so the SPA
+  // never embeds a still-booting console (ttyd binding, or the desktop's Xvfb+XFCE+x11vnc+websockify
+  // coming up). Desktop needs much longer than the terminal. Best-effort with a cap — a slow boot
+  // still returns (noVNC/ttyd reconnect covers the rest) rather than blocking forever.
+  await waitHealthy(container, { timeoutMs: vk === 'desktop' ? 45000 : 12000 });
+
   expiryOverride.set(container.id, expiresAt);
   return { id: container.id, userId: String(userId), url: `http://localhost:${port}`, target: target || null, variant: vk, token: consoleToken, status: 'running', expiresAt, reused: false };
+}
+
+// Poll the just-started container's Docker HEALTHCHECK until healthy (or the cap). If the image
+// declares no healthcheck there's nothing to wait on, so return at once.
+async function waitHealthy(container, { timeoutMs = 15000, intervalMs = 500 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    let info;
+    try { info = await container.inspect(); } catch { return; } // gone — nothing to wait on
+    const health = info.State?.Health?.Status;
+    if (!health || health === 'healthy') return; // no healthcheck, or up
+    if (Date.now() >= deadline) return;           // give up waiting; return anyway
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
 }
 
 async function current(userId) { return findForUser(userId, { runningOnly: true }); }

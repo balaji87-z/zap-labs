@@ -16,6 +16,15 @@ RUN apk add --no-cache \
   && pip install --no-cache-dir --break-system-packages sqlmap \
   && adduser -D -s /bin/bash hacker
 
+# Extra distro tools matched to the labs (best-effort per package so one missing from the Alpine
+# repos can't fail the whole build): hydra (cred-stuffing), john/hashcat (JWT-secret cracking),
+# nikto/whatweb (recon), masscan.
+RUN for p in hydra john hashcat nikto whatweb masscan; do apk add --no-cache "$p" 2>/dev/null || echo "skip $p"; done
+
+# Shared OS-agnostic extras (ffuf, gobuster, jwt_tool, SecLists subset) — runs after adduser.
+COPY install-extras.sh /usr/local/bin/install-extras.sh
+RUN chmod +x /usr/local/bin/install-extras.sh && /usr/local/bin/install-extras.sh
+
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY motd.sh /home/hacker/.motd.sh
 COPY wordlist.txt /home/hacker/wordlist.txt

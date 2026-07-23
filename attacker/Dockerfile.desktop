@@ -63,6 +63,27 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
        'Categories=Security;Network;Development;' > /usr/share/applications/owasp-zap.desktop
 
 RUN adduser --disabled-password --gecos '' --shell /bin/bash hacker
+
+# Extra CLI tools matched to the labs + libnss3-tools (certutil, for importing Burp's CA into the
+# Firefox profile). Installed per-package (best-effort) so one name not in the enabled Debian
+# components can't fail the whole build; libnss3-tools + the launcher are unconditional below.
+RUN apt-get update \
+  && for p in hydra john nikto whatweb hashcat masscan; do \
+       apt-get install -y --no-install-recommends "$p" || echo "skip $p"; done \
+  && apt-get install -y --no-install-recommends libnss3-tools \
+  && rm -rf /var/lib/apt/lists/* \
+  # App-menu launcher for a Firefox that routes through Burp/ZAP (the 'burp' profile; see the
+  # entrypoint + `trust-burp-ca`). The plain Firefox stays direct so the box is usable immediately.
+  && printf '%s\n' '[Desktop Entry]' 'Version=1.0' 'Type=Application' 'Name=Firefox (Burp proxy)' \
+       'Comment=Firefox routed through Burp/ZAP on 127.0.0.1:8080' 'Exec=firefox-esr -P burp --no-remote' \
+       'Icon=firefox-esr' 'Terminal=false' 'Categories=Network;WebBrowser;Security;' \
+       > /usr/share/applications/firefox-burp.desktop
+
+# Shared OS-agnostic extras (ffuf, gobuster, jwt_tool, SecLists subset).
+COPY install-extras.sh /usr/local/bin/install-extras.sh
+COPY trust-burp-ca.sh /usr/local/bin/trust-burp-ca
+RUN chmod +x /usr/local/bin/install-extras.sh /usr/local/bin/trust-burp-ca && /usr/local/bin/install-extras.sh
+
 COPY entrypoint-desktop.sh /usr/local/bin/entrypoint-desktop.sh
 COPY motd-desktop.sh /home/hacker/.motd.sh
 COPY wordlist.txt /home/hacker/wordlist.txt

@@ -19,6 +19,37 @@ case \$- in *i*) [ -f ~/.motd.sh ] && bash ~/.motd.sh ;; esac
 PROFILE
 cp "$HOME/.bashrc" "$HOME/.bash_profile"
 
+# Firefox profiles: 'default' browses direct (autostarts at the target so the box is usable at
+# once); 'burp' routes through Burp/ZAP on 127.0.0.1:8080 and trusts the user cert store — start
+# Burp, run `trust-burp-ca`, then open the "Firefox (Burp proxy)" launcher. Prefs are seeded here
+# (as the hacker user) so there are no build-time permission quirks.
+FF="$HOME/.mozilla/firefox"
+mkdir -p "$FF/default.profile" "$FF/burp.profile"
+cat > "$FF/profiles.ini" <<INI
+[Profile0]
+Name=default
+IsRelative=1
+Path=default.profile
+Default=1
+
+[Profile1]
+Name=burp
+IsRelative=1
+Path=burp.profile
+INI
+cat > "$FF/burp.profile/user.js" <<'JS'
+user_pref("network.proxy.type", 1);
+user_pref("network.proxy.http", "127.0.0.1");
+user_pref("network.proxy.http_port", 8080);
+user_pref("network.proxy.ssl", "127.0.0.1");
+user_pref("network.proxy.ssl_port", 8080);
+user_pref("network.proxy.share_proxy_settings", true);
+user_pref("network.proxy.allow_hijacking_localhost", true);
+user_pref("security.enterprise_roots.enabled", true);
+user_pref("browser.aboutConfig.showWarning", false);
+user_pref("browser.shell.checkDefaultBrowser", false);
+JS
+
 # XFCE autostart: a terminal (shows the MOTD) and — if a target is attached — Firefox at it.
 mkdir -p "$HOME/.config/autostart"
 cat > "$HOME/.config/autostart/zap-terminal.desktop" <<EOF
@@ -33,7 +64,7 @@ if [ -n "$TARGET" ]; then
 [Desktop Entry]
 Type=Application
 Name=Firefox
-Exec=firefox-esr --no-remote $TARGET
+Exec=firefox-esr -P default --no-remote $TARGET
 X-GNOME-Autostart-enabled=true
 EOF
 fi
