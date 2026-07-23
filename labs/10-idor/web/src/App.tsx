@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { login, logout, me, myDocuments, openById, openByRef, type Doc, type FetchResult, type User } from './api';
 import FlagBanner from './components/FlagBanner';
 

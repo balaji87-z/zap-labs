@@ -55,6 +55,12 @@ jobs:
           - 11-vertical-privesc
           - 12-unrestricted-upload
           - 13-content-type-bypass
+          - 14-directory-traversal
+          - 15-null-byte-bypass
+          - 16-command-injection
+          - 17-blind-command-injection
+          - 18-ssrf-internal-discovery
+          - 19-jwt-auth-bypass
     env:
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1' # bot labs pull the playwright package, not the browser
     steps:
