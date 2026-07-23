@@ -1,0 +1,23 @@
+# systemd unit for the ZAP-LABS platform (optional — an alternative to running node by hand).
+# Install: sudo cp deploy/zaplabs.service /etc/systemd/system/ ; edit paths/User ; then
+#   sudo systemctl daemon-reload && sudo systemctl enable --now zaplabs
+[Unit]
+Description=ZAP-LABS platform (Express + lab/console manager)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+# The user must be in the `docker` group (the platform talks to the Docker socket).
+User=zaplabs
+WorkingDirectory=/opt/zap-labs
+# Bind to loopback — Caddy (in front) terminates TLS and proxies here. Keep boxes localhost-bound.
+Environment=PORT=3000
+Environment=PUBLISH_IP=127.0.0.1
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node server/index.js
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -1554,6 +1554,10 @@ class SPA {
     const overlay = document.createElement('div');
     overlay.className = 'console-overlay';
     const isDesktop = variant === 'desktop';
+    // a11y: this is a modal dialog. Label it, and (below) trap Esc-to-close + move focus into it.
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', `${isDesktop ? 'Desktop' : 'Attacker'} console${lab ? ` for ${lab.title}` : ''}`);
     overlay.innerHTML = `
       <div class="console-shell">
         <div class="console-bar">
@@ -1612,14 +1616,21 @@ class SPA {
     const timerInt = setInterval(renderTimer, 1000);
 
     let released = false;
+    // a11y: Esc closes the console; move keyboard focus into the dialog on open (once the iframe is
+    // clicked it takes focus itself). The key handler is on document so Esc works before the iframe
+    // grabs focus; it's removed on close.
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
     const close = () => {
       clearInterval(timerInt);
+      document.removeEventListener('keydown', onKey);
       // Soft-release the box (shorten its TTL) so an abandoned console reaps promptly. Best-effort,
       // fire-and-forget; a reopen within the grace reuses it. Skipped after an explicit Terminate.
       if (!released) { released = true; authHeaders().then((h) => fetch('/api/attacker/instance/release', { method: 'POST', headers: h })).catch(() => {}); }
       overlay.classList.remove('show');
       setTimeout(() => overlay.remove(), 200);
     };
+    requestAnimationFrame(() => overlay.querySelector('#consoleClose')?.focus());
 
     // ttyd embeds under the secret /<token>/ base-path; noVNC at /vnc.html with the token as the
     // VNC password. The server health-gates the launch (returns only once the box is up), so only a

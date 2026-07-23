@@ -1468,7 +1468,8 @@ body {
 .console-bar {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;              /* wrap to a second row instead of overflowing on narrow screens */
+  gap: 8px 12px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--deck-line);
   background: rgba(var(--accent-rgb), 0.05);
@@ -1520,8 +1521,15 @@ body {
 .hud-btn.accent:hover { background: var(--accent-dim); }
 
 @media (max-width: 640px) {
-  .console-overlay { padding: 8px; }
-  .console-target { display: none; }
+  .console-overlay { padding: 6px; }
+  .console-shell { width: 100vw; height: 100dvh; border-radius: 0; }  /* full-screen on phones */
+  .console-target { display: none; }                                  /* drop target + clipboard hint */
+  .console-title { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .console-bar { gap: 6px 8px; padding: 8px 10px; }
+  .console-bar .hud-btn { padding: 4px 8px; font-size: 11px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .console-overlay, .console-shell { transition: none; }
 }
 
 /* ── Dashboard attacker-console launcher ──────────────────────────────────── */

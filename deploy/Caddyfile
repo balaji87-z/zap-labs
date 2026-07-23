@@ -1,0 +1,23 @@
+# ZAP-LABS — automatic-HTTPS reverse proxy (Caddy v2).
+#
+# Fronts the platform (SPA + API) AND the in-browser attacker consoles: because the consoles are
+# served SAME-ORIGIN through the platform at /console/<token>/, one TLS front covers everything —
+# Caddy proxies the WebSocket upgrades (ttyd /ws, noVNC /websockify) transparently, so they run over
+# wss with no extra config.
+#
+# Set ZAPLABS_DOMAIN (and optionally ZAPLABS_UPSTREAM) in the environment / deploy/.env.
+{$ZAPLABS_DOMAIN} {
+	encode zstd gzip
+
+	# The platform runs on the host, bound to loopback; Caddy reaches it via the Docker host gateway.
+	reverse_proxy {$ZAPLABS_UPSTREAM:host.docker.internal:3000} {
+		# Long-lived console websockets — don't cut them off.
+		flush_interval -1
+	}
+
+	header {
+		# Basic hardening. (No HSTS preload here — add it once you're sure about the domain.)
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+}

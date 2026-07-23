@@ -22,6 +22,20 @@ const enabled = () => (process.env.CONSOLE_SAME_ORIGIN || 'true') !== 'false';
 // For the raw WS upgrade path (req.url is the full path incl. query).
 const UPGRADE_RE = /^\/console\/([^/?]+)(\/[^?]*)?(\?.*)?$/;
 
+// ── Pure routing helpers (unit-tested in proxy.test.js) ──
+// Parse a WS-upgrade URL. Returns { token, rest } for a /console/<token>/… path, else null.
+function matchConsoleUpgrade(url) {
+  const m = UPGRADE_RE.exec(url || '');
+  if (!m) return null;
+  return { token: m[1], rest: (m[2] || '/') + (m[3] || '') };
+}
+// The upstream path for a box: desktop STRIPS the /console/<token> prefix (websockify serves at
+// root); terminal passes the FULL path through (ttyd's base-path IS /console/<token>).
+//   fullPath = the whole /console/<token>/… path; subPath = the remainder after /console/<token>.
+function consoleTargetPath(variant, fullPath, subPath) {
+  return variant === 'desktop' ? (subPath || '/') : (fullPath || '/');
+}
+
 module.exports = function mountConsoleProxy(app, manager) {
   // ── HTTP: /console/:token/* → box ──
   app.use('/console/:token', async (req, res, next) => {
@@ -30,7 +44,7 @@ module.exports = function mountConsoleProxy(app, manager) {
     try { box = await manager.boxForToken(req.params.token); } catch { box = null; }
     if (!box) return res.status(404).type('text').send('console not found or expired');
     // express strips the mount prefix: req.url = the sub-path, req.originalUrl = the full path.
-    const path = box.variant === 'desktop' ? (req.url || '/') : req.originalUrl;
+    const path = consoleTargetPath(box.variant, req.originalUrl, req.url);
     const upReq = http.request(
       { host: '127.0.0.1', port: box.port, method: req.method, path, headers: req.headers },
       (upRes) => { res.writeHead(upRes.statusCode || 502, upRes.headers); upRes.pipe(res); },
@@ -45,15 +59,14 @@ module.exports = function mountConsoleProxy(app, manager) {
   return {
     attachUpgrade(server) {
       server.on('upgrade', (req, socket, head) => {
-        const m = UPGRADE_RE.exec(req.url || '');
-        if (!m) return; // not a console socket — leave it (no other ws handlers exist)
+        const parsed = matchConsoleUpgrade(req.url);
+        if (!parsed) return; // not a console socket — leave it (no other ws handlers exist)
         if (!enabled()) { socket.destroy(); return; }
         Promise.resolve()
-          .then(() => manager.boxForToken(m[1]))
+          .then(() => manager.boxForToken(parsed.token))
           .then((box) => {
             if (!box) { socket.destroy(); return; }
-            const rest = (m[2] || '/') + (m[3] || '');
-            const path = box.variant === 'desktop' ? rest : (req.url || '/');
+            const path = consoleTargetPath(box.variant, req.url, parsed.rest);
             // Interactive terminal: disable Nagle on BOTH legs so single keystrokes (e.g. a held
             // backspace) aren't batched/delayed — otherwise the terminal feels laggy and keys seem
             // to "not register". ttyd sets NODELAY on its own socket; the proxy must too.
@@ -76,3 +89,7 @@ module.exports = function mountConsoleProxy(app, manager) {
     },
   };
 };
+
+// Exposed for unit tests.
+module.exports.matchConsoleUpgrade = matchConsoleUpgrade;
+module.exports.consoleTargetPath = consoleTargetPath;

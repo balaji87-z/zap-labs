@@ -1132,7 +1132,21 @@ labs from the browser without installing anything.
     browser:** the visual clipboard round-trip + the desktop `resize=remote` fit.
   - **Tests** — `attacker/manager-smoke.mjs` (real manager: launch→health-gate→network→boxForToken→reuse→
     release→terminate — passes locally) + `attacker/console-smoke.mjs` (real Chromium: ttyd mounts + token
-    gate; noVNC connects + framebuffer paints); both wired into CI's manual `smoke` job.
+    gate; noVNC connects + framebuffer paints); both wired into CI's manual `smoke` job. **`proxy.js` also
+    unit-tested** (`server/attacker/proxy.test.js`: `matchConsoleUpgrade` + `consoleTargetPath` routing).
+  - **★ BROWSER-CONFIRMED (2026-07-24):** the user verified the consoles live — same-origin clipboard
+    copy-paste, held-key auto-repeat, and the desktop filling the modal all work. (Supersedes the earlier
+    "still needs a real browser" caveats above.) Two follow-up fixes it drove: WS-proxy **TCP_NODELAY** (laggy
+    keystrokes), **`xset r on`** / TigerVNC (held-key repeat), and the **desktop switched Xvfb+x11vnc →
+    TigerVNC Xvnc** so noVNC `resize=remote` (client-driven `SetDesktopSize`) fills the modal crisply; the
+    console modal was enlarged to near full-viewport, and got an **a11y/mobile pass** (role=dialog/aria-modal,
+    Esc-to-close, focus-on-open, full-screen + wrapping bar on phones, reduced-motion).
+  - **Deploy/TLS kit (`deploy/`)** — Caddy auto-HTTPS front (`Caddyfile` + `docker-compose.yml` +
+    `.env.example` + `zaplabs.service` + `DEPLOY.md`). Because the consoles are same-origin, ONE TLS front
+    covers the SPA + API + console `wss`. Platform binds `127.0.0.1:3000`; Caddy terminates TLS. Compose
+    validated; **not deploy-verified here** (no public domain). Labs: remote learners exploit them FROM the
+    console (host.docker.internal) over HTTPS; direct browser access to a lab's own UI still needs
+    `ROUTING_MODE=traefik` (documented as the remaining piece).
 
 ### 16.2 Achievements, first-blood & seasons
 - **Pure modules (unit-tested):** `server/achievements.js` (10 achievements + `evaluate(ctx)`/

@@ -1,0 +1,30 @@
+# ZAP-LABS — TLS front (Caddy). Runs in front of the platform, which runs on the HOST (it needs the
+# Docker socket to launch labs/consoles) bound to 127.0.0.1:3000.
+#
+#   cd deploy
+#   cp .env.example .env   # set ZAPLABS_DOMAIN
+#   docker compose up -d
+#
+# Caddy auto-provisions a Let's Encrypt cert for ZAPLABS_DOMAIN (DNS must point at this host, ports
+# 80+443 open) and reverse-proxies to the platform, including the same-origin console websockets.
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"   # HTTP/3
+    environment:
+      ZAPLABS_DOMAIN: ${ZAPLABS_DOMAIN:?set ZAPLABS_DOMAIN in deploy/.env}
+      ZAPLABS_UPSTREAM: ${ZAPLABS_UPSTREAM:-host.docker.internal:3000}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # reach the platform running on the host
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data       # persists issued certs
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
