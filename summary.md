@@ -5,8 +5,8 @@
 > test it, every notable bug and its fix, and what to do next — without re-deriving it all.
 >
 > **Repo root:** `D:\ascii-matrix-bg`  ·  **Platform:** Windows 11, PowerShell 7  ·  **Date of this snapshot:** 2026-07-23
-> **Status:** **ALL 20 web-app labs complete and verified** — full bash suite **89/89** (labs 1–20; lab 20
-> added this session, 6/6). Lab 20 — **Business Logic / Price Manipulation ("Cartflow"), 45 pts — is the
+> **Status:** **ALL 20 web-app labs complete and verified** — full bash suite **119/119** (0 failed;
+> re-run in full this session across labs 1–20). Lab 20 — **Business Logic / Price Manipulation ("Cartflow"), 45 pts — is the
 > CAPSTONE and the last unbuilt lab** (§6, Lab 20). Modules: auth (1–2), SQLi (3–5), XSS (6–9),
 > access-control (10–11), upload (12–13), traversal (14–15), command-injection (16–17), SSRF (18), JWT (19),
 > business-logic (20). Earlier status (labs 1–14) preserved below for history.
@@ -845,10 +845,11 @@ Frontend-only → rebuilt all images + full smoke stayed green.
 
 ## 10. Verification status
 
-- **Full bash smoke covers all 20 labs (each 6/6 = 4 tiers + 2 neg).** Lab 20 added this session and
-  smoked **6/6** in Docker (`bash labs/smoke-test.sh 20`); the full 1–20 suite was **not** re-run this
-  session (only lab 20). Run the whole suite from Git Bash:
-  `bash labs/smoke-test.sh` (via `C:\Program Files\Git\bin\bash.exe`, which auto-adds the Docker bin to PATH).
+- **Full bash smoke: 119/119 (0 failed) across ALL 20 labs** — re-run in full this session (builds every
+  image + runs all tiers + negatives). Each lab is 6 checks (4 tiers + 2 neg) except Lab 01 (single
+  negative) → 19×6 + 5 = **119**. Run the whole suite from Git Bash:
+  `bash labs/smoke-test.sh` (via `C:\Program Files\Git\bin\bash.exe`, which auto-adds the Docker bin to PATH);
+  filter to one lab with `bash labs/smoke-test.sh NN`.
   Historical note: the "83/83 across labs 1–14" figure below predates labs 15–20.
 - **Real-browser SPA smoke: 11/11** — a host-side Playwright driver (`spa-smoke.mjs` in the session
   scratchpad) runs each container, loads `/` in real Chromium, and asserts the SPA actually rendered
