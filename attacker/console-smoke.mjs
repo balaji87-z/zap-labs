@@ -67,8 +67,10 @@ async function checkVariant(browser, variant, spec, port) {
         await page.waitForSelector('.xterm, .xterm-screen, textarea.xterm-helper-textarea', { timeout: 20000 });
         return { variant, ok: 'ttyd xterm mounted + token gate holds' };
       }
-      // desktop: noVNC must connect and paint real pixels into the RFB canvas.
-      await page.goto(`${base}/vnc.html?autoconnect=true&resize=scale&password=${token}`,
+      // desktop: noVNC must connect and paint real pixels into the RFB canvas. The websocket is
+      // gated by the full token via the websockify TokenFile path; the VNC password is secondary.
+      const path = encodeURIComponent(`websockify?token=${token}`);
+      await page.goto(`${base}/vnc.html?autoconnect=true&resize=scale&path=${path}&password=${token}`,
         { waitUntil: 'domcontentloaded', timeout: 20000 });
       const canvas = await page.waitForSelector('#noVNC_canvas, canvas', { timeout: 45000 });
       const painted = await page.waitForFunction((el) => el && el.width > 100 && el.height > 100, canvas, { timeout: 45000 })

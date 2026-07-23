@@ -90,14 +90,23 @@ dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
 # Let the WM claim the root window before VNC attaches.
 sleep 3
 
-# Per-box capability: a VNC password from the manager's CONSOLE_TOKEN (noVNC passes ?password=).
-# (Classic VNC auth uses the first 8 chars; both sides truncate the same way, so it matches.)
+# Per-box capability, layer 1: a VNC password from CONSOLE_TOKEN (noVNC passes ?password=). Classic
+# VNC auth only uses the first 8 chars, so on its own it's ~32 bits — hence layer 2 below.
 # The storepasswd call goes in the `if` CONDITION so a non-zero exit can't trip `set -e`.
 VNCAUTH="-nopw"
 if [ -n "${CONSOLE_TOKEN}" ] && x11vnc -storepasswd "${CONSOLE_TOKEN}" /tmp/vncpass >/dev/null 2>&1; then
   VNCAUTH="-rfbauth /tmp/vncpass"
 fi
 
-# Stream the display: x11vnc (backgrounds itself) then websockify serving noVNC on $PORT.
+# Layer 2 (the strong gate): require the FULL 128-bit CONSOLE_TOKEN on the WEBSOCKET via websockify's
+# TokenFile plugin — the token maps to the VNC target, so a wrong/absent token gets no route and the
+# connection is refused (full entropy, unlike the truncated VNC password). noVNC sends it as
+# `?path=websockify?token=<token>`. Without a token (dev), fall back to a plain single-target bridge.
 x11vnc -display :1 -forever -shared ${VNCAUTH} -rfbport 5900 -noxdamage -bg -quiet -o /tmp/x11vnc.log
+if [ -n "${CONSOLE_TOKEN}" ]; then
+  mkdir -p /tmp/wstokens
+  printf '%s: localhost:5900\n' "${CONSOLE_TOKEN}" > /tmp/wstokens/console
+  exec websockify --web=/usr/share/novnc \
+    --token-plugin websockify.token_plugins.TokenFile --token-source /tmp/wstokens "${PORT}"
+fi
 exec websockify --web=/usr/share/novnc "${PORT}" localhost:5900

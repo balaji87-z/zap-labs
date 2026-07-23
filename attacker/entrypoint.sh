@@ -29,6 +29,8 @@ BASE=""
 # (documented in the MOTD). `-t` keys are sent to the client, so an unknown one is harmless.
 # NB: keep the command last and use no bogus top-level flags — an unrecognized ttyd option gets
 # folded into the "start command" and every session dies with execvp failed.
+# enableTrzsz turns on ttyd's trzsz support: `trz` uploads a file from your machine into the box
+# and `tsz <file>` downloads one out — so you can get payloads in and loot out of the terminal.
 exec ttyd --writable --port "${PORT}" --interface 0.0.0.0 ${BASE} \
-  -t copyOnSelect=true -t 'rightClickSelectsWord=true' -t fontSize=15 \
+  -t copyOnSelect=true -t 'rightClickSelectsWord=true' -t fontSize=15 -t enableTrzsz=true \
   /bin/bash -l

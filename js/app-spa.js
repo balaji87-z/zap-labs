@@ -1620,9 +1620,14 @@ class SPA {
     // ttyd embeds under the secret /<token>/ base-path; noVNC at /vnc.html with the token as the
     // VNC password. The server health-gates the launch (returns only once the box is up), so only a
     // small settle delay is needed before the first load; noVNC/ttyd reconnect covers any slack.
-    const embedUrl = (inst) => inst.variant === 'desktop'
-      ? `${inst.url}/vnc.html?autoconnect=true&resize=scale&reconnect=true${inst.token ? `&password=${encodeURIComponent(inst.token)}` : ''}`
-      : `${inst.url}/${inst.token ? inst.token + '/' : ''}`;
+    const embedUrl = (inst) => {
+      if (inst.variant !== 'desktop') return `${inst.url}/${inst.token ? inst.token + '/' : ''}`;
+      // The websocket carries the full token via the websockify TokenFile path (strong gate); the
+      // VNC password (?password=) is the secondary layer.
+      const path = inst.token ? `websockify?token=${encodeURIComponent(inst.token)}` : 'websockify';
+      const pw = inst.token ? `&password=${encodeURIComponent(inst.token)}` : '';
+      return `${inst.url}/vnc.html?autoconnect=true&resize=scale&reconnect=true&path=${encodeURIComponent(path)}${pw}`;
+    };
     const mount = (inst) => {
       expiresAt = inst.expiresAt || 0;
       renderTimer();

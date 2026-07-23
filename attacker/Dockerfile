@@ -13,7 +13,7 @@ RUN apk add --no-cache \
       nmap nmap-scripts \
       python3 py3-pip py3-requests \
       jq git nano vim less coreutils grep sed gawk ncurses \
-  && pip install --no-cache-dir --break-system-packages sqlmap \
+  && pip install --no-cache-dir --break-system-packages sqlmap trzsz \
   && adduser -D -s /bin/bash hacker
 
 # Extra distro tools matched to the labs (best-effort per package so one missing from the Alpine

@@ -21,6 +21,26 @@ const MAX_BOXES = Number(process.env.MAX_ATTACKERS || 10);
 // console still reaches labs via host.docker.internal even when both are bound to 127.0.0.1 —
 // verified. On a native Linux host in port mode you'd set PUBLISH_IP=0.0.0.0 or use traefik.)
 const PUBLISH_IP = process.env.PUBLISH_IP || '127.0.0.1';
+// Dedicated user-defined bridge for attacker boxes, so they're network-segmented from the lab
+// containers (which sit on the default bridge / zaplabs_isolated) rather than sharing one flat
+// network. NB: this segments container↔container traffic; it does NOT block internet egress — a
+// normal bridge still NATs out, and true egress control needs host firewall rules (same caveat as
+// a lab's `isolated` flag). Boxes still reach host-published lab ports via host.docker.internal.
+const ATTACKER_NETWORK = process.env.ATTACKER_NETWORK || 'zaplabs_attacker';
+let networkEnsured = false;
+async function ensureNetwork() {
+  if (networkEnsured) return;
+  try {
+    const nets = await docker.listNetworks({ filters: JSON.stringify({ name: [ATTACKER_NETWORK] }) });
+    if (!nets.some((n) => n.Name === ATTACKER_NETWORK)) {
+      await docker.createNetwork({ Name: ATTACKER_NETWORK, Driver: 'bridge', CheckDuplicate: true });
+    }
+    networkEnsured = true;
+  } catch (e) {
+    if (/already exists/i.test(e.message || '')) { networkEnsured = true; return; }
+    throw e;
+  }
+}
 
 // Two console flavours, both serving on container port 3000 (so routing is identical):
 //   terminal — a ttyd text terminal + CLI toolkit. Light: 512 MB.
@@ -147,6 +167,7 @@ async function launchLocked(userId, target, vk, spec) {
   if (running.length >= MAX_BOXES)
     throw Object.assign(new Error(`Attacker consoles are at capacity (${MAX_BOXES}) — try again shortly`), { code: 'CAP_GLOBAL' });
 
+  await ensureNetwork();
   const reachable = reachableTarget(target);
   const expiresAt = Date.now() + TTL_MS;
   // Per-box secret so a box on a guessable host port still needs a capability to use it:
@@ -173,6 +194,7 @@ async function launchLocked(userId, target, vk, spec) {
         ExposedPorts: { [CONTAINER_PORT]: {} },
         HostConfig: {
           PortBindings: { [CONTAINER_PORT]: [{ HostIp: PUBLISH_IP, HostPort: String(port) }] },
+          NetworkMode: ATTACKER_NETWORK, // segment attacker boxes from the lab network
           // Reach host-published lab ports from inside the container.
           ExtraHosts: ['host.docker.internal:host-gateway'],
           Memory: spec.memoryMb * 1024 * 1024,

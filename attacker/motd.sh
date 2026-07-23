@@ -31,6 +31,7 @@ cat <<TIP
 
  ${B}Clipboard${R}: select text to copy it · ${M}Ctrl+Insert${R} copy · ${M}Shift+Insert${R} or
  ${M}Ctrl+Shift+V${R} paste  (Ctrl+C/Ctrl+V are terminal signals, not copy/paste).
+ ${B}Files${R}: ${M}trz${R} uploads a file from your machine into the box · ${M}tsz <file>${R} downloads one out.
 
  ${D}This box is yours, ephemeral, and expires automatically. Capture the FLAG{...}
  then submit it back in ZAP-LABS to score.${R}

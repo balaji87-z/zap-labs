@@ -8,10 +8,11 @@ ENV DEBIAN_FRONTEND=noninteractive TERM=xterm-256color DISPLAY=:1 \
     ZAP_VERSION=2.17.0
 
 # Desktop stack (Xvfb + fluxbox + x11vnc + noVNC) · browser · Java (Burp/ZAP GUIs) · CLI toolkit.
+# NB: no default-jre here — Burp CE and ZAP both run on the Temurin 21 JRE added further down
+# (default-jre is Java 17, which Burp CE rejects), so shipping it too was ~250 MB of dead weight.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       xvfb x11vnc fluxbox novnc websockify xterm \
       firefox-esr \
-      default-jre \
       curl wget nmap netcat-openbsd dnsutils openssl \
       python3 python3-pip jq git ca-certificates procps \
       fonts-dejavu \
