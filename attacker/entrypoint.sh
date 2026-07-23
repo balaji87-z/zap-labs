@@ -32,5 +32,5 @@ BASE=""
 # enableTrzsz turns on ttyd's trzsz support: `trz` uploads a file from your machine into the box
 # and `tsz <file>` downloads one out — so you can get payloads in and loot out of the terminal.
 exec ttyd --writable --port "${PORT}" --interface 0.0.0.0 ${BASE} \
-  -t copyOnSelect=true -t 'rightClickSelectsWord=true' -t fontSize=15 -t enableTrzsz=true \
+  -t copyOnSelect=true -t 'rightClickSelectsWord=true' -t fontSize=14 -t enableTrzsz=true \
   /bin/bash -l
