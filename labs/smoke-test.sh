@@ -40,6 +40,7 @@ LABS=(
   "15-null-byte-bypass:zaplabs/lab-15"
   "16-command-injection:zaplabs/lab-16"
   "17-blind-command-injection:zaplabs/lab-17"
+  "18-ssrf-internal-discovery:zaplabs/lab-18"
 )
 
 port=39000

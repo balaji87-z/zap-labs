@@ -688,6 +688,22 @@ exactly as against a human** — `<script>`, `<img onerror>`, `<svg onload>`, `<
   `127.0.0.1:3000`; `isolated` keeps it in-lab; nested `$()` works in busybox ash. Registered in 3 files;
   docs regenerated (20 labs, 17 built); `npm test` 77/77; shared files in sync.
 
+### Lab 18 — SSRF / Internal Service Discovery · "Linkpeek" URL preview (sky) · 25 pts · `isolated:true` · no DB · no bot
+- **First SSRF lab.** `POST /api/fetch {url}` fetches a URL **server-side** (Node global `fetch`/undici,
+  no new deps) and returns the body. The container runs a **second internal HTTP service on loopback
+  `:8081` bound to `127.0.0.1` AND `::1`, NOT published** — reachable only via SSRF; `/admin/keys` holds
+  the flag. That dual-stack internal listener is the key design piece.
+- Tiers (all forms validated in real node:20-alpine before building — undici connects to `0.0.0.0`/`[::1]`,
+  WHATWG normalises `127.1`/decimal/hex→`127.0.0.1`): **low** = raw → `http://127.0.0.1:8081/admin/keys`;
+  **medium** = string-block `127.0.0.1`/`localhost` → `http://0.0.0.0:8081/…`; **high** = parse + block
+  IPv4 loopback/private host (catches the normalised numeric forms) but **forgets IPv6** →
+  `http://[::1]:8081/…`; **impossible** = `dns.lookup` the host + block if resolved IP is internal (IPv4
+  **and** IPv6). Smoke 4+2 = **6/6**. SOLUTION teaches IP-representation tricks, IPv6/`0.0.0.0`/link-local
+  coverage, resolve-the-address, allowlist, and DNS-rebinding/pin-the-IP as the complete fix.
+- **Design:** URL in a JSON body (no encoding); `redirect:'manual'` + 3s timeout on the fetch; `isolated`
+  so the only reachable target is the in-container service. Registered in 3 files; docs regenerated
+  (20 labs, 18 built); `npm test` 77/77; shared files in sync.
+
 ### Hardening pass (2026-07-11)
 - **Labs 06 & 07 — unbounded jsdom bot concurrency.** `agentVisit`/`moderatorVisit` spawned a
   full jsdom realm (several–tens of MB) per `POST /api/report` / `POST /api/review` with no cap —

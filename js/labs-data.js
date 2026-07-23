@@ -385,14 +385,22 @@ export const LABS = [
     id: 18,
     module: 'ssrf',
     title: 'Internal Service Discovery',
-    description: 'Access internal services via server',
+    description: 'Reach an internal-only service through a URL fetcher',
     difficulty: 'hard',
-    points: 45,
+    points: 25,
     security: {
       low: { label: 'No URL validation', protections: [] },
-      medium: { label: 'Blacklist IPs', protections: ['ip_blacklist'] },
-      high: { label: 'Allowlist + DNS validation', protections: ['allowlist', 'dns_check'] },
+      medium: { label: 'String-blocks 127.0.0.1', protections: ['blacklist'] },
+      high: { label: 'Blocks IPv4 loopback (forgets IPv6)', protections: ['host_check'] },
+      impossible: { label: 'Resolve host + block internal IPs', protections: ['dns_resolve', 'allowlist'] },
     },
+    hints: [
+      'Linkpeek previews a URL by fetching it SERVER-SIDE (POST /api/fetch {url}), so it can reach things your browser cannot. An internal metadata service runs on loopback port 8081 (see /robots.txt) and its /admin/keys holds the flag. Point the fetcher inward: on low, url = http://127.0.0.1:8081/admin/keys. Try http://127.0.0.1:8081/ first — the registry lists its endpoints.',
+      'On medium the strings 127.0.0.1 and localhost are blocked, but loopback has other spellings — url = http://0.0.0.0:8081/admin/keys (0.0.0.0 routes to loopback on Linux; 127.1, decimal 2130706433, hex 0x7f000001 also work).',
+      'On high the URL is parsed and IPv4 loopback/private hosts are blocked (127.1/decimal/hex get normalized to 127.0.0.1, so they are caught too) — but IPv6 loopback was forgotten: url = http://[::1]:8081/admin/keys. Impossible RESOLVES the hostname and blocks it if the resolved IP is internal (IPv4 and IPv6), so nothing internal is reachable.',
+    ],
+    impossible:
+      'The secure build resolves the hostname to an IP (dns.lookup) and rejects the request if that IP is loopback or private for BOTH IPv4 and IPv6 (127/8, ::1, 10/8, 172.16/12, 192.168/16, 169.254/16 incl. cloud metadata, fe80::/10). String/host-spelling tricks do not help because the actual resolved address is checked. Lesson: validate the RESOLVED address, deny by default (allowlist the destinations the feature really needs), cover every internal range including IPv6, and — for the complete fix — pin the connection to the checked IP to defeat DNS rebinding.',
   },
 
   // JWT

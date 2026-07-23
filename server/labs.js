@@ -242,4 +242,18 @@ module.exports = {
       dir: '17-blind-command-injection',
     },
   },
+  18: {
+    title: 'SSRF: Internal Service Discovery',
+    points: 25,
+    flag: 'FLAG{ssrf_internal_discovery_pwned}',
+    // Server-side URL fetcher (POST /api/fetch). An internal service on loopback:8081 (not published)
+    // holds the flag at /admin/keys; SSRF to it. Fastify + Node global fetch, no DB/bot → DEFAULT
+    // hardened runtime. ISOLATED so the only reachable target is the in-container internal service.
+    container: {
+      image: 'zaplabs/lab-18',
+      slug: 'ssrf_internal_discovery',
+      isolated: true,
+      dir: '18-ssrf-internal-discovery',
+    },
+  },
 };
