@@ -42,6 +42,26 @@ RUN wget -qO /tmp/jre21.tar.gz "https://api.adoptium.net/v3/binary/latest/21/ga/
 # /usr/bin/java (update-alternatives above), not just via this ENV PATH.
 ENV JAVA_HOME=/opt/jre21 PATH=/opt/jre21/bin:${PATH}
 
+# ── Interactive desktop ──────────────────────────────────────────────────────────────────────
+# Swap the bare fluxbox WM for a real XFCE session: a panel + application menu, window
+# decorations, a right-click desktop menu, a settings manager and a file manager — so the streamed
+# desktop feels like a workstation, not a blank grey root window. `autocutsel` bridges the X
+# PRIMARY/CLIPBOARD selections so copy-paste works *inside* the desktop and syncs with the noVNC
+# clipboard panel (host ↔ desktop). Added as its OWN layer after the big ZAP/Burp/JRE downloads so
+# a desktop-UX change doesn't re-pull them. XFCE_PANEL_MIGRATE_DEFAULT skips the first-run panel
+# prompt (there's no user to answer it on a headless box).
+ENV XFCE_PANEL_MIGRATE_DEFAULT=1
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-terminal xfce4-settings \
+      thunar autocutsel dbus-x11 x11-xserver-utils \
+  && rm -rf /var/lib/apt/lists/* \
+  && printf '%s\n' '[Desktop Entry]' 'Version=1.0' 'Type=Application' 'Name=Burp Suite CE' \
+       'Comment=Web security testing proxy' 'Exec=burp' 'Icon=firefox-esr' 'Terminal=false' \
+       'Categories=Security;Network;Development;' > /usr/share/applications/burpsuite.desktop \
+  && printf '%s\n' '[Desktop Entry]' 'Version=1.0' 'Type=Application' 'Name=OWASP ZAP' \
+       'Comment=Web application scanner' 'Exec=zap' 'Icon=firefox-esr' 'Terminal=false' \
+       'Categories=Security;Network;Development;' > /usr/share/applications/owasp-zap.desktop
+
 RUN adduser --disabled-password --gecos '' --shell /bin/bash hacker
 COPY entrypoint-desktop.sh /usr/local/bin/entrypoint-desktop.sh
 COPY motd-desktop.sh /home/hacker/.motd.sh
@@ -55,8 +75,8 @@ ENV PORT=3000
 EXPOSE 3000
 
 # noVNC serves the desktop over HTTP — GET /vnc.html is a fine liveness probe. Longer
-# start-period: Xvfb + x11vnc + websockify take a few seconds to come up.
-HEALTHCHECK --interval=10s --timeout=4s --start-period=20s --retries=10 \
+# start-period: Xvfb + the XFCE session + x11vnc + websockify take a bit to come up.
+HEALTHCHECK --interval=10s --timeout=4s --start-period=30s --retries=12 \
   CMD wget -qO- "http://127.0.0.1:${PORT}/vnc.html" >/dev/null 2>&1 || exit 1
 
 ENTRYPOINT ["/usr/local/bin/entrypoint-desktop.sh"]

@@ -18,12 +18,14 @@ else
 fi
 cat <<TIP
 
- ${B}GUI tools${R} (launch from here):
-   ${M}burp${R}       # Burp Suite Community — proxy on 127.0.0.1:8080
-   ${M}zap${R}        # OWASP ZAP
-   ${M}firefox-esr${R} "\$TARGET"
+ ${B}GUI tools${R}: open the ${M}Applications menu${R} (top-left) → Burp Suite CE / OWASP ZAP /
+   Firefox, or from this terminal: ${M}burp${R}  ${M}zap${R}  ${M}firefox-esr${R} "\$TARGET"
  ${B}Proxy tip${R}: point Firefox at 127.0.0.1:8080, then browse \$TARGET through Burp/ZAP.
  ${B}CLI${R}: curl  nmap  sqlmap  nc  dig  openssl  python3  jq  git
+
+ ${B}Clipboard${R}: inside the desktop, copy/paste normally (xfce4-terminal = Ctrl+Shift+C /
+   Ctrl+Shift+V). To paste FROM your host: expand the noVNC bar (tab on the left edge) →
+   ${M}Clipboard${R} → paste there → it becomes the desktop clipboard (Ctrl+V / middle-click).
 
  ${D}This desktop is yours, ephemeral, and expires automatically. Capture the
  FLAG{...} and submit it back in ZAP-LABS to score.${R}

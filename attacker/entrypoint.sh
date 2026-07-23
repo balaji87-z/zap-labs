@@ -22,6 +22,13 @@ BASE=""
 
 # --writable lets the browser send keystrokes; a login bash gives the MOTD + prompt.
 # Bind to all interfaces inside the container; the host only exposes the mapped port.
-# NB: keep the command last and use no bogus flags — an unrecognized ttyd option gets
+# Clipboard: `-t copyOnSelect=true` auto-copies a mouse selection to the host clipboard. The
+# console is embedded cross-origin (SPA :3000 → box :<port>), where the browser blocks the async
+# clipboard paths (right-click paste / copyOnSelect→writeText may be denied) but the SYNCHRONOUS
+# keyboard paths always work: select + Ctrl+Insert to copy, Shift+Insert / Ctrl+Shift+V to paste
+# (documented in the MOTD). `-t` keys are sent to the client, so an unknown one is harmless.
+# NB: keep the command last and use no bogus top-level flags — an unrecognized ttyd option gets
 # folded into the "start command" and every session dies with execvp failed.
-exec ttyd --writable --port "${PORT}" --interface 0.0.0.0 ${BASE} /bin/bash -l
+exec ttyd --writable --port "${PORT}" --interface 0.0.0.0 ${BASE} \
+  -t copyOnSelect=true -t 'rightClickSelectsWord=true' -t fontSize=15 \
+  /bin/bash -l

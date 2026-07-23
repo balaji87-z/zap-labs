@@ -1559,6 +1559,9 @@ class SPA {
         <div class="console-bar">
           <span class="console-title">${icon(isDesktop ? 'crown' : 'terminal')} ${isDesktop ? 'DESKTOP' : 'ATTACKER'} CONSOLE${lab ? ` · ${escHtml(lab.title)}` : ''}</span>
           <span class="console-target">${target ? `target: ${escHtml(target)}` : 'no target attached'}</span>
+          <span class="console-target" title="Clipboard help">${isDesktop
+            ? '📋 host→desktop: open the noVNC bar (left) → Clipboard'
+            : '📋 copy: select + Ctrl+Insert · paste: Shift+Insert'}</span>
           <span class="console-spacer"></span>
           <button class="hud-btn" id="consoleReconnect" type="button">Reconnect</button>
           <button class="hud-btn danger" id="consoleKill" type="button">Terminate</button>
@@ -1586,7 +1589,9 @@ class SPA {
       ? `${inst.url}/vnc.html?autoconnect=true&resize=scale&reconnect=true${inst.token ? `&password=${encodeURIComponent(inst.token)}` : ''}`
       : `${inst.url}/${inst.token ? inst.token + '/' : ''}`;
     const mount = (inst) => {
-      const delay = inst.variant === 'desktop' ? 5000 : 1300;
+      // The XFCE desktop needs Xvfb + the session + x11vnc + websockify to bind; give it longer
+      // before the first iframe load (noVNC also has reconnect=true as a backstop).
+      const delay = inst.variant === 'desktop' ? 8000 : 1300;
       statusEl.hidden = false; frame.hidden = true;
       setTimeout(() => { frame.src = embedUrl(inst); frame.hidden = false; statusEl.hidden = true; }, delay);
     };
