@@ -61,6 +61,7 @@ jobs:
           - 17-blind-command-injection
           - 18-ssrf-internal-discovery
           - 19-jwt-auth-bypass
+          - 20-price-manipulation
     env:
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1' # bot labs pull the playwright package, not the browser
     steps:
