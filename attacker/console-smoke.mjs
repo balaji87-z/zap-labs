@@ -24,8 +24,8 @@ import { chromium } from 'playwright';
 
 const DOCKER = process.env.DOCKER || 'docker';
 const VARIANTS = {
-  terminal: { image: 'zaplabs/attacker',         health: (b, t) => `${b}/${t}/`,       run: [] },
-  desktop:  { image: 'zaplabs/attacker-desktop',  health: (b) => `${b}/vnc.html`,       run: ['--shm-size=512m'] },
+  terminal: { image: 'zaplabs/attacker',         health: (b, t) => `${b}/console/${t}/`, run: [] },
+  desktop:  { image: 'zaplabs/attacker-desktop',  health: (b) => `${b}/vnc.html`,         run: ['--shm-size=512m'] },
 };
 const filter = process.argv.slice(2);
 const wanted = Object.entries(VARIANTS).filter(([v]) => filter.length === 0 || filter.includes(v));
@@ -63,14 +63,14 @@ async function checkVariant(browser, variant, spec, port) {
         const bare = await fetch(`${base}/`).then((r) => r.status).catch(() => 0);
         if (bare !== 404) return { variant, fail: `no-token path returned ${bare}, expected 404` };
         // The token path must mount the ttyd xterm terminal.
-        await page.goto(`${base}/${token}/`, { waitUntil: 'domcontentloaded', timeout: 20000 });
+        await page.goto(`${base}/console/${token}/`, { waitUntil: 'domcontentloaded', timeout: 20000 });
         await page.waitForSelector('.xterm, .xterm-screen, textarea.xterm-helper-textarea', { timeout: 20000 });
         return { variant, ok: 'ttyd xterm mounted + token gate holds' };
       }
       // desktop: noVNC must connect and paint real pixels into the RFB canvas. The websocket is
       // gated by the full token via the websockify TokenFile path; the VNC password is secondary.
       const path = encodeURIComponent(`websockify?token=${token}`);
-      await page.goto(`${base}/vnc.html?autoconnect=true&resize=scale&path=${path}&password=${token}`,
+      await page.goto(`${base}/vnc.html?autoconnect=true&resize=remote&path=${path}&password=${token}`,
         { waitUntil: 'domcontentloaded', timeout: 20000 });
       const canvas = await page.waitForSelector('#noVNC_canvas, canvas', { timeout: 45000 });
       const painted = await page.waitForFunction((el) => el && el.width > 100 && el.height > 100, canvas, { timeout: 45000 })

@@ -241,6 +241,18 @@ async function waitHealthy(container, { timeoutMs = 15000, intervalMs = 500 } = 
   }
 }
 
+// Resolve a per-box token → { port, variant } for the same-origin console proxy. The token is the
+// box's capability secret (in the zaplabs.token label); only a running box matches.
+async function boxForToken(token) {
+  if (!token) return null;
+  const list = await listBoxes();
+  const c = list.find((x) => x.State === 'running' && x.Labels?.['zaplabs.token'] === String(token));
+  if (!c) return null;
+  const b = describe(c);
+  const port = Number(String(b.url || '').split(':').pop());
+  return Number.isFinite(port) ? { port, variant: b.variant, url: b.url } : null;
+}
+
 async function current(userId) { return findForUser(userId, { runningOnly: true }); }
 
 async function terminate(userId) {
@@ -256,6 +268,18 @@ async function extend(userId) {
   const next = Math.max(box.expiresAt, Date.now()) + EXTEND_MS;
   expiryOverride.set(box.id, next);
   return { ...box, expiresAt: next };
+}
+
+// Soft-release: when the user closes the console overlay (without Terminating), shorten the TTL to a
+// short grace so an abandoned box is reaped promptly instead of idling the full TTL. Only ever
+// shortens (a reopen within the grace reuses + re-extends). Returns true if a box was released.
+const RELEASE_GRACE_MS = Number(process.env.ATTACKER_RELEASE_GRACE_MS || 2 * 60 * 1000);
+async function release(userId) {
+  const box = await findForUser(userId, { runningOnly: true });
+  if (!box) return false;
+  const next = Date.now() + RELEASE_GRACE_MS;
+  if (next < box.expiresAt) expiryOverride.set(box.id, next);
+  return true;
 }
 
 async function reap() {
@@ -274,6 +298,6 @@ function startReaper(intervalMs = 30 * 1000) {
 async function imageBuilt(variant) { return imageExists(specForVariant(variant).image); }
 
 module.exports = {
-  launch, current, terminate, extend, startReaper, imageBuilt, reachableTarget,
-  specForVariant, normalizeVariant, TTL_MS,
+  launch, current, terminate, extend, release, startReaper, imageBuilt, reachableTarget,
+  specForVariant, normalizeVariant, boxForToken, TTL_MS,
 };

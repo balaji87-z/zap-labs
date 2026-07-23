@@ -73,7 +73,8 @@ fi
 mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix 2>/dev/null || true
 rm -f /tmp/.X1-lock 2>/dev/null || true
 
-Xvfb :1 -screen 0 1600x900x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+# +extension RANDR lets x11vnc resize the screen to the client's viewport (noVNC resize=remote).
+Xvfb :1 -screen 0 1920x1080x24 +extension RANDR -nolisten tcp >/tmp/xvfb.log 2>&1 &
 for i in $(seq 1 50); do [ -e /tmp/.X11-unix/X1 ] && break; sleep 0.2; done
 
 # Clipboard bridge: keep the X PRIMARY and CLIPBOARD selections in sync so a selection or a
@@ -102,7 +103,7 @@ fi
 # TokenFile plugin — the token maps to the VNC target, so a wrong/absent token gets no route and the
 # connection is refused (full entropy, unlike the truncated VNC password). noVNC sends it as
 # `?path=websockify?token=<token>`. Without a token (dev), fall back to a plain single-target bridge.
-x11vnc -display :1 -forever -shared ${VNCAUTH} -rfbport 5900 -noxdamage -bg -quiet -o /tmp/x11vnc.log
+x11vnc -display :1 -forever -shared ${VNCAUTH} -rfbport 5900 -noxdamage -xrandr resize -bg -quiet -o /tmp/x11vnc.log
 if [ -n "${CONSOLE_TOKEN}" ]; then
   mkdir -p /tmp/wstokens
   printf '%s: localhost:5900\n' "${CONSOLE_TOKEN}" > /tmp/wstokens/console

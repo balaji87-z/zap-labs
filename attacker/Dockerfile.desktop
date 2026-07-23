@@ -85,6 +85,14 @@ COPY install-extras.sh /usr/local/bin/install-extras.sh
 COPY trust-burp-ca.sh /usr/local/bin/trust-burp-ca
 RUN chmod +x /usr/local/bin/install-extras.sh /usr/local/bin/trust-burp-ca && /usr/local/bin/install-extras.sh
 
+# Re-wrap `burp` (in a late layer so the big Burp download stays cached): launch Burp AND, in the
+# background, wait for its proxy to come up (once the user clicks through Burp's startup) then
+# auto-import its CA into the Firefox 'burp' profile — so proxied browsing is zero-setup.
+RUN printf '%s\n' '#!/bin/bash' \
+      '( for i in $(seq 1 150); do if curl -fsS -x http://127.0.0.1:8080 http://burp/cert -o /dev/null 2>/dev/null; then trust-burp-ca >/tmp/burp-ca.log 2>&1; break; fi; sleep 2; done ) &' \
+      'exec /opt/jre21/bin/java -jar /opt/burpsuite_community.jar "$@"' \
+      > /usr/local/bin/burp && chmod +x /usr/local/bin/burp
+
 COPY entrypoint-desktop.sh /usr/local/bin/entrypoint-desktop.sh
 COPY motd-desktop.sh /home/hacker/.motd.sh
 COPY wordlist.txt /home/hacker/wordlist.txt

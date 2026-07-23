@@ -16,7 +16,13 @@ function publicView(box) {
   if (!box) return null;
   // token is the per-box capability secret — only ever returned to the authenticated owner
   // who launched the box, and used by the client to build the console URL.
-  return { url: box.url, target: box.target, variant: box.variant || 'terminal', token: box.token || null, status: box.status, expiresAt: box.expiresAt, reused: !!box.reused };
+  return {
+    url: box.url, target: box.target, variant: box.variant || 'terminal', token: box.token || null,
+    status: box.status, expiresAt: box.expiresAt, reused: !!box.reused,
+    // Whether the SPA should embed via the same-origin /console/<token>/ proxy (default) or the
+    // box's own origin (proxy disabled).
+    proxied: (process.env.CONSOLE_SAME_ORIGIN || 'true') !== 'false',
+  };
 }
 
 module.exports = function attackerRoutes(resolveUserId) {
@@ -81,6 +87,13 @@ module.exports = function attackerRoutes(resolveUserId) {
     const userId = await auth(req, res);
     if (!userId) return;
     return res.json({ ok: true, terminated: await manager.terminate(userId) });
+  });
+
+  // Soft-release on overlay close: shorten the TTL so an abandoned box reaps promptly.
+  r.post('/instance/release', lifecycleLimiter, async (req, res) => {
+    const userId = await auth(req, res);
+    if (!userId) return;
+    return res.json({ ok: true, released: await manager.release(userId) });
   });
 
   return r;

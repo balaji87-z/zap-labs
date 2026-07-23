@@ -103,5 +103,7 @@ jobs:
         run: bash labs/smoke-test.sh
       - name: Build attacker console images
         run: bash attacker/build.sh && bash attacker/build-desktop.sh
+      - name: Attacker-console manager smoke (launch/reuse/release/terminate)
+        run: node attacker/manager-smoke.mjs
       - name: Real-browser attacker-console smoke (ttyd + noVNC)
         run: node attacker/console-smoke.mjs

@@ -18,7 +18,7 @@ PROFILE
 # Per-box capability: serve everything under /<token>/ so the box on a guessable host port
 # still needs the secret (no token → 404). CONSOLE_TOKEN is injected by the manager.
 BASE=""
-[ -n "${CONSOLE_TOKEN}" ] && BASE="--base-path /${CONSOLE_TOKEN}"
+[ -n "${CONSOLE_TOKEN}" ] && BASE="--base-path /console/${CONSOLE_TOKEN}"
 
 # --writable lets the browser send keystrokes; a login bash gives the MOTD + prompt.
 # Bind to all interfaces inside the container; the host only exposes the mapped port.

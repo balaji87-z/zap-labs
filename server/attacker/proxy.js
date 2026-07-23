@@ -1,0 +1,73 @@
+// Same-origin console reverse proxy.
+//
+// Each ephemeral attacker box publishes a localhost port; the SPA used to embed it CROSS-ORIGIN
+// (SPA on :3000, box on :<port>), where the browser blocks the async clipboard API — so copy-paste
+// only half-worked. This proxy serves each box under the PLATFORM origin at `/console/<token>/`, so
+// the embedded console iframe is SAME-ORIGIN with the SPA and `navigator.clipboard` is unrestricted.
+//
+// Scoped strictly to `/console/*`; every other route/upgrade is untouched. Gated by
+// CONSOLE_SAME_ORIGIN (default on) so it can be disabled without a code change if a browser
+// misbehaves — the box is still directly reachable on its port as a fallback.
+//
+// Path mapping per variant (the box is configured to match):
+//   terminal — ttyd's base-path is set to `/console/<token>`, so the box serves ttyd at the SAME
+//              path; the proxy passes `/console/<token>/*` THROUGH unchanged (its assets + `/ws`
+//              all resolve correctly, whether ttyd builds relative or absolute URLs).
+//   desktop  — websockify serves noVNC at root, so the proxy STRIPS the `/console/<token>` prefix →
+//              box `/*` (vnc.html, /app/*, and the token-gated /websockify).
+const http = require('http');
+const net = require('net');
+
+const enabled = () => (process.env.CONSOLE_SAME_ORIGIN || 'true') !== 'false';
+// For the raw WS upgrade path (req.url is the full path incl. query).
+const UPGRADE_RE = /^\/console\/([^/?]+)(\/[^?]*)?(\?.*)?$/;
+
+module.exports = function mountConsoleProxy(app, manager) {
+  // ── HTTP: /console/:token/* → box ──
+  app.use('/console/:token', async (req, res, next) => {
+    if (!enabled()) return next();
+    let box;
+    try { box = await manager.boxForToken(req.params.token); } catch { box = null; }
+    if (!box) return res.status(404).type('text').send('console not found or expired');
+    // express strips the mount prefix: req.url = the sub-path, req.originalUrl = the full path.
+    const path = box.variant === 'desktop' ? (req.url || '/') : req.originalUrl;
+    const upReq = http.request(
+      { host: '127.0.0.1', port: box.port, method: req.method, path, headers: req.headers },
+      (upRes) => { res.writeHead(upRes.statusCode || 502, upRes.headers); upRes.pipe(res); },
+    );
+    upReq.on('error', () => {
+      if (!res.headersSent) res.status(502).type('text').send('console upstream error'); else res.destroy();
+    });
+    req.pipe(upReq);
+  });
+
+  // ── WebSocket upgrade: attach to the http.Server once it's listening ──
+  return {
+    attachUpgrade(server) {
+      server.on('upgrade', (req, socket, head) => {
+        const m = UPGRADE_RE.exec(req.url || '');
+        if (!m) return; // not a console socket — leave it (no other ws handlers exist)
+        if (!enabled()) { socket.destroy(); return; }
+        Promise.resolve()
+          .then(() => manager.boxForToken(m[1]))
+          .then((box) => {
+            if (!box) { socket.destroy(); return; }
+            const rest = (m[2] || '/') + (m[3] || '');
+            const path = box.variant === 'desktop' ? rest : (req.url || '/');
+            const up = net.connect(box.port, '127.0.0.1', () => {
+              let line = `${req.method} ${path} HTTP/1.1\r\n`;
+              for (let i = 0; i < req.rawHeaders.length; i += 2) line += `${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}\r\n`;
+              line += '\r\n';
+              up.write(line);
+              if (head && head.length) up.write(head);
+              socket.pipe(up);
+              up.pipe(socket);
+            });
+            up.on('error', () => socket.destroy());
+            socket.on('error', () => up.destroy());
+          })
+          .catch(() => socket.destroy());
+      });
+    },
+  };
+};

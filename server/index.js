@@ -7,6 +7,7 @@ const labManagerRoutes = require('./lab-manager/routes');
 const manager = require('./lab-manager/manager');
 const attackerRoutes = require('./attacker/routes');
 const attackerManager = require('./attacker/manager');
+const mountConsoleProxy = require('./attacker/proxy');
 const { pingDocker } = require('./lab-manager/docker');
 const { applySolve } = require('./scoring');
 const { WALKTHROUGH_COST, coinsForLevels } = require('./coins');
@@ -38,6 +39,11 @@ const SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
 const CONFIGURED = !!(SUPABASE_URL && SERVICE_KEY && !SERVICE_KEY.startsWith('your_'));
 
 const app = express();
+
+// Same-origin console proxy: /console/<token>/* → the box's localhost port. Mounted FIRST (before
+// the JSON body parser and every other route) so console traffic streams straight through untouched.
+// Its WS upgrade handler is attached to the http.Server in the listen block below.
+const consoleProxy = mountConsoleProxy(app, attackerManager);
 
 // Cap request bodies: submit/manager payloads are tiny; a large body is only ever
 // abuse (memory pressure). 64kb is comfortably above any legitimate request.
@@ -396,7 +402,7 @@ app.use(express.static(path.join(__dirname, '..')));
 // (e.g. from an integration test) yields the configured app without binding a port.
 if (require.main === module) {
   const PORT = process.env.PORT || 3000;
-  app.listen(PORT, async () => {
+  const server = app.listen(PORT, async () => {
     console.log(`ZAP-LABS server on http://localhost:${PORT}`);
     console.log(`  labs API: ${CONFIGURED ? 'ready' : 'NOT configured — set SUPABASE_SERVICE_KEY in .env'}`);
 
@@ -420,6 +426,7 @@ if (require.main === module) {
       console.log(`  attacker console: ${(await attackerManager.imageBuilt()) ? 'image ready' : 'image NOT built — run: bash attacker/build.sh'}`);
     }
   });
+  consoleProxy.attachUpgrade(server); // route /console/<token> websocket upgrades to the box
 }
 
 module.exports = app;

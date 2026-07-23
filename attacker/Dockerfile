@@ -36,8 +36,8 @@ WORKDIR /home/hacker
 ENV PORT=3000 TERM=xterm-256color
 EXPOSE 3000
 
-# ttyd serves under /<token>/ when a token is set — probe that path (falls back to / when none).
+# ttyd serves under /console/<token>/ when a token is set — probe that path (falls back to / when none).
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=6 \
-  CMD wget -qO- "http://127.0.0.1:${PORT}/${CONSOLE_TOKEN:+${CONSOLE_TOKEN}/}" >/dev/null 2>&1 || exit 1
+  CMD wget -qO- "http://127.0.0.1:${PORT}/${CONSOLE_TOKEN:+console/${CONSOLE_TOKEN}/}" >/dev/null 2>&1 || exit 1
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
