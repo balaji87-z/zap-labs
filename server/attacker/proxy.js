@@ -54,7 +54,12 @@ module.exports = function mountConsoleProxy(app, manager) {
             if (!box) { socket.destroy(); return; }
             const rest = (m[2] || '/') + (m[3] || '');
             const path = box.variant === 'desktop' ? rest : (req.url || '/');
+            // Interactive terminal: disable Nagle on BOTH legs so single keystrokes (e.g. a held
+            // backspace) aren't batched/delayed — otherwise the terminal feels laggy and keys seem
+            // to "not register". ttyd sets NODELAY on its own socket; the proxy must too.
+            socket.setNoDelay(true);
             const up = net.connect(box.port, '127.0.0.1', () => {
+              up.setNoDelay(true);
               let line = `${req.method} ${path} HTTP/1.1\r\n`;
               for (let i = 0; i < req.rawHeaders.length; i += 2) line += `${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}\r\n`;
               line += '\r\n';
