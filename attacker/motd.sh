@@ -29,8 +29,8 @@ cat <<TIP
    ffuf -u "\$TARGET/FUZZ" -w ~/wordlists/web-common.txt -mc 200,301,302  # content discovery
    hydra -l demo -P ~/wordlists/passwords-top10k.txt \$(echo \$TARGET|sed -E 's#https?://##;s#/.*##') http-post-form
 
- ${B}Clipboard${R}: select text to copy it · ${M}Ctrl+Insert${R} copy · ${M}Shift+Insert${R} or
- ${M}Ctrl+Shift+V${R} paste  (Ctrl+C/Ctrl+V are terminal signals, not copy/paste).
+ ${B}Clipboard${R}: select text to copy it · ${M}right-click${R} or ${M}Ctrl+Shift+V${R} to paste
+ (Ctrl+C/Ctrl+V stay terminal signals). The console is same-origin, so copy-paste just works.
  ${B}Files${R}: ${M}trz${R} uploads a file from your machine into the box · ${M}tsz <file>${R} downloads one out.
 
  ${D}This box is yours, ephemeral, and expires automatically. Capture the FLAG{...}

@@ -1101,6 +1101,38 @@ labs from the browser without installing anything.
     `/vnc.html` 200 in ~4s, Burp/ZAP launchers present on JRE 21; `npm test` 77/77. **NOT verified:** the
     actual in-browser clipboard round-trip (this box has no display / Playwright browser binaries) — the
     daemons/flags are all in place but the click-level clipboard behaviour needs a real browser to confirm.
+- **Console hardening + UX arc (2026-07-23, commits `0f002fd` → `42553d6` → `7d915fe`, + this pass):** a
+  run of console improvements on top of the XFCE pass. See `attacker/README.md` for the current shape.
+  - **Health-gate launch** — `manager.launch()` waits for the box HEALTHCHECK before returning (desktop
+    ≤45s, terminal ≤12s); SPA mount delay dropped to ~1.5s/0.3s. No more blank first paint.
+  - **Extend + idle-TTL** — console overlay has a live ⏱ timer + a +15 min button + auto-extend under 3
+    min; `manager.release()` + `POST /instance/release` soft-releases the box on overlay close (TTL → a
+    2-min grace) so an abandoned console reaps promptly.
+  - **Tools + wordlists** — ffuf, gobuster, jwt_tool, hydra, john + a curated SecLists subset (`~/wordlists`)
+    via a shared `attacker/install-extras.sh` (both images); terminal adds `trz`/`tsz` (ttyd trzsz file
+    transfer). Distro tools are best-effort per-package (Alpine lacks hashcat/whatweb; Debian lacks nikto).
+  - **Firefox ↔ Burp/ZAP** — a preconfigured `burp` Firefox profile (proxy 127.0.0.1:8080 + enterprise
+    roots) + a "Firefox (Burp proxy)" launcher; the `burp`/`zap` wrappers auto-import the proxy CA once it's
+    up (`attacker/trust-proxy-ca.sh`, via certutil into the profile — no root). Default Firefox stays direct.
+  - **Strong desktop auth** — the noVNC **websocket** is gated by the full 128-bit token via websockify's
+    TokenFile plugin (VNC-password auth alone truncates to ~32 bits); noVNC sends `?path=websockify?token=…`.
+  - **Network segmentation** — boxes run on a dedicated `zaplabs_attacker` bridge. True internet-egress
+    blocking is host-level (`attacker/egress-firewall.sh`, Linux deploy hosts only — boxes are cap-drop ALL
+    so they can't firewall themselves).
+  - **Image trim** — dropped the redundant `default-jre` (Java 17; Burp/ZAP run on Temurin 21). Desktop
+    `docker images` size now ~1.6 GB (the old 4 GB figure double-counted shared layers).
+  - **Desktop resize** — noVNC `resize=remote` + x11vnc `-xrandr resize` + Xvfb 1920×1080 RANDR.
+  - **★ Same-origin console proxy (`server/attacker/proxy.js`)** — the big one. The SPA now embeds each box
+    under the PLATFORM origin at `/console/<token>/` (HTTP + a raw-socket WS proxy, scoped to `/console/*`,
+    gated by `CONSOLE_SAME_ORIGIN`, default on). Same-origin ⇒ the browser clipboard API is unrestricted
+    (a cross-origin iframe blocked it). ttyd's base-path is now `/console/<token>` (proxy passes through);
+    noVNC strips the prefix; `manager.boxForToken()` maps token→port; the SPA falls back to the box origin if
+    the flag is off. **Verified HEADLESSLY end-to-end:** HTTP 200 + ttyd page through the proxy, **WS upgrade
+    101 + `Sec-WebSocket-Accept`**, wrong-token 404, non-console routes untouched. **Still needs a real
+    browser:** the visual clipboard round-trip + the desktop `resize=remote` fit.
+  - **Tests** — `attacker/manager-smoke.mjs` (real manager: launch→health-gate→network→boxForToken→reuse→
+    release→terminate — passes locally) + `attacker/console-smoke.mjs` (real Chromium: ttyd mounts + token
+    gate; noVNC connects + framebuffer paints); both wired into CI's manual `smoke` job.
 
 ### 16.2 Achievements, first-blood & seasons
 - **Pure modules (unit-tested):** `server/achievements.js` (10 achievements + `evaluate(ctx)`/

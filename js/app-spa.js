@@ -1561,7 +1561,7 @@ class SPA {
           <span class="console-target">${target ? `target: ${escHtml(target)}` : 'no target attached'}</span>
           <span class="console-target" title="Clipboard help">${isDesktop
             ? '📋 host→desktop: open the noVNC bar (left) → Clipboard'
-            : '📋 copy: select + Ctrl+Insert · paste: Shift+Insert'}</span>
+            : '📋 select to copy · right-click or Ctrl+Shift+V to paste'}</span>
           <span class="console-spacer"></span>
           <span class="console-timer" id="consoleTimer" title="Session time remaining"></span>
           <button class="hud-btn" id="consoleExtend" type="button">+15 min</button>
@@ -1611,8 +1611,12 @@ class SPA {
     };
     const timerInt = setInterval(renderTimer, 1000);
 
+    let released = false;
     const close = () => {
       clearInterval(timerInt);
+      // Soft-release the box (shorten its TTL) so an abandoned console reaps promptly. Best-effort,
+      // fire-and-forget; a reopen within the grace reuses it. Skipped after an explicit Terminate.
+      if (!released) { released = true; authHeaders().then((h) => fetch('/api/attacker/instance/release', { method: 'POST', headers: h })).catch(() => {}); }
       overlay.classList.remove('show');
       setTimeout(() => overlay.remove(), 200);
     };
@@ -1620,13 +1624,22 @@ class SPA {
     // ttyd embeds under the secret /<token>/ base-path; noVNC at /vnc.html with the token as the
     // VNC password. The server health-gates the launch (returns only once the box is up), so only a
     // small settle delay is needed before the first load; noVNC/ttyd reconnect covers any slack.
+    // Same-origin by default: the console is served through the platform proxy at /console/<token>/
+    // so the iframe shares our origin and the browser clipboard API works. If the proxy is disabled
+    // (inst.proxied === false), fall back to the box's own localhost origin (cross-origin).
     const embedUrl = (inst) => {
-      if (inst.variant !== 'desktop') return `${inst.url}/${inst.token ? inst.token + '/' : ''}`;
-      // The websocket carries the full token via the websockify TokenFile path (strong gate); the
-      // VNC password (?password=) is the secondary layer.
-      const path = inst.token ? `websockify?token=${encodeURIComponent(inst.token)}` : 'websockify';
+      const proxied = inst.proxied !== false;
+      const base = proxied ? `/console/${inst.token}` : inst.url;
+      if (inst.variant !== 'desktop') {
+        // ttyd serves under /console/<token>/ (its base-path) in both modes.
+        return proxied ? `/console/${inst.token}/` : `${inst.url}/console/${inst.token}/`;
+      }
+      // The websocket carries the full token via the websockify TokenFile path (strong gate); the VNC
+      // password (?password=) is the secondary layer. The ws path is rooted so noVNC routes it right.
+      const wsBase = proxied ? `console/${inst.token}/websockify` : 'websockify';
+      const path = inst.token ? `${wsBase}?token=${encodeURIComponent(inst.token)}` : wsBase;
       const pw = inst.token ? `&password=${encodeURIComponent(inst.token)}` : '';
-      return `${inst.url}/vnc.html?autoconnect=true&resize=scale&reconnect=true&path=${encodeURIComponent(path)}${pw}`;
+      return `${base}/vnc.html?autoconnect=true&resize=remote&reconnect=true&path=${encodeURIComponent(path)}${pw}`;
     };
     const mount = (inst) => {
       expiresAt = inst.expiresAt || 0;

@@ -20,8 +20,9 @@ cat <<TIP
 
  ${B}GUI tools${R}: open the ${M}Applications menu${R} (top-left) → Burp Suite CE / OWASP ZAP /
    Firefox, or from this terminal: ${M}burp${R}  ${M}zap${R}  ${M}firefox-esr${R} "\$TARGET"
- ${B}Proxy workflow${R}: start ${M}Burp${R} (or ZAP) → run ${M}trust-burp-ca${R} → open the
-   ${M}"Firefox (Burp proxy)"${R} launcher — it's preset to 127.0.0.1:8080 and trusts the CA.
+ ${B}Proxy workflow${R}: start ${M}Burp${R} or ${M}ZAP${R} → open the ${M}"Firefox (Burp proxy)"${R}
+   launcher (preset to 127.0.0.1:8080). The CA is imported automatically once the proxy is up
+   (or run ${M}trust-proxy-ca${R} by hand).
  ${B}CLI${R}: curl nmap sqlmap ffuf gobuster hydra john hashcat jwt_tool nikto  ·  ~/wordlists/
 
  ${B}Clipboard${R}: inside the desktop, copy/paste normally (xfce4-terminal = Ctrl+Shift+C /

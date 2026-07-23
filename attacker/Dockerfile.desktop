@@ -82,16 +82,23 @@ RUN apt-get update \
 
 # Shared OS-agnostic extras (ffuf, gobuster, jwt_tool, SecLists subset).
 COPY install-extras.sh /usr/local/bin/install-extras.sh
-COPY trust-burp-ca.sh /usr/local/bin/trust-burp-ca
-RUN chmod +x /usr/local/bin/install-extras.sh /usr/local/bin/trust-burp-ca && /usr/local/bin/install-extras.sh
+COPY trust-proxy-ca.sh /usr/local/bin/trust-proxy-ca
+RUN chmod +x /usr/local/bin/install-extras.sh /usr/local/bin/trust-proxy-ca \
+  && ln -s trust-proxy-ca /usr/local/bin/trust-burp-ca \
+  && /usr/local/bin/install-extras.sh
 
-# Re-wrap `burp` (in a late layer so the big Burp download stays cached): launch Burp AND, in the
-# background, wait for its proxy to come up (once the user clicks through Burp's startup) then
-# auto-import its CA into the Firefox 'burp' profile — so proxied browsing is zero-setup.
+# Re-wrap `burp` and `zap` (in a late layer so the big downloads stay cached): launch the tool AND, in
+# the background, wait for its proxy (127.0.0.1:8080) to come up — once the user clicks through
+# startup — then auto-import its CA into the Firefox 'burp' profile, so proxied browsing is zero-setup.
 RUN printf '%s\n' '#!/bin/bash' \
-      '( for i in $(seq 1 150); do if curl -fsS -x http://127.0.0.1:8080 http://burp/cert -o /dev/null 2>/dev/null; then trust-burp-ca >/tmp/burp-ca.log 2>&1; break; fi; sleep 2; done ) &' \
+      '( for i in $(seq 1 150); do if trust-proxy-ca >/tmp/proxy-ca.log 2>&1; then break; fi; sleep 2; done ) &' \
       'exec /opt/jre21/bin/java -jar /opt/burpsuite_community.jar "$@"' \
-      > /usr/local/bin/burp && chmod +x /usr/local/bin/burp
+      > /usr/local/bin/burp \
+  && printf '%s\n' '#!/bin/bash' \
+      '( for i in $(seq 1 150); do if trust-proxy-ca >/tmp/proxy-ca.log 2>&1; then break; fi; sleep 2; done ) &' \
+      'exec /opt/zap/zap.sh "$@"' \
+      > /usr/local/bin/zap \
+  && chmod +x /usr/local/bin/burp /usr/local/bin/zap
 
 COPY entrypoint-desktop.sh /usr/local/bin/entrypoint-desktop.sh
 COPY motd-desktop.sh /home/hacker/.motd.sh
