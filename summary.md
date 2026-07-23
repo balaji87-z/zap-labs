@@ -654,6 +654,24 @@ exactly as against a human** — `<script>`, `<img onerror>`, `<svg onload>`, `<
 - Registered in `server/labs.js` (id 15, `zaplabs/lab-15`), `js/labs-data.js` (real tiers+hints+impossible),
   `labs/smoke-test.sh`. Verified: server+web `tsc` clean; standalone resolver logic 10/10; Docker smoke 6/6.
 
+### Lab 16 — Basic OS Command Injection · "Netcheck" host diagnostics (red) · 25 pts · `isolated:true` · no DB · no bot
+- **First command-injection module lab.** `GET /api/check?host=<host>` runs `nslookup <host>` by
+  **shelling out** (`child_process.exec` → `/bin/sh -c`) and returns the output; the host is concatenated
+  into the command, so shell metacharacters run arbitrary commands. Flag written to `/tmp/flag.txt`, read
+  back via the command output. Cloned Lab 15 (Fastify + React, **`node:20-alpine`** — busybox provides
+  `nslookup`; **`isolated`** so an injected command has no egress). Login `demo`/`demo123`.
+- Tiers: **low** = raw `nslookup <host>` → `;cat /tmp/flag.txt`; **medium** = strip `;`&`&` → pipe
+  `|cat /tmp/flag.txt` (cat with a file arg ignores stdin); **high** = strip `;`&`&`&`|` → **newline**
+  (`%0A`) which the denylist forgot; **impossible** = `execFile('nslookup',[host])` — no shell, host is one
+  argv → metacharacters literal. Smoke: 4 tiers + 2 neg = **6/6**. SOLUTION teaches shell chaining/pipe/
+  newline, `exec` vs `execFile`, and "remove the shell (argv), don't blacklist". SPA "Netcheck" runs the
+  command + shows it (`$ nslookup …`); api.ts `encodeURIComponent`s the host so metachars survive.
+- **GOTCHAS:** (1) the URL query parser treats a raw `;` as a delimiter → percent-encode payload metachars
+  (`;`=`%3B`, newline=`%0A`, space=`%20`). (2) **shell semantics are OS-specific** — `;`/newline only chain
+  under `/bin/sh` (Linux/container), NOT Windows `cmd.exe`, so local `tsx` on Windows mis-tests them; the
+  **Docker smoke is authoritative** (`|` happens to work on both). Registered in the 3 files; docs
+  regenerated (20 labs, 16 built); `npm test` 77/77; shared files in sync.
+
 ### Hardening pass (2026-07-11)
 - **Labs 06 & 07 — unbounded jsdom bot concurrency.** `agentVisit`/`moderatorVisit` spawned a
   full jsdom realm (several–tens of MB) per `POST /api/report` / `POST /api/review` with no cap —

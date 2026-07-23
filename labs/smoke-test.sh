@@ -38,6 +38,7 @@ LABS=(
   "13-content-type-bypass:zaplabs/lab-13"
   "14-directory-traversal:zaplabs/lab-14"
   "15-null-byte-bypass:zaplabs/lab-15"
+  "16-command-injection:zaplabs/lab-16"
 )
 
 port=39000

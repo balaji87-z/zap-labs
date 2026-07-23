@@ -214,4 +214,18 @@ module.exports = {
       dir: '15-null-byte-bypass',
     },
   },
+  16: {
+    title: 'Basic OS Command Injection',
+    points: 25,
+    flag: 'FLAG{command_injection_pwned}',
+    // Shell-out diagnostics (GET /api/check?host=; runs `nslookup <host>` via child_process.exec).
+    // Inject shell metacharacters to run cat /tmp/flag.txt. Fastify + in-memory, no DB/bot → DEFAULT
+    // hardened runtime (writable /tmp for the flag file). ISOLATED so an injected command has no egress.
+    container: {
+      image: 'zaplabs/lab-16',
+      slug: 'command_injection',
+      isolated: true,
+      dir: '16-command-injection',
+    },
+  },
 };

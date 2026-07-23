@@ -341,14 +341,22 @@ export const LABS = [
     id: 16,
     module: 'cmdi',
     title: 'Basic OS Command Injection',
-    description: 'Execute system commands via input',
+    description: 'Run arbitrary commands through a shelled-out diagnostic',
     difficulty: 'medium',
     points: 25,
     security: {
-      low: { label: 'Direct execution', protections: [] },
-      medium: { label: 'Basic escaping', protections: ['escaping'] },
-      high: { label: 'Parameterized APIs only', protections: ['no_shell'] },
+      low: { label: 'Raw shell command', protections: [] },
+      medium: { label: 'Strips ; and &', protections: ['blacklist'] },
+      high: { label: 'Strips ; & | (forgets newline)', protections: ['blacklist'] },
+      impossible: { label: 'No shell (execFile argv)', protections: ['no_shell'] },
     },
+    hints: [
+      'Netcheck runs nslookup on a host you give it — GET /api/check?host=127.0.0.1 — by SHELLING OUT, so the output is the raw command result. Because your input is glued into a shell command, shell punctuation runs your own commands. The flag is at /tmp/flag.txt (see /robots.txt); make the server run cat /tmp/flag.txt. The web UI URL-encodes your input, so just type the raw payload.',
+      'On low there is no filter: host=127.0.0.1;cat /tmp/flag.txt runs nslookup then your cat. On medium ; and & are stripped — use a pipe: 127.0.0.1|cat /tmp/flag.txt (cat with a file arg ignores stdin and prints the file).',
+      'On high ; & and | are stripped, but a NEWLINE also separates shell commands and the filter forgot it: send host = 127.0.0.1<newline>cat /tmp/flag.txt (URL-encoded %0A). Impossible uses execFile(\'nslookup\',[host]) with NO shell — the host is one argument, so metacharacters are literal and nothing else runs.',
+    ],
+    impossible:
+      'The secure build runs execFile(\'nslookup\', [host]) — the program and its arguments are passed directly as an argv array with NO shell in between, so ;, |, newlines and $() are just characters in the hostname and are never interpreted. Lesson: the fix for command injection is not escaping or blacklisting metacharacters (a denylist always misses one) — it is removing the shell. Use execFile/spawn with an argument array (or an API that never invokes a shell), and validate a hostname against a strict allowlist.',
   },
   {
     id: 17,
