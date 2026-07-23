@@ -672,6 +672,22 @@ exactly as against a human** — `<script>`, `<img onerror>`, `<svg onload>`, `<
   **Docker smoke is authoritative** (`|` happens to work on both). Registered in the 3 files; docs
   regenerated (20 labs, 16 built); `npm test` 77/77; shared files in sync.
 
+### Lab 17 — Blind OS Command Injection · "Pulsecheck" host monitor (violet) · 30 pts · `isolated:true` · no DB · no bot
+- **Second cmdi lab; BLIND.** `POST /api/monitor {host}` runs `nslookup <host>` via `child_process.exec`
+  but returns **no command output** (only a message + timing) — so you exfiltrate **out-of-band**. Two
+  side channels: **timing** (synchronous run → injected `sleep` delays the reply) and an **in-lab OOB
+  collector** (`GET /collect?d=…` records beacons; SPA "Beacon monitor" polls `/api/collected` — same
+  collect/monitor pattern as the XSS labs). Flag in `/tmp/flag.txt`.
+- Tiers (all exfil via a `wget` beacon; busybox has `wget`/`sleep`): **low** = raw → `; wget …`;
+  **medium** = strip `;`&`&` → **newline** chain; **high** = strip `;`&`&`&`|`&newline → **`$(wget …)`
+  substitution** (side-effect beacon); **impossible** = `execFile('nslookup',[host])` (no shell → no
+  delay/beacon). Smoke 4+2 = **6/6** (fresh container per case, so in-memory `/collect` never leaks
+  solve→neg). SOLUTION teaches timing confirmation, OOB exfil, substitution, "blindness changes
+  exploitation not the fix".
+- **Design:** injection host is a **JSON body** (no URL-encoding needed); beacon targets the app's own
+  `127.0.0.1:3000`; `isolated` keeps it in-lab; nested `$()` works in busybox ash. Registered in 3 files;
+  docs regenerated (20 labs, 17 built); `npm test` 77/77; shared files in sync.
+
 ### Hardening pass (2026-07-11)
 - **Labs 06 & 07 — unbounded jsdom bot concurrency.** `agentVisit`/`moderatorVisit` spawned a
   full jsdom realm (several–tens of MB) per `POST /api/report` / `POST /api/review` with no cap —

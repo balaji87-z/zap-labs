@@ -228,4 +228,18 @@ module.exports = {
       dir: '16-command-injection',
     },
   },
+  17: {
+    title: 'Blind Command Injection',
+    points: 30,
+    flag: 'FLAG{blind_command_injection_pwned}',
+    // Blind shell-out (POST /api/monitor; runs `nslookup <host>` but returns no output). Exfiltrate
+    // the flag out-of-band via an injected wget beacon to the in-lab /collect. Fastify + in-memory,
+    // no DB/bot → DEFAULT hardened runtime (writable /tmp). ISOLATED so the beacon stays in-lab.
+    container: {
+      image: 'zaplabs/lab-17',
+      slug: 'blind_command_injection',
+      isolated: true,
+      dir: '17-blind-command-injection',
+    },
+  },
 };
