@@ -41,6 +41,7 @@ LABS=(
   "16-command-injection:zaplabs/lab-16"
   "17-blind-command-injection:zaplabs/lab-17"
   "18-ssrf-internal-discovery:zaplabs/lab-18"
+  "19-jwt-auth-bypass:zaplabs/lab-19"
 )
 
 port=39000

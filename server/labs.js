@@ -256,4 +256,18 @@ module.exports = {
       dir: '18-ssrf-internal-discovery',
     },
   },
+  19: {
+    title: 'JWT Authentication Bypass',
+    points: 30,
+    flag: 'FLAG{jwt_auth_bypass_pwned}',
+    // JWT session (hand-rolled verify with node:crypto). Forge an admin token via alg:none / weak
+    // HMAC secret / RS256-HS256 confusion. GET /api/admin/flag needs role=admin. Fastify + in-memory,
+    // no DB/bot → DEFAULT hardened runtime. ISOLATED.
+    container: {
+      image: 'zaplabs/lab-19',
+      slug: 'jwt_auth_bypass',
+      isolated: true,
+      dir: '19-jwt-auth-bypass',
+    },
+  },
 };

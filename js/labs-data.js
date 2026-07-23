@@ -407,15 +407,23 @@ export const LABS = [
   {
     id: 19,
     module: 'jwt',
-    title: 'JWT Manipulation',
-    description: 'Exploit JWT vulnerabilities (alg:none, etc.)',
+    title: 'JWT Authentication Bypass',
+    description: 'Forge an admin JWT by abusing how it is verified',
     difficulty: 'hard',
-    points: 40,
+    points: 30,
     security: {
-      low: { label: 'alg:none allowed', protections: [] },
-      medium: { label: 'Signature required', protections: ['signature'] },
-      high: { label: 'Strong secret + expiry', protections: ['strong_secret', 'expiry'] },
+      low: { label: 'alg:none accepted', protections: [] },
+      medium: { label: 'HS256, weak secret', protections: ['signature'] },
+      high: { label: 'RS256/HS256 confusion', protections: ['signature', 'rsa'] },
+      impossible: { label: 'Pin RS256 + verify + exp', protections: ['pin_alg', 'verify'] },
     },
+    hints: [
+      'Keyhole logs you in with a JWT (Authorization: Bearer) — three base64url parts header.payload.signature. Your role is "user"; /api/admin/flag needs "admin" (see /robots.txt). Decode your token (the app shows it, or jwt.io). On low the server accepts alg:none: build header {"alg":"none","typ":"JWT"}, payload {"sub":"demo","role":"admin"}, and an EMPTY signature (nothing after the last dot), then send it. The app lets you paste a forged token.',
+      'On medium the token is HS256 with a WEAK secret. Crack it offline from your own token against a wordlist (hashcat mode 16500 / jwt_tool) — the secret is s3cr3t — then sign a {role:admin} HS256 token with it.',
+      'On high it uses RS256 and publishes the public key at /api/pubkey, but the verifier trusts the token alg and HMACs an HS256 token with the PUBLIC KEY (algorithm confusion). Fetch /api/pubkey and sign an HS256 {role:admin} token using that PEM as the HMAC secret. Impossible pins RS256, verifies with the public key, and rejects none/HS — nothing forges.',
+    ],
+    impossible:
+      'The secure build pins the algorithm to RS256, verifies the signature with the RSA public key, REJECTS alg:none and any HMAC (HS*) algorithm, and checks exp. alg:none is refused; a weak-secret HS256 is refused; an HS256-signed-with-the-public-key token is refused because HS is not allowed at all. Lesson: never let the token choose its algorithm — decide it server-side and enforce an explicit allowlist; verify with the correct key; validate standard claims (exp/iss/aud); keep HMAC secrets long and random and private keys private; use a vetted library configured with an algorithms allowlist.',
   },
 
   // Business Logic

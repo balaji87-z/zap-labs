@@ -704,6 +704,22 @@ exactly as against a human** — `<script>`, `<img onerror>`, `<svg onload>`, `<
   so the only reachable target is the in-container service. Registered in 3 files; docs regenerated
   (20 labs, 18 built); `npm test` 77/77; shared files in sync.
 
+### Lab 19 — JWT Authentication Bypass · "Keyhole" admin console (amber) · 30 pts · `isolated:true` · no DB · no bot
+- **First JWT lab.** Login issues a JWT (`Authorization: Bearer`) with your `role`; `GET /api/admin/flag`
+  needs `role=admin`. `demo` is a plain user — forge an admin token by abusing the per-tier VERIFIER.
+  **JWT signing/verify is hand-rolled with `node:crypto`** (no library) precisely so each tier can show a
+  real flaw a library would prevent. RSA keypair generated at boot; public key at `/api/pubkey`.
+- Tiers: **low** = accepts **`alg:none`** (unsigned) → forge `{role:admin}` with empty sig; **medium** =
+  HS256 with a **weak secret** (`s3cr3t`) → crack it (wordlist, hashcat 16500) + sign admin; **high** =
+  **RS256/HS256 confusion** — verifier trusts the header `alg` and HMACs an HS256 token with the RSA
+  public key → sign HS256 with the PEM from `/api/pubkey`; **impossible** = pin RS256 + verify with the
+  public key + reject none/HS + check `exp`. Smoke 4+2 = **6/6**.
+- **Design:** the crypto forgery for the smoke lives in `forge.mjs` (host-side helper, `$labdir`-relative,
+  NOT shipped in the image) — techniques `none`/`crack`/`confusion`. SPA "Keyhole" decodes your token
+  (header/payload) and lets you paste a forged token to test `/api/admin/flag` + `/api/me`. Local tsx
+  forge test + Docker smoke both green (crypto is platform-agnostic, unlike the shell labs). Registered in
+  3 files; docs regenerated (20 labs, 19 built); `npm test` 77/77; shared files in sync.
+
 ### Hardening pass (2026-07-11)
 - **Labs 06 & 07 — unbounded jsdom bot concurrency.** `agentVisit`/`moderatorVisit` spawned a
   full jsdom realm (several–tens of MB) per `POST /api/report` / `POST /api/review` with no cap —
