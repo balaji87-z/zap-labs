@@ -635,6 +635,25 @@ exactly as against a human** — `<script>`, `<img onerror>`, `<svg onload>`, `<
   allowlist of known files. Files live under the writable tmpfs `/tmp` so the rootfs stays read-only.
   Verified: server+web `tsc` clean; all 4 tiers locally via tsx; `Reader` SSR render; Docker smoke 6/6.
 
+### Lab 15 — Null Byte Bypass · "Ledgerline" report viewer (orange) · 20 pts · `isolated:true` · no DB · no bot
+- **Second traversal-module lab; appended-extension bypass via null byte.** `GET /api/read?doc=<name>`
+  **appends `.txt`** and reads `reports/<name>.txt`; the flag is a non-report file `reports/secret.cfg`,
+  so the appended extension is meant to hide it. `..` is rejected at every tier → the lab is purely the
+  extension/null trick. Cloned Lab 14 (Fastify + `@fastify/cookie` + React, **`node:20-alpine`**, DEFAULT
+  hardened runtime, writable `/tmp`). Login `demo`/`demo123`. NOTE: use `String.fromCharCode(0)` for the
+  null constant — a literal `\0` in source makes the file "binary" and breaks tooling.
+- Tiers (Fastify decodes the query **once**): **low** = appends `.txt` then truncates at the first null
+  → `?doc=secret.cfg%00`; **medium** = strips raw nulls (kills `%00`) but decodes again + truncates →
+  double-encode `?doc=secret.cfg%2500`; **high** = `?doc=` fully decoded + null-stripped (both dead) but
+  a **forgotten legacy `X-Report-Name` header** feeds the reader raw → header `secret.cfg%00`;
+  **impossible** = reject any null byte after full decode + force the `.txt` extension + confine. Smoke:
+  4 tiers + 2 neg = **6/6** (medium neg = raw `%00` stripped; high neg = `%2500` fully decoded+stripped).
+  SOLUTION teaches `%00` truncation, double-encoding a denylisted char, the forgotten-sink class, and
+  reject-don't-strip + allowlist. **Key lesson: appending an extension is not a security control.** SPA
+  "Ledgerline" reader + an "advanced: use the legacy X-Report-Name header" toggle (solves high in-browser).
+- Registered in `server/labs.js` (id 15, `zaplabs/lab-15`), `js/labs-data.js` (real tiers+hints+impossible),
+  `labs/smoke-test.sh`. Verified: server+web `tsc` clean; standalone resolver logic 10/10; Docker smoke 6/6.
+
 ### Hardening pass (2026-07-11)
 - **Labs 06 & 07 — unbounded jsdom bot concurrency.** `agentVisit`/`moderatorVisit` spawned a
   full jsdom realm (several–tens of MB) per `POST /api/report` / `POST /api/review` with no cap —

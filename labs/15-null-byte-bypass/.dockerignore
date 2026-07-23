@@ -1,0 +1,9 @@
+node_modules
+dist
+public
+web/node_modules
+web/dist
+npm-debug.log
+.git
+docker-compose.dev.yml
+README.md

@@ -200,4 +200,18 @@ module.exports = {
       dir: '14-directory-traversal',
     },
   },
+  15: {
+    title: 'Null Byte Bypass',
+    points: 20,
+    flag: 'FLAG{null_byte_bypass_pwned}',
+    // Appended-extension reader (GET /api/read?doc=; reads reports/<name>.txt). Defeat the appended
+    // `.txt` with a null byte to read a non-report file (secret.cfg = the flag). Fastify + in-memory,
+    // no DB/bot → DEFAULT hardened runtime (writable /tmp for the seeded reports). No override.
+    container: {
+      image: 'zaplabs/lab-15',
+      slug: 'null_byte_bypass',
+      isolated: true,
+      dir: '15-null-byte-bypass',
+    },
+  },
 };

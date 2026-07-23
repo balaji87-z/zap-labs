@@ -318,14 +318,22 @@ export const LABS = [
     id: 15,
     module: 'traversal',
     title: 'Null Byte Bypass',
-    description: 'Bypass path validation with null bytes',
+    description: 'Defeat an appended file extension with a null byte',
     difficulty: 'medium',
     points: 20,
     security: {
-      low: { label: 'No filter', protections: [] },
-      medium: { label: 'Basic filter', protections: ['basic_filter'] },
-      high: { label: 'Multi-layer validation', protections: ['multi_layer'] },
+      low: { label: 'Truncates at null byte', protections: [] },
+      medium: { label: 'Strips nulls, decodes twice', protections: ['strip_null', 'decode_bug'] },
+      high: { label: 'Query sanitized, header sink missed', protections: ['sanitize', 'forgotten_sink'] },
+      impossible: { label: 'Reject nulls + force extension', protections: ['reject_null', 'allowlist'] },
     },
+    hints: [
+      'Ledgerline opens reports. Sign in with demo / demo123 and open one — the reader calls GET /api/read?doc=welcome and reads reports/welcome.txt: it APPENDS ".txt" for you. The flag is in a non-report file, secret.cfg (see /robots.txt), so ?doc=secret.cfg becomes secret.cfg.txt (404). You must cut the appended .txt back off.',
+      'On low the app truncates the name at the first null byte: ?doc=secret.cfg%00 → the server builds secret.cfg\\0.txt and stops at the null → reads secret.cfg. On medium raw null bytes are stripped (plain %00 dies), but the app decodes again — double-encode it: ?doc=secret.cfg%2500.',
+      'On high the ?doc= param is fully decoded and null-stripped (both %00 and %2500 are dead), but a legacy export path reads the name from the X-Report-Name header UNSANITIZED — send header X-Report-Name: secret.cfg%00. Impossible rejects any null byte after full decode, forces the .txt extension, and confines to the reports folder, so secret.cfg is unreachable.',
+    ],
+    impossible:
+      'The input is fully percent-decoded and REJECTED (400) if it contains a null byte — however it was encoded — then the .txt extension is forced and the path confined to the reports folder (and .. is rejected). A .cfg can never be the file that is read. Lesson: appending an extension is not a security control — a truncation trick (null byte) or an alternate input (a forgotten header) defeats it. Reject dangerous input instead of stripping it, cover every entry point, and prefer an allowlist (known report names / a fixed extension) over gluing user input into a file path.',
   },
 
   // Command Injection

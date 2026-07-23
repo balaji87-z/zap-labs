@@ -37,6 +37,7 @@ LABS=(
   "12-unrestricted-upload:zaplabs/lab-12"
   "13-content-type-bypass:zaplabs/lab-13"
   "14-directory-traversal:zaplabs/lab-14"
+  "15-null-byte-bypass:zaplabs/lab-15"
 )
 
 port=39000
