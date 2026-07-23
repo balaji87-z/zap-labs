@@ -103,7 +103,10 @@ fi
 # TokenFile plugin — the token maps to the VNC target, so a wrong/absent token gets no route and the
 # connection is refused (full entropy, unlike the truncated VNC password). noVNC sends it as
 # `?path=websockify?token=<token>`. Without a token (dev), fall back to a plain single-target bridge.
-x11vnc -display :1 -forever -shared ${VNCAUTH} -rfbport 5900 -noxdamage -xrandr resize -bg -quiet -o /tmp/x11vnc.log
+# -repeat: keep X server key auto-repeat ON. x11vnc's DEFAULT is -norepeat (server repeat off, relying
+# on the VNC client to resend held-key events) — but noVNC filters the browser's key-repeat events, so
+# with the default a held key (e.g. backspace) never repeats. -repeat makes holding a key repeat.
+x11vnc -display :1 -forever -shared -repeat ${VNCAUTH} -rfbport 5900 -noxdamage -xrandr resize -bg -quiet -o /tmp/x11vnc.log
 if [ -n "${CONSOLE_TOKEN}" ]; then
   mkdir -p /tmp/wstokens
   printf '%s: localhost:5900\n' "${CONSOLE_TOKEN}" > /tmp/wstokens/console
