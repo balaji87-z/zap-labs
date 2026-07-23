@@ -73,8 +73,21 @@ fi
 mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix 2>/dev/null || true
 rm -f /tmp/.X1-lock 2>/dev/null || true
 
-# +extension RANDR lets x11vnc resize the screen to the client's viewport (noVNC resize=remote).
-Xvfb :1 -screen 0 1920x1080x24 +extension RANDR -nolisten tcp >/tmp/xvfb.log 2>&1 &
+# Per-box capability, layer 1: a VNC password from CONSOLE_TOKEN (noVNC passes ?password=). Classic
+# VNC auth uses only the first 8 chars (~32 bits) — the websockify TokenFile gate below is the strong
+# (full-128-bit) layer. vncpasswd -f reads the plaintext from stdin and writes the obfuscated file.
+VNCSEC="-SecurityTypes None"
+if [ -n "${CONSOLE_TOKEN}" ] && printf '%s\n' "${CONSOLE_TOKEN}" | vncpasswd -f > /tmp/vncpass 2>/dev/null; then
+  VNCSEC="-SecurityTypes VncAuth -PasswordFile /tmp/vncpass"
+fi
+
+# TigerVNC's Xvnc IS the X server + VNC server, and it supports client-driven resize
+# (SetDesktopSize), so noVNC resize=remote resizes the desktop to exactly FILL the browser modal
+# (crisp, no letterbox) — unlike Xvfb+x11vnc, whose RandR can't produce arbitrary client resolutions.
+# AcceptSetDesktopSize enables it. Desktop runs on :1; websockify bridges rfbport 5900 to the browser.
+XVNC="$(command -v Xtigervnc || command -v Xvnc)"
+"$XVNC" :1 -geometry 1920x1080 -depth 24 -rfbport 5900 ${VNCSEC} \
+  -AcceptSetDesktopSize=1 -AlwaysShared -desktop ZAPLABS >/tmp/xvnc.log 2>&1 &
 for i in $(seq 1 50); do [ -e /tmp/.X11-unix/X1 ] && break; sleep 0.2; done
 
 # Clipboard bridge: keep the X PRIMARY and CLIPBOARD selections in sync so a selection or a
@@ -88,25 +101,14 @@ autocutsel -selection PRIMARY   >/tmp/autocutsel-primary.log   2>&1 &
 # Full XFCE session (WM + panel + desktop + settings) on a private session bus.
 dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
 
-# Let the WM claim the root window before VNC attaches.
-sleep 3
-
-# Per-box capability, layer 1: a VNC password from CONSOLE_TOKEN (noVNC passes ?password=). Classic
-# VNC auth only uses the first 8 chars, so on its own it's ~32 bits — hence layer 2 below.
-# The storepasswd call goes in the `if` CONDITION so a non-zero exit can't trip `set -e`.
-VNCAUTH="-nopw"
-if [ -n "${CONSOLE_TOKEN}" ] && x11vnc -storepasswd "${CONSOLE_TOKEN}" /tmp/vncpass >/dev/null 2>&1; then
-  VNCAUTH="-rfbauth /tmp/vncpass"
-fi
+# Force X key auto-repeat ON so holding a key (e.g. backspace) repeats — noVNC filters the browser's
+# key-repeat events, so the repeat has to come from the server side.
+( sleep 3; DISPLAY=:1 xset r on 2>/dev/null || true ) &
 
 # Layer 2 (the strong gate): require the FULL 128-bit CONSOLE_TOKEN on the WEBSOCKET via websockify's
 # TokenFile plugin — the token maps to the VNC target, so a wrong/absent token gets no route and the
 # connection is refused (full entropy, unlike the truncated VNC password). noVNC sends it as
 # `?path=websockify?token=<token>`. Without a token (dev), fall back to a plain single-target bridge.
-# -repeat: keep X server key auto-repeat ON. x11vnc's DEFAULT is -norepeat (server repeat off, relying
-# on the VNC client to resend held-key events) — but noVNC filters the browser's key-repeat events, so
-# with the default a held key (e.g. backspace) never repeats. -repeat makes holding a key repeat.
-x11vnc -display :1 -forever -shared -repeat ${VNCAUTH} -rfbport 5900 -noxdamage -xrandr resize -bg -quiet -o /tmp/x11vnc.log
 if [ -n "${CONSOLE_TOKEN}" ]; then
   mkdir -p /tmp/wstokens
   printf '%s: localhost:5900\n' "${CONSOLE_TOKEN}" > /tmp/wstokens/console

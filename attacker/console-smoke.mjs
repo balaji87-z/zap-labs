@@ -70,7 +70,7 @@ async function checkVariant(browser, variant, spec, port) {
       // desktop: noVNC must connect and paint real pixels into the RFB canvas. The websocket is
       // gated by the full token via the websockify TokenFile path; the VNC password is secondary.
       const path = encodeURIComponent(`websockify?token=${token}`);
-      await page.goto(`${base}/vnc.html?autoconnect=true&resize=scale&path=${path}&password=${token}`,
+      await page.goto(`${base}/vnc.html?autoconnect=true&resize=remote&path=${path}&password=${token}`,
         { waitUntil: 'domcontentloaded', timeout: 20000 });
       const canvas = await page.waitForSelector('#noVNC_canvas, canvas', { timeout: 45000 });
       const painted = await page.waitForFunction((el) => el && el.width > 100 && el.height > 100, canvas, { timeout: 45000 })

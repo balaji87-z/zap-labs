@@ -1639,7 +1639,7 @@ class SPA {
       const wsBase = proxied ? `console/${inst.token}/websockify` : 'websockify';
       const path = inst.token ? `${wsBase}?token=${encodeURIComponent(inst.token)}` : wsBase;
       const pw = inst.token ? `&password=${encodeURIComponent(inst.token)}` : '';
-      return `${base}/vnc.html?autoconnect=true&resize=scale&reconnect=true&path=${encodeURIComponent(path)}${pw}`;
+      return `${base}/vnc.html?autoconnect=true&resize=remote&reconnect=true&path=${encodeURIComponent(path)}${pw}`;
     };
     const mount = (inst) => {
       expiresAt = inst.expiresAt || 0;

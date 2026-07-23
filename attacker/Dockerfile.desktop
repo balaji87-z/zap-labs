@@ -55,6 +55,7 @@ ENV XFCE_PANEL_MIGRATE_DEFAULT=1
 RUN apt-get update && apt-get install -y --no-install-recommends \
       xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-terminal xfce4-settings \
       thunar autocutsel dbus-x11 x11-xserver-utils \
+      tigervnc-standalone-server tigervnc-common \
   && rm -rf /var/lib/apt/lists/* \
   && printf '%s\n' '[Desktop Entry]' 'Version=1.0' 'Type=Application' 'Name=Burp Suite CE' \
        'Comment=Web security testing proxy' 'Exec=burp' 'Icon=firefox-esr' 'Terminal=false' \
