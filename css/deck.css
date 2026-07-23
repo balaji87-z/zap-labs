@@ -1450,8 +1450,10 @@ body {
 }
 .console-overlay.show { opacity: 1; }
 .console-shell {
-  width: min(1200px, 96vw);
-  height: min(760px, 92vh);
+  /* Nearly full-viewport: gives the terminal room and lets the scaled desktop render close to its
+     native 1920x1080 (so it stays crisp instead of shrinking into a small box). */
+  width: min(1920px, 96vw);
+  height: min(1080px, 92vh);
   display: flex;
   flex-direction: column;
   border: 1px solid var(--accent-border);
