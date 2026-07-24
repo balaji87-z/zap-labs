@@ -28,9 +28,10 @@ tar xzf /tmp/gob.tgz -C "$BIN" gobuster && chmod +x "$BIN/gobuster" && rm -f /tm
 dl "https://github.com/hahwul/dalfox/releases/download/v${DALFOX_VER}/dalfox_${DALFOX_VER}_linux_amd64.tar.gz" /tmp/dalfox.tgz
 tar xzf /tmp/dalfox.tgz -C "$BIN" dalfox && chmod +x "$BIN/dalfox" && rm -f /tmp/dalfox.tgz
 
-# mitmproxy — interactive intercepting proxy (mitmproxy TUI / mitmweb / mitmdump), so the terminal
-# box gets Burp-style request interception without the GUI. Best-effort: heavy dep tree, and its
-# wheels may not resolve on every base (musl) — a miss must not fail the image build.
+# mitmproxy — interactive intercepting proxy (mitmproxy / mitmweb / mitmdump). Best-effort: its
+# mitmproxy-rs/aioquic deps ship only glibc (manylinux) wheels, so this lands on the DESKTOP
+# (debian) box and is SKIPPED on the terminal's musl/alpine base (no Rust toolchain to build them).
+# The skip must not fail the build.
 pip3 install --no-cache-dir --break-system-packages mitmproxy 2>/dev/null \
   || pip3 install --no-cache-dir mitmproxy 2>/dev/null || echo "skip mitmproxy"
 

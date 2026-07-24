@@ -19,7 +19,7 @@ else
 fi
 cat <<TIP
 
- ${B}Toolkit${R}: curl wget nmap sqlmap dalfox mitmproxy ffuf gobuster hydra john hashcat jwt_tool
+ ${B}Toolkit${R}: curl wget nmap sqlmap dalfox ffuf gobuster hydra john hashcat jwt_tool
           exiftool tmux socat nikto nc dig
  ${B}Wordlists${R}: ~/wordlists/ (web-common, raft-small-words, usernames-short, passwords-top10k)
  ${B}Try${R}:
@@ -28,7 +28,6 @@ cat <<TIP
    sqlmap -u "\$TARGET/api/search?q=1" --batch  # automated SQLi
    dalfox url "\$TARGET/search?q=test"          # hunt XSS in a parameter (labs 6-9)
    ffuf -u "\$TARGET/FUZZ" -w ~/wordlists/web-common.txt -mc 200,301,302  # content discovery
-   mitmproxy --mode reverse:\$TARGET            # intercept/replay requests, Burp-style (TUI)
    exiftool -Comment='payload' shell.png       # craft a polyglot upload (labs 12-13)
 
  ${B}Clipboard${R}: select text to copy it · ${M}right-click${R} or ${M}Ctrl+Shift+V${R} to paste
