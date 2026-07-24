@@ -655,7 +655,7 @@ class SPA {
                   ${MODULES.map(m => `<button class="hud-chip mod-chip" data-module="${m.id}"><span class="chip-ico" aria-hidden="true">${moduleIcon(m.id)}</span>${m.name}</button>`).join('')}
                 </div>
               </div>
-              <div class="labs-list" id="labsGrid">${LABS.map((lab, i) => this.renderLabRow(lab, i)).join('')}</div>
+              <div class="labs-groups" id="labsGrid">${this.renderLabGroups(LABS)}</div>
             </div>
           </article>
 
@@ -724,6 +724,24 @@ class SPA {
         if (nowOpen) body.querySelector('#labSearch')?.focus({ preventScroll: true });
         this.afterLayoutChange();         // page height changed → resync scroll systems
       });
+    });
+
+    // Category cards (nested inside "Web Security Labs"): collapse/expand each,
+    // like the outer cover. Delegated on the grid so it survives filterLabs()
+    // replacing the cards' markup.
+    container.querySelector('#labsGrid')?.addEventListener('click', (e) => {
+      const cover = e.target.closest('.lab-cat-cover');
+      if (!cover) return;
+      const card = cover.closest('.lab-cat');
+      const body = card?.querySelector('.lab-cat-body');
+      if (!body) return;
+      const open = cover.getAttribute('aria-expanded') === 'true';
+      cover.setAttribute('aria-expanded', String(!open));
+      body.hidden = open;                      // collapse if open, else reveal
+      card.classList.toggle('open', !open);
+      const cta = cover.querySelector('.lab-cat-cta-txt');
+      if (cta) cta.textContent = open ? 'OPEN' : 'CLOSE';
+      this.afterLayoutChange();                // page height changed → resync scroll
     });
 
     // Search
@@ -1149,19 +1167,52 @@ class SPA {
       return matchesSearch && matchesModule;
     });
 
-    grid.innerHTML = filtered.length
-      ? filtered.map((lab, i) => this.renderLabRow(lab, i)).join('')
-      : '<div class="labs-empty">// no targets match — widen the sweep</div>';
+    // With an active search or a specific module chip, expand the matching
+    // cards so the hits are visible; when just browsing, keep them collapsed.
+    const forceOpen = !!search || activeModule !== 'all';
+    grid.innerHTML = this.renderLabGroups(filtered, forceOpen);
     const count = container.querySelector('#labsCount');
     if (count) count.textContent = filtered.length;
     this.bindStartButtons(grid);
     this.afterLayoutChange(); // row count changed → resync scroll systems
   }
 
+  // Group the given labs by module — in MODULES order — into collapsible
+  // category cards (all XSS labs under one card, all SQLi under another, etc.).
+  // Each card carries a short topic description and behaves like the outer
+  // "Web Security Labs" cover: closed by default, click to open. Empty modules
+  // are skipped, so this also renders a filtered subset. When `forceOpen` is
+  // true (an active search/filter) every matching card renders expanded so the
+  // hits are visible. `i` staggers the row reveal across the whole list.
+  renderLabGroups(labs, forceOpen = false) {
+    let i = 0;
+    const groups = MODULES
+      .map(mod => ({ mod, items: labs.filter(l => l.module === mod.id) }))
+      .filter(g => g.items.length);
+    if (!groups.length) return '<div class="labs-empty">// no targets match — widen the sweep</div>';
+    return groups.map(({ mod, items }) => {
+      const open = forceOpen;
+      return `
+      <section class="lab-cat ${open ? 'open' : ''}" data-module="${mod.id}">
+        <button class="lab-cat-cover" type="button" aria-expanded="${open}">
+          <span class="lab-cat-ico" aria-hidden="true">${moduleIcon(mod.id)}</span>
+          <span class="lab-cat-text">
+            <span class="lab-cat-name">${escHtml(mod.name)}</span>
+            <span class="lab-cat-desc">${escHtml(mod.desc || '')}</span>
+          </span>
+          <span class="lab-cat-count">${items.length}</span>
+          <span class="lab-cat-cta"><span class="lab-cat-cta-txt">${open ? 'CLOSE' : 'OPEN'}</span><span class="lab-cat-chevron" aria-hidden="true">${icon('chevron')}</span></span>
+        </button>
+        <div class="lab-cat-body"${open ? '' : ' hidden'}>
+          <div class="labs-list">${items.map(lab => this.renderLabRow(lab, i++)).join('')}</div>
+        </div>
+      </section>`;
+    }).join('');
+  }
+
   // One lab presented as a single row inside the "Web Security Labs" card.
   // Difficulty (low/medium/high) is chosen at launch, not shown fixed here.
   renderLabRow(lab, i = 0) {
-    const mod = MODULES.find(m => m.id === lab.module);
     const p = this.progress.find(x => x.lab_id === lab.id);
     const done = p?.status === 'completed';
     const levelsDone = done ? 3 : (Array.isArray(p?.levels) ? p.levels.length : 0);
@@ -1178,9 +1229,9 @@ class SPA {
           <div class="lab-row-head">
             <h3 class="lab-name">${lab.title}</h3>
             <span class="diff-chip ${lab.difficulty}">${lab.difficulty.toUpperCase()}</span>
-            <span class="lab-row-mod">${mod?.name || lab.module}</span>
             ${available ? '' : '<span class="soon-chip">SOON</span>'}
           </div>
+          ${lab.scenario ? `<p class="lab-scenario"><span class="lab-scenario-tag">SITE</span> ${escHtml(lab.scenario)}</p>` : ''}
           <p class="lab-brief">${lab.description}</p>
           <div class="lab-sec">
             <span class="lab-sec-key">LEVELS</span>

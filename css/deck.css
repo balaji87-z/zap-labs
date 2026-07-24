@@ -1124,6 +1124,121 @@ body {
 
 .labs-list { display: flex; flex-direction: column; }
 
+/* Labs grouped into collapsible category cards (XSS, SQL Injection, …) — one
+   per module, nested inside "Web Security Labs". A lighter sibling of the outer
+   .labs-cover: closed by default, click the cover to expand. */
+.labs-groups { display: flex; flex-direction: column; gap: 12px; }
+.lab-cat {
+  border: 1px solid rgba(var(--accent-rgb), 0.16);
+  border-radius: 12px;
+  overflow: hidden;
+  background: rgba(var(--accent-rgb), 0.02);
+  transition: border-color 0.2s var(--ease-smooth);
+}
+.lab-cat.open { border-color: var(--accent-border); }
+.lab-cat-cover {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  background: transparent;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  transition: background 0.2s var(--ease-smooth);
+}
+.lab-cat-cover:hover { background: rgba(var(--accent-rgb), 0.05); }
+.lab-cat-cover:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.lab-cat-ico {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--accent-dim);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+}
+.lab-cat-ico svg { width: 20px; height: 20px; }
+.lab-cat-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.lab-cat-name {
+  font-family: 'Rajdhani', var(--font), sans-serif;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: var(--text);
+  line-height: 1.15;
+}
+.lab-cat-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text2);
+}
+.lab-cat-count {
+  flex: 0 0 auto;
+  padding: 2px 10px;
+  font-family: var(--font), monospace;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  background: rgba(var(--accent-rgb), 0.1);
+  border: 1px solid rgba(var(--accent-rgb), 0.22);
+  border-radius: 999px;
+}
+.lab-cat-cta {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font), monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: var(--accent);
+}
+.lab-cat-cta-txt { opacity: 0.85; }
+.lab-cat-chevron { display: inline-flex; transition: transform 0.25s var(--ease-bounce); }
+.lab-cat-chevron svg { width: 16px; height: 16px; }
+.lab-cat.open .lab-cat-chevron { transform: rotate(90deg); }
+.lab-cat-body {
+  padding: 0 16px 8px;
+  border-top: 1px solid rgba(var(--accent-rgb), 0.12);
+  animation: labsReveal 0.3s var(--ease-smooth);
+}
+
+/* The site/scenario line on each lab row ("what the website is"). */
+.lab-scenario {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text2);
+}
+.lab-scenario-tag {
+  flex: 0 0 auto;
+  font-family: var(--font), monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+  border-radius: 4px;
+  padding: 1px 5px;
+  transform: translateY(-1px);
+}
+
+/* On small screens the cover wraps so the description keeps its own line. */
+@media (max-width: 560px) {
+  .lab-cat-cover { flex-wrap: wrap; gap: 10px 12px; }
+  .lab-cat-text { flex-basis: calc(100% - 54px); }
+  .lab-cat-count { margin-left: 54px; }
+}
+
 /* ── Launch picker modal: choose the security level for a lab session ── */
 .launch-overlay {
   position: fixed;
