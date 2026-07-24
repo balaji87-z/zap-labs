@@ -68,6 +68,24 @@ Two ways a remote learner reaches a lab:
    lab a hostname) for that, or extend the same-origin proxy pattern to labs (a follow-up). Until
    then, manual in-browser lab testing is done from the desktop console's Firefox.
 
+### Traefik on a modern Docker daemon (Engine 25+/29)
+`ROUTING_MODE=traefik` is verified working on Linux Docker Engine 29, but modern daemons need a
+one-time host tweak. Engine 29 defaults to **MinAPIVersion 1.40**, while Traefik 3.5's docker
+provider negotiates the old **1.24** floor — you'll see repeating `client version 1.24 is too old`
+in `docker logs zaplabs-traefik` and no routes appear. The `DOCKER_API_VERSION` env in the compose
+is a **no-op** (Traefik ignores it). Fix it **daemon-side** by letting dockerd keep serving the old
+API:
+```bash
+sudo mkdir -p /etc/systemd/system/docker.service.d
+printf '[Service]\nEnvironment="DOCKER_MIN_API_VERSION=1.24"\n' \
+  | sudo tee /etc/systemd/system/docker.service.d/min-api.conf
+sudo systemctl daemon-reload && sudo systemctl restart docker
+```
+Verify with `docker version --format '{{.Server.MinAPIVersion}}'` → `1.24`. Then
+`docker compose up -d` (repo root) and a labelled container gets an auto-route (dashboard on
+`:8080` in dev). Confirmed end-to-end: a `traefik/whoami` container with a `Host()` rule was
+reachable through Traefik's `:80`.
+
 ## Notes
 - Caddy persists issued certs in the `caddy_data` volume — don't delete it, or you'll re-issue on
   every restart (and risk Let's Encrypt rate limits).

@@ -1,0 +1,24 @@
+# ZAP-LABS — LOCAL TLS verification (no public domain / no Let's Encrypt).
+#
+# Same topology as the production Caddyfile, but issues a cert from Caddy's built-in
+# INTERNAL CA for a .localhost name instead of doing a public ACME challenge. Proves
+# TLS termination + reverse-proxy to the loopback platform + websocket pass-through
+# end-to-end on a box with no public domain.
+#
+#   docker run --rm -p 443:443 \
+#     --add-host host.docker.internal:host-gateway \
+#     -v "$PWD/Caddyfile.local:/etc/caddy/Caddyfile:ro" \
+#     -v caddy_local_data:/data \
+#     caddy:2-alpine
+#   curl -k --resolve labs.localhost:443:127.0.0.1 https://labs.localhost/healthz
+labs.localhost {
+	tls internal
+	encode zstd gzip
+	reverse_proxy host.docker.internal:3000 {
+		flush_interval -1
+	}
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+}

@@ -15,14 +15,22 @@ services:
     image: traefik:v3.5
     container_name: zaplabs-traefik
     restart: unless-stopped
-    # NOTE: On this dev machine the Docker Engine is a preview build (Server
-    # 29.6.1 / API 1.55, MinAPI 1.40) that is *newer than Traefik 3.5's Docker
-    # client* — its provider returns a bare "400 Bad Request" and no routes appear.
-    # This is an environment quirk, not a config bug: the labels the lab-manager
-    # emits are correct and route fine on a standard Docker host (API ~1.47), which
-    # is where Traefik actually runs in deployment (Proxmox VM / VPS). Until then,
-    # run the app in the default `port` routing mode (no ROUTING_MODE env).
-    # The pin below is the usual guard for newer daemons; it does not cure API 1.55.
+    # VERIFIED WORKING on Linux Docker Engine 29 (2026-07-24). Two gotchas with
+    # modern daemons, both about the Docker API version Traefik's provider speaks:
+    #   1. The Windows preview Docker (Server 29.6.1 / API 1.55) returned a bare
+    #      "400 Bad Request" — daemon *newer* than Traefik 3.5's client. That hard
+    #      wall does NOT occur on a standard Linux daemon.
+    #   2. Docker Engine 29 defaults to MinAPIVersion 1.40, but Traefik 3.5.6's
+    #      docker provider negotiates the old 1.24 floor -> "client version 1.24 is
+    #      too old" and no routes. The DOCKER_API_VERSION env below is a NO-OP here:
+    #      it IS set inside the container but Traefik ignores it (do not trust it as
+    #      a fix). The real fix is DAEMON-SIDE — allow the old API on the host:
+    #        /etc/systemd/system/docker.service.d/min-api.conf
+    #          [Service]
+    #          Environment="DOCKER_MIN_API_VERSION=1.24"
+    #        sudo systemctl daemon-reload && sudo systemctl restart docker
+    #      After that, labelled containers route (proven: whoami via Host() rule).
+    #      See deploy/DEPLOY.md. Left as documentation of intent only:
     environment:
       - DOCKER_API_VERSION=1.44
     command:
