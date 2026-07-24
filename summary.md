@@ -4,7 +4,7 @@
 > engineer) can understand the ZAP-LABS codebase, everything built so far, how to build/run/
 > test it, every notable bug and its fix, and what to do next — without re-deriving it all.
 >
-> **Repo root:** `D:\ascii-matrix-bg`  ·  **Platform:** Windows 11, PowerShell 7  ·  **Date of this snapshot:** 2026-07-23
+> **Repo root:** `/home/kali/Downloads/ascii-matrix-bg` (**migrated Windows → Linux/Kali 2026-07-24** — see §18; older sections still say `D:\ascii-matrix-bg` / PowerShell)  ·  **Platform:** Kali Linux, zsh, native Docker 29.5  ·  **Date of this snapshot:** 2026-07-24
 > **Status:** **ALL 20 web-app labs complete and verified** — full bash suite **119/119** (0 failed;
 > re-run in full this session across labs 1–20). Lab 20 — **Business Logic / Price Manipulation ("Cartflow"), 45 pts — is the
 > CAPSTONE and the last unbuilt lab** (§6, Lab 20). Modules: auth (1–2), SQLi (3–5), XSS (6–9),
@@ -156,8 +156,9 @@ Routes (mounted in this order — order matters, `/solution` is before the manag
 - **Registry = Docker labels** (`zaplabs.*`) — no separate DB. Server-authoritative SEC_LEVEL is
   read from the container's `zaplabs.level` label (never trusted from the client).
 - **Routing:** MVP publishes a host port `34000–34999` (`ROUTING_MODE=port`, the working default);
-  a Traefik mode exists (`docker-compose.yml`) but couldn't be live-verified on this preview
-  Docker build (Traefik 3.5's docker client gets a bare 400 from API 1.55). Works on a standard host.
+  a Traefik mode exists (`docker-compose.yml`) and is now **verified working on Linux** (2026-07-24,
+  §18). The old Windows preview-Docker 400 is gone; on Docker Engine 29 the one requirement is a
+  daemon-side `DOCKER_MIN_API_VERSION=1.24` (the compose's `DOCKER_API_VERSION` env is a no-op).
 - **Reaper** every 30s expires old instances. **Caps:** `MAX_INSTANCES` (20) global +
   `MAX_INSTANCES_PER_USER` (3); reuse of an existing (user,lab) instance is never capped (429 on breach).
 - **Runtime hardening:** `DEFAULT_RUNTIME = {memoryMb:128, pidsLimit:128, readonlyRootfs:true}`,
@@ -1212,6 +1213,71 @@ Public-launch basics (all static/client-side — no server logic, no image rebui
   uses only essential/functional storage (auth session + prefs), which is consent-exempt; add a real
   consent gate only if analytics/tracking is ever introduced.
 - Verified: pages serve 200 (`/privacy.html`, `/terms.html`, `/css/legal.css`), JS clean, tests 77/77.
+
+## 18. Linux migration + verification pass (2026-07-24)
+
+The project moved off Windows (Docker Desktop preview / PowerShell / `D:\`) onto **Kali Linux**
+(`/home/kali/Downloads/ascii-matrix-bg`, zsh, **native Docker 29.5.0 on PATH**, Node 24). This
+removed every Windows-only limitation noted earlier (WSL can't reach the daemon, Git-Bash-only smoke
+harness, mingw `curl -F` breakage, stubbed Playwright, unverifiable Traefik). The harness scripts are
+portable (`command -v docker`), so `labs/build-all.sh` / `labs/smoke-test.sh` run directly.
+
+### 18.1 Full native verification (all green)
+- **Unit tests `npm test` → 81/81** (grown from 77).
+- **All 20 lab images built** (`build-all.sh`, 0 failed) + the shared `zaplabs/base-chromium`.
+- **Full bash smoke → 119/119** (every tier + negatives, incl. Postgres labs + real Chromium bots).
+- **Both attacker consoles built:** `zaplabs/attacker` (terminal, ~2.6 GB) + `zaplabs/attacker-desktop`
+  (noVNC/XFCE/Burp/ZAP/Firefox, ~5 GB per `docker images`' layer double-count). Platform reports
+  `{images:{terminal:true,desktop:true}}`.
+- **spa-smoke (real-browser render check):** intentionally **not run** this session (host Playwright
+  chromium/headless-shell install kept getting corrupted by overlapping installs stepping on the
+  same `~/.cache/ms-playwright` dir — lesson: run ONE `playwright install` and don't `rm`/re-run its
+  cache dir mid-extraction). It's optional (curl smoke already covers exploit paths); re-runnable via
+  `node labs/spa-smoke.mjs` once the browser is cleanly installed.
+- **One-time host note:** the Windows-copied `node_modules/.bin/*` shims lost their exec bit;
+  `chmod +x` fixed all 32 `.bin` dirs so `npx` works.
+
+### 18.2 Traefik routing — PROVEN on Linux (was "unverifiable")
+`ROUTING_MODE=traefik` now works. The Windows 400-wall (daemon newer than Traefik's client) is gone;
+the remaining issue is that Docker Engine 29 defaults to **MinAPIVersion 1.40** while Traefik 3.5.6
+negotiates the **1.24** floor (`client version 1.24 is too old`). The compose's `DOCKER_API_VERSION=1.44`
+env is a **no-op** (Traefik ignores it — verified set-in-container yet unused). **Fix is daemon-side:**
+a systemd drop-in `Environment="DOCKER_MIN_API_VERSION=1.24"` + restart docker. After that a labelled
+container auto-routed end-to-end (`trtest@docker → Host(...) | enabled`, reachable via Traefik :80).
+Captured in `docker-compose.yml` comments + `deploy/DEPLOY.md` (commit `47e0503`) and the
+`traefik-linux-daemon-fix` memory. **sudo is password-gated** on this box (user applies daemon changes).
+
+### 18.3 Local TLS deploy verification (no public domain)
+Verified the whole deploy topology locally with **Caddy's internal CA** (new `deploy/Caddyfile.local`,
+`tls internal` for `labs.localhost`): TLSv1.3 handshake, **cert chain validates** (curl `--cacert`,
+`ssl_verify_result:0`), `healthz`/`catalog`/SPA all **200 over HTTPS** → loopback platform, and the
+**console `wss` upgrade forwarded through Caddy** (404 on a bogus token = proxy wired; 101 needs a live
+box). Only unexercised bits: real Let's Encrypt issuance (needs a public domain) + a live attacker-box
+`wss`. Torn down after (platform/Caddy/Traefik/`zaplabs_net` all removed; the 23 images stay).
+
+### 18.4 Impossible-tier "Network error" — root-caused & fixed (commit `ae4a012`)
+Reported bug: launching the **impossible** tier failed with "Network error — is the server running?"
+across all labs. Root cause is **`net::ERR_NETWORK_CHANGED`**, NOT a lab/tier/server bug: starting (or
+removing) a lab container makes Docker create/tear down a `veth` on the host, Chrome sees the network
+change and **aborts in-flight requests**. The launch POST was held open **15–31 s** across the
+health-gate, so it was almost always in-flight during its own container's veth creation → aborted,
+even though the box came up. Impossible looked special only because it's the tier launched **fresh**
+most often (low/med/high were usually reused → no new container → no churn). Proven: container serves
+identically at impossible (200/healthy), `manager.launch(...,'impossible')` returns a valid target,
+`/instances` responds in 18 ms.
+- **Fix (async launch + recovery):** new `manager.precheck()` (fast container-free image/reuse/capacity
+  gate); `POST /instances` now **reuses synchronously (200)** or **ACKs a new launch with 202
+  `{status:'starting'}`** and creates the container **in the background** — the POST returns in ~0.2 s
+  instead of spanning the churn. `launch()` keeps its authoritative race-safe reuse/capacity/health
+  logic under the lock. Client (`app-spa.js`) handles 202 by polling `/current`, recovers from a
+  mid-flight abort the same way, and confirms/retries on a terminate abort.
+- **Verified server-side:** `npm test` 81/81; end-to-end 202→poll(up on poll 1)→reuse(200)→terminate.
+  **Still needs a browser** to confirm the console noise is actually gone (deferred by the user).
+
+### 18.5 Git
+Committed to `main` (as `kavin2808 <kavinchris007@gmail.com>` — matching repo history; identity had to
+be set locally) and **pushed** to `balaji87-z/zap-labs` via `gh auth setup-git` (the Linux box had no
+credential helper): `ae4a012` (async-launch fix) + `47e0503` (deploy/Traefik docs + `Caddyfile.local`).
 
 *End of handoff. When in doubt, read `labs/_template/README.md` for the lab recipe and
 `server/labs.js` + `js/labs-data.js` for how a lab is wired into the platform.*
