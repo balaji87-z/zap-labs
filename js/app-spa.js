@@ -1082,6 +1082,30 @@ class SPA {
       if (note) { instMsg.className = 'launch-msg'; instMsg.textContent = note; }
     };
 
+    // A GET /instances/current that swallows transient network aborts. Starting a
+    // lab container makes Docker create a veth/bridge interface on the host, which
+    // Chrome sees as a network change and uses to abort in-flight requests
+    // (net::ERR_NETWORK_CHANGED). So the fetch that TRIGGERS the launch is exactly
+    // the one most likely to be killed — even though the container came up fine.
+    const getCurrentInstance = async () => {
+      try {
+        const res = await fetch(`/api/labs/${lab.id}/instances/current`, { headers: await authHeaders() });
+        const data = await res.json();
+        return (data.ok && data.instance) ? data.instance : null;
+      } catch { return null; }
+    };
+    // When the launch request is aborted mid-flight, the container was very likely
+    // still created server-side (the POST reached the server). Poll /current a few
+    // times to recover it instead of falsely reporting a failure.
+    const recoverInstance = async (attempts = 8, delayMs = 2000) => {
+      for (let i = 0; i < attempts; i++) {
+        await new Promise((r) => setTimeout(r, delayMs));
+        const inst = await getCurrentInstance();
+        if (inst) return inst;
+      }
+      return null;
+    };
+
     launchBtn.addEventListener('click', async () => {
       launchBtn.disabled = true;
       instMsg.className = 'launch-msg'; instMsg.textContent = 'Launching target…';
@@ -1091,13 +1115,37 @@ class SPA {
         });
         const data = await res.json();
         if (data.ok && data.instance) {
+          // Reused a running target — returned synchronously.
           showLive(data.instance);
           this.notifications.show(data.instance.reused ? 'Resumed running target' : 'Target launched', 'success');
+        } else if (data.ok && data.status === 'starting') {
+          // New target: the server ACKed (202) and is creating the container in the
+          // background to avoid holding this request open across the network churn.
+          // Poll /current until it's up.
+          instMsg.className = 'launch-msg'; instMsg.textContent = 'Starting target…';
+          const inst = await recoverInstance();
+          if (inst) {
+            showLive(inst);
+            this.notifications.show('Target launched', 'success');
+          } else {
+            instMsg.className = 'launch-msg err';
+            instMsg.textContent = 'Target is taking longer than expected — click LAUNCH again to check.';
+          }
         } else {
           instMsg.className = 'launch-msg err'; instMsg.textContent = data.error || 'Launch failed';
         }
       } catch {
-        instMsg.className = 'launch-msg err'; instMsg.textContent = 'Network error — is the server running?';
+        // Likely ERR_NETWORK_CHANGED from Docker churning the host network as the
+        // container started — the box is probably up. Recover it before erroring.
+        instMsg.className = 'launch-msg'; instMsg.textContent = 'Connection interrupted while the target started — recovering…';
+        const inst = await recoverInstance();
+        if (inst) {
+          showLive(inst);
+          this.notifications.show('Target launched', 'success');
+        } else {
+          instMsg.className = 'launch-msg err';
+          instMsg.textContent = 'Launch was interrupted and no running target was found — click LAUNCH again to retry.';
+        }
       } finally { launchBtn.disabled = false; }
     });
     overlay.querySelector('#instExtend').addEventListener('click', async () => {
@@ -1108,7 +1156,18 @@ class SPA {
       } catch { /* ignore */ }
     });
     overlay.querySelector('#instTerminate').addEventListener('click', async () => {
-      try { await fetch(`/api/labs/${lab.id}/instances/current`, { method: 'DELETE', headers: await authHeaders() }); } catch { /* ignore */ }
+      try {
+        await fetch(`/api/labs/${lab.id}/instances/current`, { method: 'DELETE', headers: await authHeaders() });
+      } catch {
+        // Removing the container churns the host network too, so the DELETE can be
+        // aborted (ERR_NETWORK_CHANGED) even though it took effect server-side.
+        // Confirm by polling: if no running instance remains, the terminate worked.
+        const stillUp = await getCurrentInstance();
+        if (stillUp) {
+          // Genuinely still running — one retry.
+          try { await fetch(`/api/labs/${lab.id}/instances/current`, { method: 'DELETE', headers: await authHeaders() }); } catch { /* ignore */ }
+        }
+      }
       showIdle('Instance terminated.');
     });
     overlay.querySelector('#instConsole').addEventListener('click', () => this.openAttackConsole(liveUrl, lab, 'terminal'));
@@ -1122,11 +1181,8 @@ class SPA {
     } else {
       // Resume an already-running instance when reopening the modal.
       (async () => {
-        try {
-          const res = await fetch(`/api/labs/${lab.id}/instances/current`, { headers: await authHeaders() });
-          const data = await res.json();
-          if (data.ok && data.instance) showLive(data.instance);
-        } catch { /* ignore */ }
+        const inst = await getCurrentInstance();
+        if (inst) showLive(inst);
       })();
     }
 

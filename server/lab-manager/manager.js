@@ -233,6 +233,33 @@ function withLaunchLock(fn) {
   return prev.then(fn).finally(done);
 }
 
+// Fast, container-free pre-flight for the launch route. Returns `{ reuse }` where
+// `reuse` is an already-running instance (reused with NO new container — no host
+// network churn) or null when a genuinely new container must be created. Throws the
+// same coded errors as launch() (NO_IMAGE / IMAGE_MISSING / CAP_GLOBAL / CAP_USER) so
+// the route can answer those synchronously. The authoritative, race-safe versions of
+// the reuse + capacity checks still run inside launchLocked under the launch lock —
+// this is only a UX gate that lets us ACK a new launch (202) BEFORE creating the
+// container, so the POST isn't held open across the veth churn that aborts it in the
+// browser (net::ERR_NETWORK_CHANGED).
+async function precheck(userId, labId) {
+  const image = imageFor(labId);
+  if (!image) throw Object.assign(new Error('This lab has no container yet'), { code: 'NO_IMAGE' });
+  if (!(await imageExists(image)))
+    throw Object.assign(new Error(`Image ${image} not built`), { code: 'IMAGE_MISSING' });
+
+  const reuse = await findForUserLab(userId, labId, { runningOnly: true });
+  if (reuse) return { reuse: { ...reuse, reused: true } };
+
+  const running = (await listManaged()).filter((c) => c.State === 'running');
+  if (running.length >= MAX_INSTANCES)
+    throw Object.assign(new Error(`Server is at capacity (${MAX_INSTANCES} labs running) — try again shortly`), { code: 'CAP_GLOBAL' });
+  if (running.filter((c) => c.Labels?.['zaplabs.user'] === String(userId)).length >= MAX_PER_USER)
+    throw Object.assign(new Error(`You already have ${MAX_PER_USER} labs running — terminate one first`), { code: 'CAP_USER' });
+
+  return { reuse: null };
+}
+
 // Launch (or return the existing running instance) for (user, lab).
 async function launch(userId, labId, level) {
   const image = imageFor(labId);
@@ -447,7 +474,7 @@ async function init() {
 }
 
 module.exports = {
-  imageFor, launch, current, listForUser, terminate, extend, flagForUserLab, instanceMeta,
+  imageFor, precheck, launch, current, listForUser, terminate, extend, flagForUserLab, instanceMeta,
   listInstances, startReaper, init, missingImages, TTL_MS,
   routingMode: ROUTING_MODE, labNetwork: LAB_NETWORK,
   pickBest, // exported for unit testing (instance selection among duplicates)

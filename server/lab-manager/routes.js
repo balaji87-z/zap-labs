@@ -43,9 +43,13 @@ module.exports = function labManagerRoutes(resolveUserId) {
       return res.status(404).json({ ok: false, error: 'No container exists for this lab yet' });
     const userId = await auth(req, res);
     if (!userId) return;
+    const level = (req.body && req.body.level) || 'low';
+
+    // Pre-flight WITHOUT creating a container: surface image/capacity errors and the
+    // reuse case synchronously (fast, no host network churn).
+    let pre;
     try {
-      const inst = await manager.launch(userId, labId, (req.body && req.body.level) || 'low');
-      return res.json({ ok: true, instance: publicView(inst) });
+      pre = await manager.precheck(userId, labId);
     } catch (e) {
       if (e.code === 'IMAGE_MISSING')
         return res.status(503).json({ ok: false, error: `${e.message} — run: docker build -t zaplabs/lab-${String(labId).padStart(2, '0')} .` });
@@ -53,6 +57,18 @@ module.exports = function labManagerRoutes(resolveUserId) {
         return res.status(429).json({ ok: false, error: e.message });
       return res.status(500).json({ ok: false, error: e.message || 'Launch failed' });
     }
+    // Already running → reuse it now (no new container).
+    if (pre.reuse) return res.json({ ok: true, instance: publicView(pre.reuse) });
+
+    // A NEW container's create+start churns the host network (Docker veth), which
+    // makes Chrome abort an in-flight POST (net::ERR_NETWORK_CHANGED). So ACK now
+    // (202) and create in the background; the client polls GET /current to pick up
+    // the target once it's up. launch() still runs the authoritative reuse/capacity/
+    // health logic under its lock.
+    res.status(202).json({ ok: true, status: 'starting' });
+    manager.launch(userId, labId, level).catch((e) => {
+      console.error(`[lab-manager] background launch failed (lab ${labId}, user ${userId}): ${e.message}`);
+    });
   });
 
   r.get('/:id/instances/current', async (req, res) => {
