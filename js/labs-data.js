@@ -231,7 +231,7 @@ export const LABS = [
       impossible: { label: 'Ownership enforced on every path (session)', protections: ['ownership', 'session_authz'] },
     },
     hints: [
-      'Vaultly is a document vault. Sign in with demo / demo123, open "My Vault", and note that each file has a numeric id (yours are 1001, 1003) and a share "reference". The confidential file you want is the executive\'s — id 1007. Use the "Open Document" tab to fetch a document by id.',
+      'Sign in with demo / demo123, open "My Vault", and note that each file has a numeric id (yours are 1001, 1003) and a share "reference". The confidential file you want is the executive\'s — id 1007. Use the "Open Document" tab to fetch a document by id.',
       'This is IDOR — the server hands back objects without checking you own them. On low the id endpoint needs no login at all: GET /api/documents/1007 straight from curl. On medium you must be logged in, but ANY account works (authentication ≠ authorization) — log in as demo and request 1007 anyway. Enumerate ids 1001–1010 to see everyone\'s files.',
       "On high the /:id path finally checks ownership (1007 → 403), but the share-ref path was forgotten AND the ref is just base64url of the id. Decode your own file's ref to learn the scheme, then forge the victim's: printf 1007 | basenc --base64url → MTAwNw, and GET /api/documents/ref/MTAwNw. Impossible checks ownership against your session on BOTH paths, so every forged id/ref returns 403.",
     ],
@@ -251,7 +251,7 @@ export const LABS = [
       impossible: { label: 'Central RBAC on every privileged route', protections: ['rbac', 'session_authz'] },
     },
     hints: [
-      'Meridian is a team console. Sign in with demo / demo123 — you are a "member". Open the Admin Console tab: those endpoints (like /api/admin/settings, which holds the org integration master key) are meant for admins only. Probe them and watch the HTTP status the server returns.',
+      'Sign in with demo / demo123 — you are a "member". Open the Admin Console tab: those endpoints (like /api/admin/settings, which holds the org integration master key) are meant for admins only. Probe them and watch the HTTP status the server returns.',
       'This is vertical privilege escalation — the server fails to check your ROLE on privileged functions. On low there is no role check at all: as a logged-in member, GET /api/admin/settings returns the secrets. On medium a check exists but it trusts the gateway header X-User-Role — set the "Act as" selector to admin (or send -H "X-User-Role: admin") and you are treated as one. Authentication is not authorization, and a role the client can set is no check.',
       "On high the role is checked against your server session, so /api/admin/* returns 403 for a member — but a forgotten legacy route was never guarded. Check /robots.txt: it leaks /api/internal/. GET /api/internal/settings returns the same secrets with no role check. Impossible enforces one central RBAC rule off the session on every /api/admin/ and /api/internal/ route, so forged headers and legacy aliases all return 403.",
     ],
@@ -297,7 +297,7 @@ export const LABS = [
       impossible: { label: 'Raster allowlist + inert serving', protections: ['allowlist', 'inert_serving'] },
     },
     hints: [
-      'Pixelvault is an image host. Sign in with demo / demo123, upload an image, and use "Report to moderator" — a moderator opens your image at /u/<id> in a real browser. Its uploads are served as active content on the SAME origin, and the moderator holds a session cookie (the flag). If you can upload something that runs as script (HTML or SVG) instead of a picture, it runs in the moderator browser and you can steal document.cookie. Watch the Moderation monitor for what beacons back.',
+      'Sign in with demo / demo123, upload an image, and use "Report to moderator" — a moderator opens your image at /u/<id> in a real browser. Its uploads are served as active content on the SAME origin, and the moderator holds a session cookie (the flag). If you can upload something that runs as script (HTML or SVG) instead of a picture, it runs in the moderator browser and you can steal document.cookie. Watch the Moderation monitor for what beacons back.',
       'On low there is no type check: upload an .html file with <script>new Image().src="/collect?c="+encodeURIComponent(document.cookie)</script> and report it. On medium the app only accepts image/* — but it trusts the Content-Type you send. SVG is image/svg+xml (passes) AND runs script: upload an <svg><script>…</script></svg> claiming image/svg+xml. Use the "Craft a raw upload" panel to set the Content-Type yourself.',
       'On high the server ignores your claimed type and analyses the real bytes (magic numbers) + serves with nosniff, so forging the header fails — but a genuinely valid SVG is still a recognized image AND still executes, so the same SVG payload works. Impossible allows only raster images (PNG/JPEG/GIF verified by magic bytes), rejects SVG/HTML, and serves every upload as an attachment (application/octet-stream + nosniff) with the moderator cookie HttpOnly — nothing renders and the cookie is unreadable.',
     ],
@@ -321,7 +321,7 @@ export const LABS = [
       impossible: { label: 'Canonicalize + confine to the root', protections: ['canonicalize', 'confine'] },
     },
     hints: [
-      'Docket is a document portal. Sign in with demo / demo123 and open a document — the reader fetches GET /api/read?path=welcome.txt. The path is not confined to the document folder, so ../ climbs out of it. Check /robots.txt: it mentions a private/ area. The flag lives in a file next to the public docs, at ../private/flag.txt.',
+      'Sign in with demo / demo123 and open a document — the reader fetches GET /api/read?path=welcome.txt. The path is not confined to the document folder, so ../ climbs out of it. Check /robots.txt: it mentions a private/ area. The flag lives in a file next to the public docs, at ../private/flag.txt.',
       'On low there is no validation: ?path=../private/flag.txt reads it (and ../../../../etc/passwd works too). On medium the app strips ../ but only once, so nest it: ....//private/flag.txt — removing the inner ../ leaves a live ../.',
       'On high the strip is recursive (....// is fully removed) but the app then decodes the path a SECOND time — a double-decode bug. Double-URL-encode so no literal ../ ever appears for the stripper and the extra decode revives it: ?path=%252e%252e%252fprivate%252fflag.txt. Impossible decodes fully, path.resolve()s, then confines to the root with a trailing separator, so every escape returns 403.',
     ],
@@ -343,7 +343,7 @@ export const LABS = [
       impossible: { label: 'Reject nulls + force extension', protections: ['reject_null', 'allowlist'] },
     },
     hints: [
-      'Ledgerline opens reports. Sign in with demo / demo123 and open one — the reader calls GET /api/read?doc=welcome and reads reports/welcome.txt: it APPENDS ".txt" for you. The flag is in a non-report file, secret.cfg (see /robots.txt), so ?doc=secret.cfg becomes secret.cfg.txt (404). You must cut the appended .txt back off.',
+      'Sign in with demo / demo123 and open a report — the reader calls GET /api/read?doc=welcome and reads reports/welcome.txt: it APPENDS ".txt" for you. The flag is in a non-report file, secret.cfg (see /robots.txt), so ?doc=secret.cfg becomes secret.cfg.txt (404). You must cut the appended .txt back off.',
       'On low the app truncates the name at the first null byte: ?doc=secret.cfg%00 → the server builds secret.cfg\\0.txt and stops at the null → reads secret.cfg. On medium raw null bytes are stripped (plain %00 dies), but the app decodes again — double-encode it: ?doc=secret.cfg%2500.',
       'On high the ?doc= param is fully decoded and null-stripped (both %00 and %2500 are dead), but a legacy export path reads the name from the X-Report-Name header UNSANITIZED — send header X-Report-Name: secret.cfg%00. Impossible rejects any null byte after full decode, forces the .txt extension, and confines to the reports folder, so secret.cfg is unreachable.',
     ],

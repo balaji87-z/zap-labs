@@ -283,10 +283,18 @@ class SPA {
     window.addEventListener('hashchange', () => this.loadPage(this.pageFromHash()));
   }
 
-  // Parse the current location hash into a valid page id (defaults to dashboard).
+  // Parse the current location hash into a valid page id (defaults to
+  // dashboard). The first path segment is the page; anything after it (e.g.
+  // #/labs/xss) is a page-specific deep link, ignored here.
   pageFromHash() {
-    const page = (location.hash.replace(/^#\/?/, '') || 'dashboard');
+    const page = (location.hash.replace(/^#\/?/, '').split('/')[0] || 'dashboard');
     return PAGE_ORDER.includes(page) ? page : 'dashboard';
+  }
+
+  // The category deep-link segment of a #/labs/<module> hash, if any.
+  labCatFromHash() {
+    const parts = location.hash.replace(/^#\/?/, '').split('/');
+    return parts[0] === 'labs' ? (parts[1] || '') : '';
   }
 
   // Set the URL hash; hashchange then drives loadPage. If the hash is already
@@ -650,9 +658,8 @@ class SPA {
                   <span class="hud-search-prefix" aria-hidden="true">$</span>
                   <input type="text" id="labSearch" class="hud-input" placeholder="grep labs…" aria-label="Search labs">
                 </div>
-                <div class="chip-row" id="moduleFilter" role="group" aria-label="Filter by module">
-                  <button class="hud-chip mod-chip on" data-module="all">ALL</button>
-                  ${MODULES.map(m => `<button class="hud-chip mod-chip" data-module="${m.id}"><span class="chip-ico" aria-hidden="true">${moduleIcon(m.id)}</span>${m.name}</button>`).join('')}
+                <div class="chip-row" id="moduleJump" role="group" aria-label="Jump to a category">
+                  ${MODULES.map(m => `<button type="button" class="hud-chip mod-chip" data-module="${m.id}"><span class="chip-ico" aria-hidden="true">${moduleIcon(m.id)}</span>${m.name}</button>`).join('')}
                 </div>
               </div>
               <div class="labs-groups" id="labsGrid">${this.renderLabGroups(LABS)}</div>
@@ -691,6 +698,12 @@ class SPA {
       this.deck.init(this.bg);
       if (this.bg) this.bg.setDeck(this.deck);
       initMotion(container);
+      // Deep link: #/labs/<module> opens that category and scrolls to it once
+      // the page + deck have settled.
+      const cat = this.labCatFromHash();
+      if (cat && MODULES.some(m => m.id === cat)) {
+        requestAnimationFrame(() => this.jumpToCategory(container, cat));
+      }
     });
   }
 
@@ -733,14 +746,8 @@ class SPA {
       const cover = e.target.closest('.lab-cat-cover');
       if (!cover) return;
       const card = cover.closest('.lab-cat');
-      const body = card?.querySelector('.lab-cat-body');
-      if (!body) return;
-      const open = cover.getAttribute('aria-expanded') === 'true';
-      cover.setAttribute('aria-expanded', String(!open));
-      body.hidden = open;                      // collapse if open, else reveal
-      card.classList.toggle('open', !open);
-      const cta = cover.querySelector('.lab-cat-cta-txt');
-      if (cta) cta.textContent = open ? 'OPEN' : 'CLOSE';
+      if (!card) return;
+      this.setCatOpen(card, cover.getAttribute('aria-expanded') !== 'true');
       this.afterLayoutChange();                // page height changed → resync scroll
     });
 
@@ -748,13 +755,11 @@ class SPA {
     const searchInput = container.querySelector('#labSearch');
     searchInput?.addEventListener('input', () => this.filterLabs(container));
 
-    // Module filter
-    container.querySelector('#moduleFilter')?.addEventListener('click', (e) => {
+    // Category chips: jump to a category — open its card and scroll to it
+    // (not a filter; the cards already group the catalog).
+    container.querySelector('#moduleJump')?.addEventListener('click', (e) => {
       const btn = e.target.closest('.mod-chip');
-      if (!btn) return;
-      container.querySelectorAll('.mod-chip').forEach(b => b.classList.remove('on'));
-      btn.classList.add('on');
-      this.filterLabs(container);
+      if (btn) this.jumpToCategory(container, btn.dataset.module);
     });
 
     // Start buttons (labs) + deploy buttons (machines)
@@ -767,6 +772,59 @@ class SPA {
         this.notifications.show('Machine labs (Kali, VulnHub, Windows AD) are on the roadmap — not available yet.', 'info');
       });
     });
+  }
+
+  // Which category cards the user has left open — persisted so the catalog
+  // keeps its shape across navigation and reloads. Loaded lazily, tolerant of a
+  // blocked/corrupt localStorage.
+  loadOpenCats() {
+    if (this._openCats) return this._openCats;
+    try { this._openCats = new Set(JSON.parse(localStorage.getItem('zap.openCats') || '[]')); }
+    catch { this._openCats = new Set(); }
+    return this._openCats;
+  }
+
+  saveOpenCats() {
+    try { localStorage.setItem('zap.openCats', JSON.stringify([...this.loadOpenCats()])); } catch { /* storage blocked */ }
+  }
+
+  // Expand/collapse one nested category card, keeping ARIA + the CTA label in
+  // sync and persisting the open set. Shared by the card cover click and the
+  // jump-to-category chips.
+  setCatOpen(card, open) {
+    const cover = card.querySelector('.lab-cat-cover');
+    const body = card.querySelector('.lab-cat-body');
+    if (!cover || !body) return;
+    cover.setAttribute('aria-expanded', String(open));
+    body.hidden = !open;
+    card.classList.toggle('open', open);
+    const cta = cover.querySelector('.lab-cat-cta-txt');
+    if (cta) cta.textContent = open ? 'CLOSE' : 'OPEN';
+    const set = this.loadOpenCats();
+    if (open) set.add(card.dataset.module); else set.delete(card.dataset.module);
+    this.saveOpenCats();
+  }
+
+  // Jump to a category (chip click or a #/labs/<module> deep link): clear any
+  // active search so the card exists, make sure the outer catalog is open, open
+  // the card, scroll to it, focus its cover, and reflect it in the URL so the
+  // view is shareable.
+  jumpToCategory(container, moduleId) {
+    const searchInput = container.querySelector('#labSearch');
+    if (searchInput?.value) { searchInput.value = ''; this.filterLabs(container); }
+    const card = container.querySelector(`.lab-cat[data-module="${moduleId}"]`);
+    if (!card) return;
+    // The category cards live inside the collapsible "Web Security Labs" cover —
+    // open that first (its own toggle handler) so the card is actually visible.
+    const outerCover = card.closest('.labs-catalog')?.querySelector('.labs-cover');
+    if (outerCover && outerCover.getAttribute('aria-expanded') !== 'true') outerCover.click();
+    this.setCatOpen(card, true);
+    this.afterLayoutChange();
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    card.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    card.querySelector('.lab-cat-cover')?.focus({ preventScroll: true });
+    // Shareable URL without triggering a re-render (replaceState fires no hashchange).
+    try { history.replaceState(null, '', `#/labs/${moduleId}`); } catch { /* ignore */ }
   }
 
   bindStartButtons(scope) {
@@ -808,6 +866,7 @@ class SPA {
         <button class="launch-close" type="button" aria-label="Close">${icon('chevron')}</button>
         <div class="holo-kicker">// ENGAGE TARGET</div>
         <h3 class="launch-title" id="launchTitle">${escHtml(lab.title)}</h3>
+        ${lab.scenario ? `<p class="launch-scenario"><span class="lab-scenario-tag">SITE</span> ${escHtml(lab.scenario)}</p>` : ''}
         <p class="launch-sub">Solve all 3 levels to complete this lab — each awards its own points. <b>Impossible</b> is the secure build: study-only, no flag.</p>
         <div class="launch-levels" role="radiogroup" aria-label="Difficulty">
           ${['low', 'medium', 'high', 'impossible'].map(l => {
@@ -1158,19 +1217,16 @@ class SPA {
 
   filterLabs(container) {
     const search = container.querySelector('#labSearch')?.value.toLowerCase() || '';
-    const activeModule = container.querySelector('.mod-chip.on')?.dataset.module || 'all';
     const grid = container.querySelector('#labsGrid');
 
-    const filtered = LABS.filter(lab => {
-      const matchesSearch = !search || lab.title.toLowerCase().includes(search) || lab.description.toLowerCase().includes(search);
-      const matchesModule = activeModule === 'all' || lab.module === activeModule;
-      return matchesSearch && matchesModule;
-    });
+    const filtered = LABS.filter(lab => !search
+      || lab.title.toLowerCase().includes(search)
+      || lab.description.toLowerCase().includes(search)
+      || (lab.scenario || '').toLowerCase().includes(search));
 
-    // With an active search or a specific module chip, expand the matching
-    // cards so the hits are visible; when just browsing, keep them collapsed.
-    const forceOpen = !!search || activeModule !== 'all';
-    grid.innerHTML = this.renderLabGroups(filtered, forceOpen);
+    // With an active search, expand the matching cards so the hits are visible;
+    // when just browsing, keep every category collapsed.
+    grid.innerHTML = this.renderLabGroups(filtered, !!search);
     const count = container.querySelector('#labsCount');
     if (count) count.textContent = filtered.length;
     this.bindStartButtons(grid);
@@ -1190,20 +1246,26 @@ class SPA {
       .map(mod => ({ mod, items: labs.filter(l => l.module === mod.id) }))
       .filter(g => g.items.length);
     if (!groups.length) return '<div class="labs-empty">// no targets match — widen the sweep</div>';
+    const openSet = this.loadOpenCats();
     return groups.map(({ mod, items }) => {
-      const open = forceOpen;
+      // Open when a search forces it, or when the user last left this card open.
+      const open = forceOpen || openSet.has(mod.id);
+      const bodyId = `labcat-${mod.id}`;
+      // Progress at a glance: how many labs in this category are fully pwned.
+      const done = items.filter(l => this.progress.some(p => p.lab_id === l.id && p.status === 'completed')).length;
+      const full = done === items.length && items.length > 0;
       return `
       <section class="lab-cat ${open ? 'open' : ''}" data-module="${mod.id}">
-        <button class="lab-cat-cover" type="button" aria-expanded="${open}">
+        <button class="lab-cat-cover" type="button" aria-expanded="${open}" aria-controls="${bodyId}">
           <span class="lab-cat-ico" aria-hidden="true">${moduleIcon(mod.id)}</span>
           <span class="lab-cat-text">
             <span class="lab-cat-name">${escHtml(mod.name)}</span>
             <span class="lab-cat-desc">${escHtml(mod.desc || '')}</span>
           </span>
-          <span class="lab-cat-count">${items.length}</span>
+          <span class="lab-cat-count ${full ? 'full' : ''}" title="${done} of ${items.length} pwned" aria-label="${done} of ${items.length} pwned">${done}/${items.length}</span>
           <span class="lab-cat-cta"><span class="lab-cat-cta-txt">${open ? 'CLOSE' : 'OPEN'}</span><span class="lab-cat-chevron" aria-hidden="true">${icon('chevron')}</span></span>
         </button>
-        <div class="lab-cat-body"${open ? '' : ' hidden'}>
+        <div class="lab-cat-body" id="${bodyId}"${open ? '' : ' hidden'}>
           <div class="labs-list">${items.map(lab => this.renderLabRow(lab, i++)).join('')}</div>
         </div>
       </section>`;

@@ -1190,6 +1190,12 @@ body {
   border: 1px solid rgba(var(--accent-rgb), 0.22);
   border-radius: 999px;
 }
+/* Whole category pwned — filled accent badge. */
+.lab-cat-count.full {
+  color: #04120a;
+  background: var(--accent);
+  border-color: var(--accent);
+}
 .lab-cat-cta {
   flex: 0 0 auto;
   display: inline-flex;
@@ -1211,14 +1217,22 @@ body {
   animation: labsReveal 0.3s var(--ease-smooth);
 }
 
+/* Respect reduced-motion: no reveal animation, no chevron spin, instant scroll. */
+@media (prefers-reduced-motion: reduce) {
+  .lab-cat-body, .labs-catalog-body { animation: none; }
+  .lab-cat-chevron, .labs-cover-chevron { transition: none; }
+}
+
 /* The site/scenario line on each lab row ("what the website is"). */
-.lab-scenario {
+.lab-scenario,
+.launch-scenario {
   display: flex;
   align-items: baseline;
   gap: 8px;
   font-size: 12.5px;
   color: var(--text2);
 }
+.launch-scenario { margin: 2px 0 10px; }
 .lab-scenario-tag {
   flex: 0 0 auto;
   font-family: var(--font), monospace;
