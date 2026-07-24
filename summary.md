@@ -1111,6 +1111,19 @@ labs from the browser without installing anything.
   - **Tools + wordlists** — ffuf, gobuster, jwt_tool, hydra, john + a curated SecLists subset (`~/wordlists`)
     via a shared `attacker/install-extras.sh` (both images); terminal adds `trz`/`tsz` (ttyd trzsz file
     transfer). Distro tools are best-effort per-package (Alpine lacks hashcat/whatweb; Debian lacks nikto).
+  - **Toolkit expansion (2026-07-24, commits `5ee71b4` → `a60b81a`) — build-validated on both images.**
+    Added a curated set matched to the 20 labs' attack classes: **dalfox** (XSS module, labs 6–9;
+    Go single-binary via `install-extras.sh`), **exiftool + imagemagick** (craft polyglot/malicious
+    uploads, labs 12–13), **socat + tmux** (shell/relay + multi-pane sessions for the cmdi labs 16–17) —
+    all four distro tools go through each image's existing best-effort apk/apt loop (Alpine `exiftool`;
+    Debian `libimage-exiftool-perl`). **mitmproxy split — DESKTOP-ONLY:** its `mitmproxy-rs`/`aioquic`
+    deps ship only glibc (manylinux) wheels, so it installs on the **debian desktop** box (verified
+    `mitmproxy 11.0.2` + `mitmdump`) but is **skipped on the terminal's musl/alpine base** (no Rust
+    toolchain to build them) — the best-effort `pip3 || echo skip` keeps the build green, and the
+    terminal MOTD/README were corrected to not promise it. **Both images rebuilt & the tools confirmed
+    at runtime** (terminal: dalfox/exiftool/imagemagick/tmux/socat present, mitmproxy absent; desktop:
+    all six present). Skipped as low-yield for these bespoke, internal, isolated targets: subfinder/
+    amass/gau/waybackurls/theHarvester (no OSINT/DNS surface) and nuclei (known-CVE templates).
   - **Firefox ↔ Burp/ZAP** — a preconfigured `burp` Firefox profile (proxy 127.0.0.1:8080 + enterprise
     roots) + a "Firefox (Burp proxy)" launcher; the `burp`/`zap` wrappers auto-import the proxy CA once it's
     up (`attacker/trust-proxy-ca.sh`, via certutil into the profile — no root). Default Firefox stays direct.
