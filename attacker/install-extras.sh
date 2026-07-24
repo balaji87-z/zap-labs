@@ -7,6 +7,7 @@
 set -eu
 FFUF_VER=2.1.0
 GOBUSTER_VER=3.6.0
+DALFOX_VER=2.9.2
 BIN=/usr/local/bin
 WL=/home/hacker/wordlists
 mkdir -p "$WL"
@@ -22,6 +23,16 @@ tar xzf /tmp/ffuf.tgz -C "$BIN" ffuf && chmod +x "$BIN/ffuf" && rm -f /tmp/ffuf.
 # gobuster — directory/DNS/vhost brute-forcer (static linux/amd64 binary).
 dl "https://github.com/OJ/gobuster/releases/download/v${GOBUSTER_VER}/gobuster_Linux_x86_64.tar.gz" /tmp/gob.tgz
 tar xzf /tmp/gob.tgz -C "$BIN" gobuster && chmod +x "$BIN/gobuster" && rm -f /tmp/gob.tgz
+
+# dalfox — parameter XSS scanner (the XSS module, labs 6-9). Static linux/amd64 binary.
+dl "https://github.com/hahwul/dalfox/releases/download/v${DALFOX_VER}/dalfox_${DALFOX_VER}_linux_amd64.tar.gz" /tmp/dalfox.tgz
+tar xzf /tmp/dalfox.tgz -C "$BIN" dalfox && chmod +x "$BIN/dalfox" && rm -f /tmp/dalfox.tgz
+
+# mitmproxy — interactive intercepting proxy (mitmproxy TUI / mitmweb / mitmdump), so the terminal
+# box gets Burp-style request interception without the GUI. Best-effort: heavy dep tree, and its
+# wheels may not resolve on every base (musl) — a miss must not fail the image build.
+pip3 install --no-cache-dir --break-system-packages mitmproxy 2>/dev/null \
+  || pip3 install --no-cache-dir mitmproxy 2>/dev/null || echo "skip mitmproxy"
 
 # jwt_tool — forge/crack JWTs (lab 19). Python; pull its declared deps.
 git clone --depth 1 https://github.com/ticarpi/jwt_tool /opt/jwt_tool

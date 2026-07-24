@@ -21,12 +21,16 @@ was dropped (Burp/ZAP run on JRE 21), apt lists are cleaned, `--no-install-recom
 The terminal is **alpine** (musl, tiny) and the desktop is **debian** (glibc — required for the GUI
 browser/Java stack), so they **cannot share a base image** the way the XSS labs share
 `base-chromium`. What *is* shared is the OS-agnostic tooling: `install-extras.sh` (ffuf, gobuster,
-jwt_tool, a SecLists subset) runs in both, and `FlagBanner`/bot code is synced via `labs/_shared`.
+dalfox, mitmproxy, jwt_tool, a SecLists subset) runs in both, and `FlagBanner`/bot code is synced
+via `labs/_shared`.
 
 ## Toolkit
-Both: `curl wget nmap sqlmap ffuf gobuster hydra john jwt_tool nc dig openssl python3 jq git` +
-`~/wordlists/` (a SecLists subset). Terminal adds `trz`/`tsz` (file transfer via ttyd trzsz). Desktop
-adds the GUI kit (Burp/ZAP/Firefox) and `certutil` + `trust-proxy-ca`.
+Both: `curl wget nmap sqlmap dalfox mitmproxy ffuf gobuster hydra john hashcat jwt_tool exiftool tmux
+socat nc dig openssl python3 jq git` + `~/wordlists/` (a SecLists subset) — dalfox covers the XSS
+module (labs 6-9), mitmproxy is a Burp-style intercepting proxy, exiftool/imagemagick craft polyglot
+uploads (labs 12-13), socat/tmux help with the command-injection labs (16-17). Terminal adds
+`trz`/`tsz` (file transfer via ttyd trzsz). Desktop adds the GUI kit (Burp/ZAP/Firefox) and
+`certutil` + `trust-proxy-ca`.
 
 ## Access & hardening
 - **Localhost-bound** published ports (`PUBLISH_IP=127.0.0.1`) — reachable from the browser on the

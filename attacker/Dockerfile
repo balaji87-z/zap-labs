@@ -18,8 +18,9 @@ RUN apk add --no-cache \
 
 # Extra distro tools matched to the labs (best-effort per package so one missing from the Alpine
 # repos can't fail the whole build): hydra (cred-stuffing), john/hashcat (JWT-secret cracking),
-# nikto/whatweb (recon), masscan.
-RUN for p in hydra john hashcat nikto whatweb masscan; do apk add --no-cache "$p" 2>/dev/null || echo "skip $p"; done
+# nikto/whatweb (recon), masscan, tmux (multi-pane sessions), socat (shell/relay for cmdi labs
+# 16-17), imagemagick + exiftool (craft polyglot/malicious uploads for labs 12-13).
+RUN for p in hydra john hashcat nikto whatweb masscan tmux socat imagemagick exiftool; do apk add --no-cache "$p" 2>/dev/null || echo "skip $p"; done
 
 # Shared OS-agnostic extras (ffuf, gobuster, jwt_tool, SecLists subset) — runs after adduser.
 COPY install-extras.sh /usr/local/bin/install-extras.sh

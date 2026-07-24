@@ -69,8 +69,10 @@ RUN adduser --disabled-password --gecos '' --shell /bin/bash hacker
 # Extra CLI tools matched to the labs + libnss3-tools (certutil, for importing Burp's CA into the
 # Firefox profile). Installed per-package (best-effort) so one name not in the enabled Debian
 # components can't fail the whole build; libnss3-tools + the launcher are unconditional below.
+# tmux (multi-pane sessions), socat (shell/relay for cmdi labs 16-17), imagemagick +
+# libimage-exiftool-perl (craft polyglot/malicious uploads for labs 12-13).
 RUN apt-get update \
-  && for p in hydra john nikto whatweb hashcat masscan; do \
+  && for p in hydra john nikto whatweb hashcat masscan tmux socat imagemagick libimage-exiftool-perl; do \
        apt-get install -y --no-install-recommends "$p" || echo "skip $p"; done \
   && apt-get install -y --no-install-recommends libnss3-tools \
   && rm -rf /var/lib/apt/lists/* \

@@ -23,7 +23,8 @@ cat <<TIP
  ${B}Proxy workflow${R}: start ${M}Burp${R} or ${M}ZAP${R} → open the ${M}"Firefox (Burp proxy)"${R}
    launcher (preset to 127.0.0.1:8080). The CA is imported automatically once the proxy is up
    (or run ${M}trust-proxy-ca${R} by hand).
- ${B}CLI${R}: curl nmap sqlmap ffuf gobuster hydra john hashcat jwt_tool nikto  ·  ~/wordlists/
+ ${B}CLI${R}: curl nmap sqlmap dalfox mitmproxy ffuf gobuster hydra john hashcat jwt_tool
+      exiftool tmux socat nikto  ·  ~/wordlists/
 
  ${B}Clipboard${R}: inside the desktop, copy/paste normally (xfce4-terminal = Ctrl+Shift+C /
    Ctrl+Shift+V). To paste FROM your host: expand the noVNC bar (tab on the left edge) →
