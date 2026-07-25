@@ -1279,5 +1279,35 @@ Committed to `main` (as `kavin2808 <kavinchris007@gmail.com>` — matching repo 
 be set locally) and **pushed** to `balaji87-z/zap-labs` via `gh auth setup-git` (the Linux box had no
 credential helper): `ae4a012` (async-launch fix) + `47e0503` (deploy/Traefik docs + `Caddyfile.local`).
 
+## 19. Hardening pass (2026-07-25)
+
+A full-perspective improvement sweep on the Linux deploy. All committed to `main` and verified live
+against the local-TLS stack (Caddy internal CA → loopback platform). Tests **93/93**, ESLint clean.
+
+- **19.1 Security headers** (`b20e701`) — both Caddyfiles now set HSTS, `X-Frame-Options: SAMEORIGIN`
+  (console is iframed same-origin — **not** `DENY`), a CSP pinned to the CDNs/Supabase the pages use,
+  `Permissions-Policy`, and drop the `Server` header. Verified over HTTPS. `'unsafe-inline'` is
+  required (inline scripts/handlers, no nonce pipeline) — documented as defense-in-depth. Gotcha:
+  Caddy bind-mounts the Caddyfile by inode, so an edit needs a container **restart** (reload alone
+  keeps the old inode).
+- **19.2 Async-launch failures surfaced** (`b20e701`) — the 202 background launch was fire-and-forget;
+  a failure left the client polling to a silent timeout. Added a per-(user,lab) failure registry in
+  the lab manager; `GET /current` now reports the reason and the SPA shows it. Unit-tested.
+- **19.3 ESLint + CI lint** (`3a8fc71`) — bug-focused flat config scoped to our code (server CJS,
+  browser-ESM client, `.mjs` tooling; vendored lab apps + `.claude` ignored); `npm run lint` wired
+  into the fast CI job. Surfaced + fixed real dead code (unused `completed`, unused `genToken`) and
+  documented the intentional iframe-reload self-assign. Playwright bumped `1.49.1 → ^1.62.0` (clears
+  the SSL-download advisory; prod-only audit CI gates on is 0).
+- **19.4 Observability** (`d93c90d`) — `server/metrics.js` (dependency-free counters/gauge +
+  Prometheus renderer) and `server/obs-log.js` (JSONL lifecycle log; reserved keys can't be clobbered
+  by caller fields). `GET /metrics` is **off unless `METRICS_TOKEN` is set** (404 otherwise), then
+  Bearer-gated — because the platform sits behind a public proxy. Verified live: 404→401→200,
+  `zaplabs_lab_launches_total` increments on launch. Subtlety: `launch()` resolves only after
+  `waitHealthy`, so a metric read right when `/current` first shows the URL can race ahead of the
+  counter — not a bug.
+- **19.5 Deploy docs** (this commit) — `deploy/DEPLOY.md`: egress firewall elevated to **REQUIRED**
+  for shared deploys, `METRICS_TOKEN` documented, and a **single-node scale-ceiling** note (in-memory
+  rate limiter / expiry / counters don't scale horizontally as-is — shared state needed for multi-node).
+
 *End of handoff. When in doubt, read `labs/_template/README.md` for the lab recipe and
 `server/labs.js` + `js/labs-data.js` for how a lab is wired into the platform.*

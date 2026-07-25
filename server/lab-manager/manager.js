@@ -13,6 +13,8 @@
 //                       For real deployments (one entry point + TLS + isolation).
 const crypto = require('crypto');
 const { docker } = require('./docker');
+const metrics = require('../metrics');
+const log = require('../obs-log');
 // Single server-side catalog (points/flag/container infra). `container.isolated`
 // puts the container on a dedicated segmented network with outbound NAT disabled
 // (no internet egress on a standard Docker host; on Docker Desktop/WSL2 the
@@ -46,6 +48,32 @@ const MAX_PER_USER = Number(process.env.MAX_INSTANCES_PER_USER || 3);
 
 // containerId -> expiresAt(ms). Seeded from the zaplabs.expires label on discovery.
 const expiryOverride = new Map();
+
+// Background-launch failures, keyed "userId:labId" -> { error, code, at }. The launch
+// route ACKs a new box with 202 and creates the container in the BACKGROUND (so the POST
+// isn't held open across the veth churn that aborts it in Chrome). If that background
+// create throws, there's no open request to reject — the client is polling GET /current.
+// So we stash the reason here and let /current report it, turning a silent poll timeout
+// into an actionable error. Entries self-expire (a later attempt supersedes an old one).
+const launchFailures = new Map();
+const FAILURE_TTL_MS = 2 * 60 * 1000;
+const failureKey = (userId, labId) => `${userId}:${labId}`;
+function noteLaunchFailure(userId, labId, err) {
+  launchFailures.set(failureKey(userId, labId), {
+    error: (err && err.message) || 'Launch failed',
+    code: (err && err.code) || null,
+    at: Date.now(),
+  });
+}
+function getLaunchFailure(userId, labId) {
+  const f = launchFailures.get(failureKey(userId, labId));
+  if (!f) return null;
+  if (Date.now() - f.at > FAILURE_TTL_MS) { launchFailures.delete(failureKey(userId, labId)); return null; }
+  return f;
+}
+function clearLaunchFailure(userId, labId) {
+  launchFailures.delete(failureKey(userId, labId));
+}
 
 function imageFor(labId) {
   return CATALOG[labId]?.container?.image || null;
@@ -262,6 +290,8 @@ async function precheck(userId, labId) {
 
 // Launch (or return the existing running instance) for (user, lab).
 async function launch(userId, labId, level) {
+  // A new attempt supersedes any recorded failure from a previous one.
+  clearLaunchFailure(userId, labId);
   const image = imageFor(labId);
   if (!image) throw Object.assign(new Error('This lab has no container yet'), { code: 'NO_IMAGE' });
   if (!(await imageExists(image)))
@@ -440,7 +470,11 @@ async function reap() {
   const list = await listManaged();
   for (const c of list) {
     const exp = labelExpiry(c);
-    if (exp && exp < now) await removeContainer(c.Id);
+    if (exp && exp < now) {
+      await removeContainer(c.Id);
+      metrics.inc('zaplabs_lab_reaper_evictions_total');
+      log.info('lab.reaped', { labId: Number(c.Labels?.['zaplabs.lab']), userId: c.Labels?.['zaplabs.user'] });
+    }
   }
 }
 
@@ -476,6 +510,7 @@ async function init() {
 module.exports = {
   imageFor, precheck, launch, current, listForUser, terminate, extend, flagForUserLab, instanceMeta,
   listInstances, startReaper, init, missingImages, TTL_MS,
+  noteLaunchFailure, getLaunchFailure, clearLaunchFailure,
   routingMode: ROUTING_MODE, labNetwork: LAB_NETWORK,
   pickBest, // exported for unit testing (instance selection among duplicates)
 };

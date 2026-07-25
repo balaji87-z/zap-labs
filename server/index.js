@@ -17,6 +17,7 @@ const makeSeasonRollover = require('./season-rollover');
 const { rateLimiter } = require('./ratelimit');
 const { makeKeyedMutex } = require('./locks');
 const { summarizeInstances, aggregateProgress } = require('./admin');
+const metrics = require('./metrics');
 
 // Number of labs that actually have a launchable target — the denominator for the
 // "complete every available lab" achievement (labs without a container can't be solved).
@@ -393,6 +394,27 @@ app.post('/api/labs/:id/submit', submitLimiter, async (req, res) => {
 // Supabase backend is configured. Per-lab containers have their own /healthz.
 app.get('/healthz', (_req, res) => {
   res.json({ ok: true, configured: CONFIGURED, uptime: Math.round(process.uptime()) });
+});
+
+// ── Metrics (Prometheus text) ───────────────────────────────────────────────
+// Pre-register the counters so they're exported at 0 before the first event; the
+// lab manager/routes inc() them. Gauge is read live at scrape time.
+metrics.counter('zaplabs_lab_launches_total', 'New lab containers launched');
+metrics.counter('zaplabs_lab_launch_failures_total', 'Background lab launches that failed');
+metrics.counter('zaplabs_lab_reaper_evictions_total', 'Expired lab containers reaped');
+metrics.gauge('zaplabs_lab_instances_running', async () => {
+  try { return (await manager.listInstances()).filter((i) => i.status === 'running').length; }
+  catch { return 0; }
+}, 'Managed lab containers currently running');
+
+// OFF by default: the platform sits behind a public reverse proxy, so an open /metrics
+// would leak operational data. Enable by setting METRICS_TOKEN and scraping with
+// `Authorization: Bearer <token>`. Unset → 404 (indistinguishable from not existing).
+app.get('/metrics', async (req, res) => {
+  const token = process.env.METRICS_TOKEN;
+  if (!token) return res.status(404).end();
+  if (req.get('authorization') !== `Bearer ${token}`) return res.status(401).end();
+  res.type('text/plain; version=0.0.4').send(await metrics.render());
 });
 
 // Static SPA (after the API so /api routes aren't shadowed).

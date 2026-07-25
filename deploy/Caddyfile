@@ -16,8 +16,23 @@
 	}
 
 	header {
-		# Basic hardening. (No HSTS preload here — add it once you're sure about the domain.)
+		# HSTS: force HTTPS for a year. No `preload` directive — only add that once you're
+		# certain every subdomain is HTTPS-only and you've submitted to the preload list.
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options nosniff
+		# SAMEORIGIN (not DENY): the attacker console is iframed SAME-ORIGIN at /console/<token>/,
+		# so DENY would break it. This still blocks cross-origin clickjacking of the SPA.
+		X-Frame-Options SAMEORIGIN
 		Referrer-Policy strict-origin-when-cross-origin
+		# CSP. NOTE: 'unsafe-inline' is required for script/style because the pages carry inline
+		# <script> blocks + inline handlers + style="" and there's no nonce pipeline in front of
+		# static files. So this is NOT full XSS containment — but it still restricts WHICH external
+		# origins can load code (only the CDNs we actually use), forbids framing us cross-origin,
+		# pins base-uri/form-action, and kills plugins (object-src none). Keep the allow-lists in
+		# sync with the <script>/<link> tags in the HTML and the Supabase project in js config.
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'"
+		Permissions-Policy "geolocation=(), microphone=(), camera=()"
+		# Don't advertise the server software.
+		-Server
 	}
 }

@@ -56,8 +56,6 @@ function specForVariant(v) { return VARIANTS[normalizeVariant(v)]; }
 
 const expiryOverride = new Map(); // containerId -> expiresAt(ms)
 
-function genToken() { return crypto.randomBytes(5).toString('hex'); }
-
 async function imageExists(image) {
   try { await docker.getImage(image).inspect(); return true; } catch { return false; }
 }

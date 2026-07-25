@@ -1087,23 +1087,32 @@ class SPA {
     // Chrome sees as a network change and uses to abort in-flight requests
     // (net::ERR_NETWORK_CHANGED). So the fetch that TRIGGERS the launch is exactly
     // the one most likely to be killed — even though the container came up fine.
-    const getCurrentInstance = async () => {
+    // Reads /current, returning both the instance (if up) and any server-recorded
+    // background-launch failure. Swallows transient network aborts (returns nulls).
+    const readCurrent = async () => {
       try {
         const res = await fetch(`/api/labs/${lab.id}/instances/current`, { headers: await authHeaders() });
         const data = await res.json();
-        return (data.ok && data.instance) ? data.instance : null;
-      } catch { return null; }
+        return {
+          instance: (data.ok && data.instance) ? data.instance : null,
+          failure: (data.ok && data.failure) ? data.failure : null,
+        };
+      } catch { return { instance: null, failure: null }; }
     };
+    const getCurrentInstance = async () => (await readCurrent()).instance;
     // When the launch request is aborted mid-flight, the container was very likely
     // still created server-side (the POST reached the server). Poll /current a few
-    // times to recover it instead of falsely reporting a failure.
+    // times to recover it. Returns { instance } once it's up, { failure } if the
+    // server reports the background launch failed (stop early, show why), or {} on
+    // timeout after all attempts.
     const recoverInstance = async (attempts = 8, delayMs = 2000) => {
       for (let i = 0; i < attempts; i++) {
         await new Promise((r) => setTimeout(r, delayMs));
-        const inst = await getCurrentInstance();
-        if (inst) return inst;
+        const { instance, failure } = await readCurrent();
+        if (instance) return { instance };
+        if (failure) return { failure };
       }
-      return null;
+      return {};
     };
 
     launchBtn.addEventListener('click', async () => {
@@ -1123,13 +1132,15 @@ class SPA {
           // background to avoid holding this request open across the network churn.
           // Poll /current until it's up.
           instMsg.className = 'launch-msg'; instMsg.textContent = 'Starting target…';
-          const inst = await recoverInstance();
-          if (inst) {
-            showLive(inst);
+          const { instance, failure } = await recoverInstance();
+          if (instance) {
+            showLive(instance);
             this.notifications.show('Target launched', 'success');
           } else {
             instMsg.className = 'launch-msg err';
-            instMsg.textContent = 'Target is taking longer than expected — click LAUNCH again to check.';
+            instMsg.textContent = failure
+              ? failure.error
+              : 'Target is taking longer than expected — click LAUNCH again to check.';
           }
         } else {
           instMsg.className = 'launch-msg err'; instMsg.textContent = data.error || 'Launch failed';
@@ -1138,13 +1149,15 @@ class SPA {
         // Likely ERR_NETWORK_CHANGED from Docker churning the host network as the
         // container started — the box is probably up. Recover it before erroring.
         instMsg.className = 'launch-msg'; instMsg.textContent = 'Connection interrupted while the target started — recovering…';
-        const inst = await recoverInstance();
-        if (inst) {
-          showLive(inst);
+        const { instance, failure } = await recoverInstance();
+        if (instance) {
+          showLive(instance);
           this.notifications.show('Target launched', 'success');
         } else {
           instMsg.className = 'launch-msg err';
-          instMsg.textContent = 'Launch was interrupted and no running target was found — click LAUNCH again to retry.';
+          instMsg.textContent = failure
+            ? failure.error
+            : 'Launch was interrupted and no running target was found — click LAUNCH again to retry.';
         }
       } finally { launchBtn.disabled = false; }
     });
@@ -1264,7 +1277,6 @@ class SPA {
     await this.loadProgress();
     this.notifications.show(`Completed: ${lab.title} (+${lab.points} pts)`, 'success', 4000);
     celebrate(window.innerWidth / 2, window.innerHeight / 2, 80);
-    const completed = this.progress.filter(p => p.status === 'completed');
     // Points include partial per-level progress (every row's score), not just
     // fully-completed labs — so solving one level shows up immediately.
     const totalPoints = this.progress.reduce((sum, p) => sum + (p.score || 0), 0);
@@ -1830,6 +1842,9 @@ class SPA {
     };
 
     overlay.querySelector('#consoleClose').addEventListener('click', close);
+    // Reassigning an iframe's src to itself forces it to reload — the intended
+    // "reconnect" behavior (not a mistaken self-assignment).
+    // eslint-disable-next-line no-self-assign
     overlay.querySelector('#consoleReconnect').addEventListener('click', () => { if (frame.src) frame.src = frame.src; });
     extendBtn.addEventListener('click', async () => {
       extendBtn.disabled = true;

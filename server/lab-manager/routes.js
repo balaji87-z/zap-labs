@@ -5,6 +5,8 @@
 //   DELETE /api/labs/:id/instances/current                    -> terminate
 const express = require('express');
 const manager = require('./manager');
+const metrics = require('../metrics');
+const log = require('../obs-log');
 const { rateLimiter } = require('../ratelimit');
 
 // Throttle instance-lifecycle MUTATIONS (launch/extend/terminate) so a caller can't thrash
@@ -66,8 +68,18 @@ module.exports = function labManagerRoutes(resolveUserId) {
     // the target once it's up. launch() still runs the authoritative reuse/capacity/
     // health logic under its lock.
     res.status(202).json({ ok: true, status: 'starting' });
-    manager.launch(userId, labId, level).catch((e) => {
-      console.error(`[lab-manager] background launch failed (lab ${labId}, user ${userId}): ${e.message}`);
+    manager.launch(userId, labId, level).then((inst) => {
+      // launch() re-checks reuse under its lock; only count genuinely NEW containers.
+      if (inst && !inst.reused) {
+        metrics.inc('zaplabs_lab_launches_total');
+        log.info('lab.launched', { labId, userId, secLevel: level });
+      }
+    }).catch((e) => {
+      // No open request to reject (we already 202'd) — record the reason so the client's
+      // GET /current poll reports it instead of just timing out.
+      manager.noteLaunchFailure(userId, labId, e);
+      metrics.inc('zaplabs_lab_launch_failures_total');
+      log.error('lab.launch_failed', { labId, userId, secLevel: level, error: e.message, code: e.code || null });
     });
   });
 
@@ -76,7 +88,15 @@ module.exports = function labManagerRoutes(resolveUserId) {
     const userId = await auth(req, res);
     if (!userId) return;
     const inst = await manager.current(userId, labId);
-    return res.json({ ok: true, instance: publicView(inst) });
+    if (inst) {
+      // It's up — clear any stale background-launch failure.
+      manager.clearLaunchFailure(userId, labId);
+      return res.json({ ok: true, instance: publicView(inst) });
+    }
+    // Not up (yet). If a background launch failed, surface WHY so the client stops
+    // polling and shows the reason instead of a generic timeout.
+    const failure = manager.getLaunchFailure(userId, labId);
+    return res.json({ ok: true, instance: null, failure: failure ? { error: failure.error } : null });
   });
 
   r.post('/:id/instances/current/extend', lifecycleLimiter, async (req, res) => {

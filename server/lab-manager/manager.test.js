@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { pickBest } = require('./manager');
+const { pickBest, noteLaunchFailure, getLaunchFailure, clearLaunchFailure } = require('./manager');
 
 // pickBest chooses which container to act on when a (user, lab) has duplicates — it must
 // prefer a RUNNING one, then the most recently created. This guards /submit against
@@ -27,4 +27,30 @@ test('does not mutate the input array', () => {
   const snapshot = input.map((x) => x.Id);
   pickBest(input);
   assert.deepEqual(input.map((x) => x.Id), snapshot);
+});
+
+// The launch-failure registry lets GET /current report WHY a background (202) launch
+// failed instead of the client just timing out. Keyed per (user, lab).
+test('records and returns a launch failure for the right (user, lab)', () => {
+  noteLaunchFailure('u1', 7, Object.assign(new Error('Image not built'), { code: 'IMAGE_MISSING' }));
+  const f = getLaunchFailure('u1', 7);
+  assert.equal(f.error, 'Image not built');
+  assert.equal(f.code, 'IMAGE_MISSING');
+  // Scoped: a different user or lab sees nothing.
+  assert.equal(getLaunchFailure('u2', 7), null);
+  assert.equal(getLaunchFailure('u1', 8), null);
+  clearLaunchFailure('u1', 7);
+});
+
+test('clearLaunchFailure removes a recorded failure', () => {
+  noteLaunchFailure('u3', 2, new Error('boom'));
+  assert.ok(getLaunchFailure('u3', 2));
+  clearLaunchFailure('u3', 2);
+  assert.equal(getLaunchFailure('u3', 2), null);
+});
+
+test('falls back to a generic message when the error has none', () => {
+  noteLaunchFailure('u4', 5, undefined);
+  assert.equal(getLaunchFailure('u4', 5).error, 'Launch failed');
+  clearLaunchFailure('u4', 5);
 });
