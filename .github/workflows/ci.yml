@@ -22,6 +22,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Lint (server + client + tooling)
+        run: npm run lint
       - name: Shared lab files in sync
         run: node labs/sync-shared.mjs --check
       - name: Lab catalog (docs/labs.md) up to date
