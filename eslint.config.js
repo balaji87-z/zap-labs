@@ -19,6 +19,7 @@ module.exports = [
       'videos/**',
       'supabase/**',
       'css/**',
+      'vendor/**',
       '**/*.min.js',
     ],
   },
