@@ -4,7 +4,7 @@
 FROM node:20-alpine AS web
 WORKDIR /web
 COPY web/package*.json ./
-RUN npm ci
+RUN npm config set fetch-timeout 120000 && npm config set fetch-retries 5 && npm ci
 COPY web/ ./
 RUN npm run build          # -> /web/dist
 
@@ -15,7 +15,7 @@ FROM node:20-bookworm-slim AS build
 WORKDIR /app
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 COPY package*.json tsconfig.json ./
-RUN npm ci
+RUN npm config set fetch-timeout 120000 && npm config set fetch-retries 5 && npm ci
 COPY src ./src
 RUN npm run build:server   # -> /app/dist
 

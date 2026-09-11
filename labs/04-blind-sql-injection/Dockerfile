@@ -2,7 +2,7 @@
 FROM node:20-alpine AS web
 WORKDIR /web
 COPY web/package*.json ./
-RUN npm ci
+RUN npm config set fetch-timeout 120000 && npm config set fetch-retries 5 && npm ci
 COPY web/ ./
 RUN npm run build          # -> /web/dist
 
@@ -10,7 +10,7 @@ RUN npm run build          # -> /web/dist
 FROM node:20-alpine AS deps
 WORKDIR /app
 COPY package*.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN npm config set fetch-timeout 120000 && npm config set fetch-retries 5 && npm ci --omit=dev && npm cache clean --force
 
 # ── server build stage: compile the Fastify TS API ──
 FROM node:20-alpine AS build
