@@ -201,7 +201,7 @@ body {
   border: none;
   color: var(--text3);
   font-family: var(--font);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 1px;
   cursor: pointer;
   padding: 4px 6px;
@@ -226,7 +226,7 @@ body {
 }
 .strength-label {
   display: block;
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.5px;
   margin-top: 4px;
   min-height: 12px;

@@ -8,18 +8,24 @@
 module.exports = {
   1: {
     title: 'Credential Stuffing',
+    module: 'auth',
+    difficulty: 'easy',
     points: 10,
     flag: 'FLAG{cred_stuffing_pwned}',
     container: { image: 'zaplabs/lab-01', slug: 'cred_stuffing', isolated: false, dir: '01-credential-stuffing' },
   },
   2: {
     title: 'Session Fixation',
+    module: 'auth',
+    difficulty: 'medium',
     points: 20,
     flag: 'FLAG{session_fixation_static}',
     container: { image: 'zaplabs/lab-02', slug: 'session_fixation', isolated: true, dir: '02-session-fixation' },
   },
   3: {
     title: 'Basic UNION Injection',
+    module: 'sqli',
+    difficulty: 'easy',
     points: 15,
     flag: 'FLAG{sqli_union_pwned}',
     // Runs a real embedded PostgreSQL alongside the app (so sqlmap & co. work), so
@@ -35,6 +41,8 @@ module.exports = {
   },
   4: {
     title: 'Blind SQL Injection',
+    module: 'sqli',
+    difficulty: 'medium',
     points: 25,
     flag: 'FLAG{blind_sqli_pwned}',
     // Same embedded-PostgreSQL model as lab 03 (real DB so sqlmap can blind-extract),
@@ -50,6 +58,8 @@ module.exports = {
   },
   5: {
     title: 'Second-Order Injection',
+    module: 'sqli',
+    difficulty: 'hard',
     points: 40,
     flag: 'FLAG{second_order_pwned}',
     // Same embedded-PostgreSQL model as labs 03/04 (real DB so sqlmap works), so it
@@ -65,6 +75,8 @@ module.exports = {
   },
   6: {
     title: 'Reflected XSS',
+    module: 'xss',
+    difficulty: 'easy',
     points: 10,
     flag: 'FLAG{reflected_xss_pwned}',
     // Runs a headless support-agent bot in REAL Chromium (Playwright) that opens
@@ -82,6 +94,8 @@ module.exports = {
   },
   7: {
     title: 'Stored XSS',
+    module: 'xss',
+    difficulty: 'medium',
     points: 20,
     flag: 'FLAG{stored_xss_pwned}',
     // Runs a headless moderator bot in REAL Chromium (Playwright) that opens the board so
@@ -98,6 +112,8 @@ module.exports = {
   },
   8: {
     title: 'DOM-based XSS',
+    module: 'xss',
+    difficulty: 'medium',
     points: 25,
     flag: 'FLAG{dom_xss_pwned}',
     // Runs a headless reviewer bot in REAL Chromium (Playwright) that opens attacker-
@@ -114,6 +130,8 @@ module.exports = {
   },
   9: {
     title: 'Filter Bypass XSS',
+    module: 'xss',
+    difficulty: 'hard',
     points: 35,
     flag: 'FLAG{filter_bypass_pwned}',
     // Runs a headless support-admin bot in REAL Chromium (Playwright) that opens reported
@@ -130,6 +148,8 @@ module.exports = {
   },
   10: {
     title: 'Horizontal Privilege Escalation',
+    module: 'broken-access',
+    difficulty: 'easy',
     points: 15,
     flag: 'FLAG{idor_pwned}',
     // First non-XSS lab: broken object-level authorization (IDOR). No DB and no victim
@@ -144,6 +164,8 @@ module.exports = {
   },
   11: {
     title: 'Vertical Privilege Escalation',
+    module: 'broken-access',
+    difficulty: 'medium',
     points: 25,
     flag: 'FLAG{privesc_pwned}',
     // Broken function-level authorization (OWASP API #5): a member invokes admin-only
@@ -158,6 +180,8 @@ module.exports = {
   },
   12: {
     title: 'Unrestricted File Upload',
+    module: 'file-upload',
+    difficulty: 'easy',
     points: 10,
     flag: 'FLAG{unrestricted_upload_pwned}',
     // Runs uploaded "report" files server-side (upload → RCE). Fastify + in-memory, no DB and
@@ -172,6 +196,8 @@ module.exports = {
   },
   13: {
     title: 'Content-Type Bypass',
+    module: 'file-upload',
+    difficulty: 'medium',
     points: 20,
     flag: 'FLAG{content_type_bypass_pwned}',
     // Runs a real Chromium moderator bot (Playwright) that opens reported uploads at /u/:id, so
@@ -188,6 +214,8 @@ module.exports = {
   },
   14: {
     title: 'Basic Directory Traversal',
+    module: 'path-traversal',
+    difficulty: 'easy',
     points: 10,
     flag: 'FLAG{directory_traversal_pwned}',
     // Path-traversal file reader (GET /api/read?path=). Fastify + in-memory, no DB and no bot, so
@@ -202,6 +230,8 @@ module.exports = {
   },
   15: {
     title: 'Null Byte Bypass',
+    module: 'path-traversal',
+    difficulty: 'medium',
     points: 20,
     flag: 'FLAG{null_byte_bypass_pwned}',
     // Appended-extension reader (GET /api/read?doc=; reads reports/<name>.txt). Defeat the appended
@@ -216,6 +246,8 @@ module.exports = {
   },
   16: {
     title: 'Basic OS Command Injection',
+    module: 'cmd-injection',
+    difficulty: 'medium',
     points: 25,
     flag: 'FLAG{command_injection_pwned}',
     // Shell-out diagnostics (GET /api/check?host=; runs `nslookup <host>` via child_process.exec).
@@ -230,6 +262,8 @@ module.exports = {
   },
   17: {
     title: 'Blind Command Injection',
+    module: 'cmd-injection',
+    difficulty: 'hard',
     points: 30,
     flag: 'FLAG{blind_command_injection_pwned}',
     // Blind shell-out (POST /api/monitor; runs `nslookup <host>` but returns no output). Exfiltrate
@@ -244,6 +278,8 @@ module.exports = {
   },
   18: {
     title: 'SSRF: Internal Service Discovery',
+    module: 'ssrf',
+    difficulty: 'medium',
     points: 25,
     flag: 'FLAG{ssrf_internal_discovery_pwned}',
     // Server-side URL fetcher (POST /api/fetch). An internal service on loopback:8081 (not published)
@@ -258,6 +294,8 @@ module.exports = {
   },
   19: {
     title: 'JWT Authentication Bypass',
+    module: 'auth',
+    difficulty: 'hard',
     points: 30,
     flag: 'FLAG{jwt_auth_bypass_pwned}',
     // JWT session (hand-rolled verify with node:crypto). Forge an admin token via alg:none / weak
@@ -272,6 +310,8 @@ module.exports = {
   },
   20: {
     title: 'Business Logic / Price Manipulation',
+    module: 'broken-access',
+    difficulty: 'hard',
     points: 45,
     flag: 'FLAG{price_manipulation_pwned}',
     // Cartflow store checkout. Buy the 500-credit Vault Pass with only 100 credits by breaking

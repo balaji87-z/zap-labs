@@ -275,6 +275,13 @@ export class FormHandler {
       return;
     }
 
+    // Check if username is already taken.
+    try {
+      const chk = await fetch(`/api/users/username/check?username=${encodeURIComponent(username)}`);
+      const { available } = await chk.json();
+      if (!available) { this.showToast('Username already taken', 'error'); return; }
+    } catch { /* proceed — server will reject if duplicate */ }
+
     if (!this.validateEmail() || !this.validatePassword()) {
       return;
     }
@@ -297,6 +304,7 @@ export class FormHandler {
       const { data, error } = await supabase.auth.signUp({
         email: email,
         password: password,
+        options: { data: { username } },
       });
 
       logger.info('Signup response', { data, error });

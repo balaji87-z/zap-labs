@@ -1,13 +1,13 @@
 import { supabase } from './supabase.js';
 import { logger } from './logger.js';
-import { LABS, MACHINES, MODULES, SECURITY_DESCRIPTIONS, getTotalPoints } from './labs-data.js';
+import { LABS, MACHINES, MODULES, SECURITY_DESCRIPTIONS, QUIZZES, getTotalPoints } from './labs-data.js';
 import { SceneCamera } from './camera.js';
 import { getRank, getNextRankInfo, getLevel, getStreak, countUp, celebrate, checkLevelUp, takeNewBadges } from './gamification.js';
 import { DashboardDeck } from './deck.js';
 import { moduleIcon, badgeIcon, icon } from './icons.js';
 import { initMotion, initChromeMotion, teardownMotion } from './deck-motion.js';
 import { escHtml, mdToHtml } from './markdown.js';
-import { renderLineChart, weeklyPoints } from './charts.js';
+import { renderLineChart, weeklyPoints, renderRadarChart } from './charts.js';
 
 // Coin cost to unlock a lab's full walkthrough. Display-only default — the server
 // (server/coins.js WALKTHROUGH_COST) is authoritative on the actual charge and echoes
@@ -97,7 +97,7 @@ class ChartTooltip {
 // opposite way. Runs on #mainContent, not the .camera rig, so it composes
 // with the scene parallax transform instead of fighting it.
 // ================================================================
-const PAGE_ORDER = ['dashboard', 'labs', 'leaderboard', 'profile'];
+const PAGE_ORDER = ['onboarding', 'dashboard', 'labs', 'notes', 'leaderboard', 'challenges', 'clans', 'profile'];
 let navDir = 0; // set by SPA.loadPage before each render dispatch
 
 function transitionPage(container, html, callback, dir = navDir) {
@@ -157,30 +157,50 @@ class SPA {
     this.consoleVariant = 'terminal';                   // 'terminal' (ttyd) or 'desktop' (noVNC GUI)
     this.consoleImages = { terminal: false, desktop: false }; // which console images are built
     this.securityLevel = localStorage.getItem('security_level') || 'low';
+    this.quizScores = {};
     this.notifications = new Notifications();
     this.chartTooltip = new ChartTooltip();
+    this._fetchCache = new Map(); // key → timestamp of last fetch
     this.init();
   }
 
+  // Returns true if the given cache key was fetched less than `ttl` ms ago.
+  _isFresh(key, ttl = 5000) {
+    const ts = this._fetchCache.get(key);
+    return ts !== undefined && (Date.now() - ts) < ttl;
+  }
+  _markFetched(key) { this._fetchCache.set(key, Date.now()); }
+
   async init() {
+    // Remove the HTML fallback so it never overlaps with SPA content
+    document.getElementById('initFallback')?.remove();
     logger.info('SPA initializing');
-    await this.initBackground();
-    await this.checkAuth();
-    await this.loadCatalog(); // server-authoritative points + which labs have containers
-    this.setupNavigation();
-    this.setupTilt();
-    this.mouseCamera = new SceneCamera();
-    // Mouse look-around + scroll-driven rail only exist alongside the WebGL
-    // scene. The reduced-motion / no-WebGL paths keep the static backdrop and
-    // plain DOM scrolling, satisfying the reduced-motion fallback.
-    if (this.bg) {
+    // Each step is individually guarded — one failure never blocks the rest.
+    try { await this.initBackground(); } catch(e) { console.warn('[spa] initBackground:', e); }
+    try { await this.checkAuth(); } catch(e) { console.warn('[spa] checkAuth:', e); }
+    try { await this.loadCatalog(); } catch(e) { console.warn('[spa] loadCatalog:', e); }
+    try { await this.loadUserProfile(); } catch(e) { console.warn('[spa] loadUserProfile:', e); }
+    try { await this.loadDaily(); } catch(e) { console.warn('[spa] loadDaily:', e); }
+    try { await this.loadQuizScores(); } catch(e) { console.warn('[spa] loadQuizScores:', e); }
+    try { this.renderNotifDropdown(); } catch(e) { console.warn('[spa] renderNotifDropdown:', e); }
+    try { this.setupNavigation(); } catch(e) { console.warn('[spa] setupNavigation:', e); }
+    try { this.setupTilt(); } catch(e) { console.warn('[spa] setupTilt:', e); }
+    try { this.mouseCamera = new SceneCamera(); } catch(e) { console.warn('[spa] SceneCamera:', e); }
+    if (this.bg && this.mouseCamera) {
       this.bg.mouseCamera = this.mouseCamera;
       this.mouseCamera.start();
-      this.setupRailScroll();
+      try { this.setupRailScroll(); } catch(e) { console.warn('[spa] setupRailScroll:', e); }
     }
-    this.setupChartTooltips();
-    initChromeMotion(); // one-time elastic hover on the persistent sidebar
-    this.loadPage(this.pageFromHash()); // honor a deep-linked page on first load
+    try { this.setupChartTooltips(); } catch(e) { console.warn('[spa] setupChartTooltips:', e); }
+    try { this._setupDrag(); } catch(e) { console.warn('[spa] _setupDrag:', e); }
+    try { initChromeMotion(); } catch(e) { console.warn('[spa] initChromeMotion:', e); }
+    // ALWAYS render the page — this must never be skipped.
+    const hashPage = this.pageFromHash();
+    if (!this.userProfile?.onboarded && hashPage !== 'onboarding') {
+      this.navigate('onboarding');
+    } else {
+      this.loadPage(hashPage);
+    }
     logger.info('SPA ready');
   }
 
@@ -297,6 +317,12 @@ class SPA {
     return parts[0] === 'labs' ? (parts[1] || '') : '';
   }
 
+  // The username segment of a #/profile/<username> hash, if any.
+  profileUsernameFromHash() {
+    const parts = location.hash.replace(/^#\/?/, '').split('/');
+    return parts[0] === 'profile' && parts[1] ? decodeURIComponent(parts[1]) : '';
+  }
+
   // Set the URL hash; hashchange then drives loadPage. If the hash is already
   // current (no event fires), load directly so clicks still work.
   navigate(page) {
@@ -371,8 +397,9 @@ class SPA {
     // Each page starts at the rail origin so the camera dolly restarts cleanly.
     window.scrollTo(0, 0);
     this.bg?.setScrollT(0);
-    this.deck?.destroy(); // tear down the dashboard 3D scroll scene + HUD rail
+    this.deck?.destroy();
     this.deck = null;
+    if (this._dailyTimerInterval) { clearInterval(this._dailyTimerInterval); this._dailyTimerInterval = null; }
     this.avatar?.dispose(); // tear down the profile's interactive character
     this.avatar = null;
     teardownMotion(); // revert previous page's scroll reveals / triggers
@@ -384,16 +411,28 @@ class SPA {
       else item.removeAttribute('aria-current');
     });
     const main = document.getElementById('mainContent');
-    switch (page) {
-      case 'dashboard': this.renderDashboard(main); break;
-      case 'labs': this.renderLabs(main); break;
-      case 'leaderboard': this.renderLeaderboard(main); break;
-      case 'profile': this.renderProfile(main); break;
+    try {
+      switch (page) {
+        case 'onboarding': this.renderOnboarding(main); break;
+        case 'dashboard': this.renderDashboard(main); break;
+        case 'labs': this.renderLabs(main); break;
+        case 'notes': this.renderNotesPage(main); break;
+        case 'leaderboard': this.renderLeaderboard(main); break;
+        case 'challenges': this.renderChallenges(main); break;
+        case 'clans': this.renderClans(main); break;
+        case 'profile': this.renderProfile(main, this.profileUsernameFromHash()); break;
+      }
+    } catch (err) {
+      console.error(`[spa] render ${page} failed:`, err);
+      main.innerHTML = `<div class="deck"><section class="deck-section"><h1 class="hero-name" style="color:var(--error)">Page Error</h1><p class="hero-meta">${escHtml(err.message || String(err))}</p></section></div>`;
     }
     // Move screen-reader focus to the freshly-rendered page region so the
     // next Tab starts inside the new content, not back at the sidebar.
     main.setAttribute('tabindex', '-1');
     main.focus({ preventScroll: true });
+    // Update document title for accessibility and browser tab context
+    const titles = { dashboard: 'Dashboard', labs: 'Web Security Labs', notes: 'Lab Notes', leaderboard: 'Leaderboard', profile: 'Profile' };
+    document.title = `${titles[page] || 'ZAP-LABS'} — ZAP-LABS`;
   }
 
   // ================================================================
@@ -401,11 +440,13 @@ class SPA {
   // ================================================================
   async renderDashboard(container) {
     if (!container.innerHTML) container.innerHTML = this.renderDashboardSkeleton();
-    await Promise.all([this.loadProgress(), this.loadWallet(), this.loadAchievements(), this.loadSeason(), this.loadSeasonResults()]);
-    if (this.currentPage !== 'dashboard') return; // user navigated away before this resolved
+    const cacheKey = 'dashboard';
+    if (!this._isFresh(cacheKey, 5000)) {
+      await Promise.all([this.loadProgress(), this.loadWallet(), this.loadAchievements(), this.loadSeason(), this.loadSeasonResults(), this.loadUserProfile(), this.loadDaily(), this.loadQuizScores()]);
+      this._markFetched(cacheKey);
+    }
+    if (this.currentPage !== 'dashboard') return;
     const completed = this.progress.filter(p => p.status === 'completed');
-    // Points include partial per-level progress (every row's score), not just
-    // fully-completed labs — so solving one level shows up immediately.
     const totalPoints = this.progress.reduce((sum, p) => sum + (p.score || 0), 0);
 
     // Module progress data
@@ -445,6 +486,7 @@ class SPA {
           <div class="hero-id">
             <div class="glitch-title" data-text="// OPERATIVE PROFILE">// OPERATIVE PROFILE</div>
             <h1 class="hero-name">${escHtml(name)}</h1>
+            ${this.userProfile?.title ? (() => { const t = this.achievements?.titles?.find(x => x.key === this.userProfile.title); return t ? `<span class="hero-title">${escHtml(t.title)}</span>` : ''; })() : ''}
             <p class="hero-meta">clearance <b>LVL ${lvl.level}</b> &nbsp;//&nbsp; global rank <b>#${getRank(totalPoints)}</b> &nbsp;//&nbsp; <b>${streak}</b>-day streak ${streak > 0 ? `<span class="streak-flame" aria-hidden="true">${icon('flame')}</span>` : ''}</p>
             <div class="hero-coins" title="ZAP coins — earn by solving levels (low +10, medium +20, high +30), spend 50 to unlock a lab's walkthrough. Separate from points.">${icon('zap')} <b>${coins ?? '—'}</b> <span>ZAP coins</span></div>
             <div class="hero-xp">
@@ -484,7 +526,7 @@ class SPA {
             <article class="holo stat-readout">
               <span class="stat-ghost" aria-hidden="true">${icon('zap')}</span>
               <div class="holo-kicker">Total Points</div>
-              <div class="stat-big" data-count="${totalPoints}">${totalPoints}</div>
+              <div class="stat-big" data-count="${totalPoints}" aria-live="polite">${totalPoints}</div>
               <div class="stat-track"><i style="--w:${(totalPoints / getTotalPoints()) * 100}%"></i></div>
               <div class="stat-note">${getTotalPoints()} in catalog</div>
             </article>
@@ -493,16 +535,22 @@ class SPA {
             <article class="holo stat-readout">
               <span class="stat-ghost" aria-hidden="true">${icon('target')}</span>
               <div class="holo-kicker">Labs Cleared</div>
-              <div class="stat-big" data-count="${completed.length}">${completed.length}</div>
+              <div class="stat-big" data-count="${completed.length}" aria-live="polite">${completed.length}</div>
               <div class="stat-track"><i style="--w:${(completed.length / LABS.length) * 100}%"></i></div>
-              <div class="stat-note">of ${LABS.length} total</div>
+              <div class="stat-note">${(() => {
+                const withTime = completed.filter(p => p.time_taken > 0);
+                if (!withTime.length) return `of ${LABS.length} total`;
+                const avg = Math.round(withTime.reduce((s, p) => s + p.time_taken, 0) / withTime.length);
+                const m = Math.floor(avg / 60), s = avg % 60;
+                return `avg ${m}m ${s}s · of ${LABS.length} total`;
+              })()}</div>
             </article>
           </div>
           <div class="console-slot" style="--ry:-2.5deg">
             <article class="holo stat-readout">
               <span class="stat-ghost" aria-hidden="true">${icon('trophy')}</span>
               <div class="holo-kicker">Global Rank</div>
-              <div class="stat-big">#${getRank(totalPoints)}</div>
+              <div class="stat-big" aria-live="polite">#${getRank(totalPoints)}</div>
               <div class="stat-track"><i style="--w:${rankInfo.pct}%"></i></div>
               <div class="stat-note">${rankInfo.next ? `${rankInfo.ptsToNext} pts to rank #${rankInfo.next}` : 'top rank achieved'}</div>
             </article>
@@ -511,7 +559,7 @@ class SPA {
             <article class="holo stat-readout">
               <span class="stat-ghost" aria-hidden="true">${icon('medal')}</span>
               <div class="holo-kicker">Badges</div>
-              <div class="stat-big" data-count="${earnedBadges.length}">${earnedBadges.length}</div>
+              <div class="stat-big" data-count="${earnedBadges.length}" aria-live="polite">${earnedBadges.length}</div>
               <div class="stat-track"><i style="--w:${(earnedBadges.length / 4) * 100}%"></i></div>
               <div class="stat-note">of 4 earned</div>
             </article>
@@ -522,12 +570,12 @@ class SPA {
           <h2 class="sr-only">Telemetry</h2>
           <article class="holo bars-panel">
             <div class="holo-kicker">Module Sweep</div>
-            <div class="bars3d-stage">
+            <div class="bars3d-stage" role="img" aria-label="Module progress: ${moduleData.map(d => `${d.label} ${d.completed} of ${d.total}`).join(', ')}">
               <div class="bars3d">${moduleData.map((d, i) => {
                 const pct = d.total > 0 ? (d.completed / d.total) * 100 : 0;
                 const mod = MODULES[i];
                 return `<div class="bar-col">
-                  <div class="bar3d ${pct === 0 ? 'zero' : ''}" style="--pct:${pct};--i:${i}" tabindex="0" data-label="${d.label}" data-value="${d.completed}/${d.total}"></div>
+                  <div class="bar3d ${pct === 0 ? 'zero' : ''}" style="--pct:${pct};--i:${i}" tabindex="0" data-label="${d.label}" data-value="${d.completed}/${d.total}" aria-label="${d.label}: ${d.completed} of ${d.total} completed"></div>
                   <span class="bar-ico" aria-hidden="true">${moduleIcon(mod.id)}</span>
                 </div>`;
               }).join('')}</div>
@@ -535,7 +583,9 @@ class SPA {
           </article>
           <article class="holo wave-panel">
             <div class="holo-kicker">Points / 7 Days</div>
-            ${renderLineChart(weeklyData)}
+            <div role="img" aria-label="Weekly points trend: ${weeklyData.map((d, i) => `Day ${i + 1}: ${d}`).join(', ')}">
+              ${renderLineChart(weeklyData)}
+            </div>
           </article>
         </section>
 
@@ -597,7 +647,272 @@ class SPA {
     });
 
     checkLevelUp(lvl.level, this.notifications);
-    initMotion(container); // scroll reveals + elastic hover for this page
+    initMotion(container);
+
+    // Notification Bell: toggle dropdown
+    this.renderNotifDropdown();
+    const bell = document.getElementById('notifBell');
+    const dropdown = document.getElementById('notifDropdown');
+    if (bell && dropdown) {
+      bell.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.renderNotifDropdown();
+        dropdown.classList.toggle('open');
+      });
+      document.addEventListener('click', (e) => {
+        if (!dropdown.contains(e.target) && !bell.contains(e.target)) {
+          dropdown.classList.remove('open');
+        }
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') dropdown.classList.remove('open');
+      });
+    }
+  }
+
+  renderNotifDropdown() {
+    const dropdown = document.getElementById('notifDropdown');
+    const badge = document.getElementById('notifBadge');
+    if (!dropdown) return;
+
+    const items = [];
+    if (this.daily && !this.daily.solved) {
+      items.push({
+        type: 'daily',
+        title: 'Daily Challenge',
+        desc: `${escHtml(this.daily.title)} — ${escHtml(this.daily.module.toUpperCase())} / ${this.daily.difficulty.toUpperCase()} / ${this.daily.points} PTS`,
+        show2x: true,
+        action: { label: 'ACCEPT', labId: this.daily.labId },
+        countdown: true,
+        timeRemaining: this.daily.timeRemaining,
+      });
+    }
+
+    // Quiz notifications: completed labs missing quiz scores
+    const completed = this.progress?.filter(p => p.status === 'completed') || [];
+    for (const p of completed) {
+      if (!QUIZZES[p.lab_id]) continue;
+      if (this.quizScores?.[p.lab_id]) continue;
+      const lab = LABS.find(l => l.id === p.lab_id);
+      if (!lab) continue;
+      items.push({
+        type: 'quiz',
+        title: 'Quiz Available',
+        desc: `${lab.title} — 5 questions, +25 coins possible`,
+        action: { label: 'TAKE QUIZ', labId: p.lab_id },
+      });
+    }
+
+    if (badge) {
+      badge.textContent = items.length;
+      badge.classList.toggle('active', items.length > 0);
+    }
+
+    if (!items.length) {
+      dropdown.innerHTML = `<div class="notif-empty">No new notifications</div>`;
+      return;
+    }
+
+    dropdown.innerHTML = `
+      <div class="notif-header">
+        <span>NOTIFICATIONS</span>
+        <button class="notif-clear" id="notifClearAll">CLEAR ALL</button>
+      </div>
+      ${items.map((n, i) => `
+        <div class="notif-item" data-notif-type="${n.type}">
+          <div class="notif-icon ${n.type}">
+            ${n.type === 'daily' ? icon('bolt') : ''}
+            ${n.type === 'quiz' ? icon('flag') : ''}
+          </div>
+          <div class="notif-body">
+            <div class="notif-title-row">
+              <span class="notif-title">${escHtml(n.title)}</span>
+              ${n.show2x ? '<span class="notif-2x">2X</span>' : ''}
+            </div>
+            <div class="notif-desc">${n.desc}</div>
+            <div class="notif-footer">
+              ${n.countdown ? `<span class="notif-timer" id="notifTimer">${icon('clock')} <span id="notifTimerValue">--:--:--</span></span>` : ''}
+              ${n.action ? `<button class="notif-accept" data-action="${n.type}" data-lab-id="${n.action.labId}">${escHtml(n.action.label)}</button>` : ''}
+            </div>
+          </div>
+        </div>
+      `).join('')}
+    `;
+
+    // Accept / Take Quiz buttons
+    dropdown.querySelectorAll('.notif-accept').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        const labId = Number(btn.dataset.labId);
+        const action = btn.dataset.action;
+        const lab = LABS.find(l => l.id === labId);
+        if (!lab) return;
+        dropdown.classList.remove('open');
+        if (action === 'quiz') {
+          this.showPostLabQuiz(labId, lab.title);
+        } else {
+          this.launchLab(lab);
+        }
+      });
+    });
+
+    // Clear all
+    dropdown.querySelector('#notifClearAll')?.addEventListener('click', () => {
+      dropdown.classList.remove('open');
+    });
+
+    // Countdown timer
+    if (items[0]?.countdown) {
+      if (this._dailyTimerInterval) clearInterval(this._dailyTimerInterval);
+      const timerEl = dropdown.querySelector('#notifTimerValue');
+      if (timerEl) {
+        const updateTimer = () => {
+          const ms = items[0].timeRemaining - (Date.now() - (this._dailyFetchedAt || Date.now()));
+          if (ms <= 0) { timerEl.textContent = '00:00:00'; return; }
+          const h = Math.floor(ms / 3600000);
+          const m = Math.floor((ms % 3600000) / 60000);
+          const s = Math.floor((ms % 60000) / 1000);
+          timerEl.textContent = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        };
+        this._dailyFetchedAt = Date.now();
+        updateTimer();
+        this._dailyTimerInterval = setInterval(updateTimer, 1000);
+      }
+    }
+  }
+
+  async showPostLabQuiz(labId, labTitle) {
+    const questions = QUIZZES[labId];
+    if (!questions || !questions.length) return;
+
+    // Check if already taken
+    let existing = null;
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch(`/api/labs/${labId}/quiz`, { headers: { Authorization: `Bearer ${session?.access_token || ''}` } });
+      const data = await res.json();
+      if (data.ok && data.score) {
+        existing = data.score;
+        this.quizScores[labId] = existing;
+        this.renderNotifDropdown();
+      }
+    } catch { /* show quiz anyway */ }
+
+    const overlay = document.createElement('div');
+    overlay.className = 'quiz-overlay';
+    document.body.appendChild(overlay);
+
+    const close = () => { overlay.remove(); };
+
+    if (existing) {
+      overlay.innerHTML = `
+        <div class="quiz-card">
+          <div class="quiz-header">
+            <div class="quiz-title">${icon('bolt')} POST-LAB QUIZ</div>
+            <button class="quiz-close" id="quizClose">CLOSE</button>
+          </div>
+          <div class="quiz-result">
+            <div class="quiz-result-score">${existing.score} / ${existing.total}</div>
+            <div class="quiz-result-label">QUIZ ALREADY COMPLETED</div>
+            <button class="quiz-result-done" id="quizDone">DONE</button>
+          </div>
+        </div>`;
+      overlay.querySelector('#quizClose')?.addEventListener('click', close);
+      overlay.querySelector('#quizDone')?.addEventListener('click', close);
+      return;
+    }
+
+    const state = { current: 0, answers: new Array(questions.length).fill(-1), submitted: false };
+
+    const render = () => {
+      if (state.submitted) return;
+      const q = questions[state.current];
+      overlay.innerHTML = `
+        <div class="quiz-card">
+          <div class="quiz-header">
+            <div class="quiz-title">${icon('bolt')} POST-LAB QUIZ</div>
+            <button class="quiz-close" id="quizClose">SKIP</button>
+          </div>
+          <div class="quiz-progress">QUESTION <b>${state.current + 1}</b> OF <b>${questions.length}</b></div>
+          <div class="quiz-q-block">
+            <div class="quiz-q-text">${escHtml(q.q)}</div>
+            <div class="quiz-opts">
+              ${q.opts.map((opt, i) => `
+                <div class="quiz-opt ${state.answers[state.current] === i ? 'selected' : ''}" data-idx="${i}">
+                  <span class="quiz-opt-marker">${String.fromCharCode(65 + i)}</span>
+                  <span>${escHtml(opt)}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+          <div class="quiz-actions">
+            <button class="quiz-skip" id="quizPrev" ${state.current === 0 ? 'disabled style="opacity:0.3"' : ''}>PREV</button>
+            ${state.current < questions.length - 1
+              ? '<button class="quiz-submit" id="quizNext">NEXT</button>'
+              : `<button class="quiz-submit" id="quizSubmit" ${state.answers.includes(-1) ? 'disabled' : ''}>SUBMIT</button>`
+            }
+          </div>
+        </div>`;
+
+      overlay.querySelector('#quizClose')?.addEventListener('click', close);
+      overlay.querySelector('#quizPrev')?.addEventListener('click', () => {
+        if (state.current > 0) { state.current--; render(); }
+      });
+      overlay.querySelector('#quizNext')?.addEventListener('click', () => {
+        if (state.current < questions.length - 1) { state.current++; render(); }
+      });
+      overlay.querySelectorAll('.quiz-opt').forEach(el => {
+        el.addEventListener('click', () => {
+          state.answers[state.current] = Number(el.dataset.idx);
+          render();
+        });
+      });
+      overlay.querySelector('#quizSubmit')?.addEventListener('click', async () => {
+        if (state.answers.includes(-1)) return;
+        state.submitted = true;
+        overlay.querySelector('.quiz-card').innerHTML = `
+          <div class="quiz-header">
+            <div class="quiz-title">${icon('bolt')} POST-LAB QUIZ</div>
+          </div>
+          <div class="quiz-result">
+            <div class="quiz-result-label">SUBMITTING…</div>
+          </div>`;
+        try {
+          const { data: { session } } = await supabase.auth.getSession();
+          const res = await fetch(`/api/labs/${labId}/quiz`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}` },
+            body: JSON.stringify({ answers: state.answers }),
+          });
+          const data = await res.json();
+          console.log('[quiz] POST response:', res.status, data);
+          if (data.ok) {
+            // Optimistically mark quiz as taken so notification clears immediately
+            this.quizScores[labId] = { score: data.score, total: data.total };
+            console.log('[quiz] quizScores updated:', JSON.stringify(this.quizScores));
+            this.renderNotifDropdown();
+            console.log('[quiz] renderNotifDropdown called');
+            if (typeof data.coins === 'number') { this.wallet.coins = data.coins; this.updateCoinHud(); }
+            const coinMsg = data.coinsAwarded > 0 ? `+${data.coinsAwarded} coins earned` : 'No coins earned';
+            overlay.querySelector('.quiz-card').innerHTML = `
+              <div class="quiz-header">
+                <div class="quiz-title">${icon('bolt')} POST-LAB QUIZ</div>
+              </div>
+              <div class="quiz-result">
+                <div class="quiz-result-score">${data.score} / ${data.total}</div>
+                <div class="quiz-result-label">QUESTIONS CORRECT</div>
+                <div class="quiz-result-coins">${icon('zap')} ${coinMsg}</div>
+                <button class="quiz-result-done" id="quizDone">DONE</button>
+              </div>`;
+            overlay.querySelector('#quizDone')?.addEventListener('click', close);
+          } else {
+            close();
+          }
+        } catch {
+          close();
+        }
+      });
+    };
+    render();
   }
 
   renderDashboardSkeleton() {
@@ -616,13 +931,110 @@ class SPA {
         <td><div class="skeleton-block" style="width:22px;height:16px;"></div></td>
         <td><div class="skeleton-block" style="width:120px;height:16px;"></div></td>
         <td><div class="skeleton-block" style="width:50px;height:16px;"></div></td>
-        <td><div class="skeleton-block" style="width:36px;height:16px;"></div></td>
       </tr>
     `).join('');
   }
 
   getWeeklyPoints() {
     return weeklyPoints(this.progress);
+  }
+
+  // ================================================================
+  // ONBOARDING (skippable first-time tutorial)
+  // ================================================================
+  async renderOnboarding(container) {
+    let step = 0;
+    const totalSteps = 4;
+
+    const steps = [
+      {
+        title: 'WELCOME, OPERATIVE',
+        icon: 'zap',
+        body: `<p>Your record is clean. Your mission: master web security through hands-on labs.</p>
+               <p>This platform hosts 20 vulnerable web applications across 10 attack categories. Solve them to earn points, coins, and climb the leaderboard.</p>`,
+        cta: 'GET STARTED',
+      },
+      {
+        title: 'PICK YOUR FIRST TARGET',
+        icon: 'target',
+        body: `<p>Each lab is a real vulnerable web application. Choose a difficulty level and find the hidden flag to prove you compromised it.</p>
+               <div class="onboard-lab-preview">
+                 <div class="onboard-lab-card"><span class="onboard-mod">AUTH</span>Credential Stuffing<span class="onboard-diff easy">EASY</span></div>
+                 <div class="onboard-lab-card"><span class="onboard-mod">SQLI</span>UNION Injection<span class="onboard-diff easy">EASY</span></div>
+                 <div class="onboard-lab-card"><span class="onboard-mod">XSS</span>Reflected XSS<span class="onboard-diff easy">EASY</span></div>
+               </div>`,
+        cta: 'NEXT',
+      },
+      {
+        title: 'LAUNCH & EXPLOIT',
+        icon: 'terminal',
+        body: `<p>Click <strong>ENGAGE</strong> on any lab to open the launch modal. From there:</p>
+               <ol>
+                 <li>Select difficulty (LOW is easiest)</li>
+                 <li>Click <strong>LAUNCH TARGET</strong> to spin up a container</li>
+                 <li>Open the in-browser terminal or desktop GUI</li>
+                 <li>Find and submit the flag</li>
+               </ol>`,
+        cta: 'NEXT',
+      },
+      {
+        title: "YOU'RE IN",
+        icon: 'flag',
+        body: `<p>You're ready to start. Complete labs to earn:</p>
+               <ul>
+                 <li><strong>Points</strong> — climb the global leaderboard</li>
+                 <li><strong>ZAP Coins</strong> — unlock walkthrough solutions</li>
+                 <li><strong>Badges</strong> — prove your skills</li>
+               </ul>
+               <p class="onboard-tip">Tip: Check the Notes page to document your methodology as you go.</p>`,
+        cta: 'START HACKING',
+      },
+    ];
+
+    const render = () => {
+      const s = steps[step];
+      container.innerHTML = `
+        <div class="onboard-wrap">
+          <div class="onboard-card holo">
+            <div class="onboard-icon">${icon(s.icon)}</div>
+            <div class="onboard-title">${s.title}</div>
+            <div class="onboard-body">${s.body}</div>
+            <div class="onboard-progress">
+              ${steps.map((_, i) => `<span class="onboard-dot${i === step ? ' active' : ''}${i < step ? ' done' : ''}"></span>`).join('')}
+            </div>
+            <div class="onboard-actions">
+              ${step > 0 ? '<button class="hud-btn onboard-back" type="button">BACK</button>' : ''}
+              <button class="hud-btn onboard-next" type="button">${s.cta}</button>
+              ${step < totalSteps - 1 ? '<button class="hud-btn onboard-skip" type="button">Skip Tutorial</button>' : ''}
+            </div>
+          </div>
+        </div>`;
+
+      // Wire buttons
+      container.querySelector('.onboard-next')?.addEventListener('click', () => {
+        if (step < totalSteps - 1) { step++; render(); }
+        else finish(false);
+      });
+      container.querySelector('.onboard-back')?.addEventListener('click', () => {
+        if (step > 0) { step--; render(); }
+      });
+      container.querySelector('.onboard-skip')?.addEventListener('click', () => finish(true));
+    };
+
+    const finish = async (skipped) => {
+      // Mark onboarding as completed server-side
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        await fetch('/api/users/me/onboarded', {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${session?.access_token || ''}` },
+        });
+      } catch { /* continue even if server fails */ }
+      this.userProfile = { ...this.userProfile, onboarded: true };
+      this.navigate('dashboard');
+    };
+
+    render();
   }
 
   // ================================================================
@@ -647,7 +1059,7 @@ class SPA {
               <span class="labs-cover-text">
                 <span class="holo-kicker">// CATEGORY</span>
                 <span class="labs-cover-title">Web Security Labs</span>
-                <span class="labs-cover-sub"><b id="labsCount">${LABS.length}</b> targets · <b>${pwned}</b> pwned</span>
+                <span class="labs-cover-sub"><b id="labsCount" aria-live="polite">${LABS.length}</b> targets · <b>${pwned}</b> pwned</span>
               </span>
               <span class="labs-cover-cta"><span class="labs-cover-cta-txt">OPEN</span><span class="labs-cover-chevron" aria-hidden="true">${icon('chevron')}</span></span>
             </button>
@@ -655,11 +1067,12 @@ class SPA {
             <div class="labs-catalog-body" id="labsBody" hidden>
               <div class="hud-controls labs-filters">
                 <div class="hud-search">
+                  <label for="labSearch" class="sr-only">Search Labs</label>
                   <span class="hud-search-prefix" aria-hidden="true">$</span>
-                  <input type="text" id="labSearch" class="hud-input" placeholder="grep labs…" aria-label="Search labs">
+                  <input type="text" id="labSearch" class="hud-input" placeholder="grep labs…">
                 </div>
                 <div class="chip-row" id="moduleJump" role="group" aria-label="Jump to a category">
-                  ${MODULES.map(m => `<button type="button" class="hud-chip mod-chip" data-module="${m.id}"><span class="chip-ico" aria-hidden="true">${moduleIcon(m.id)}</span>${m.name}</button>`).join('')}
+                  ${MODULES.map(m => `<button type="button" class="hud-chip mod-chip" data-module="${m.id}" aria-label="Jump to ${m.name}"><span class="chip-ico" aria-hidden="true">${moduleIcon(m.id)}</span>${m.name}</button>`).join('')}
                 </div>
               </div>
               <div class="labs-groups" id="labsGrid">${this.renderLabGroups(LABS)}</div>
@@ -834,6 +1247,13 @@ class SPA {
         if (lab) this.launchLab(lab);
       });
     });
+    scope.querySelectorAll('.quiz-badge[data-lab-id]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const labId = parseInt(btn.dataset.labId);
+        const lab = LABS.find(l => l.id === labId);
+        if (lab) this.showPostLabQuiz(labId, lab.title);
+      });
+    });
   }
 
   // Engage a lab: pick the difficulty for this session, then submit the flag you
@@ -894,8 +1314,8 @@ class SPA {
               <span class="inst-timer" id="instTimer" title="time left">--:--</span>
             </div>
             <div class="inst-actions">
-              <button class="hud-btn accent" id="instConsole" type="button" title="Open an in-browser terminal (curl, sqlmap, nmap…) pointed at this target">${icon('terminal')} Terminal</button>
-              <button class="hud-btn accent" id="instConsoleDesktop" type="button" title="Open a full Linux desktop GUI (Burp CE · ZAP · Firefox) pointed at this target">${icon('crown')} Desktop GUI</button>
+              <button class="hud-btn accent" id="instConsole" type="button" title="Open an in-browser terminal (curl, sqlmap, nmap…) pointed at this target" aria-label="Open terminal">${icon('terminal')} Terminal</button>
+              <button class="hud-btn accent" id="instConsoleDesktop" type="button" title="Open a full Linux desktop GUI (Burp CE · ZAP · Firefox) pointed at this target" aria-label="Open desktop GUI">${icon('crown')} Desktop GUI</button>
               <button class="hud-btn" id="instExtend" type="button">+15 min</button>
               <button class="hud-btn danger" id="instTerminate" type="button">Terminate</button>
             </div>
@@ -921,6 +1341,38 @@ class SPA {
           <p class="intel-coins" id="intelCoins">Balance: <b>${walkCoins ?? '—'}</b> ZAP coins${walkOwned ? ' · walkthrough owned ✓' : ''}</p>
           <div class="intel-walk" id="intelWalk" hidden></div>
         </div>
+        <div class="launch-discussion">
+          <button class="holo-kicker discussion-toggle" id="discussionToggle" type="button">
+            // DISCUSSION <span class="discussion-count" id="discussionCount"></span>
+          </button>
+          <div class="discussion-body" id="discussionBody" hidden>
+            <div class="discussion-list" id="discussionList"></div>
+            <div class="comment-input-wrap">
+              <textarea class="comment-input" id="commentInput" placeholder="Add a comment... (use [spoiler] for spoilers)" rows="3" maxlength="2000"></textarea>
+              <div class="comment-input-actions">
+                <span class="comment-char-count"><span id="commentCharCount">0</span>/2000</span>
+                <button class="hud-btn" id="commentPost" type="button">POST</button>
+              </div>
+              <div class="comment-replying" id="commentReplying" hidden>
+                <span>Replying to <b id="replyingTo"></b></span>
+                <button class="comment-reply-cancel" id="commentReplyCancel" type="button">CANCEL</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="launch-challenge">
+          <div class="holo-kicker">// CHALLENGE A FRIEND</div>
+          <div class="challenge-create-form">
+            <div class="challenge-search-wrap">
+              <input id="challengeUserSearch" class="hud-input challenge-search" placeholder="Search by username..." autocomplete="off" spellcheck="false">
+              <div class="challenge-search-results" id="challengeSearchResults" hidden></div>
+            </div>
+            <div class="challenge-preview" id="challengePreview" hidden>
+              <span>Race <b id="challengeTarget"></b> on this lab</span>
+              <button class="btn btn-accent btn-sm" id="challengeSendBtn" type="button">SEND CHALLENGE</button>
+            </div>
+          </div>
+        </div>
       </div>`;
     document.body.appendChild(overlay);
 
@@ -928,6 +1380,7 @@ class SPA {
     const close = () => {
       if (instTimerId) { clearInterval(instTimerId); instTimerId = null; }
       overlay.classList.remove('show');
+      document.body.classList.remove('modal-open');
       document.removeEventListener('keydown', onKey);
       setTimeout(() => overlay.remove(), 200);
       // A lab may have been launched/terminated in here → refresh the console's target list.
@@ -1030,6 +1483,225 @@ class SPA {
       }
     });
 
+    // ── Discussion / Comments ──
+    const discToggle = overlay.querySelector('#discussionToggle');
+    const discBody = overlay.querySelector('#discussionBody');
+    const discList = overlay.querySelector('#discussionList');
+    const discCount = overlay.querySelector('#discussionCount');
+    const commentInput = overlay.querySelector('#commentInput');
+    const commentCharCount = overlay.querySelector('#commentCharCount');
+    const commentPost = overlay.querySelector('#commentPost');
+    const commentReplying = overlay.querySelector('#commentReplying');
+    const replyingTo = overlay.querySelector('#replyingTo');
+    const commentReplyCancel = overlay.querySelector('#commentReplyCancel');
+    let commentsData = [];
+    let replyingToId = null;
+    let discLoaded = false;
+
+    const renderComments = () => {
+      const topLevel = commentsData.filter(c => !c.parentId);
+      const repliesMap = {};
+      commentsData.filter(c => c.parentId).forEach(c => {
+        if (!repliesMap[c.parentId]) repliesMap[c.parentId] = [];
+        repliesMap[c.parentId].push(c);
+      });
+      const timeAgo = (d) => {
+        const s = Math.floor((Date.now() - new Date(d).getTime()) / 1000);
+        if (s < 60) return 'just now';
+        if (s < 3600) return `${Math.floor(s/60)}m ago`;
+        if (s < 86400) return `${Math.floor(s/3600)}h ago`;
+        return `${Math.floor(s/86400)}d ago`;
+      };
+      const renderOne = (c, isReply = false) => {
+        const myId = this.user?.id;
+        const isOwn = c.userId === myId;
+        const content = escHtml(c.content)
+          .replace(/\[spoiler\]([\s\S]*?)\[\/spoiler\]/g, '<span class="spoiler" onclick="this.classList.toggle(\'revealed\')">$1</span>');
+        return `
+          <div class="comment-card${isReply ? ' comment-reply' : ''}" data-comment-id="${c.id}">
+            <div class="comment-head">
+              <span class="comment-avatar">${escHtml((c.username || '?')[0].toUpperCase())}</span>
+              <span class="comment-user">${escHtml(c.username)}</span>
+              <span class="comment-time">${timeAgo(c.createdAt)}</span>
+            </div>
+            <div class="comment-body">${content}</div>
+            <div class="comment-actions">
+              <button class="comment-upvote${c.userUpvoted ? ' upvoted' : ''}" data-comment-id="${c.id}" type="button">
+                ▲ ${c.upvotes || ''}
+              </button>
+              ${!isReply ? `<button class="comment-reply-btn" data-comment-id="${c.id}" data-username="${escHtml(c.username)}" type="button">Reply</button>` : ''}
+              ${isOwn ? `<button class="comment-delete-btn" data-comment-id="${c.id}" type="button">Delete</button>` : ''}
+            </div>
+            ${!isReply && repliesMap[c.id] ? `<div class="comment-replies">${repliesMap[c.id].map(r => renderOne(r, true)).join('')}</div>` : ''}
+          </div>`;
+      };
+      discList.innerHTML = topLevel.length
+        ? topLevel.map(c => renderOne(c)).join('')
+        : '<div class="comment-empty">No comments yet. Be the first to share tips or ask for help.</div>';
+      // Bind upvote buttons
+      discList.querySelectorAll('.comment-upvote').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const cid = btn.dataset.commentId;
+          try {
+            const res = await fetch(`/api/labs/${lab.id}/comments/${cid}/upvote`, { method: 'POST', headers: await authHeaders() });
+            const data = await res.json();
+            if (data.ok) {
+              const c = commentsData.find(x => x.id === cid);
+              if (c) { c.userUpvoted = data.upvoted; c.upvotes = data.count; }
+              renderComments();
+            }
+          } catch {}
+        });
+      });
+      // Bind reply buttons
+      discList.querySelectorAll('.comment-reply-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          replyingToId = btn.dataset.commentId;
+          replyingTo.textContent = btn.dataset.username;
+          commentReplying.hidden = false;
+          commentInput.focus();
+        });
+      });
+      // Bind delete buttons
+      discList.querySelectorAll('.comment-delete-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          if (!confirm('Delete this comment?')) return;
+          const cid = btn.dataset.commentId;
+          try {
+            const res = await fetch(`/api/labs/${lab.id}/comments/${cid}`, { method: 'DELETE', headers: await authHeaders() });
+            const data = await res.json();
+            if (data.ok) {
+              commentsData = commentsData.filter(c => c.id !== cid && c.parentId !== cid);
+              renderComments();
+              discCount.textContent = `(${commentsData.length})`;
+            }
+          } catch {}
+        });
+      });
+    };
+
+    discToggle.addEventListener('click', async () => {
+      const wasHidden = discBody.hidden;
+      discBody.hidden = !wasHidden;
+      if (wasHidden && !discLoaded) {
+        discList.innerHTML = '<div class="comment-loading">Loading…</div>';
+        try {
+          const res = await fetch(`/api/labs/${lab.id}/comments`, { headers: await authHeaders() });
+          const data = await res.json();
+          if (data.ok) commentsData = data.comments || [];
+        } catch { commentsData = []; }
+        discLoaded = true;
+        renderComments();
+        discCount.textContent = `(${commentsData.length})`;
+      }
+    });
+
+    commentInput.addEventListener('input', () => {
+      commentCharCount.textContent = commentInput.value.length;
+    });
+
+    commentPost.addEventListener('click', async () => {
+      const content = commentInput.value.trim();
+      if (!content) return;
+      commentPost.disabled = true;
+      try {
+        const res = await fetch(`/api/labs/${lab.id}/comments`, {
+          method: 'POST',
+          headers: { ...(await authHeaders()), 'content-type': 'application/json' },
+          body: JSON.stringify({ content, parent_id: replyingToId }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          commentsData.push(data.comment);
+          commentInput.value = '';
+          commentCharCount.textContent = '0';
+          replyingToId = null;
+          commentReplying.hidden = true;
+          renderComments();
+          discCount.textContent = `(${commentsData.length})`;
+        } else {
+          this.showToast(data.error || 'Failed to post comment.', 'error');
+        }
+      } catch { this.showToast('Network error.', 'error'); }
+      finally { commentPost.disabled = false; }
+    });
+
+    commentReplyCancel.addEventListener('click', () => {
+      replyingToId = null;
+      commentReplying.hidden = true;
+    });
+
+    // ── Challenge a Friend ──
+    const challengeSearch = overlay.querySelector('#challengeUserSearch');
+    const challengeResults = overlay.querySelector('#challengeSearchResults');
+    const challengePreview = overlay.querySelector('#challengePreview');
+    const challengeTarget = overlay.querySelector('#challengeTarget');
+    const challengeSendBtn = overlay.querySelector('#challengeSendBtn');
+    let challengeTargetId = null;
+    let challengeTargetUsername = '';
+    let challengeSearchTimeout = null;
+
+    challengeSearch.addEventListener('input', () => {
+      clearTimeout(challengeSearchTimeout);
+      const q = challengeSearch.value.trim();
+      if (q.length < 2) { challengeResults.hidden = true; return; }
+      challengeSearchTimeout = setTimeout(async () => {
+        try {
+          const h = await authHeaders();
+          const r = await fetch(`/api/users/search?q=${encodeURIComponent(q)}&limit=8`, { headers: h });
+          const data = await r.json();
+          if (!data.ok || !data.users?.length) { challengeResults.hidden = true; return; }
+          challengeResults.innerHTML = data.users.map(u =>
+            `<div class="challenge-search-item" data-uid="${u.id}" data-uname="${escHtml(u.username)}">${escHtml(u.username)}</div>`
+          ).join('');
+          challengeResults.hidden = false;
+        } catch { challengeResults.hidden = true; }
+      }, 300);
+    });
+
+    challengeResults.addEventListener('click', (e) => {
+      const item = e.target.closest('.challenge-search-item');
+      if (!item) return;
+      challengeTargetId = item.dataset.uid;
+      challengeTargetUsername = item.dataset.uname;
+      challengeTarget.textContent = item.dataset.uname;
+      challengePreview.hidden = false;
+      challengeResults.hidden = true;
+      challengeSearch.value = item.dataset.uname;
+    });
+
+    challengeSendBtn.addEventListener('click', async () => {
+      if (!challengeTargetId) return;
+      challengeSendBtn.disabled = true;
+      try {
+        const h = await authHeaders();
+        const r = await fetch('/api/challenges', {
+          method: 'POST', headers: h,
+          body: JSON.stringify({ lab_id: lab.id, opponent_username: challengeTargetUsername }),
+        });
+        const data = await r.json();
+        if (data.ok) {
+          this.notifications.show('Challenge sent!', 'success', 2000);
+          challengePreview.hidden = true;
+          challengeSearch.value = '';
+          challengeTargetId = null;
+          challengeTargetUsername = '';
+        } else {
+          this.notifications.show(data.error || 'Failed', 'error', 3000);
+        }
+      } catch {
+        this.notifications.show('Network error', 'error', 3000);
+      } finally {
+        challengeSendBtn.disabled = false;
+      }
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!challengeResults.hidden && !challengeResults.contains(e.target) && e.target !== challengeSearch) {
+        challengeResults.hidden = true;
+      }
+    });
+
     // ── Target instance lifecycle (launch → open → extend/terminate) ──
     const instMsg = overlay.querySelector('#instMsg');
     const idleView = overlay.querySelector('.inst-idle');
@@ -1074,6 +1746,8 @@ class SPA {
       instMsg.className = 'launch-msg'; instMsg.textContent = '';
       setFlagEnabled(true);
       stopTimer(); tick(); instTimerId = setInterval(tick, 1000);
+      // Show floating overlay with timer + notes (only once per lab session)
+      if (!this._foEl || this._foLabId !== lab.id) this._showFloatingOverlay(lab, inst);
     };
     const showIdle = (note) => {
       stopTimer();
@@ -1105,7 +1779,7 @@ class SPA {
     // times to recover it. Returns { instance } once it's up, { failure } if the
     // server reports the background launch failed (stop early, show why), or {} on
     // timeout after all attempts.
-    const recoverInstance = async (attempts = 8, delayMs = 2000) => {
+    const recoverInstance = async (attempts = 12, delayMs = 1000) => {
       for (let i = 0; i < attempts; i++) {
         await new Promise((r) => setTimeout(r, delayMs));
         const { instance, failure } = await readCurrent();
@@ -1182,9 +1856,11 @@ class SPA {
         }
       }
       showIdle('Instance terminated.');
+      this._hideFloatingOverlay();
     });
     overlay.querySelector('#instConsole').addEventListener('click', () => this.openAttackConsole(liveUrl, lab, 'terminal'));
     overlay.querySelector('#instConsoleDesktop').addEventListener('click', () => this.openAttackConsole(liveUrl, lab, 'desktop'));
+
     // Labs with no container yet: disable launch, explain, and skip the resume
     // check (there can be no instance). Prevents a dead-end 404 on launch.
     if (!hasContainer) {
@@ -1208,6 +1884,7 @@ class SPA {
 
     requestAnimationFrame(() => {
       overlay.classList.add('show');
+      document.body.classList.add('modal-open');
       input.focus();
     });
   }
@@ -1259,6 +1936,10 @@ class SPA {
         await this.loadProgress();
         await this.loadAchievements();
         if (this._labsContainer) this.filterLabs(this._labsContainer);
+        // Post-lab quiz: show after lab completion (all 3 levels solved)
+        if (data.labCompleted && QUIZZES[lab.id]) {
+          this.showPostLabQuiz(lab.id, lab.title);
+        }
       } else {
         ui.msg.className = 'launch-msg err';
         ui.msg.textContent = data.error || 'Incorrect flag';
@@ -1349,16 +2030,25 @@ class SPA {
     const available = this.labHasContainer(lab.id);
     const pts = this.labPoints(lab);
     const state = done ? '✓ PWNED' : `${levelsDone}/3 LEVELS`;
+    const mastery = p?.mastery || null;
+    const masteryBadge = mastery ? `<span class="mastery-badge mastery-${mastery}" title="${mastery.charAt(0).toUpperCase() + mastery.slice(1)} mastery">${mastery === 'gold' ? '🥇' : mastery === 'silver' ? '🥈' : '🥉'}</span>` : '';
+    const hasQuiz = QUIZZES[lab.id];
+    const quizTaken = this.quizScores?.[lab.id];
+    const quizBadge = done && hasQuiz && !quizTaken
+      ? `<button class="quiz-badge" data-lab-id="${lab.id}" title="Take quiz for +25 coins">📝 QUIZ</button>`
+      : done && hasQuiz && quizTaken
+      ? `<span class="quiz-badge taken" title="Quiz completed: ${quizTaken.score}/${quizTaken.total}">✓ QUIZ ${quizTaken.score}/${quizTaken.total}</span>`
+      : '';
     const btn = available
-      ? `<button class="hud-btn start-btn" data-lab-id="${lab.id}">${done ? 'RETRY' : 'ENGAGE'}</button>`
-      : `<button class="hud-btn start-btn" data-lab-id="${lab.id}" disabled title="Target not available yet">SOON</button>`;
+      ? `<button class="hud-btn start-btn" data-lab-id="${lab.id}" aria-label="${done ? 'Retry' : 'Engage'} ${escHtml(lab.title)}">${done ? 'RETRY' : 'ENGAGE'}</button>`
+      : `<button class="hud-btn start-btn" data-lab-id="${lab.id}" disabled title="Target not available yet" aria-label="${escHtml(lab.title)} — coming soon">SOON</button>`;
     return `
       <div class="lab-row ${done ? 'pwned' : ''} ${available ? '' : 'soon'}" style="--i:${i}">
         <span class="lab-row-ico" aria-hidden="true">${moduleIcon(lab.module)}</span>
         <div class="lab-row-main">
           <div class="lab-row-head">
-            <h3 class="lab-name">${lab.title}</h3>
-            <span class="diff-chip ${lab.difficulty}">${lab.difficulty.toUpperCase()}</span>
+            <h3 class="lab-name">${lab.title}</h3>${masteryBadge}${quizBadge}
+            <span class="diff-chip ${lab.difficulty}" aria-label="Difficulty: ${lab.difficulty}">${lab.difficulty === 'easy' ? '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><polygon points="8,2 14,14 2,14" fill="currentColor"/></svg>' : lab.difficulty === 'medium' ? '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="2" y="2" width="12" height="12" fill="currentColor"/></svg>' : '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><polygon points="8,1 15,6 12,15 4,15 1,6" fill="currentColor"/></svg>'}${lab.difficulty.toUpperCase()}</span>
             ${available ? '' : '<span class="soon-chip">SOON</span>'}
           </div>
           ${lab.scenario ? `<p class="lab-scenario"><span class="lab-scenario-tag">SITE</span> ${escHtml(lab.scenario)}</p>` : ''}
@@ -1397,7 +2087,7 @@ class SPA {
         </div>
         <div class="lab-row-end">
           <span class="lab-state">○ ROADMAP</span>
-          <button class="hud-btn machine-btn" data-machine-id="${m.id}" aria-disabled="true">COMING SOON</button>
+          <button class="hud-btn machine-btn" data-machine-id="${m.id}" aria-disabled="true" aria-label="${escHtml(m.name)} — coming soon">COMING SOON</button>
         </div>
       </div>
     `;
@@ -1408,40 +2098,787 @@ class SPA {
   // ================================================================
   async renderLeaderboard(container) {
     const html = `
-      <div class="page-header"><h1 class="page-title">Leaderboard</h1><p class="page-subtitle">Top hackers</p></div>
-      <div class="leaderboard-wrapper"><table class="leaderboard-table"><thead><tr><th>RANK</th><th>PLAYER</th><th>POINTS</th><th>LABS</th></tr></thead><tbody id="lbBody">${this.renderLeaderboardSkeletonRows()}</tbody></table></div>
+      <div class="deck">
+        <header class="deck-section">
+          <div class="glitch-title" data-text="// LEADERBOARD">// LEADERBOARD</div>
+          <h1 class="hero-name">Leaderboard</h1>
+          <p class="hero-meta">Top hackers</p>
+        </header>
+        <section class="deck-section">
+          <div class="leaderboard-wrapper"><table class="leaderboard-table"><thead><tr><th>RANK</th><th>PLAYER</th><th>POINTS</th></tr></thead><tbody id="lbBody">${this.renderLeaderboardSkeletonRows()}</tbody></table></div>
+        </section>
+      </div>
     `;
     transitionPage(container, html, async () => {
       try {
-        const { data: { user } } = await supabase.auth.getUser();
-        const { data: prog } = await supabase.from('user_progress').select('score, status').eq('user_id', user.id);
-        const completed = (prog || []).filter(p => p.status === 'completed');
-        const points = (prog || []).reduce((sum, p) => sum + (p.score || 0), 0); // include partial per-level points
-        const scores = [{ name: user.user_metadata?.username || user.email?.split('@')[0] || 'You', pts: points, labs: completed.length }];
+        await this.loadSeason();
+        const board = this.season?.board || [];
+        const me = (this.user?.user_metadata?.username || this.user?.email?.split('@')[0] || '').toLowerCase();
         const body = document.getElementById('lbBody');
-        if (body) body.innerHTML = scores.map((u, i) => `<tr><td><span class="lb-rank">${i === 0 ? `<span class="lb-medal" aria-label="1st place">${icon('medal')}</span>` : `#${i + 1}`}</span></td><td>${escHtml(u.name)}</td><td style="color:var(--accent)">${u.pts}</td><td>${u.labs}</td></tr>`).join('') || '<tr><td colspan="4" style="text-align:center;padding:60px;color:var(--text2)">No data yet</td></tr>';
+        if (!body) return;
+        if (!board.length) {
+          body.innerHTML = '<tr><td colspan="3" style="text-align:center;padding:60px;color:var(--text2)">No data yet</td></tr>';
+          return;
+        }
+        body.innerHTML = board.map((row) => `<tr class="${row.username.toLowerCase() === me ? 'is-me' : ''}"><td><span class="lb-rank">${row.rank === 1 ? `<span class="lb-medal" aria-label="1st place">${icon('medal')}</span>` : `#${row.rank}`}</span></td><td><a href="#/profile/${encodeURIComponent(row.username)}" class="lb-username">${escHtml(row.username)}</a></td><td style="color:var(--accent)">${row.points}</td></tr>`).join('');
       } catch {
         const body = document.getElementById('lbBody');
-        if (body) body.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:60px;color:var(--text2)">No data yet</td></tr>';
+        if (body) body.innerHTML = '<tr><td colspan="3" style="text-align:center;padding:60px;color:var(--text2)">No data yet</td></tr>';
       }
       initMotion(container);
     });
   }
 
   // ================================================================
+  // CHALLENGES
+  // ================================================================
+
+  async renderChallenges(container) {
+    container.innerHTML = `
+      <div class="deck">
+        <header class="deck-section">
+          <div class="glitch-title" data-text="// CHALLENGES">// CHALLENGES</div>
+          <h1 class="hero-name">Challenge a Friend</h1>
+          <p class="hero-meta">Race head-to-head on any lab. First to finish wins 50 coins.</p>
+        </header>
+        <section class="deck-section">
+          <div class="challenges-page" id="challengesPage">
+            <div class="challenges-section" id="chPending">
+              <h3>Pending</h3>
+              <div id="pendingList" class="challenge-cards"></div>
+            </div>
+            <div class="challenges-section" id="chActive">
+              <h3>Active</h3>
+              <div id="activeList" class="challenge-cards"></div>
+            </div>
+            <div class="challenges-section" id="chCompleted">
+              <h3>Completed</h3>
+              <div id="completedList" class="challenge-cards"></div>
+            </div>
+          </div>
+        </section>
+      </div>`;
+
+    await this._loadChallenges();
+
+    // Poll every 5s for updates
+    this._chPoll = setInterval(() => this._loadChallenges(), 5000);
+    container.addEventListener('disconnect', () => { clearInterval(this._chPoll); });
+    if (typeof MutationObserver !== 'undefined') {
+      const obs = new MutationObserver((_, o) => { o.disconnect(); clearInterval(this._chPoll); });
+      obs.observe(container, { childList: true, subtree: true });
+    }
+  }
+
+  async _loadChallenges() {
+    try {
+      const h = await this._authHeaders();
+      const r = await fetch('/api/challenges', { headers: h });
+      const data = await r.json();
+      if (!data.ok) return;
+
+      const pending = (data.challenges || []).filter(c => c.status === 'pending');
+      const active = (data.challenges || []).filter(c => c.status === 'active');
+      const completed = (data.challenges || []).filter(c => c.status === 'completed');
+
+      this._renderChallengeList('pendingList', pending, 'pending');
+      this._renderChallengeList('activeList', active, 'active');
+      this._renderChallengeList('completedList', completed, 'completed');
+    } catch (e) {
+      console.error('Failed to load challenges:', e);
+    }
+  }
+
+  _renderChallengeList(containerId, challenges, status) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    const section = el.closest('.challenges-section');
+    if (section) section.style.display = challenges.length ? '' : 'none';
+
+    const userId = this.user?.id;
+    const labById = id => (typeof LABS !== 'undefined' ? LABS.find(l => l.id === id) : null);
+
+    el.innerHTML = challenges.map(ch => {
+      const lab = labById(ch.labId);
+      const labTitle = lab ? lab.title : ch.labId;
+      const isChallenger = ch.challengerId === userId;
+      const opponent = isChallenger ? ch.opponentName : ch.challengerName;
+      const oppTime = isChallenger ? ch.opponentTime : ch.challengerTime;
+      const myTime = isChallenger ? ch.challengerTime : ch.opponentTime;
+
+      let actions = '';
+      if (status === 'pending' && !isChallenger) {
+        actions = `
+          <button class="hud-btn accent challenge-accept-btn" data-challenge-id="${ch.id}" type="button">Accept</button>
+          <button class="hud-btn challenge-decline-btn" data-challenge-id="${ch.id}" type="button">Decline</button>`;
+      } else if (status === 'active') {
+        const expiresAt = ch.startedAt ? new Date(new Date(ch.startedAt).getTime() + 600000) : null;
+        const timeLeft = expiresAt ? Math.max(0, Math.floor((expiresAt - Date.now()) / 1000)) : 0;
+        const min = Math.floor(timeLeft / 60);
+        const sec = timeLeft % 60;
+        actions = `<span class="challenge-timer">${timeLeft > 0 ? min + ':' + String(sec).padStart(2, '0') : 'EXPIRED'}</span>`;
+      } else if (status === 'completed') {
+        const won = ch.winnerId === userId;
+        const bothDone = ch.challengerTime != null && ch.opponentTime != null;
+        actions = bothDone
+          ? `<span class="challenge-result ${won ? 'won' : 'lost'}">${won ? 'WON' : 'LOST'}</span>`
+          : '<span class="challenge-result timed-out">TIMEOUT</span>';
+      }
+
+      return `<div class="challenge-card">
+        <div class="challenge-card-header">
+          <span class="challenge-vs">${isChallenger ? 'You' : (opponent || '???')} vs ${isChallenger ? (opponent || '???') : 'You'}</span>
+          <span class="challenge-lab">${labTitle}</span>
+        </div>
+        <div class="challenge-card-body">
+          ${status !== 'pending' ? `<span class="challenge-time">${myTime != null ? myTime + 's' : '--'}</span> vs <span class="challenge-time">${oppTime != null ? oppTime + 's' : '--'}</span>` : ''}
+          ${actions}
+        </div>
+      </div>`;
+    }).join('');
+
+    // Event delegation for accept/decline buttons
+    el.onclick = (e) => {
+      const acceptBtn = e.target.closest('.challenge-accept-btn');
+      const declineBtn = e.target.closest('.challenge-decline-btn');
+      if (acceptBtn) this.acceptChallenge(acceptBtn.dataset.challengeId);
+      else if (declineBtn) this.declineChallenge(declineBtn.dataset.challengeId);
+    };
+  }
+
+  async acceptChallenge(id) {
+    const h = await this._authHeaders();
+    await fetch(`/api/challenges/${id}/accept`, { method: 'POST', headers: h });
+    this._loadChallenges();
+  }
+
+  async declineChallenge(id) {
+    const h = await this._authHeaders();
+    await fetch(`/api/challenges/${id}/decline`, { method: 'POST', headers: h });
+    this._loadChallenges();
+  }
+
+  // ================================================================
+  // CLANS
+  // ================================================================
+
+  async renderClans(container) {
+    container.innerHTML = `
+      <div class="deck">
+        <header class="deck-section">
+          <div class="glitch-title" data-text="// CLANS">// CLANS</div>
+          <h1 class="hero-name">Clans</h1>
+          <p class="hero-meta">Join or create a clan. Your lab completions contribute to your clan's score.</p>
+        </header>
+        <section class="deck-section">
+          <div class="clans-page" id="clansPage">
+            <div class="clans-my" id="clansMy" hidden>
+              <div class="clan-collapsible">
+                <button class="clan-collapsible-toggle" id="clanToggle" type="button">
+                  <span class="clan-toggle-icon" id="clanToggleIcon">▸</span>
+                  <span class="clan-toggle-info" id="clanToggleInfo"></span>
+                </button>
+                <div class="clan-action-bar" id="clanActionBar" hidden></div>
+                <div class="clan-collapsible-body" id="clanBody" hidden>
+                  <div class="clan-member-chips" id="clanMembers"></div>
+                  <div class="clan-forum" id="clanForum" hidden>
+                    <div class="clan-forum-header">
+                      <h4>Clan Forum</h4>
+                      <span class="clan-unread-badge" id="clanUnreadBadge" hidden></span>
+                    </div>
+                    <div class="clan-forum-messages" id="clanForumMessages"></div>
+                    <div class="clan-typing-indicator" id="clanTypingIndicator" hidden></div>
+                    <div class="clan-forum-input-wrap">
+                      <textarea id="clanForumInput" class="clan-forum-input" placeholder="Type a message... (use [spoiler]text[/spoiler] for spoilers)" maxlength="2000" rows="2"></textarea>
+                      <div class="clan-forum-input-actions">
+                        <span class="clan-char-count" id="clanCharCount">0/2000</span>
+                        <button class="hud-btn accent" id="clanForumSend" type="button">Send</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="clans-browse" id="clansBrowse">
+              <button class="clan-browse-toggle" id="clanBrowseToggle" type="button">
+                <span class="clan-toggle-icon" id="clanBrowseIcon">▸</span>
+                Browse All Clans
+              </button>
+              <div class="clan-collapsible-body" id="clanBrowseBody" hidden>
+                <div id="clanList" class="clan-cards"></div>
+              </div>
+            </div>
+            <div class="clans-create" id="clansCreate" hidden>
+              <button class="hud-btn accent" id="createClanBtn" type="button">${icon('shield')} Create a Clan</button>
+            </div>
+          </div>
+        </section>
+      </div>
+      <div class="clan-create-modal" id="clanCreateModal" hidden>
+        <div class="clan-create-form">
+          <h3>Create Clan</h3>
+          <input id="clanNameInput" class="hud-input" placeholder="Clan name (max 30)" maxlength="30">
+          <input id="clanTagInput" class="hud-input" placeholder="Tag (max 6)" maxlength="6">
+          <textarea id="clanDescInput" class="hud-input" placeholder="Description (optional)" rows="2" maxlength="200"></textarea>
+          <div class="clan-create-actions">
+            <button class="hud-btn accent" id="clanCreateSubmit" type="button">CREATE</button>
+            <button class="hud-btn" id="clanCreateCancel" type="button">CANCEL</button>
+          </div>
+        </div>
+      </div>`;
+
+    await this._loadClans();
+    this._setupClanEvents(container);
+    // Cleanup forum polling on page disconnect
+    container.addEventListener('disconnect', () => { this._stopForumPolling(); });
+    const obs = new MutationObserver((_, o) => { o.disconnect(); this._stopForumPolling(); });
+    obs.observe(container, { childList: true });
+  }
+
+  async _loadClans() {
+    try {
+      const h = await this._authHeaders();
+      const [clansRes, myRes] = await Promise.all([
+        fetch('/api/clans', { headers: h }),
+        fetch('/api/clans/my', { headers: h }),
+      ]);
+      const clansData = await clansRes.json();
+      const myData = await myRes.json();
+
+      const mySection = document.getElementById('clansMy');
+      const createBtn = document.getElementById('clansCreate');
+      const forum = document.getElementById('clanForum');
+      const toggleInfo = document.getElementById('clanToggleInfo');
+      const actionBar = document.getElementById('clanActionBar');
+      const clanBody = document.getElementById('clanBody');
+      const toggleIcon = document.getElementById('clanToggleIcon');
+
+      if (myData.clan) {
+        mySection.hidden = false;
+        createBtn.hidden = true;
+        const c = myData.clan;
+        const m = c.members || [];
+        const isLeader = c.myRole === 'leader';
+        const otherMembers = m.filter(mem => mem.userId !== this.user?.id);
+        const canLeave = !isLeader;
+
+        // Compact toggle info
+        toggleInfo.innerHTML = `<span class="clan-tag">[${escHtml(c.tag)}]</span> <span class="clan-name">${escHtml(c.name)}</span> <span class="clan-sep">·</span> <span class="clan-score">${c.score} pts</span> <span class="clan-sep">·</span> <span class="clan-labs">${c.labs} labs</span> <span class="clan-sep">·</span> <span class="clan-members">${m.length} members</span>`;
+
+        // Action bar (always visible below toggle)
+        const leader = m.find(mem => mem.role === 'leader');
+        const leaderName = leader ? leader.username : '???';
+        actionBar.hidden = false;
+        actionBar.innerHTML = `
+          <span class="clan-leader-name">Leader: ${escHtml(leaderName)}</span>
+          <span class="clan-role-tag">${c.myRole}</span>
+          ${isLeader && otherMembers.length ? `<button class="hud-btn-sm" id="transferLeaderBtn" type="button">Transfer</button>` : ''}
+          ${isLeader ? `<button class="hud-btn-sm danger" id="deleteClanBtn" type="button">Delete</button>` : ''}
+          <button class="hud-btn-sm danger" id="leaveClanBtn" type="button" ${!canLeave ? 'disabled title="Transfer leadership first"' : ''}>Leave</button>
+          ${isLeader && otherMembers.length ? `
+          <div class="clan-transfer-dropdown" id="transferDropdown" hidden>
+            <div class="clan-transfer-title">Transfer leadership to:</div>
+            <div class="clan-transfer-members">
+              ${otherMembers.map(mem => `<button class="hud-btn transfer-member-btn" data-user-id="${mem.userId}" type="button">${escHtml(mem.username)}</button>`).join('')}
+            </div>
+            <button class="hud-btn" id="transferCancelBtn" type="button">Cancel</button>
+          </div>` : ''}`;
+
+        // Member chips in expanded body
+        const membersEl = document.getElementById('clanMembers');
+        membersEl.innerHTML = m.map(mem =>
+          `<span class="clan-member-chip${mem.userId === this.user?.id ? ' is-me' : ''}">${escHtml(mem.username)}</span>`
+        ).join('');
+
+        // Leave handler
+        document.getElementById('leaveClanBtn')?.addEventListener('click', async () => {
+          if (!confirm('Leave this clan?')) return;
+          const r = await fetch(`/api/clans/${c.id}/leave`, { method: 'POST', headers: h });
+          const d = await r.json();
+          if (d.ok) { this.notifications.show('Left clan', 'success', 2000); this._loadClans(); }
+          else { this.notifications.show(d.error || 'Failed', 'error', 3000); }
+        });
+        // Delete handler
+        document.getElementById('deleteClanBtn')?.addEventListener('click', async () => {
+          if (!confirm('Delete this clan? This cannot be undone.')) return;
+          const r = await fetch(`/api/clans/${c.id}`, { method: 'DELETE', headers: h });
+          const d = await r.json();
+          if (d.ok) { this.notifications.show('Clan deleted', 'success', 2000); this._loadClans(); }
+          else { this.notifications.show(d.error || 'Failed', 'error', 3000); }
+        });
+        // Transfer leadership handlers
+        document.getElementById('transferLeaderBtn')?.addEventListener('click', () => {
+          document.getElementById('transferDropdown')?.toggleAttribute('hidden');
+        });
+        document.getElementById('transferCancelBtn')?.addEventListener('click', () => {
+          document.getElementById('transferDropdown')?.setAttribute('hidden', '');
+        });
+        document.querySelectorAll('.transfer-member-btn').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const targetId = btn.dataset.userId;
+            if (!confirm(`Transfer leadership to ${btn.textContent}?`)) return;
+            const r = await fetch(`/api/clans/${c.id}/transfer-leader`, {
+              method: 'POST',
+              headers: h,
+              body: JSON.stringify({ new_leader_id: targetId }),
+            });
+            const d = await r.json();
+            if (d.ok) { this.notifications.show('Leadership transferred', 'success', 2000); this._loadClans(); }
+            else { this.notifications.show(d.error || 'Failed', 'error', 3000); }
+          });
+        });
+
+        // ── Forum ──
+        this._clanId = c.id;
+        this._clanIsLeader = isLeader;
+        this._forumMessages = [];
+        this._forumEditing = null;
+        this._forumTypingTimer = null;
+        forum.hidden = false;
+        await this._loadForumMessages();
+        this._setupForumEvents();
+        this._startForumPolling();
+
+        // Toggle collapsible
+        document.getElementById('clanToggle')?.addEventListener('click', () => {
+          const expanded = !clanBody.hidden;
+          clanBody.hidden = expanded;
+          toggleIcon.textContent = expanded ? '▸' : '▾';
+          toggleIcon.classList.toggle('open', !expanded);
+        });
+      } else {
+        mySection.hidden = true;
+        createBtn.hidden = false;
+        forum.hidden = true;
+        actionBar.hidden = true;
+        clanBody.hidden = true;
+        toggleIcon.textContent = '▸';
+        toggleIcon.classList.remove('open');
+        this._clanId = null;
+        this._stopForumPolling();
+      }
+
+      // Toggle "Browse All Clans" collapsible
+      const browseBody = document.getElementById('clanBrowseBody');
+      const browseIcon = document.getElementById('clanBrowseIcon');
+      document.getElementById('clanBrowseToggle')?.addEventListener('click', () => {
+        const expanded = !browseBody.hidden;
+        browseBody.hidden = expanded;
+        browseIcon.textContent = expanded ? '▸' : '▾';
+        browseIcon.classList.toggle('open', !expanded);
+      });
+
+      // Render all clans
+      const list = document.getElementById('clanList');
+      const clans = clansData.clans || [];
+      list.innerHTML = clans.length ? clans.map(c => `
+        <div class="clan-card">
+          <div class="clan-card-header">
+            <span class="clan-tag">[${escHtml(c.tag)}]</span>
+            <span class="clan-name">${escHtml(c.name)}</span>
+          </div>
+          <div class="clan-card-body">
+            <span class="clan-score">${c.score} pts</span>
+            <span class="clan-labs">${c.labs} labs</span>
+            <span class="clan-leader">Leader: ${escHtml(c.leaderName)}</span>
+            <span class="clan-members">${c.memberCount} members</span>
+            ${!myData.clan ? `<button class="hud-btn accent join-clan-btn" data-clan-id="${c.id}" type="button">JOIN</button>` : ''}
+          </div>
+        </div>
+      `).join('') : '<p class="clan-empty">No clans yet. Be the first to create one!</p>';
+
+      // Join buttons
+      list.querySelectorAll('.join-clan-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          const r = await fetch(`/api/clans/${btn.dataset.clanId}/join`, { method: 'POST', headers: h });
+          const d = await r.json();
+          if (d.ok) { this.notifications.show('Joined!', 'success', 2000); this._loadClans(); }
+          else { this.notifications.show(d.error || 'Failed', 'error', 3000); btn.disabled = false; }
+        });
+      });
+    } catch (e) {
+      console.error('Failed to load clans:', e);
+    }
+  }
+
+  _setupClanEvents(container) {
+    const modal = document.getElementById('clanCreateModal');
+    const createBtn = document.getElementById('createClanBtn');
+    const cancelBtn = document.getElementById('clanCreateCancel');
+    const submitBtn = document.getElementById('clanCreateSubmit');
+
+    const resetForm = () => {
+      document.getElementById('clanNameInput').value = '';
+      document.getElementById('clanTagInput').value = '';
+      document.getElementById('clanDescInput').value = '';
+    };
+
+    createBtn?.addEventListener('click', () => { resetForm(); modal.hidden = false; });
+    cancelBtn?.addEventListener('click', () => { modal.hidden = true; resetForm(); });
+    submitBtn?.addEventListener('click', async () => {
+      const name = document.getElementById('clanNameInput').value.trim();
+      const tag = document.getElementById('clanTagInput').value.trim();
+      const desc = document.getElementById('clanDescInput').value.trim();
+      if (!name || !tag) { this.notifications.show('Name and tag required', 'error', 2000); return; }
+      submitBtn.disabled = true;
+      try {
+        const h = await this._authHeaders();
+        const r = await fetch('/api/clans', {
+          method: 'POST', headers: h,
+          body: JSON.stringify({ name, tag, description: desc }),
+        });
+        const d = await r.json();
+        if (d.ok) { this.notifications.show('Clan created!', 'success', 2000); modal.hidden = true; resetForm(); this._loadClans(); }
+        else { this.notifications.show(d.error || 'Failed', 'error', 3000); }
+      } catch { this.notifications.show('Network error', 'error', 3000); }
+      finally { submitBtn.disabled = false; }
+    });
+  }
+
+  // ── Clan Forum Methods ──
+
+  async _loadForumMessages() {
+    if (!this._clanId) return;
+    try {
+      const h = await this._authHeaders();
+      const r = await fetch(`/api/clans/${this._clanId}/messages`, { headers: h });
+      const data = await r.json();
+      if (!data.ok) return;
+      this._forumMessages = data.messages || [];
+      this._clanIsLeader = data.isLeader;
+      this._renderForumMessages();
+      // Update unread badge
+      const badge = document.getElementById('clanUnreadBadge');
+      const navBadge = document.getElementById('clanNavBadge');
+      if (data.unreadCount > 0) {
+        badge.textContent = data.unreadCount;
+        badge.hidden = false;
+        navBadge.textContent = data.unreadCount;
+        navBadge.hidden = false;
+      } else {
+        badge.hidden = true;
+        navBadge.hidden = true;
+      }
+    } catch (e) {
+      console.error('Failed to load forum messages:', e);
+    }
+  }
+
+  _renderForumMessages() {
+    const container = document.getElementById('clanForumMessages');
+    if (!container) return;
+    const myId = this.user?.id;
+    if (!this._forumMessages.length) {
+      container.innerHTML = '<div class="clan-forum-empty">No messages yet. Start the conversation!</div>';
+      return;
+    }
+    const timeAgo = (dateStr) => {
+      const s = Math.floor((Date.now() - new Date(dateStr).getTime()) / 1000);
+      if (s < 60) return 'just now';
+      if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+      if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+      return `${Math.floor(s / 86400)}d ago`;
+    };
+    container.innerHTML = this._forumMessages.map(m => {
+      const isOwn = m.userId === myId;
+      const isPinned = m.pinned;
+      const isEditing = this._forumEditing === m.id;
+      const content = escHtml(m.content)
+        .replace(/\[spoiler\]([\s\S]*?)\[\/spoiler\]/g, '<span class="spoiler" onclick="this.classList.toggle(\'revealed\')">$1</span>');
+      const editedTag = m.editedAt ? ' <span class="clan-msg-edited">(edited)</span>' : '';
+      return `
+        <div class="clan-msg${isPinned ? ' clan-msg-pinned' : ''}" data-msg-id="${m.id}">
+          ${isPinned ? '<div class="clan-msg-pin-badge">📌 Pinned</div>' : ''}
+          <div class="clan-msg-head">
+            <span class="clan-msg-avatar">${escHtml((m.username || '?')[0].toUpperCase())}</span>
+            <span class="clan-msg-user">${escHtml(m.username)}</span>
+            <span class="clan-msg-time">${timeAgo(m.createdAt)}</span>
+          </div>
+          ${isEditing
+            ? `<div class="clan-msg-edit">
+                <textarea class="clan-msg-edit-input" maxlength="2000" rows="2">${escHtml(m.content)}</textarea>
+                <div class="clan-msg-edit-actions">
+                  <button class="hud-btn accent clan-msg-edit-save" data-msg-id="${m.id}" type="button">Save</button>
+                  <button class="hud-btn clan-msg-edit-cancel" data-msg-id="${m.id}" type="button">Cancel</button>
+                </div>
+              </div>`
+            : `<div class="clan-msg-body">${content}${editedTag}</div>`
+          }
+          <div class="clan-msg-actions">
+            ${isOwn && !isEditing ? `<button class="clan-msg-action clan-msg-edit-btn" data-msg-id="${m.id}" type="button">Edit</button>` : ''}
+            ${(isOwn || this._clanIsLeader) && !isEditing ? `<button class="clan-msg-action clan-msg-delete-btn" data-msg-id="${m.id}" type="button">Delete</button>` : ''}
+            ${this._clanIsLeader && !isEditing ? `<button class="clan-msg-action clan-msg-pin-btn" data-msg-id="${m.id}" data-pinned="${isPinned}" type="button">${isPinned ? 'Unpin' : 'Pin'}</button>` : ''}
+          </div>
+        </div>`;
+    }).join('');
+    container.scrollTop = container.scrollHeight;
+    // Bind message actions
+    container.querySelectorAll('.clan-msg-edit-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this._forumEditing = btn.dataset.msgId;
+        this._renderForumMessages();
+      });
+    });
+    container.querySelectorAll('.clan-msg-edit-cancel').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this._forumEditing = null;
+        this._renderForumMessages();
+      });
+    });
+    container.querySelectorAll('.clan-msg-edit-save').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const msgId = btn.dataset.msgId;
+        const input = container.querySelector(`.clan-msg-edit[data-msg-id="${msgId}"] .clan-msg-edit-input`);
+        const content = input?.value?.trim();
+        if (!content) return;
+        const h = await this._authHeaders();
+        const r = await fetch(`/api/clans/${this._clanId}/messages/${msgId}`, {
+          method: 'PATCH', headers: h,
+          body: JSON.stringify({ content }),
+        });
+        const d = await r.json();
+        if (d.ok) { this._forumEditing = null; await this._loadForumMessages(); }
+        else { this.notifications.show(d.error || 'Failed to edit', 'error', 2000); }
+      });
+    });
+    container.querySelectorAll('.clan-msg-delete-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        if (!confirm('Delete this message?')) return;
+        const h = await this._authHeaders();
+        const r = await fetch(`/api/clans/${this._clanId}/messages/${btn.dataset.msgId}`, { method: 'DELETE', headers: h });
+        const d = await r.json();
+        if (d.ok) await this._loadForumMessages();
+        else { this.notifications.show(d.error || 'Failed', 'error', 2000); }
+      });
+    });
+    container.querySelectorAll('.clan-msg-pin-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const h = await this._authHeaders();
+        const r = await fetch(`/api/clans/${this._clanId}/messages/${btn.dataset.msgId}/pin`, { method: 'POST', headers: h });
+        const d = await r.json();
+        if (d.ok) await this._loadForumMessages();
+        else { this.notifications.show(d.error || 'Failed', 'error', 2000); }
+      });
+    });
+  }
+
+  _setupForumEvents() {
+    const input = document.getElementById('clanForumInput');
+    const sendBtn = document.getElementById('clanForumSend');
+    const charCount = document.getElementById('clanCharCount');
+    if (!input || !sendBtn) return;
+
+    // Char count
+    input.addEventListener('input', () => {
+      charCount.textContent = `${input.value.length}/2000`;
+      // Typing indicator — debounce 3s
+      if (this._forumTypingTimer) clearTimeout(this._forumTypingTimer);
+      this._forumTypingTimer = setTimeout(async () => {
+        if (input.value.trim() && this._clanId) {
+          const h = await this._authHeaders();
+          fetch(`/api/clans/${this._clanId}/messages/typing`, { method: 'POST', headers: h }).catch(() => {});
+        }
+      }, 3000);
+    });
+
+    // Send message
+    const sendMessage = async () => {
+      const content = input.value.trim();
+      if (!content) return;
+      sendBtn.disabled = true;
+      try {
+        const h = await this._authHeaders();
+        const r = await fetch(`/api/clans/${this._clanId}/messages`, {
+          method: 'POST', headers: h,
+          body: JSON.stringify({ content }),
+        });
+        const d = await r.json();
+        if (d.ok) {
+          input.value = '';
+          charCount.textContent = '0/2000';
+          await this._loadForumMessages();
+          // Mark as read
+          fetch(`/api/clans/${this._clanId}/messages/read`, { method: 'POST', headers: h }).catch(() => {});
+        } else {
+          this.notifications.show(d.error || 'Failed to send', 'error', 2000);
+        }
+      } catch { this.notifications.show('Network error', 'error', 2000); }
+      finally { sendBtn.disabled = false; }
+    };
+    sendBtn.addEventListener('click', sendMessage);
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+    });
+
+    // Mark as read on view
+    if (this._clanId) {
+      const h = this._authHeaders();
+      h.then(hdr => fetch(`/api/clans/${this._clanId}/messages/read`, { method: 'POST', headers: hdr }).catch(() => {}));
+    }
+  }
+
+  _startForumPolling() {
+    this._stopForumPolling();
+    if (!this._clanId) return;
+    this._forumPoll = setInterval(async () => {
+      await this._loadForumMessages();
+      // Also fetch typing indicator
+      try {
+        const h = await this._authHeaders();
+        const tr = await fetch(`/api/clans/${this._clanId}/messages/typing`, { headers: h });
+        const td = await tr.json();
+        const indicator = document.getElementById('clanTypingIndicator');
+        if (td.ok && td.typing?.length) {
+          const names = td.typing.map(t => escHtml(t.username)).join(', ');
+          indicator.textContent = td.typing.length === 1 ? `${names} is typing...` : `${names} are typing...`;
+          indicator.hidden = false;
+        } else {
+          indicator.hidden = true;
+        }
+      } catch {}
+    }, 5000);
+    // Cleanup on page disconnect
+    const main = document.getElementById('mainContent');
+    if (main) {
+      const obs = new MutationObserver((_, o) => { o.disconnect(); this._stopForumPolling(); });
+      obs.observe(main, { childList: true });
+    }
+  }
+
+  _stopForumPolling() {
+    if (this._forumPoll) { clearInterval(this._forumPoll); this._forumPoll = null; }
+    if (this._forumTypingTimer) { clearTimeout(this._forumTypingTimer); this._forumTypingTimer = null; }
+  }
+
+  // ================================================================
   // PROFILE
   // ================================================================
-  async renderProfile(container) {
-    await this.loadProgress();
-    if (this.currentPage !== 'profile') return; // navigated away before this resolved
+  async renderProfile(container, viewUsername = '') {
+    // Determine if viewing own profile or someone else's
+    const myUsername = this.user?.user_metadata?.username || this.user?.email?.split('@')[0] || '';
+    const isOwn = !viewUsername || viewUsername.toLowerCase() === myUsername.toLowerCase();
+
+    if (isOwn) {
+      return this._renderOwnProfile(container);
+    }
+
+    // ── Public profile view ───────────────────────────────────────────
+    let pubUser = null, pubStats = null;
+    try {
+      const [uRes, pRes] = await Promise.all([
+        fetch(`/api/users/${encodeURIComponent(viewUsername)}`),
+        fetch(`/api/users/${encodeURIComponent(viewUsername)}/progress`),
+      ]);
+      const uData = await uRes.json();
+      const pData = await pRes.json();
+      if (uData.ok) pubUser = uData.user;
+      if (pData.ok) pubStats = pData.stats;
+    } catch { /* show error below */ }
+    if (this.currentPage !== 'profile') return;
+
+    if (!pubUser) {
+      container.innerHTML = `
+        <div class="deck">
+          <div class="holo" style="text-align:center;padding:60px 20px">
+            <div class="holo-kicker">OPERATIVE NOT FOUND</div>
+            <p style="margin:12px 0 0;font-size:13px;color:var(--text2)">No operative with username "${escHtml(viewUsername)}" exists.</p>
+            <a href="#/leaderboard" class="notif-accept" style="display:inline-block;margin-top:20px;text-decoration:none">BACK TO LEADERBOARD</a>
+          </div>
+        </div>`;
+      return;
+    }
+
+    const name = pubUser.username || 'Unknown';
+    const joined = pubUser.created_at ? new Date(pubUser.created_at).toLocaleDateString() : '—';
+    const s = pubStats || {};
+    const lvl = getLevel(s.totalPoints || 0);
+    const rank = getRank(s.totalPoints || 0);
+
+    const stat = (kicker, value, note) =>
+      `<div class="holo"><div class="holo-kicker">${kicker}</div><div class="stat-big">${value}</div><div class="stat-note">${note}</div></div>`;
+    const row = (k, v) =>
+      `<div class="settings-item"><span class="settings-item-label">${k}</span><span class="settings-item-value">${escHtml(String(v))}</span></div>`;
+
+    const radarData = (s.radar || []).map(r => {
+      const mod = MODULES.find(m => m.id === r.module);
+      return {
+        label: mod ? mod.name : r.module,
+        value: r.total > 0 ? r.solved / r.total : 0,
+        solved: r.solved,
+        total: r.total,
+      };
+    });
+
+    const html = `
+      <div class="deck">
+        <header class="deck-section" style="margin-bottom:36px">
+          <div class="glitch-title" data-text="// OPERATIVE PROFILE">// OPERATIVE PROFILE</div>
+          <h1 class="hero-name">${escHtml(name)}</h1>
+          <p class="hero-meta"><b>LEVEL ${lvl.level}</b> &nbsp;·&nbsp; GLOBAL RANK <b>#${rank}</b></p>
+          <div class="holo" style="display:flex;align-items:center;gap:26px;flex-wrap:wrap;margin-top:20px">
+            <div class="avatar-3d">
+              <div class="profile-avatar avatar-letter">${escHtml(name[0].toUpperCase())}</div>
+            </div>
+            <div style="min-width:0">
+              ${pubUser.title ? `<span class="hero-title" style="font-size:12px">${escHtml(pubUser.title)}</span>` : ''}
+            </div>
+          </div>
+        </header>
+
+        <section class="deck-section" style="margin-bottom:36px">
+          <h2 class="sr-only">Statistics</h2>
+          <div class="profile-stats-hud">
+            ${stat('POINTS', s.totalPoints || 0, 'total score')}
+            ${stat('LABS PWNED', s.labsCompleted || 0, (() => {
+              if (!s.avgSolveTime) return `of ${s.totalLabs || LABS.length} targets`;
+              const m = Math.floor(s.avgSolveTime / 60), sec = s.avgSolveTime % 60;
+              return `avg ${m}m ${sec}s per lab`;
+            })())}
+            ${(() => {
+              const g = s.gold || 0, si = s.silver || 0, b = s.bronze || 0;
+              const total = g + si + b;
+              return stat('MASTERY', total > 0 ? `${g}🥇 ${si}🥈 ${b}🥉` : '—', 'gold · silver · bronze');
+            })()}
+          </div>
+        </section>
+
+        ${radarData.length ? `
+        <section class="deck-section" style="margin-bottom:36px">
+          <h2 class="sr-only">Skill Radar</h2>
+          <div class="holo">
+            <div class="holo-kicker">SKILL RADAR</div>
+            ${renderRadarChart(radarData)}
+          </div>
+        </section>` : ''}
+
+        <section class="deck-section" style="margin-bottom:36px">
+          <div class="holo">
+            <h2 class="holo-kicker">ACCOUNT</h2>
+            <div class="settings-group" style="margin-bottom:0">
+              ${row('Member Since', joined)}
+            </div>
+          </div>
+        </section>
+      </div>
+    `;
+    transitionPage(container, html, () => { initMotion(container); });
+  }
+
+  // ── Own profile (private, editable) ────────────────────────────────
+  async _renderOwnProfile(container) {
+    await Promise.all([this.loadProgress(), this.loadUserProfile()]);
+    if (this.currentPage !== 'profile') return;
     const u = this.user;
     const name = u.user_metadata?.username || u.email?.split('@')[0] || 'Hacker';
     const completed = this.progress.filter(p => p.status === 'completed');
-    const points = this.progress.reduce((sum, p) => sum + (p.score || 0), 0); // include partial per-level points
+    const points = this.progress.reduce((sum, p) => sum + (p.score || 0), 0);
     const lvl = getLevel(points);
     const rank = getRank(points);
     const badges = this.getEarnedBadges(completed).length;
     const joined = u.created_at ? new Date(u.created_at).toLocaleDateString() : '—';
+    const earnedTitles = this.achievements?.titles || [];
+    const activeTitle = this.userProfile?.title || null;
 
     const stat = (kicker, value, note) =>
       `<div class="holo"><div class="holo-kicker">${kicker}</div><div class="stat-big">${value}</div><div class="stat-note">${note}</div></div>`;
@@ -1461,6 +2898,7 @@ class SPA {
             </div>
             <div style="min-width:0">
               <h1 class="hero-name" style="font-size:clamp(28px,4vw,40px);margin:0">${escHtml(name)}</h1>
+              ${activeTitle ? (() => { const t = earnedTitles.find(x => x.key === activeTitle); return t ? `<span class="hero-title" style="font-size:12px">${escHtml(t.title)}</span>` : ''; })() : ''}
               <div class="hero-meta">${escHtml(u.email)} &nbsp;·&nbsp; <b>LEVEL ${lvl.level}</b> &nbsp;·&nbsp; GLOBAL RANK <b>#${rank}</b></div>
             </div>
           </div>
@@ -1470,8 +2908,53 @@ class SPA {
           <h2 class="sr-only">Statistics</h2>
           <div class="profile-stats-hud">
             ${stat('POINTS', points, 'total score')}
-            ${stat('LABS PWNED', completed.length, `of ${LABS.length} targets`)}
+            ${stat('LABS PWNED', completed.length, (() => {
+              const withTime = completed.filter(p => p.time_taken > 0);
+              if (!withTime.length) return `of ${LABS.length} targets`;
+              const avg = Math.round(withTime.reduce((s, p) => s + p.time_taken, 0) / withTime.length);
+              const m = Math.floor(avg / 60), s = avg % 60;
+              return `avg ${m}m ${s}s per lab`;
+            })())}
             ${stat('BADGES', badges, 'unlocked')}
+            ${(() => {
+              const gold = this.progress.filter(p => p.mastery === 'gold').length;
+              const silver = this.progress.filter(p => p.mastery === 'silver').length;
+              const bronze = this.progress.filter(p => p.mastery === 'bronze').length;
+              const total = gold + silver + bronze;
+              return stat('MASTERY', total > 0 ? `${gold}🥇 ${silver}🥈 ${bronze}🥉` : '—', 'gold · silver · bronze');
+            })()}
+          </div>
+        </section>
+
+        <section class="deck-section" style="margin-bottom:36px">
+          <h2 class="sr-only">Skill Radar</h2>
+          <div class="holo">
+            <div class="holo-kicker">SKILL RADAR</div>
+            ${renderRadarChart(MODULES.map(m => {
+              const modLabs = LABS.filter(l => l.module === m.id);
+              const solved = modLabs.filter(l => completed.some(p => p.lab_id === l.id)).length;
+              return {
+                label: m.name,
+                value: modLabs.length > 0 ? solved / modLabs.length : 0,
+                solved,
+                total: modLabs.length,
+              };
+            }))}
+          </div>
+        </section>
+
+        <section class="deck-section" style="margin-bottom:36px">
+          <div class="holo">
+            <h2 class="holo-kicker">TITLES</h2>
+            <p style="margin:0 0 12px;font-size:11px;color:var(--text2)">Select a title to display on your profile and leaderboard.</p>
+            <div class="title-grid">
+              ${earnedTitles.length ? earnedTitles.map(t => `
+                <button class="title-chip${activeTitle === t.key ? ' active' : ''}" data-title="${escHtml(t.key)}" type="button">
+                  <span class="title-chip-name">${escHtml(t.title)}</span>
+                  <span class="title-chip-desc">${escHtml(t.desc)}</span>
+                </button>
+              `).join('') : '<p style="margin:0;font-size:12px;color:var(--text2)">No titles unlocked yet. Complete labs to earn titles.</p>'}
+            </div>
           </div>
         </section>
 
@@ -1480,7 +2963,19 @@ class SPA {
             <h2 class="holo-kicker">ACCOUNT</h2>
             <div class="settings-group" style="margin-bottom:0">
               ${row('Email', u.email)}
-              ${row('Username', name)}
+              <div class="settings-item">
+                <span class="settings-item-label">Username</span>
+                <span class="settings-item-value" id="usernameDisplay">${escHtml(name)}</span>
+                <button class="settings-edit-btn" id="editUsernameBtn" aria-label="Edit username">EDIT</button>
+              </div>
+              <div class="settings-item" id="usernameEditRow" hidden>
+                <span class="settings-item-label">Username</span>
+                <span class="settings-item-value">
+                  <input id="usernameInput" type="text" class="settings-input" value="${escHtml(name)}" minlength="3" maxlength="24" pattern="[A-Za-z0-9_.\\-]{3,24}" autocomplete="off">
+                  <button class="settings-save-btn" id="saveUsernameBtn">SAVE</button>
+                  <button class="settings-cancel-btn" id="cancelUsernameBtn">CANCEL</button>
+                </span>
+              </div>
               ${row('Member Since', joined)}
               ${row('Default Security', this.securityLevel)}
               ${row('Two-Factor Auth', 'Not enabled', ' style="color:var(--warning)"')}
@@ -1502,6 +2997,77 @@ class SPA {
         await supabase.auth.signOut();
         window.location.href = '/';
       });
+
+      // Username edit toggle
+      const editBtn = document.getElementById('editUsernameBtn');
+      const display = document.getElementById('usernameDisplay');
+      const editRow = document.getElementById('usernameEditRow');
+      const input = document.getElementById('usernameInput');
+      const saveBtn = document.getElementById('saveUsernameBtn');
+      const cancelBtn = document.getElementById('cancelUsernameBtn');
+      if (editBtn && display && editRow && input) {
+        editBtn.addEventListener('click', () => {
+          display.parentElement.hidden = true;
+          editBtn.hidden = true;
+          editRow.hidden = false;
+          input.focus();
+          input.select();
+        });
+        cancelBtn?.addEventListener('click', () => {
+          editRow.hidden = true;
+          display.parentElement.hidden = false;
+          editBtn.hidden = false;
+          input.value = name;
+        });
+        saveBtn?.addEventListener('click', async () => {
+          const val = input.value.trim();
+          if (!val || val.length < 3 || val.length > 24) { this.showToast('Username must be 3–24 characters', 'error'); return; }
+          if (!/^[A-Za-z0-9_.-]+$/.test(val)) { this.showToast('Username: letters/numbers/_.- only', 'error'); return; }
+          saveBtn.disabled = true;
+          try {
+            const { data: { session } } = await supabase.auth.getSession();
+            const res = await fetch('/api/users/username', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}` },
+              body: JSON.stringify({ username: val }),
+            });
+            const data = await res.json();
+            if (!data.ok) { this.showToast(data.error || 'Update failed', 'error'); return; }
+            await supabase.auth.updateUser({ data: { username: val } });
+            display.textContent = val;
+            editRow.hidden = true;
+            display.parentElement.hidden = false;
+            editBtn.hidden = false;
+            this.showToast('Username updated', 'success');
+          } catch { this.showToast('Network error', 'error'); }
+          finally { saveBtn.disabled = false; }
+        });
+      }
+
+      // Title chip click → set active title
+      container.querySelectorAll('.title-chip').forEach(chip => {
+        chip.addEventListener('click', async () => {
+          const titleKey = chip.dataset.title;
+          const newTitle = activeTitle === titleKey ? null : titleKey;
+          try {
+            const { data: { session } } = await supabase.auth.getSession();
+            const res = await fetch('/api/users/title', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}` },
+              body: JSON.stringify({ title: newTitle }),
+            });
+            const data = await res.json();
+            if (data.ok) {
+              this.userProfile.title = newTitle;
+              container.querySelectorAll('.title-chip').forEach(c => c.classList.toggle('active', c.dataset.title === newTitle));
+              this.showToast(newTitle ? 'Title updated.' : 'Title removed.', 'success');
+            } else {
+              this.showToast(data.error || 'Could not update title.', 'error');
+            }
+          } catch { this.showToast('Network error.', 'error'); }
+        });
+      });
+
       this.initAvatar();
       initMotion(container);
     });
@@ -1535,6 +3101,15 @@ class SPA {
       const { data } = await supabase.from('user_progress').select('*').eq('user_id', this.user.id);
       this.progress = data || [];
     } catch { this.progress = []; }
+  }
+
+  async loadUserProfile() {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch('/api/users/me', { headers: { Authorization: `Bearer ${session?.access_token || ''}` } });
+      const data = await res.json();
+      this.userProfile = data.ok ? data.user : { onboarded: true, username: null, title: null };
+    } catch { this.userProfile = { onboarded: true, username: null, title: null }; }
   }
 
   // Server-authoritative lab catalog: per-lab points (drives level-point display so
@@ -1579,8 +3154,28 @@ class SPA {
       const { data: { session } } = await supabase.auth.getSession();
       const res = await fetch('/api/achievements', { headers: { Authorization: `Bearer ${session?.access_token || ''}` } });
       const data = await res.json();
-      if (data.ok) this.achievements = { earned: data.earned || [], catalog: data.catalog || [] };
+      if (data.ok) this.achievements = { earned: data.earned || [], catalog: data.catalog || [], titles: data.titles || [] };
     } catch { /* keep prior on transient failure */ }
+  }
+
+  async loadDaily() {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch('/api/daily', { headers: { Authorization: `Bearer ${session?.access_token || ''}` } });
+      const data = await res.json();
+      this.daily = data.ok ? data.daily : null;
+    } catch { this.daily = null; }
+  }
+
+  async loadQuizScores() {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch('/api/quiz/scores', { headers: { Authorization: `Bearer ${session?.access_token || ''}` } });
+      const data = await res.json();
+      if (data.ok) {
+        this.quizScores = { ...this.quizScores, ...data.scores };
+      }
+    } catch { /* keep existing scores */ }
   }
 
   // Current-season leaderboard (public, sanitized to username + points).
@@ -1708,6 +3303,32 @@ class SPA {
     if (card) { card.innerHTML = this.renderConsolePanel(); this.bindConsolePanel(container); }
   }
 
+  // ── Lab Notes ──────────────────────────────────────────────────────────────
+  async loadNote(labId) {
+    try {
+      const res = await fetch(`/api/labs/${labId}/notes`, { headers: await this._authHeaders() });
+      const data = await res.json();
+      return data.ok ? data.note : null;
+    } catch { return null; }
+  }
+
+  async saveNote(labId, content) {
+    try {
+      const res = await fetch(`/api/labs/${labId}/notes`, {
+        method: 'PUT', headers: { ...(await this._authHeaders()), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content }),
+      });
+      return (await res.json()).ok;
+    } catch { return false; }
+  }
+
+  async _authHeaders() {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      return { 'content-type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}` };
+    } catch { return { 'content-type': 'application/json', Authorization: 'Bearer ' }; }
+  }
+
   // Rows of running targets, each with an "Attack" button; empty state when nothing's live.
   renderConsoleTargets() {
     if (!this.targets.length) {
@@ -1727,150 +3348,56 @@ class SPA {
     }).join('');
   }
 
-  // In-browser attacker console: spin up (or reuse) a per-user box pointed at `target` (the
-  // live lab URL) and embed it full-screen. variant 'terminal' = ttyd; 'desktop' = noVNC GUI.
+  // In-browser attacker console: create a fullscreen overlay on document.body (like the lab
+  // launch overlay — covers the entire viewport including sidebar). variant 'terminal' = ttyd;
+  // 'desktop' = noVNC GUI.
   async openAttackConsole(target, lab, variant = 'terminal') {
-    // Tear down any prior overlay so we never stack two consoles.
-    document.querySelector('.console-overlay')?.remove();
-    const overlay = document.createElement('div');
-    overlay.className = 'console-overlay';
-    const isDesktop = variant === 'desktop';
-    // a11y: this is a modal dialog. Label it, and (below) trap Esc-to-close + move focus into it.
-    overlay.setAttribute('role', 'dialog');
-    overlay.setAttribute('aria-modal', 'true');
-    overlay.setAttribute('aria-label', `${isDesktop ? 'Desktop' : 'Attacker'} console${lab ? ` for ${lab.title}` : ''}`);
-    overlay.innerHTML = `
-      <div class="console-shell">
-        <div class="console-bar">
-          <span class="console-title">${icon(isDesktop ? 'crown' : 'terminal')} ${isDesktop ? 'DESKTOP' : 'ATTACKER'} CONSOLE${lab ? ` · ${escHtml(lab.title)}` : ''}</span>
-          <span class="console-target">${target ? `target: ${escHtml(target)}` : 'no target attached'}</span>
-          <span class="console-target" title="Clipboard help">${isDesktop
-            ? '📋 host→desktop: open the noVNC bar (left) → Clipboard'
-            : '📋 select to copy · right-click or Ctrl+Shift+V to paste'}</span>
-          <span class="console-spacer"></span>
-          <span class="console-timer" id="consoleTimer" title="Session time remaining"></span>
-          <button class="hud-btn" id="consoleExtend" type="button">+15 min</button>
-          <button class="hud-btn" id="consoleReconnect" type="button">Reconnect</button>
-          <button class="hud-btn danger" id="consoleKill" type="button">Terminate</button>
-          <button class="console-close" id="consoleClose" type="button" aria-label="Close">✕</button>
-        </div>
-        <div class="console-body">
-          <div class="console-status" id="consoleStatus">${icon('server')} spinning up your ${isDesktop ? 'desktop (Burp · ZAP · Firefox)…' : 'attacker box…'}</div>
-          <iframe class="console-frame" id="consoleFrame" title="Attacker console" allow="clipboard-read; clipboard-write" hidden></iframe>
-        </div>
-      </div>`;
-    document.body.appendChild(overlay);
-    requestAnimationFrame(() => overlay.classList.add('show'));
-
-    const statusEl = overlay.querySelector('#consoleStatus');
-    const frame = overlay.querySelector('#consoleFrame');
-    const timerEl = overlay.querySelector('#consoleTimer');
-    const extendBtn = overlay.querySelector('#consoleExtend');
-    let expiresAt = 0;        // ms epoch of the box's TTL
-    let autoExtending = false;
+    this.consoleVariant = variant;
     const authHeaders = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      return { 'content-type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}` };
-    };
-
-    // Countdown: show time remaining and auto-extend once it drops under 3 min while the console is
-    // open (a box actively in use shouldn't be reaped out from under the user). Manual +15 too.
-    const doExtend = async () => {
       try {
-        const r = await fetch('/api/attacker/instance/extend', { method: 'POST', headers: await authHeaders() });
-        const d = await r.json();
-        if (d.ok && d.instance) { expiresAt = d.instance.expiresAt; return true; }
-      } catch { /* ignore */ }
-      return false;
-    };
-    const renderTimer = () => {
-      if (!expiresAt) { timerEl.textContent = ''; return; }
-      const left = Math.max(0, expiresAt - Date.now());
-      const m = Math.floor(left / 60000), s = Math.floor((left % 60000) / 1000);
-      timerEl.textContent = `⏱ ${m}:${String(s).padStart(2, '0')}`;
-      timerEl.classList.toggle('low', left < 3 * 60000);
-      if (left < 3 * 60000 && left > 0 && !autoExtending) {
-        autoExtending = true;
-        doExtend().finally(() => { autoExtending = false; });
+        const { data: { session } } = await supabase.auth.getSession();
+        return { 'content-type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}` };
+      } catch {
+        return { 'content-type': 'application/json', Authorization: 'Bearer ' };
       }
     };
-    const timerInt = setInterval(renderTimer, 1000);
 
-    let released = false;
-    // a11y: Esc closes the console; move keyboard focus into the dialog on open (once the iframe is
-    // clicked it takes focus itself). The key handler is on document so Esc works before the iframe
-    // grabs focus; it's removed on close.
-    const onKey = (e) => { if (e.key === 'Escape') close(); };
-    document.addEventListener('keydown', onKey);
-    const close = () => {
-      clearInterval(timerInt);
-      document.removeEventListener('keydown', onKey);
-      // Soft-release the box (shorten its TTL) so an abandoned console reaps promptly. Best-effort,
-      // fire-and-forget; a reopen within the grace reuses it. Skipped after an explicit Terminate.
-      if (!released) { released = true; authHeaders().then((h) => fetch('/api/attacker/instance/release', { method: 'POST', headers: h })).catch(() => {}); }
-      overlay.classList.remove('show');
-      setTimeout(() => overlay.remove(), 200);
-    };
-    requestAnimationFrame(() => overlay.querySelector('#consoleClose')?.focus());
-
-    // ttyd embeds under the secret /<token>/ base-path; noVNC at /vnc.html with the token as the
-    // VNC password. The server health-gates the launch (returns only once the box is up), so only a
-    // small settle delay is needed before the first load; noVNC/ttyd reconnect covers any slack.
-    // Same-origin by default: the console is served through the platform proxy at /console/<token>/
-    // so the iframe shares our origin and the browser clipboard API works. If the proxy is disabled
-    // (inst.proxied === false), fall back to the box's own localhost origin (cross-origin).
     const embedUrl = (inst) => {
       const proxied = inst.proxied !== false;
       const base = proxied ? `/console/${inst.token}` : inst.url;
       if (inst.variant !== 'desktop') {
-        // ttyd serves under /console/<token>/ (its base-path) in both modes.
         return proxied ? `/console/${inst.token}/` : `${inst.url}/console/${inst.token}/`;
       }
-      // The websocket carries the full token via the websockify TokenFile path (strong gate); the VNC
-      // password (?password=) is the secondary layer. The ws path is rooted so noVNC routes it right.
       const wsBase = proxied ? `console/${inst.token}/websockify` : 'websockify';
       const path = inst.token ? `${wsBase}?token=${encodeURIComponent(inst.token)}` : wsBase;
       const pw = inst.token ? `&password=${encodeURIComponent(inst.token)}` : '';
       return `${base}/vnc.html?autoconnect=true&resize=remote&reconnect=true&path=${encodeURIComponent(path)}${pw}`;
     };
-    const mount = (inst) => {
-      expiresAt = inst.expiresAt || 0;
-      renderTimer();
-      const delay = inst.variant === 'desktop' ? 1500 : 300;
-      statusEl.hidden = false; frame.hidden = true;
-      setTimeout(() => { frame.src = embedUrl(inst); frame.hidden = false; statusEl.hidden = true; }, delay);
-    };
-
-    overlay.querySelector('#consoleClose').addEventListener('click', close);
-    // Reassigning an iframe's src to itself forces it to reload — the intended
-    // "reconnect" behavior (not a mistaken self-assignment).
-    // eslint-disable-next-line no-self-assign
-    overlay.querySelector('#consoleReconnect').addEventListener('click', () => { if (frame.src) frame.src = frame.src; });
-    extendBtn.addEventListener('click', async () => {
-      extendBtn.disabled = true;
-      const ok = await doExtend();
-      this.notifications.show(ok ? 'Console extended +15 min.' : 'Could not extend the console.', ok ? 'success' : 'error', 2500);
-      renderTimer();
-      extendBtn.disabled = false;
-    });
-    overlay.querySelector('#consoleKill').addEventListener('click', async () => {
-      try { await fetch('/api/attacker/instance', { method: 'DELETE', headers: await authHeaders() }); } catch { /* ignore */ }
-      this.notifications.show('Attacker console terminated.', 'info', 2500);
-      close();
-    });
 
     try {
       const res = await fetch('/api/attacker/instance', {
         method: 'POST', headers: await authHeaders(), body: JSON.stringify({ target: target || '', variant }),
       });
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        console.error(`Console POST ${res.status}: ${text.slice(0, 200)}`);
+        this.notifications.show(`Server error ${res.status} starting the console.`, 'error', 3000);
+        return;
+      }
       const data = await res.json();
       if (data.ok && data.instance) {
-        mount(data.instance);
+        window.open(embedUrl(data.instance), '_blank');
+        this._showFloatingOverlay(lab, {
+          expiresAt: data.instance.expiresAt,
+          variant: data.instance.variant,
+          token: data.instance.token,
+        });
       } else {
-        statusEl.innerHTML = `⚠ ${escHtml(data.error || 'Could not start the console.')}`;
+        this.notifications.show(data.error || 'Could not start the console.', 'error', 3000);
       }
-    } catch {
-      statusEl.innerHTML = '⚠ Network error starting the console — is the server running?';
+    } catch (e) {
+      console.error('Console launch failed:', e);
+      this.notifications.show(`Network error: ${e.message || 'is the server running?'}`, 'error', 3000);
     }
   }
 
@@ -1934,6 +3461,492 @@ class SPA {
       const last = i === recent.length - 1;
       return `<div class="term-line ${last ? 'term-cursor' : ''}" style="--i:${i}"><span class="tprefix">&gt;</span> [${date}] pwned: <b>${lab?.title || 'Lab'}</b> +${p.score || 0} pts</div>`;
     }).join('');
+  }
+
+  // ── Floating Overlay (timer + notes, draggable, persists across pages) ─────
+  _createFloatingOverlay() {
+    if (document.getElementById('floatingOverlay')) return;
+    const el = document.createElement('div');
+    el.id = 'floatingOverlay';
+    el.className = 'floating-overlay';
+    el.hidden = true;
+    el.innerHTML = `
+      <div class="fo-drag-handle" data-drag="floatingOverlay">
+        <span class="fo-title">${icon('zap')} LAB SESSION</span>
+        <span class="fo-lab-name" id="foLabName"></span>
+        <span class="fo-spacer"></span>
+        <button class="fo-btn" id="foMinimize" type="button" aria-label="Minimize">—</button>
+      </div>
+      <div class="fo-body" id="foBody">
+        <div class="fo-timer">
+          <div class="fo-timer-row">
+            <span class="fo-time-left" id="foTimeLeft">--:--</span>
+            <span class="fo-time-label">remaining</span>
+          </div>
+          <div class="fo-timer-bar"><div class="fo-timer-fill" id="foTimerFill"></div></div>
+        </div>
+        <div class="fo-divider"></div>
+        <div class="fo-notes">
+          <div class="fo-notes-header">
+            <span class="fo-notes-label">${icon('terminal')} NOTES</span>
+            <button class="fo-btn fo-expand" id="foExpand" type="button" title="Open full editor">↗</button>
+          </div>
+          <div class="fo-notes-toolbar">
+            <button type="button" data-cmd="bold" title="Bold"><b>B</b></button>
+            <button type="button" data-cmd="italic" title="Italic"><i>I</i></button>
+            <button type="button" data-cmd="code" title="Code">&lt;/&gt;</button>
+            <button type="button" data-cmd="insertUnorderedList" title="List">•</button>
+          </div>
+          <div class="fo-notes-editor" contenteditable="true" id="foNotes" spellcheck="false"></div>
+          <div class="fo-notes-status" id="foNotesStatus"></div>
+        </div>
+        <div class="fo-actions">
+          <button class="hud-btn" id="foExtend" type="button">+15 min</button>
+          <button class="hud-btn danger" id="foTerminate" type="button">Terminate</button>
+        </div>
+      </div>`;
+    document.body.appendChild(el);
+
+    // Restore saved position
+    try {
+      const saved = JSON.parse(localStorage.getItem('fo-pos-floatingOverlay'));
+      if (saved && saved.left && saved.top) {
+        el.style.left = saved.left;
+        el.style.top = saved.top;
+        el.style.right = 'auto';
+        el.style.bottom = 'auto';
+      }
+    } catch { /* ignore */ }
+
+    // Minimize toggle
+    el.querySelector('#foMinimize').addEventListener('click', () => {
+      const body = el.querySelector('#foBody');
+      body.hidden = !body.hidden;
+      el.querySelector('#foMinimize').textContent = body.hidden ? '□' : '—';
+    });
+
+    // Expand to full notes page
+    el.querySelector('#foExpand').addEventListener('click', () => this.navigate('notes'));
+
+    this._foEl = el;
+    this._foTimerInt = null;
+    this._foExpiresAt = 0;
+    this._foLabId = null;
+    this._foNotesSaveTimeout = null;
+  }
+
+  _showFloatingOverlay(lab, instance) {
+    this._createFloatingOverlay();
+    const el = this._foEl;
+    const labName = el.querySelector('#foLabName');
+    const timeLeft = el.querySelector('#foTimeLeft');
+    const timerFill = el.querySelector('#foTimerFill');
+    const notesEl = el.querySelector('#foNotes');
+    const notesStatus = el.querySelector('#foNotesStatus');
+
+    this._foLabId = lab?.id || null;
+    this._foVariant = instance?.variant || null;
+    this._foExpiresAt = instance?.expiresAt || 0;
+    labName.textContent = lab?.title || '';
+    el.hidden = false;
+    el.querySelector('#foBody').hidden = false;
+    el.querySelector('#foMinimize').textContent = '—';
+
+    // Timer
+    if (this._foTimerInt) clearInterval(this._foTimerInt);
+    const tickTimer = () => {
+      if (!this._foExpiresAt) { timeLeft.textContent = '--:--'; return; }
+      const left = Math.max(0, this._foExpiresAt - Date.now());
+      const total = 30 * 60 * 1000; // 30min default TTL
+      const pct = Math.min(100, (left / total) * 100);
+      const m = Math.floor(left / 60000), s = Math.floor((left % 60000) / 1000);
+      timeLeft.textContent = `${m}:${String(s).padStart(2, '0')}`;
+      timeLeft.classList.toggle('low', left < 3 * 60000);
+      timerFill.style.width = `${pct}%`;
+    };
+    tickTimer();
+    this._foTimerInt = setInterval(tickTimer, 1000);
+
+    // Extend (+15 min) — attacker console and/or lab container
+    el.querySelector('#foExtend').onclick = async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        const h = { 'content-type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}` };
+        let ok = false;
+        // Extend attacker console if one was opened
+        if (this._foVariant) {
+          const r = await fetch('/api/attacker/instance/extend', { method: 'POST', headers: h });
+          const d = await r.json();
+          if (d.ok && d.instance) { this._foExpiresAt = d.instance.expiresAt; ok = true; }
+        }
+        // Extend lab container if it exists
+        if (this._foLabId) {
+          const r = await fetch(`/api/labs/${this._foLabId}/instances/current/extend`, { method: 'POST', headers: h }).catch(() => null);
+          if (r) { const d = await r.json().catch(() => ({})); if (d.ok && d.instance) { this._foExpiresAt = d.instance.expiresAt; ok = true; } }
+        }
+        if (ok) { this.notifications.show('Extended +15 min.', 'success', 2500); tickTimer(); }
+        else { this.notifications.show('Could not extend.', 'error', 2500); }
+      } catch { this.notifications.show('Could not extend.', 'error', 2500); }
+    };
+
+    // Terminate — kill attacker console and/or lab container
+    el.querySelector('#foTerminate').onclick = async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        const h = { Authorization: `Bearer ${session?.access_token || ''}` };
+        // Kill attacker console if one was opened
+        if (this._foVariant) {
+          await fetch('/api/attacker/instance', { method: 'DELETE', headers: h }).catch(() => {});
+        }
+        // Kill lab container if it exists
+        if (this._foLabId) {
+          await fetch(`/api/labs/${this._foLabId}/instances/current`, { method: 'DELETE', headers: h }).catch(() => {});
+        }
+      } catch { /* ignore */ }
+      this._hideFloatingOverlay();
+      this.notifications.show('Instance terminated.', 'info', 2500);
+    };
+
+    // Notes — load existing content, then wire up auto-save.
+    if (this._foLabId) {
+      const existingContent = notesEl.innerHTML;
+      notesStatus.textContent = '';
+      let userTouched = !!existingContent.trim();
+      let lastValue = existingContent;
+      notesEl.oninput = () => {
+        userTouched = true;
+        lastValue = notesEl.innerHTML;
+        if (this._foNotesSaveTimeout) clearTimeout(this._foNotesSaveTimeout);
+        notesStatus.textContent = 'Saving…';
+        const labId = this._foLabId;
+        const toSave = lastValue;
+        this._foNotesSaveTimeout = setTimeout(async () => {
+          const ok = await this.saveNote(labId, toSave);
+          notesStatus.textContent = ok ? 'Saved just now' : 'Save failed';
+        }, 800);
+      };
+      // Toolbar buttons
+      el.querySelectorAll('.fo-notes-toolbar button[data-cmd]').forEach(btn => {
+        btn.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          const cmd = btn.dataset.cmd;
+          if (cmd === 'code') {
+            const sel = window.getSelection();
+            if (sel.rangeCount) {
+              const range = sel.getRangeAt(0);
+              const text = range.toString();
+              if (text) {
+                range.deleteContents();
+                const code = document.createElement('code');
+                code.textContent = text;
+                range.insertNode(code);
+                sel.removeAllRanges();
+                const r2 = document.createRange();
+                r2.selectNodeContents(code);
+                sel.addRange(r2);
+              }
+            }
+          } else {
+            document.execCommand(cmd, false, null);
+          }
+          notesEl.dispatchEvent(new Event('input'));
+        });
+      });
+      if (!existingContent.trim()) {
+        this.loadNote(this._foLabId).then(note => {
+          if (userTouched) return;
+          if (note && note.content) {
+            notesEl.innerHTML = note.content;
+            lastValue = note.content;
+            if (note.updated_at) notesStatus.textContent = `Last saved: ${this._timeAgo(new Date(note.updated_at))}`;
+          }
+        });
+      }
+    }
+  }
+
+  _hideFloatingOverlay() {
+    if (!this._foEl) return;
+    if (this._foTimerInt) { clearInterval(this._foTimerInt); this._foTimerInt = null; }
+    if (this._foNotesSaveTimeout) { clearTimeout(this._foNotesSaveTimeout); this._foNotesSaveTimeout = null; }
+    this._foEl.hidden = true;
+    this._foLabId = null;
+    this._foExpiresAt = 0;
+  }
+
+  _setupDrag() {
+    let dragEl = null, offsetX = 0, offsetY = 0;
+    document.addEventListener('mousedown', (e) => {
+      const handle = e.target.closest('.fo-drag-handle');
+      if (!handle || e.target.closest('.fo-btn')) return; // don't drag on button clicks
+      dragEl = document.getElementById(handle.dataset.drag);
+      if (!dragEl) return;
+      const rect = dragEl.getBoundingClientRect();
+      offsetX = e.clientX - rect.left;
+      offsetY = e.clientY - rect.top;
+      dragEl.classList.add('dragging');
+      e.preventDefault();
+    });
+    document.addEventListener('mousemove', (e) => {
+      if (!dragEl) return;
+      const x = Math.max(0, Math.min(window.innerWidth - dragEl.offsetWidth, e.clientX - offsetX));
+      const y = Math.max(0, Math.min(window.innerHeight - dragEl.offsetHeight, e.clientY - offsetY));
+      dragEl.style.left = x + 'px';
+      dragEl.style.top = y + 'px';
+      dragEl.style.right = 'auto';
+      dragEl.style.bottom = 'auto';
+    });
+    document.addEventListener('mouseup', () => {
+      if (dragEl) {
+        dragEl.classList.remove('dragging');
+        try {
+          localStorage.setItem(`fo-pos-${dragEl.id}`, JSON.stringify({ left: dragEl.style.left, top: dragEl.style.top }));
+        } catch { /* ignore */ }
+        dragEl = null;
+      }
+    });
+  }
+
+  // ── Lab Notes Page ────────────────────────────────────────────────────────
+  async renderNotesPage(container) {
+    const html = `
+      <div class="deck">
+        <section class="deck-section">
+          <div class="glitch-title" data-text="// LAB NOTES">// LAB NOTES</div>
+          <h1 class="hero-name">Lab Notes</h1>
+          <p class="hero-meta">Document your methodology and findings across all labs.</p>
+          <div id="notesContent">
+            <div class="holo"><div class="skeleton-block" style="width:100%;height:120px;"></div></div>
+          </div>
+        </section>
+      </div>`;
+    transitionPage(container, html, () => this._loadNotesPage(container));
+  }
+
+  async _loadNotesPage(container) {
+    const el = container.querySelector('#notesContent');
+    if (!el) return;
+    await this.loadProgress();
+    if (this.currentPage !== 'notes') return;
+
+    const noteChecks = await Promise.all(
+      LABS.map(async (lab) => {
+        const note = await this.loadNote(lab.id);
+        return note && note.content ? { lab, note } : null;
+      })
+    );
+    const notes = noteChecks.filter(Boolean);
+
+    if (!notes.length) {
+      el.innerHTML = `
+        <div class="holo notes-empty">
+          <div class="notes-empty-icon">${icon('terminal')}</div>
+          <p>No notes yet — open a lab and start documenting your methodology.</p>
+          <button class="hud-btn" id="notesGoLabs" type="button">Browse Labs</button>
+        </div>`;
+      el.querySelector('#notesGoLabs')?.addEventListener('click', () => this.navigate('labs'));
+      return;
+    }
+
+    const toolbarHtml = `
+      <div class="notes-toolbar" role="toolbar" aria-label="Text formatting">
+        <button type="button" data-cmd="bold" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button>
+        <button type="button" data-cmd="italic" title="Italic (Ctrl+I)" aria-label="Italic"><i>I</i></button>
+        <button type="button" data-cmd="code" title="Inline Code" aria-label="Inline Code">&lt;/&gt;</button>
+        <button type="button" data-cmd="codeBlock" title="Code Block" aria-label="Code Block">〚〛</button>
+        <span class="notes-toolbar-sep" aria-hidden="true"></span>
+        <button type="button" data-cmd="h1" title="Heading 1" aria-label="Heading 1">H1</button>
+        <button type="button" data-cmd="h2" title="Heading 2" aria-label="Heading 2">H2</button>
+        <span class="notes-toolbar-sep" aria-hidden="true"></span>
+        <button type="button" data-cmd="insertUnorderedList" title="Bullet List" aria-label="Bullet List">•</button>
+        <button type="button" data-cmd="insertOrderedList" title="Numbered List" aria-label="Numbered List">1.</button>
+        <span class="notes-toolbar-sep" aria-hidden="true"></span>
+        <button type="button" data-cmd="undo" title="Undo (Ctrl+Z)" aria-label="Undo">↩</button>
+        <button type="button" data-cmd="redo" title="Redo (Ctrl+Y)" aria-label="Redo">↪</button>
+      </div>`;
+
+    el.innerHTML = notes.map(({ lab, note }) => {
+      const mod = MODULES.find(m => m.id === lab.module);
+      const raw = note.content || '';
+      const preview = raw.replace(/<[^>]+>/g, '').split('\n')[0].slice(0, 120);
+      const ago = this._timeAgo(new Date(note.updated_at));
+      return `
+        <div class="holo note-card" data-lab-id="${lab.id}">
+          <div class="note-card-header">
+            <span class="note-card-title">${escHtml(lab.title)}</span>
+            <span class="note-card-module">${mod ? escHtml(mod.name) : ''}</span>
+            <span class="note-card-time">${ago}</span>
+          </div>
+          <div class="note-card-preview">${escHtml(preview) || '<i>empty</i>'}</div>
+          <div class="note-card-editor" hidden>
+            ${toolbarHtml}
+            <div class="notes-editor" contenteditable="false" spellcheck="false" aria-label="Lab notes editor for ${escHtml(lab.title)}">${raw}</div>
+            <div class="notes-status" aria-live="polite"></div>
+          </div>
+        </div>`;
+    }).join('');
+
+    el.querySelectorAll('.note-card').forEach(card => {
+      const header = card.querySelector('.note-card-header');
+      const editorWrap = card.querySelector('.note-card-editor');
+      const editor = card.querySelector('.notes-editor');
+      const status = card.querySelector('.notes-status');
+      const labId = Number(card.dataset.labId);
+      let saveTimeout = null;
+
+      header.addEventListener('click', () => {
+        const open = !editorWrap.hidden;
+        el.querySelectorAll('.note-card-editor').forEach(e => { e.hidden = true; e.querySelector('.notes-editor').contentEditable = 'false'; });
+        el.querySelectorAll('.note-card').forEach(c => c.classList.remove('open'));
+        if (!open) {
+          editorWrap.hidden = false;
+          editor.contentEditable = 'true';
+          card.classList.add('open');
+          editor.focus();
+        }
+      });
+
+      editor.addEventListener('input', () => {
+        if (saveTimeout) clearTimeout(saveTimeout);
+        status.textContent = 'Saving…';
+        const html = editor.innerHTML;
+        saveTimeout = setTimeout(async () => {
+          const ok = await this.saveNote(labId, html);
+          status.textContent = ok ? 'Saved just now' : 'Save failed';
+        }, 800);
+        this._updateWordCount(editor, status);
+      });
+
+      editor.addEventListener('keydown', (e) => {
+        if (e.ctrlKey || e.metaKey) {
+          if (e.key === 'b') { e.preventDefault(); document.execCommand('bold', false, null); editor.dispatchEvent(new Event('input')); }
+          else if (e.key === 'i') { e.preventDefault(); document.execCommand('italic', false, null); editor.dispatchEvent(new Event('input')); }
+          else if (e.key === 'z' && !e.shiftKey) { e.preventDefault(); document.execCommand('undo', false, null); }
+          else if (e.key === 'z' && e.shiftKey) { e.preventDefault(); document.execCommand('redo', false, null); editor.dispatchEvent(new Event('input')); }
+          else if (e.key === 'y') { e.preventDefault(); document.execCommand('redo', false, null); editor.dispatchEvent(new Event('input')); }
+          return;
+        }
+        if (e.key === ' ') {
+          const sel = window.getSelection();
+          if (sel.rangeCount) {
+            const range = sel.getRangeAt(0);
+            const node = range.startContainer;
+            if (node.nodeType === Node.TEXT_NODE) {
+              const text = node.textContent.slice(0, range.startOffset);
+              if (text === '#') {
+                e.preventDefault();
+                node.textContent = node.textContent.slice(range.startOffset);
+                document.execCommand('formatBlock', false, 'h1');
+                editor.dispatchEvent(new Event('input'));
+              } else if (text === '##') {
+                e.preventDefault();
+                node.textContent = node.textContent.slice(range.startOffset);
+                document.execCommand('formatBlock', false, 'h2');
+                editor.dispatchEvent(new Event('input'));
+              } else if (text === '```') {
+                e.preventDefault();
+                node.textContent = node.textContent.slice(range.startOffset);
+                const pre = document.createElement('pre');
+                const code = document.createElement('code');
+                code.textContent = 'code';
+                pre.appendChild(code);
+                range.insertNode(pre);
+                editor.dispatchEvent(new Event('input'));
+              } else if (text === '- ' || text === '* ') {
+                e.preventDefault();
+                node.textContent = node.textContent.slice(range.startOffset);
+                document.execCommand('insertUnorderedList', false, null);
+                editor.dispatchEvent(new Event('input'));
+              } else if (/^\d+\.\s$/.test(text)) {
+                e.preventDefault();
+                node.textContent = node.textContent.slice(range.startOffset);
+                document.execCommand('insertOrderedList', false, null);
+                editor.dispatchEvent(new Event('input'));
+              }
+            }
+          }
+        }
+        if (e.key === 'Enter') {
+          const sel = window.getSelection();
+          if (sel.rangeCount) {
+            const range = sel.getRangeAt(0);
+            const node = range.startContainer;
+            if (node.nodeType === Node.TEXT_NODE && node.textContent === '```') {
+              e.preventDefault();
+              node.textContent = '';
+              const pre = document.createElement('pre');
+              const code = document.createElement('code');
+              code.textContent = '';
+              pre.appendChild(code);
+              range.insertNode(pre);
+              editor.dispatchEvent(new Event('input'));
+            }
+          }
+        }
+      });
+
+      editorWrap.querySelectorAll('.notes-toolbar button[data-cmd]').forEach(btn => {
+        btn.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          const cmd = btn.dataset.cmd;
+          if (cmd === 'code') {
+            const sel = window.getSelection();
+            if (sel.rangeCount) {
+              const range = sel.getRangeAt(0);
+              const text = range.toString();
+              if (text) {
+                range.deleteContents();
+                const code = document.createElement('code');
+                code.textContent = text;
+                range.insertNode(code);
+                sel.removeAllRanges();
+                const r2 = document.createRange();
+                r2.selectNodeContents(code);
+                sel.addRange(r2);
+              }
+            }
+          } else if (cmd === 'codeBlock') {
+            const sel = window.getSelection();
+            if (sel.rangeCount) {
+              const range = sel.getRangeAt(0);
+              const text = range.toString() || 'code';
+              range.deleteContents();
+              const pre = document.createElement('pre');
+              const code = document.createElement('code');
+              code.textContent = text;
+              pre.appendChild(code);
+              range.insertNode(pre);
+              editor.dispatchEvent(new Event('input'));
+            }
+          } else if (cmd === 'h1') {
+            document.execCommand('formatBlock', false, 'h1');
+          } else if (cmd === 'h2') {
+            document.execCommand('formatBlock', false, 'h2');
+          } else {
+            document.execCommand(cmd, false, null);
+          }
+          editor.dispatchEvent(new Event('input'));
+        });
+      });
+    });
+  }
+
+  _updateWordCount(editor, status) {
+    const text = editor.innerText || '';
+    const words = text.trim().split(/\s+/).filter(w => w.length > 0).length;
+    const currentText = status.textContent.replace(/\d+ words?/, '').trim();
+    status.textContent = words > 0 ? `${words} word${words === 1 ? '' : 's'} · ${currentText}` : currentText;
+  }
+
+  _timeAgo(date) {
+    const secs = Math.floor((Date.now() - date.getTime()) / 1000);
+    if (secs < 60) return 'just now';
+    const mins = Math.floor(secs / 60);
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs}h ago`;
+    const days = Math.floor(hrs / 24);
+    return `${days}d ago`;
   }
 }
 

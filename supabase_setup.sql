@@ -33,6 +33,9 @@ alter table public.users add column if not exists email      text;
 alter table public.users add column if not exists role       text not null default 'student';
 alter table public.users add column if not exists created_at timestamptz not null default now();
 
+-- Enforce username uniqueness (partial index: ignores NULLs from legacy signups).
+create unique index if not exists users_username_unique on public.users (username) where username IS NOT NULL;
+
 alter table public.users enable row level security;
 
 -- Remove every legacy/insecure policy — including the dangerous "FOR ALL to any
@@ -278,3 +281,239 @@ create index if not exists season_results_settled_idx on public.season_results(s
 alter table public.season_results enable row level security;
 revoke select, insert, update, delete on public.season_results from authenticated, anon;
 grant  select, insert, update, delete on public.season_results to service_role;
+
+-- ── Lab Notes ──────────────────────────────────────────────────────────────
+-- Per-user, per-lab methodology/findings notes. One note per (user, lab).
+create table if not exists public.lab_notes (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid references auth.users(id) on delete cascade,
+  lab_id     integer not null,
+  content    text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (user_id, lab_id)
+);
+create index if not exists lab_notes_user_idx on public.lab_notes(user_id);
+
+alter table public.lab_notes enable row level security;
+create policy "lab_notes select own" on public.lab_notes
+  for select to authenticated using (auth.uid() = user_id);
+create policy "lab_notes insert own" on public.lab_notes
+  for insert to authenticated with check (auth.uid() = user_id);
+create policy "lab_notes update own" on public.lab_notes
+  for update to authenticated using (auth.uid() = user_id);
+
+-- ── Time Tracking ──────────────────────────────────────────────────────────
+-- Tracks when a user first started a lab (set on first instance launch).
+-- time_taken is computed server-side on completion (completed_at - first_started).
+alter table public.user_progress
+  add column if not exists first_started timestamptz;
+
+-- ── Mastery Levels ──────────────────────────────────────────────────────────
+-- Per-lab mastery (bronze/silver/gold) based on solve performance.
+alter table public.user_progress
+  add column if not exists mastery text default null;
+
+-- ── Daily Challenge ─────────────────────────────────────────────────────────
+-- One random lab per day with 2x rewards.
+create table if not exists public.daily_challenges (
+  challenge_date date primary key,
+  lab_id integer not null,
+  created_at timestamptz not null default now()
+);
+
+-- ── Onboarding ──────────────────────────────────────────────────────────────
+-- Tracks whether a user has completed (or skipped) the first-time tutorial.
+alter table public.users
+  add column if not exists onboarded boolean default false;
+
+-- ── Titles & Ranks ─────────────────────────────────────────────────────────
+-- Cosmetic titles unlocked at milestones. User selects their active title.
+alter table public.users
+  add column if not exists title text default null;
+
+-- ── Post-Lab Quiz Scores ───────────────────────────────────────────────────
+-- One quiz attempt per user per lab. 5 questions, 5 coins per correct answer.
+create table if not exists public.lab_quiz_scores (
+  id           uuid primary key default gen_random_uuid(),
+  user_id      uuid references auth.users(id) on delete cascade,
+  lab_id       integer not null,
+  score        integer not null default 0,
+  total        integer not null default 5,
+  completed_at timestamptz not null default now(),
+  unique(user_id, lab_id)
+);
+
+alter table public.lab_quiz_scores enable row level security;
+create policy "Users read own quiz scores" on public.lab_quiz_scores
+  for select to authenticated using (auth.uid() = user_id);
+
+revoke insert, update, delete on public.lab_quiz_scores from authenticated, anon;
+grant  select                 on public.lab_quiz_scores to authenticated;
+grant  select, insert, update, delete on public.lab_quiz_scores to service_role;
+
+-- ── Lab Comments / Discussion ────────────────────────────────────────────────
+-- Threaded comments on labs (1 level of nesting). Spoiler tags supported in content.
+create table if not exists public.lab_comments (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid references auth.users(id) on delete cascade,
+  lab_id      integer not null,
+  parent_id   uuid references public.lab_comments(id) on delete cascade,
+  content     text not null,
+  created_at  timestamptz not null default now()
+);
+create index if not exists lab_comments_lab_idx on public.lab_comments(lab_id);
+create index if not exists lab_comments_parent_idx on public.lab_comments(parent_id);
+
+alter table public.lab_comments enable row level security;
+create policy "lab_comments select own" on public.lab_comments
+  for select to authenticated using (auth.uid() = user_id);
+create policy "lab_comments insert own" on public.lab_comments
+  for insert to authenticated with check (auth.uid() = user_id);
+
+revoke delete on public.lab_comments from authenticated;
+grant  select, insert              on public.lab_comments to authenticated;
+grant  select, insert, update, delete on public.lab_comments to service_role;
+
+-- Upvotes on comments (toggle: insert = upvote, delete = remove)
+create table if not exists public.lab_comment_upvotes (
+  user_id    uuid references auth.users(id) on delete cascade,
+  comment_id uuid references public.lab_comments(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_id, comment_id)
+);
+
+alter table public.lab_comment_upvotes enable row level security;
+create policy "lab_comment_upvotes select own" on public.lab_comment_upvotes
+  for select to authenticated using (auth.uid() = user_id);
+create policy "lab_comment_upvotes insert own" on public.lab_comment_upvotes
+  for insert to authenticated with check (auth.uid() = user_id);
+create policy "lab_comment_upvotes delete own" on public.lab_comment_upvotes
+  for delete to authenticated using (auth.uid() = user_id);
+
+grant  select, insert, delete    on public.lab_comment_upvotes to authenticated;
+grant  select, insert, update, delete on public.lab_comment_upvotes to service_role;
+
+-- ── Challenges (Head-to-Head Races) ─────────────────────────────────────────
+create table if not exists public.challenges (
+  id              uuid primary key default gen_random_uuid(),
+  challenger_id   uuid references auth.users(id) on delete cascade,
+  opponent_id     uuid references auth.users(id) on delete cascade,
+  lab_id          integer not null,
+  status          text not null default 'pending',   -- pending | active | completed | expired
+  winner_id       uuid references auth.users(id) on delete set null,
+  challenger_time integer,                            -- seconds, null until solved
+  opponent_time   integer,                            -- seconds, null until solved
+  created_at      timestamptz not null default now(),
+  started_at      timestamptz,
+  completed_at    timestamptz
+);
+create index if not exists challenges_challenger_idx on public.challenges(challenger_id);
+create index if not exists challenges_opponent_idx on public.challenges(opponent_id);
+create index if not exists challenges_status_idx on public.challenges(status);
+
+alter table public.challenges enable row level security;
+create policy "challenges select own" on public.challenges
+  for select to authenticated using (auth.uid() = challenger_id or auth.uid() = opponent_id);
+create policy "challenges insert own" on public.challenges
+  for insert to authenticated with check (auth.uid() = challenger_id);
+
+revoke update, delete on public.challenges from authenticated;
+grant  select, insert              on public.challenges to authenticated;
+grant  select, insert, update, delete on public.challenges to service_role;
+
+-- ── Clans ────────────────────────────────────────────────────────────────────
+create table if not exists public.clans (
+  id          uuid primary key default gen_random_uuid(),
+  name        text not null unique,
+  tag         text not null unique,
+  description text default '',
+  creator_id  uuid not null,
+  created_at  timestamptz not null default now()
+);
+
+create table if not exists public.clan_members (
+  clan_id   uuid not null references public.clans(id) on delete cascade,
+  user_id   uuid not null,
+  role      text not null default 'member' check (role in ('leader','member')),
+  joined_at timestamptz not null default now(),
+  primary key (clan_id, user_id)
+);
+
+create table if not exists public.clan_scores (
+  clan_id   uuid primary key references public.clans(id) on delete cascade,
+  score     bigint not null default 0,
+  labs      integer not null default 0,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.clans           enable row level security;
+alter table public.clan_members   enable row level security;
+alter table public.clan_scores    enable row level security;
+
+create policy "clans read all"    on public.clans         for select using (true);
+create policy "clans insert own"  on public.clans         for insert with check (auth.uid() = creator_id);
+create policy "clans update own"  on public.clans         for update using (auth.uid() = creator_id);
+create policy "clans delete own"  on public.clans         for delete using (auth.uid() = creator_id);
+
+create policy "clan_members read all" on public.clan_members for select using (true);
+create policy "clan_members insert"   on public.clan_members for insert with check (auth.uid() = user_id);
+create policy "clan_members delete"   on public.clan_members for delete using (auth.uid() = user_id);
+
+create policy "clan_scores read all"  on public.clan_scores  for select using (true);
+
+create table if not exists public.clan_messages (
+  id         uuid primary key default gen_random_uuid(),
+  clan_id    uuid not null references public.clans(id) on delete cascade,
+  user_id    uuid not null,
+  content    text not null,
+  pinned     boolean not null default false,
+  edited_at  timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.clan_message_reads (
+  clan_id      uuid not null references public.clans(id) on delete cascade,
+  user_id      uuid not null,
+  last_read_at timestamptz not null default now(),
+  primary key (clan_id, user_id)
+);
+
+create table if not exists public.clan_message_typing (
+  clan_id    uuid not null references public.clans(id) on delete cascade,
+  user_id    uuid not null,
+  expires_at timestamptz not null default now() + interval '5 seconds',
+  primary key (clan_id, user_id)
+);
+
+alter table public.clan_messages       enable row level security;
+alter table public.clan_message_reads  enable row level security;
+alter table public.clan_message_typing enable row level security;
+
+create policy "clan_messages read all"   on public.clan_messages       for select using (true);
+create policy "clan_messages insert"     on public.clan_messages       for insert with check (auth.uid() = user_id);
+create policy "clan_messages update own" on public.clan_messages       for update using (auth.uid() = user_id);
+create policy "clan_messages delete own" on public.clan_messages       for delete using (auth.uid() = user_id);
+
+create policy "clan_message_reads read own"  on public.clan_message_reads  for select using (auth.uid() = user_id);
+create policy "clan_message_reads upsert"    on public.clan_message_reads  for insert with check (auth.uid() = user_id);
+create policy "clan_message_reads update own" on public.clan_message_reads  for update using (auth.uid() = user_id);
+
+create policy "clan_message_typing read all"   on public.clan_message_typing for select using (true);
+create policy "clan_message_typing upsert"     on public.clan_message_typing for insert with check (auth.uid() = user_id);
+create policy "clan_message_typing delete own" on public.clan_message_typing for delete using (auth.uid() = user_id);
+
+grant select, insert, update, delete on public.clan_messages       to service_role;
+grant select, insert, update, delete on public.clan_message_reads  to service_role;
+grant select, insert, update, delete on public.clan_message_typing to service_role;
+grant select, insert, update, delete on public.clan_messages       to authenticated;
+grant select, insert, update         on public.clan_message_reads  to authenticated;
+grant select, insert                 on public.clan_message_typing to authenticated;
+
+revoke update, delete on public.clans from authenticated;
+revoke delete         on public.clan_members from authenticated;
+grant  select, insert, update, delete on public.clans to service_role;
+grant  select, insert, update, delete on public.clan_members to service_role;
+grant  select, insert, update, delete on public.clan_scores to service_role;
+grant  select, insert              on public.clans to authenticated;
+grant  select, insert              on public.clan_members to authenticated;

@@ -13,6 +13,7 @@ ENV DEBIAN_FRONTEND=noninteractive TERM=xterm-256color DISPLAY=:1 \
 RUN apt-get update && apt-get install -y --no-install-recommends \
       xvfb x11vnc fluxbox novnc websockify xterm \
       firefox-esr \
+      dnsmasq \
       curl wget nmap netcat-openbsd dnsutils openssl \
       python3 python3-pip jq git ca-certificates procps \
       fonts-dejavu \
@@ -103,6 +104,7 @@ RUN printf '%s\n' '#!/bin/bash' \
       > /usr/local/bin/zap \
   && chmod +x /usr/local/bin/burp /usr/local/bin/zap
 
+COPY dnsmasq-labs.conf /etc/dnsmasq.d/labs.conf
 COPY entrypoint-desktop.sh /usr/local/bin/entrypoint-desktop.sh
 COPY motd-desktop.sh /home/hacker/.motd.sh
 COPY wordlist.txt /home/hacker/wordlist.txt

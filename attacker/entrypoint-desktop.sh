@@ -10,6 +10,17 @@ PORT="${PORT:-3000}"
 TARGET="${TARGET:-}"
 export TARGET
 
+# In traefik mode, labs get *.labs.local hostnames. Parse the TARGET hostname and
+# add it to /etc/hosts pointing at host.docker.internal (the Docker gateway → Traefik).
+# *.localhost is special-cased by glibc to 127.0.0.1 (bypassing /etc/hosts), so we use
+# a non-localhost domain.
+if [ -n "$TARGET" ]; then
+  LAB_HOST=$(echo "$TARGET" | sed -E 's|^https?://||; s|[:/].*||')
+  if [ -n "$LAB_HOST" ] && [ "$LAB_HOST" != "localhost" ] && [ "$LAB_HOST" != "127.0.0.1" ]; then
+    su root -c "grep -q '$LAB_HOST' /etc/hosts || echo 'host.docker.internal $LAB_HOST' >> /etc/hosts" 2>/dev/null || true
+  fi
+fi
+
 # MOTD + prompt for every interactive shell (xfce4-terminal runs an interactive shell → .bashrc).
 cat > "$HOME/.bashrc" <<PROFILE
 export TARGET="${TARGET}"

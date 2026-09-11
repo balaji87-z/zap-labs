@@ -50,6 +50,8 @@ const NAMED = {
   star:   S('<path d="M12 3.5 14.6 9l6 .5-4.6 3.9 1.5 5.9L12 15.9 6.5 19.2 8 13.4 3.4 9.5l6-.5Z"/>', { fill: 'currentColor', sw: 1.2 }),
   bolt:   S('<path d="M13 2 4.5 13H11l-1 9 9.5-12H13Z"/>', { fill: 'currentColor', sw: 1.5 }),
   blood:  S('<path d="M12 3c.6 3 3 4.6 3.9 6.8A5 5 0 1 1 7 12c0-1 .4-1.9.9-2.5C9 11 10 11 10 11c-.5-2.6.6-6 2-8Z"/>', { fill: 'currentColor', sw: 1.5 }),
+  clock:  S('<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>'),
+  swords: S('<path d="M14.5 17.5 3 21"/><path d="M17 3l4.5 4.5"/><path d="M3 21l4.5-4.5"/><path d="M21 3l-4.5 4.5"/><path d="M21 3H17"/><path d="M21 3v4"/>'),
 };
 
 export function moduleIcon(id) { return MODULE_ICONS[id] || NAMED.target; }

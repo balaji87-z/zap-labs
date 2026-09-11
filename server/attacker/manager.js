@@ -117,11 +117,18 @@ async function removeBox(id) {
 }
 
 // Make a lab URL reachable from INSIDE the attacker container: a lab published on the
-// host as http://localhost:34xxx is reached via the Docker host gateway. Leaves any
-// non-localhost target (e.g. a traefik hostname) untouched.
+// host as http://localhost:34xxx is reached via the Docker host gateway. Relative paths
+// (traefik-mode proxy URLs like /api/labs/proxy/<token>/) are rewritten to an absolute
+// URL via the platform on host.docker.internal so the container's browser can load them.
 function reachableTarget(target) {
   if (!target) return '';
-  return String(target).replace(/^(https?:\/\/)(localhost|127\.0\.0\.1)(?=[:/]|$)/i, '$1host.docker.internal');
+  const t = String(target);
+  // Relative proxy URL (traefik mode) → absolute URL through the platform on the host gateway.
+  if (t.startsWith('/')) {
+    const port = process.env.PORT || 3000;
+    return `http://host.docker.internal:${port}${t}`;
+  }
+  return t.replace(/^(https?:\/\/)(localhost|127\.0\.0\.1)(?=[:/]|$)/i, '$1host.docker.internal');
 }
 
 // Serialize launches (capacity check + create/start are otherwise a TOCTOU window).
@@ -177,6 +184,17 @@ async function launchLocked(userId, target, vk, spec) {
   for (let attempt = 1; ; attempt++) {
     port = await pickPort();
     try {
+      // In traefik mode the target is a *.labs.localhost hostname. Add it to
+      // ExtraHosts so Firefox resolves it to the Docker gateway → Traefik.
+      const extraHosts = ['host.docker.internal:host-gateway'];
+      if (reachable) {
+        try {
+          const labHost = new URL(reachable).hostname;
+          if (labHost && !['localhost', '127.0.0.1', 'host.docker.internal'].includes(labHost)) {
+            extraHosts.push(`${labHost}:host-gateway`);
+          }
+        } catch { /* not a valid URL — skip */ }
+      }
       container = await docker.createContainer({
         Image: spec.image,
         Env: [`PORT=3000`, `TARGET=${reachable}`, `CONSOLE_TOKEN=${consoleToken}`],
@@ -194,7 +212,7 @@ async function launchLocked(userId, target, vk, spec) {
           PortBindings: { [CONTAINER_PORT]: [{ HostIp: PUBLISH_IP, HostPort: String(port) }] },
           NetworkMode: ATTACKER_NETWORK, // segment attacker boxes from the lab network
           // Reach host-published lab ports from inside the container.
-          ExtraHosts: ['host.docker.internal:host-gateway'],
+          ExtraHosts: extraHosts,
           Memory: spec.memoryMb * 1024 * 1024,
           NanoCpus: (vk === 'desktop' ? 15 : 5) * 1e8, // desktop gets 1.5 vCPU (GUI apps), terminal 0.5
           PidsLimit: spec.pidsLimit,

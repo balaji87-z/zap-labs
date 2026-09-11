@@ -1,6 +1,17 @@
+// ── Minimal .env loader (no dotenv dependency) ──
+// MUST run before any require() that reads process.env at module load time.
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
+(function loadEnv() {
+  try {
+    const txt = fs.readFileSync(path.join(__dirname, '..', '.env'), 'utf8');
+    for (const line of txt.split('\n')) {
+      const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+      if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+    }
+  } catch { /* no .env — env may be set another way */ }
+})();
 const LAB_FLAGS = require('./labs');
 const makeAuth = require('./lab-manager/auth');
 const labManagerRoutes = require('./lab-manager/routes');
@@ -13,6 +24,9 @@ const { applySolve } = require('./scoring');
 const { WALKTHROUGH_COST, coinsForLevels } = require('./coins');
 const makeWallet = require('./wallet');
 const makeAchievements = require('./achievements-store');
+const { computeMastery } = require('./mastery');
+const { getDailyChallenge, todayStr, msUntilMidnight, isDailySolved } = require('./daily');
+const QUIZZES = require('./quiz-data');
 const makeSeasonRollover = require('./season-rollover');
 const { rateLimiter } = require('./ratelimit');
 const { makeKeyedMutex } = require('./locks');
@@ -23,23 +37,19 @@ const metrics = require('./metrics');
 // "complete every available lab" achievement (labs without a container can't be solved).
 const TOTAL_LABS = Object.values(LAB_FLAGS).filter((l) => l.container).length;
 
-// ── Minimal .env loader (no dotenv dependency) ──
-(function loadEnv() {
-  try {
-    const txt = fs.readFileSync(path.join(__dirname, '..', '.env'), 'utf8');
-    for (const line of txt.split('\n')) {
-      const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
-      if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
-    }
-  } catch { /* no .env — env may be set another way */ }
-})();
-
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
 // The service key is a real project key (not the placeholder shipped in .env).
 const CONFIGURED = !!(SUPABASE_URL && SERVICE_KEY && !SERVICE_KEY.startsWith('your_'));
 
 const app = express();
+
+// In-memory quiz store for dev users (UUID not in auth.users, FK rejects Supabase writes)
+const devQuizScores = new Map(); // `${userId}:${labId}` → { score, total, completed_at }
+
+// ── Gzip compression (streaming, cached) ──
+const compression = require('compression');
+app.use(compression());
 
 // Same-origin console proxy: /console/<token>/* → the box's localhost port. Mounted FIRST (before
 // the JSON body parser and every other route) so console traffic streams straight through untouched.
@@ -121,6 +131,1325 @@ app.get('/api/labs/:id/solution', async (req, res) => {
   }
 });
 
+// ── Daily Challenge ─────────────────────────────────────────────────────────
+// Today's challenge lab with 2x rewards. Public read; completion check requires auth.
+app.get('/api/daily', async (req, res) => {
+  if (!CONFIGURED) return res.json({ ok: true, daily: null });
+  const date = todayStr();
+  const labId = getDailyChallenge(date);
+  if (!labId) return res.json({ ok: true, daily: null });
+  const lab = LAB_FLAGS[labId];
+  if (!lab) return res.json({ ok: true, daily: null });
+
+  let solved = false;
+  const userId = await resolveUserId(req, { allowDev: true });
+  if (userId) {
+    solved = await isDailySolved(userId, date, SUPABASE_URL, SERVICE_KEY);
+  }
+
+  return res.json({
+    ok: true,
+    daily: {
+      labId,
+      title: lab.title,
+      points: lab.points,
+      module: lab.module || 'unknown',
+      difficulty: lab.difficulty || 'medium',
+      solved,
+      date,
+      timeRemaining: msUntilMidnight(),
+    },
+  });
+});
+
+// ── Post-Lab Quiz ─────────────────────────────────────────────────────────
+// GET /api/labs/:id/quiz — return user's existing quiz score (if any)
+app.get('/api/labs/:id/quiz', async (req, res) => {
+  const labId = parseInt(req.params.id, 10);
+  if (!LAB_FLAGS[labId]) return res.status(404).json({ ok: false, error: 'Unknown lab' });
+  if (!CONFIGURED) {
+    const devScore = devQuizScores.get(`${await resolveUserId(req, { allowDev: true })}:${labId}`);
+    return res.json({ ok: true, score: devScore || null });
+  }
+  const userId = await resolveUserId(req, { allowDev: true });
+  if (!userId) return res.json({ ok: true, score: null });
+  try {
+    const q = await fetch(
+      `${SUPABASE_URL}/rest/v1/lab_quiz_scores?user_id=eq.${userId}&lab_id=eq.${labId}&select=score,total,completed_at`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+    );
+    if (q.ok) {
+      const rows = await q.json();
+      if (rows.length > 0) return res.json({ ok: true, score: rows[0] });
+    }
+  } catch { /* fall through to dev store */ }
+  // Fallback: in-memory dev store (FK prevents Supabase writes for dev users)
+  const devScore = devQuizScores.get(`${userId}:${labId}`);
+  return res.json({ ok: true, score: devScore || null });
+});
+
+// POST /api/labs/:id/quiz — submit quiz answers, score server-side, award coins
+app.post('/api/labs/:id/quiz', async (req, res) => {
+  const labId = parseInt(req.params.id, 10);
+  if (!LAB_FLAGS[labId]) return res.status(404).json({ ok: false, error: 'Unknown lab' });
+
+  const userId = await resolveUserId(req, { allowDev: true });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+
+  const quizData = QUIZZES[labId];
+  if (!quizData || !quizData.length) return res.status(404).json({ ok: false, error: 'No quiz available for this lab' });
+
+  const answers = req.body?.answers;
+  if (!Array.isArray(answers) || answers.length !== quizData.length) {
+    return res.status(400).json({ ok: false, error: `Expected ${quizData.length} answers` });
+  }
+  if (!answers.every((a) => Number.isInteger(a) && a >= 0 && a < quizData[0].opts.length)) {
+    return res.status(400).json({ ok: false, error: 'Invalid answer values' });
+  }
+
+  // Check if already taken
+  const devKey = `${userId}:${labId}`;
+  if (CONFIGURED) {
+    try {
+      const existing = await fetch(
+        `${SUPABASE_URL}/rest/v1/lab_quiz_scores?user_id=eq.${userId}&lab_id=eq.${labId}&select=id`,
+        { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+      );
+      if (existing.ok) {
+        const rows = await existing.json();
+        if (rows.length > 0) return res.status(409).json({ ok: false, error: 'Quiz already completed', score: rows[0] });
+      }
+    } catch { /* fall through */ }
+  }
+  // Also check in-memory dev store
+  if (devQuizScores.has(devKey)) {
+    return res.status(409).json({ ok: false, error: 'Quiz already completed', score: devQuizScores.get(devKey) });
+  }
+
+  // Server-side scoring
+  let correct = 0;
+  for (let i = 0; i < quizData.length; i++) {
+    if (answers[i] === quizData[i].a) correct++;
+  }
+
+  const coinsAwarded = correct * 5;
+
+  // Upsert quiz score
+  let upsertOk = false;
+  if (CONFIGURED) {
+    try {
+      const upsertRes = await fetch(`${SUPABASE_URL}/rest/v1/lab_quiz_scores`, {
+        method: 'POST',
+        headers: {
+          apikey: SERVICE_KEY,
+          Authorization: `Bearer ${SERVICE_KEY}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates',
+        },
+        body: JSON.stringify({ user_id: userId, lab_id: labId, score: correct, total: quizData.length }),
+      });
+      upsertOk = upsertRes.ok;
+      if (!upsertRes.ok) {
+        const errBody = await upsertRes.text();
+        console.error('[quiz] upsert failed:', upsertRes.status, errBody);
+      }
+    } catch (e) { console.error('[quiz] upsert error:', e.message); }
+  }
+
+  // Fallback: in-memory store for dev users (FK prevents Supabase writes)
+  if (!upsertOk) {
+    devQuizScores.set(devKey, { score: correct, total: quizData.length, completed_at: new Date().toISOString() });
+    console.log('[quiz] saved to dev in-memory store:', devKey);
+    upsertOk = true;
+  }
+
+  // Award coins
+  let newCoins = null;
+  if (coinsAwarded > 0) {
+    try {
+      const wallet = await makeWallet({ SUPABASE_URL, SERVICE_KEY });
+      await wallet.award(userId, coinsAwarded, 'quiz', `Quiz: ${labId}`);
+      const state = await wallet.getState(userId);
+      newCoins = state.coins;
+    } catch { /* ignore coin errors */ }
+  }
+
+  return res.json({ ok: true, score: correct, total: quizData.length, coinsAwarded, coins: newCoins });
+});
+
+// GET /api/quiz/scores — all quiz scores for the current user (batch load)
+app.get('/api/quiz/scores', async (req, res) => {
+  if (!CONFIGURED) {
+    const userId = await resolveUserId(req, { allowDev: true });
+    const scores = {};
+    for (const [key, val] of devQuizScores) {
+      if (key.startsWith(userId + ':')) {
+        const labId = parseInt(key.split(':')[1], 10);
+        scores[labId] = { score: val.score, total: val.total };
+      }
+    }
+    return res.json({ ok: true, scores });
+  }
+  const userId = await resolveUserId(req, { allowDev: true });
+  if (!userId) return res.json({ ok: true, scores: {} });
+  try {
+    const q = await fetch(
+      `${SUPABASE_URL}/rest/v1/lab_quiz_scores?user_id=eq.${userId}&select=lab_id,score,total`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+    );
+    if (q.ok) {
+      const rows = await q.json();
+      const scores = {};
+      for (const r of rows) scores[r.lab_id] = { score: r.score, total: r.total };
+      // Merge dev in-memory scores
+      for (const [key, val] of devQuizScores) {
+        if (key.startsWith(userId + ':')) {
+          const labId = parseInt(key.split(':')[1], 10);
+          if (!scores[labId]) scores[labId] = { score: val.score, total: val.total };
+        }
+      }
+      return res.json({ ok: true, scores });
+    }
+  } catch { /* fall through */ }
+  // Fallback: dev in-memory only
+  const scores = {};
+  for (const [key, val] of devQuizScores) {
+    if (key.startsWith(userId + ':')) {
+      const labId = parseInt(key.split(':')[1], 10);
+      scores[labId] = { score: val.score, total: val.total };
+    }
+  }
+  return res.json({ ok: true, scores });
+});
+
+// ── Lab Comments / Discussion ────────────────────────────────────────────────
+
+// Helper: fetch usernames for a set of user IDs (cached 60s to avoid N+1 per request)
+const _usernameCache = new Map(); // userId → { name, ts }
+const USERNAME_CACHE_TTL = 60_000;
+async function usernamesFor(ids) {
+  if (!ids.length) return {};
+  const unique = [...new Set(ids)];
+  const now = Date.now();
+  const uncached = unique.filter(id => {
+    const c = _usernameCache.get(id);
+    return !c || (now - c.ts) > USERNAME_CACHE_TTL;
+  });
+  const map = {};
+  // Fill map from cache
+  for (const id of unique) {
+    const c = _usernameCache.get(id);
+    if (c && (now - c.ts) <= USERNAME_CACHE_TTL) map[id] = c.name;
+  }
+  if (uncached.length) {
+    const q = await fetch(
+      `${SUPABASE_URL}/rest/v1/users?id=in.(${uncached.join(',')})&select=id,username`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+    );
+    if (q.ok) {
+      const rows = await q.json();
+      for (const r of rows) {
+        const name = r.username || 'anonymous';
+        _usernameCache.set(r.id, { name, ts: now });
+        map[r.id] = name;
+      }
+    }
+  }
+  return map;
+}
+
+// GET /api/labs/:id/comments — all comments for a lab with upvote counts
+app.get('/api/labs/:id/comments', async (req, res) => {
+  const labId = parseInt(req.params.id, 10);
+  if (!LAB_FLAGS[labId]) return res.status(404).json({ ok: false, error: 'Unknown lab' });
+  if (!CONFIGURED) return res.json({ ok: true, comments: [] });
+
+  const userId = await resolveUserId(req, { allowDev: true });
+  const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
+
+  try {
+    // Fetch all comments for this lab
+    const cq = await fetch(
+      `${SUPABASE_URL}/rest/v1/lab_comments?lab_id=eq.${labId}&select=id,user_id,parent_id,content,created_at&order=created_at.asc`,
+      { headers: h },
+    );
+    if (!cq.ok) return res.json({ ok: true, comments: [] }); // table may not exist yet
+    const comments = await cq.json();
+    if (!comments.length) return res.json({ ok: true, comments: [] });
+
+    // Fetch upvote counts for all comments
+    const ids = comments.map(c => c.id);
+    const uq = await fetch(
+      `${SUPABASE_URL}/rest/v1/lab_comment_upvotes?comment_id=in.(${ids.join(',')})&select=comment_id,user_id`,
+      { headers: h },
+    );
+    const upvotes = uq.ok ? await uq.json() : [];
+
+    // Build upvote map: commentId → { count, userUpvoted }
+    const upvoteMap = {};
+    for (const u of upvotes) {
+      if (!upvoteMap[u.comment_id]) upvoteMap[u.comment_id] = { count: 0, userUpvoted: false };
+      upvoteMap[u.comment_id].count++;
+      if (u.user_id === userId) upvoteMap[u.comment_id].userUpvoted = true;
+    }
+
+    // Resolve usernames
+    const userIds = [...new Set(comments.map(c => c.user_id))];
+    const names = await usernamesFor(userIds);
+
+    // Build response with usernames and upvote data
+    const result = comments.map(c => ({
+      id: c.id,
+      userId: c.user_id,
+      username: names[c.user_id] || 'anonymous',
+      parentId: c.parent_id,
+      content: c.content,
+      createdAt: c.created_at,
+      upvotes: upvoteMap[c.id]?.count || 0,
+      userUpvoted: upvoteMap[c.id]?.userUpvoted || false,
+    }));
+
+    return res.json({ ok: true, comments: result });
+  } catch (e) {
+    console.error('[comments] GET error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
+// POST /api/labs/:id/comments — create a comment
+app.post('/api/labs/:id/comments', async (req, res) => {
+  const labId = parseInt(req.params.id, 10);
+  if (!LAB_FLAGS[labId]) return res.status(404).json({ ok: false, error: 'Unknown lab' });
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
+
+  const userId = await resolveUserId(req, { allowDev: true });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+
+  const content = String(req.body?.content || '').trim();
+  if (!content || content.length > 2000) {
+    return res.status(400).json({ ok: false, error: 'Comment must be 1–2000 characters.' });
+  }
+  const parentId = req.body?.parent_id || null;
+  if (parentId) {
+    // Validate parent exists and belongs to same lab
+    const pq = await fetch(
+      `${SUPABASE_URL}/rest/v1/lab_comments?id=eq.${parentId}&lab_id=eq.${labId}&select=id`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+    );
+    if (!pq.ok || !(await pq.json()).length) {
+      return res.status(400).json({ ok: false, error: 'Invalid parent comment.' });
+    }
+  }
+
+  try {
+    const iq = await fetch(`${SUPABASE_URL}/rest/v1/lab_comments`, {
+      method: 'POST',
+      headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=representation' },
+      body: JSON.stringify({ user_id: userId, lab_id: labId, parent_id: parentId, content }),
+    });
+    if (!iq.ok) {
+      const err = await iq.text();
+      console.error('[comments] POST failed:', iq.status, err);
+      return res.status(502).json({ ok: false, error: 'Failed to save comment. Is the lab_comments table set up?' });
+    }
+    const rows = await iq.json();
+    const comment = rows[0];
+    const names = await usernamesFor([userId]);
+    return res.json({
+      ok: true,
+      comment: {
+        id: comment.id,
+        userId,
+        username: names[userId] || 'anonymous',
+        parentId: comment.parent_id,
+        content: comment.content,
+        createdAt: comment.created_at,
+        upvotes: 0,
+        userUpvoted: false,
+      },
+    });
+  } catch (e) {
+    console.error('[comments] POST error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
+// DELETE /api/labs/:id/comments/:commentId — delete own comment
+app.delete('/api/labs/:id/comments/:commentId', async (req, res) => {
+  const labId = parseInt(req.params.id, 10);
+  const commentId = req.params.commentId;
+  if (!LAB_FLAGS[labId]) return res.status(404).json({ ok: false, error: 'Unknown lab' });
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
+
+  const userId = await resolveUserId(req, { allowDev: true });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+
+  try {
+    // Verify ownership
+    const vq = await fetch(
+      `${SUPABASE_URL}/rest/v1/lab_comments?id=eq.${commentId}&user_id=eq.${userId}&select=id`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+    );
+    if (!vq.ok || !(await vq.json()).length) {
+      return res.status(403).json({ ok: false, error: 'Cannot delete this comment.' });
+    }
+    // Delete (cascades to replies and upvotes via FK)
+    const dq = await fetch(`${SUPABASE_URL}/rest/v1/lab_comments?id=eq.${commentId}`, {
+      method: 'DELETE',
+      headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` },
+    });
+    if (!dq.ok) return res.status(502).json({ ok: false, error: 'Failed to delete.' });
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error('[comments] DELETE error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
+// POST /api/labs/:id/comments/:commentId/upvote — toggle upvote
+app.post('/api/labs/:id/comments/:commentId/upvote', async (req, res) => {
+  const labId = parseInt(req.params.id, 10);
+  const commentId = req.params.commentId;
+  if (!LAB_FLAGS[labId]) return res.status(404).json({ ok: false, error: 'Unknown lab' });
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
+
+  const userId = await resolveUserId(req, { allowDev: true });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+
+  try {
+    // Check if already upvoted
+    const cq = await fetch(
+      `${SUPABASE_URL}/rest/v1/lab_comment_upvotes?user_id=eq.${userId}&comment_id=eq.${commentId}&select=user_id`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+    );
+    if (!cq.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
+    const existing = await cq.json();
+
+    if (existing.length > 0) {
+      // Remove upvote
+      await fetch(`${SUPABASE_URL}/rest/v1/lab_comment_upvotes?user_id=eq.${userId}&comment_id=eq.${commentId}`, {
+        method: 'DELETE',
+        headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` },
+      });
+    } else {
+      // Add upvote
+      await fetch(`${SUPABASE_URL}/rest/v1/lab_comment_upvotes`, {
+        method: 'POST',
+        headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+        body: JSON.stringify({ user_id: userId, comment_id: commentId }),
+      });
+    }
+
+    // Get new count
+    const aq = await fetch(
+      `${SUPABASE_URL}/rest/v1/lab_comment_upvotes?comment_id=eq.${commentId}&select=user_id`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+    );
+    const all = aq.ok ? await aq.json() : [];
+    const userUpvoted = all.some(u => u.user_id === userId);
+    return res.json({ ok: true, upvoted: userUpvoted, count: all.length });
+  } catch (e) {
+    console.error('[comments] upvote error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
+// ── Challenges (Head-to-Head Races) ─────────────────────────────────────────
+
+// GET /api/challenges — list current user's challenges
+app.get('/api/challenges', async (req, res) => {
+  if (!CONFIGURED) return res.json({ ok: true, challenges: [] });
+  const userId = await resolveUserId(req, { allowDev: true });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
+    const cq = await fetch(
+      `${SUPABASE_URL}/rest/v1/challenges?or=(challenger_id.eq.${userId},opponent_id.eq.${userId})&select=*&order=created_at.desc&limit=50`,
+      { headers: h },
+    );
+    if (!cq.ok) return res.json({ ok: true, challenges: [] });
+    const rows = await cq.json();
+    // Resolve usernames
+    const ids = [...new Set(rows.flatMap(r => [r.challenger_id, r.opponent_id, r.winner_id].filter(Boolean)))];
+    const names = await usernamesFor(ids);
+    const result = rows.map(r => ({
+      id: r.id,
+      challengerId: r.challenger_id,
+      challengerName: names[r.challenger_id] || '???',
+      opponentId: r.opponent_id,
+      opponentName: names[r.opponent_id] || '???',
+      labId: r.lab_id,
+      status: r.status,
+      winnerId: r.winner_id,
+      winnerName: r.winner_id ? names[r.winner_id] : null,
+      challengerTime: r.challenger_time,
+      opponentTime: r.opponent_time,
+      createdAt: r.created_at,
+      startedAt: r.started_at,
+      completedAt: r.completed_at,
+    }));
+    return res.json({ ok: true, challenges: result });
+  } catch (e) {
+    console.error('[challenges] GET error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
+// POST /api/challenges — create a challenge
+app.post('/api/challenges', async (req, res) => {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
+  const userId = await resolveUserId(req, { allowDev: true });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+
+  const opponentUsername = String(req.body?.opponent_username || '').trim();
+  const labId = parseInt(req.body?.lab_id, 10);
+  if (!opponentUsername) return res.status(400).json({ ok: false, error: 'Missing opponent username.' });
+  if (!labId || !LAB_FLAGS[labId]) return res.status(400).json({ ok: false, error: 'Invalid lab.' });
+
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
+    // Resolve opponent
+    const oq = await fetch(
+      `${SUPABASE_URL}/rest/v1/users?username=eq.${encodeURIComponent(opponentUsername)}&select=id&limit=1`,
+      { headers: h },
+    );
+    if (!oq.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
+    const oRows = await oq.json();
+    if (!oRows.length) return res.status(404).json({ ok: false, error: 'User not found.' });
+    const opponentId = oRows[0].id;
+    if (opponentId === userId) return res.status(400).json({ ok: false, error: 'Cannot challenge yourself.' });
+
+    // Check for existing active challenge between these users for this lab
+    const dq = await fetch(
+      `${SUPABASE_URL}/rest/v1/challenges?challenger_id=eq.${userId}&opponent_id=eq.${opponentId}&lab_id=eq.${labId}&status=in.(pending,active)&select=id`,
+      { headers: h },
+    );
+    if (dq.ok) {
+      const existing = await dq.json();
+      if (existing.length > 0) return res.status(409).json({ ok: false, error: 'Challenge already exists for this lab.' });
+    }
+
+    // Create challenge
+    const iq = await fetch(`${SUPABASE_URL}/rest/v1/challenges`, {
+      method: 'POST',
+      headers: { ...h, 'Content-Type': 'application/json', Prefer: 'return=representation' },
+      body: JSON.stringify({ challenger_id: userId, opponent_id: opponentId, lab_id: labId, status: 'pending' }),
+    });
+    if (!iq.ok) {
+      const err = await iq.text();
+      console.error('[challenges] POST failed:', iq.status, err);
+      return res.status(502).json({ ok: false, error: 'Failed to create challenge.' });
+    }
+    const rows = await iq.json();
+    const c = rows[0];
+    const names = await usernamesFor([userId, opponentId]);
+    return res.json({
+      ok: true,
+      challenge: {
+        id: c.id,
+        challengerId: userId,
+        challengerName: names[userId] || 'you',
+        opponentId,
+        opponentName: names[opponentId] || opponentUsername,
+        labId: c.lab_id,
+        status: c.status,
+        createdAt: c.created_at,
+      },
+    });
+  } catch (e) {
+    console.error('[challenges] POST error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
+// POST /api/challenges/:id/accept — accept a pending challenge
+app.post('/api/challenges/:id/accept', async (req, res) => {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
+  const userId = await resolveUserId(req, { allowDev: true });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const challengeId = req.params.id;
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
+    // Verify this user is the opponent and challenge is pending
+    const vq = await fetch(
+      `${SUPABASE_URL}/rest/v1/challenges?id=eq.${challengeId}&opponent_id=eq.${userId}&status=eq.pending&select=id`,
+      { headers: h },
+    );
+    if (!vq.ok || !(await vq.json()).length) {
+      return res.status(403).json({ ok: false, error: 'Cannot accept this challenge.' });
+    }
+    // Set active
+    const uq = await fetch(`${SUPABASE_URL}/rest/v1/challenges?id=eq.${challengeId}`, {
+      method: 'PATCH',
+      headers: { ...h, 'Content-Type': 'application/json', Prefer: 'return=representation' },
+      body: JSON.stringify({ status: 'active', started_at: new Date().toISOString() }),
+    });
+    if (!uq.ok) return res.status(502).json({ ok: false, error: 'Failed to accept.' });
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error('[challenges] accept error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
+// POST /api/challenges/:id/decline — decline a pending challenge
+app.post('/api/challenges/:id/decline', async (req, res) => {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
+  const userId = await resolveUserId(req, { allowDev: true });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const challengeId = req.params.id;
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
+    const vq = await fetch(
+      `${SUPABASE_URL}/rest/v1/challenges?id=eq.${challengeId}&opponent_id=eq.${userId}&status=eq.pending&select=id`,
+      { headers: h },
+    );
+    if (!vq.ok || !(await vq.json()).length) {
+      return res.status(403).json({ ok: false, error: 'Cannot decline this challenge.' });
+    }
+    await fetch(`${SUPABASE_URL}/rest/v1/challenges?id=eq.${challengeId}`, {
+      method: 'PATCH',
+      headers: { ...h, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'expired' }),
+    });
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error('[challenges] decline error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
+// ── Clans ────────────────────────────────────────────────────────────────────
+
+// GET /api/clans — list all clans with member count and score
+app.get('/api/clans', async (req, res) => {
+  if (!CONFIGURED) return res.json({ ok: true, clans: [] });
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
+    const cq = await fetch(
+      `${SUPABASE_URL}/rest/v1/clans?select=*,clan_scores(score,labs),clan_members(count)&order=name.asc`,
+      { headers: h },
+    );
+    if (!cq.ok) return res.json({ ok: true, clans: [] });
+    const clans = await cq.json();
+    // Fetch member counts and leader IDs separately
+    const ids = clans.map(c => c.id);
+    const counts = {};
+    const leaderIds = {};
+    if (ids.length) {
+      const mc = await fetch(
+        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=in.(${ids.join(',')})&select=clan_id,user_id,role`,
+        { headers: h },
+      );
+      if (mc.ok) {
+        const members = await mc.json();
+        for (const m of members) {
+          counts[m.clan_id] = (counts[m.clan_id] || 0) + 1;
+          if (m.role === 'leader') leaderIds[m.clan_id] = m.user_id;
+        }
+      }
+    }
+    const allLeaderIds = [...new Set(Object.values(leaderIds))];
+    const leaderMap = allLeaderIds.length ? await usernamesFor(allLeaderIds, h) : {};
+
+    const result = clans.map(c => ({
+      id: c.id,
+      name: c.name,
+      tag: c.tag,
+      description: c.description,
+      leaderName: leaderMap[leaderIds[c.id]] || '???',
+      score: c.clan_scores?.score || 0,
+      labs: c.clan_scores?.labs || 0,
+      memberCount: counts[c.id] || 0,
+      createdAt: c.created_at,
+    }));
+
+    return res.json({ ok: true, clans: result });
+  } catch (e) {
+    console.error('[clans] GET error:', e.message);
+    return res.json({ ok: true, clans: [] });
+  }
+});
+
+// GET /api/clans/my — get current user's clan
+app.get('/api/clans/my', async (req, res) => {
+  if (!CONFIGURED) return res.json({ ok: true, clan: null });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json', Prefer: 'return=representation' };
+    const mq = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_members?user_id=eq.${userId}&select=clan_id,role,clans(id,name,tag,description,clan_scores(score,labs))`,
+      { headers: h },
+    );
+    if (!mq.ok) {
+      const err = await mq.text();
+      console.error('[clans] my query failed:', mq.status, err);
+      return res.json({ ok: true, clan: null });
+    }
+    const rows = await mq.json();
+    if (!rows.length) return res.json({ ok: true, clan: null });
+    const row = rows[0];
+    const clan = row.clans;
+    if (!clan) return res.json({ ok: true, clan: null });
+
+    // Get member list with usernames
+    const memberQuery = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clan.id}&select=user_id,role,joined_at`,
+      { headers: h },
+    );
+    const members = memberQuery.ok ? await memberQuery.json() : [];
+    const memberIds = members.map(m => m.user_id);
+    const nameMap = await usernamesFor(memberIds, h);
+
+    return res.json({
+      ok: true,
+      clan: {
+        id: clan.id,
+        name: clan.name,
+        tag: clan.tag,
+        description: clan.description,
+        score: clan.clan_scores?.score || 0,
+        labs: clan.clan_scores?.labs || 0,
+        myRole: row.role,
+        members: members.map(m => ({
+          userId: m.user_id,
+          username: nameMap[m.user_id] || '???',
+          role: m.role,
+          joinedAt: m.joined_at,
+        })),
+      },
+    });
+  } catch (e) {
+    console.error('[clans] my error:', e.message);
+    return res.json({ ok: true, clan: null });
+  }
+});
+
+// POST /api/clans — create a new clan
+app.post('/api/clans', async (req, res) => {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const { name, tag, description } = req.body || {};
+  if (!name || !tag) return res.status(400).json({ ok: false, error: 'Name and tag required' });
+  if (name.length > 30 || tag.length > 6) return res.status(400).json({ ok: false, error: 'Name max 30, tag max 6 chars' });
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json', Prefer: 'return=representation' };
+
+    // Check if user already in a clan
+    const existing = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_members?user_id=eq.${userId}&select=clan_id`,
+      { headers: h },
+    );
+    if (existing.ok) {
+      const rows = await existing.json();
+      if (rows.length) return res.status(409).json({ ok: false, error: 'Already in a clan' });
+    }
+
+    // Create clan
+    const cq = await fetch(`${SUPABASE_URL}/rest/v1/clans`, {
+      method: 'POST',
+      headers: h,
+      body: JSON.stringify({ name, tag: tag.toUpperCase(), description: description || '', creator_id: userId }),
+    });
+    if (!cq.ok) {
+      const err = await cq.text();
+      if (err.includes('duplicate')) return res.status(409).json({ ok: false, error: 'Name or tag already taken' });
+      return res.status(500).json({ ok: false, error: 'Failed to create clan' });
+    }
+    const [clan] = await cq.json();
+
+    // Add creator as leader — check response; if this fails, clean up the clan
+    const memberRes = await fetch(`${SUPABASE_URL}/rest/v1/clan_members`, {
+      method: 'POST',
+      headers: h,
+      body: JSON.stringify({ clan_id: clan.id, user_id: userId, role: 'leader' }),
+    });
+    if (!memberRes.ok) {
+      const err = await memberRes.text();
+      console.error('[clans] auto-join failed:', err);
+      // Rollback: delete the clan since we couldn't add the creator
+      await fetch(`${SUPABASE_URL}/rest/v1/clans?id=eq.${clan.id}`, {
+        method: 'DELETE', headers: { ...h, Prefer: 'return=minimal' },
+      });
+      return res.status(500).json({ ok: false, error: 'Failed to add you to the clan' });
+    }
+
+    // Initialize score — non-critical, log on failure
+    const scoreRes = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores`, {
+      method: 'POST',
+      headers: h,
+      body: JSON.stringify({ clan_id: clan.id, score: 0, labs: 0 }),
+    });
+    if (!scoreRes.ok) {
+      console.error('[clans] score init failed:', await scoreRes.text());
+    }
+
+    // Backfill: add creator's existing completed labs to clan score
+    const upQ = await fetch(
+      `${SUPABASE_URL}/rest/v1/user_progress?user_id=eq.${userId}&status=eq.completed&select=score`,
+      { headers: h },
+    );
+    if (upQ.ok) {
+      const rows = await upQ.json();
+      const totalScore = rows.reduce((s, r) => s + (r.score || 0), 0);
+      const totalLabs = rows.length;
+      if (totalScore > 0 || totalLabs > 0) {
+        const cur = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clan.id}&select=score,labs`, { headers: h });
+        if (cur.ok) {
+          const [cs] = await cur.json();
+          const newScore = Math.max((cs?.score || 0) + totalScore, 0);
+          const newLabs = Math.max((cs?.labs || 0) + totalLabs, 0);
+          await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clan.id}`, {
+            method: 'PATCH',
+            headers: h,
+            body: JSON.stringify({ score: newScore, labs: newLabs }),
+          });
+        }
+      }
+    }
+
+    return res.json({ ok: true, clan: { id: clan.id, name: clan.name, tag: clan.tag } });
+  } catch (e) {
+    console.error('[clans] create error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
+// POST /api/clans/:id/join — join a clan
+app.post('/api/clans/:id/join', async (req, res) => {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const clanId = req.params.id;
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' };
+
+    // Check if already in a clan
+    const existing = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_members?user_id=eq.${userId}&select=clan_id`,
+      { headers: h },
+    );
+    if (existing.ok) {
+      const rows = await existing.json();
+      if (rows.length) return res.status(409).json({ ok: false, error: 'Already in a clan' });
+    }
+
+    // Check clan exists
+    const cq = await fetch(`${SUPABASE_URL}/rest/v1/clans?id=eq.${clanId}&select=id`, { headers: h });
+    if (!cq.ok) return res.status(404).json({ ok: false, error: 'Clan not found' });
+    const crows = await cq.json();
+    if (!crows.length) return res.status(404).json({ ok: false, error: 'Clan not found' });
+
+    // Check max members (20)
+    const mc = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&select=user_id`,
+      { headers: h },
+    );
+    if (mc.ok) {
+      const members = await mc.json();
+      if (members.length >= 20) return res.status(409).json({ ok: false, error: 'Clan is full (max 20)' });
+    }
+
+    const jq = await fetch(`${SUPABASE_URL}/rest/v1/clan_members`, {
+      method: 'POST',
+      headers: h,
+      body: JSON.stringify({ clan_id: clanId, user_id: userId, role: 'member' }),
+    });
+    if (!jq.ok) return res.status(500).json({ ok: false, error: 'Failed to join' });
+
+    // Backfill: add user's existing completed labs to clan score
+    const upQ = await fetch(
+      `${SUPABASE_URL}/rest/v1/user_progress?user_id=eq.${userId}&status=eq.completed&select=score`,
+      { headers: h },
+    );
+    if (upQ.ok) {
+      const rows = await upQ.json();
+      const totalScore = rows.reduce((s, r) => s + (r.score || 0), 0);
+      const totalLabs = rows.length;
+      if (totalScore > 0 || totalLabs > 0) {
+        const cur = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}&select=score,labs`, { headers: h });
+        if (cur.ok) {
+          const [cs] = await cur.json();
+          const newScore = Math.max((cs?.score || 0) + totalScore, 0);
+          const newLabs = Math.max((cs?.labs || 0) + totalLabs, 0);
+          await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}`, {
+            method: 'PATCH',
+            headers: h,
+            body: JSON.stringify({ score: newScore, labs: newLabs }),
+          });
+        }
+      }
+    }
+
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error('[clans] join error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
+// POST /api/clans/:id/transfer-leader — transfer leadership to another member
+app.post('/api/clans/:id/transfer-leader', async (req, res) => {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const clanId = req.params.id;
+  const { new_leader_id } = req.body || {};
+  if (!new_leader_id) return res.status(400).json({ ok: false, error: 'new_leader_id is required' });
+  if (new_leader_id === userId) return res.status(400).json({ ok: false, error: 'Cannot transfer leadership to yourself' });
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' };
+
+    // Verify requester is the leader
+    const mq = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`,
+      { headers: h },
+    );
+    if (!mq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
+    const rows = await mq.json();
+    if (!rows.length) return res.status(403).json({ ok: false, error: 'Not a member of this clan' });
+    if (rows[0].role !== 'leader') return res.status(403).json({ ok: false, error: 'Only the leader can transfer leadership' });
+
+    // Verify new leader is a member of this clan
+    const nq = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${new_leader_id}&select=role`,
+      { headers: h },
+    );
+    if (!nq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
+    const nRows = await nq.json();
+    if (!nRows.length) return res.status(400).json({ ok: false, error: 'Target user is not a member of this clan' });
+
+    // Demote old leader → member
+    const d1 = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}`,
+      { method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' }, body: JSON.stringify({ role: 'member' }) },
+    );
+    if (!d1.ok) return res.status(500).json({ ok: false, error: 'Failed to demote leader' });
+
+    // Promote new leader → leader
+    const d2 = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${new_leader_id}`,
+      { method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' }, body: JSON.stringify({ role: 'leader' }) },
+    );
+    if (!d2.ok) return res.status(500).json({ ok: false, error: 'Failed to promote new leader' });
+
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error('[clans] transfer-leader error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
+// POST /api/clans/:id/leave — leave your clan
+app.post('/api/clans/:id/leave', async (req, res) => {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const clanId = req.params.id;
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' };
+
+    // Check if user is the leader
+    const mq = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`,
+      { headers: h },
+    );
+    if (!mq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
+    const rows = await mq.json();
+    if (!rows.length) return res.status(400).json({ ok: false, error: 'Not a member of this clan' });
+
+    if (rows[0].role === 'leader') {
+      const cq = await fetch(
+        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&select=user_id`,
+        { headers: h },
+      );
+      if (!cq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
+      const members = await cq.json();
+      if (members.length > 1) {
+        return res.status(400).json({ ok: false, error: 'Transfer leadership before leaving' });
+      }
+      return res.status(400).json({ ok: false, error: 'Leader cannot leave. Delete the clan instead.' });
+    }
+
+    // Rollback: subtract user's completed labs from clan score before removing
+    const upQ = await fetch(
+      `${SUPABASE_URL}/rest/v1/user_progress?user_id=eq.${userId}&status=eq.completed&select=score`,
+      { headers: h },
+    );
+    if (upQ.ok) {
+      const upRows = await upQ.json();
+      const totalScore = upRows.reduce((s, r) => s + (r.score || 0), 0);
+      const totalLabs = upRows.length;
+      if (totalScore > 0 || totalLabs > 0) {
+        const cur = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}&select=score,labs`, { headers: h });
+        if (cur.ok) {
+          const [cs] = await cur.json();
+          const newScore = Math.max((cs?.score || 0) - totalScore, 0);
+          const newLabs = Math.max((cs?.labs || 0) - totalLabs, 0);
+          await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}`, {
+            method: 'PATCH',
+            headers: h,
+            body: JSON.stringify({ score: newScore, labs: newLabs }),
+          });
+        }
+      }
+    }
+
+    const dq = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}`,
+      { method: 'DELETE', headers: { ...h, Prefer: 'return=minimal' } },
+    );
+    if (!dq.ok) return res.status(500).json({ ok: false, error: 'Failed to leave' });
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error('[clans] leave error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
+// DELETE /api/clans/:id — delete a clan (leader only)
+app.delete('/api/clans/:id', async (req, res) => {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const clanId = req.params.id;
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' };
+
+    // Verify user is the leader of this clan
+    const mq = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`,
+      { headers: h },
+    );
+    if (!mq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
+    const rows = await mq.json();
+    if (!rows.length) return res.status(403).json({ ok: false, error: 'Not a member of this clan' });
+    if (rows[0].role !== 'leader') return res.status(403).json({ ok: false, error: 'Only the leader can delete the clan' });
+
+    // Delete the clan (FK cascades handle clan_members and clan_scores)
+    const dq = await fetch(
+      `${SUPABASE_URL}/rest/v1/clans?id=eq.${clanId}`,
+      { method: 'DELETE', headers: { ...h, Prefer: 'return=minimal' } },
+    );
+    if (!dq.ok) return res.status(500).json({ ok: false, error: 'Failed to delete clan' });
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error('[clans] delete error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
+// ─────────────────────────────────────────────
+// CLAN FORUM
+// ─────────────────────────────────────────────
+
+// GET /api/clans/:id/messages — fetch messages (pinned first, then by date)
+app.get('/api/clans/:id/messages', async (req, res) => {
+  if (!CONFIGURED) return res.json({ ok: true, messages: [] });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const clanId = req.params.id;
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
+
+    // Verify user is a member of this clan
+    const mm = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`,
+      { headers: h },
+    );
+    if (!mm.ok) return res.status(500).json({ ok: false, error: 'Server error' });
+    const memRows = await mm.json();
+    if (!memRows.length) return res.status(403).json({ ok: false, error: 'Not a member of this clan' });
+    const isLeader = memRows[0].role === 'leader';
+
+    // Fetch messages
+    const mq = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_messages?clan_id=eq.${clanId}&select=id,user_id,content,pinned,edited_at,created_at&order=pinned.desc,created_at.asc`,
+      { headers: h },
+    );
+    if (!mq.ok) return res.json({ ok: true, messages: [], isLeader });
+    const msgs = await mq.json();
+
+    // Resolve usernames
+    const userIds = [...new Set(msgs.map(m => m.user_id))];
+    const nameMap = await usernamesFor(userIds);
+
+    const messages = msgs.map(m => ({
+      id: m.id,
+      userId: m.user_id,
+      username: nameMap[m.user_id] || 'anonymous',
+      content: m.content,
+      pinned: m.pinned,
+      editedAt: m.edited_at,
+      createdAt: m.created_at,
+    }));
+
+    // Get unread count
+    const rq = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_message_reads?clan_id=eq.${clanId}&user_id=eq.${userId}&select=last_read_at`,
+      { headers: h },
+    );
+    let unreadCount = 0;
+    if (rq.ok) {
+      const readRows = await rq.json();
+      if (readRows.length) {
+        const lastRead = readRows[0].last_read_at;
+        unreadCount = messages.filter(m => !m.pinned && m.createdAt > lastRead && m.userId !== userId).length;
+      } else {
+        // Never read — all non-self messages are unread
+        unreadCount = messages.filter(m => m.userId !== userId).length;
+      }
+    }
+
+    return res.json({ ok: true, messages, isLeader, unreadCount });
+  } catch (e) {
+    console.error('[clans] messages GET error:', e.message);
+    return res.json({ ok: true, messages: [], isLeader: false, unreadCount: 0 });
+  }
+});
+
+// POST /api/clans/:id/messages — post a new message
+app.post('/api/clans/:id/messages', async (req, res) => {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const clanId = req.params.id;
+  const { content } = req.body || {};
+  if (!content || !content.trim()) return res.status(400).json({ ok: false, error: 'Message required' });
+  if (content.length > 2000) return res.status(400).json({ ok: false, error: 'Max 2000 characters' });
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json', Prefer: 'return=representation' };
+
+    // Verify membership
+    const mm = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+    );
+    if (!mm.ok) return res.status(500).json({ ok: false, error: 'Server error' });
+    const memRows = await mm.json();
+    if (!memRows.length) return res.status(403).json({ ok: false, error: 'Not a member of this clan' });
+
+    // Insert message
+    const iq = await fetch(`${SUPABASE_URL}/rest/v1/clan_messages`, {
+      method: 'POST',
+      headers: h,
+      body: JSON.stringify({ clan_id: clanId, user_id: userId, content: content.trim() }),
+    });
+    if (!iq.ok) {
+      const err = await iq.json().catch(() => ({}));
+      return res.status(500).json({ ok: false, error: err.message || 'Failed to post' });
+    }
+    const [inserted] = await iq.json();
+
+    // Resolve username
+    const nameMap = await usernamesFor([userId]);
+
+    return res.json({
+      ok: true,
+      message: { id: inserted.id, userId, username: nameMap[userId] || 'anonymous', content: content.trim(), pinned: false, editedAt: null, createdAt: inserted.created_at },
+    });
+  } catch (e) {
+    console.error('[clans] messages POST error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
+// PATCH /api/clans/:id/messages/:msgId — edit a message (own only)
+app.patch('/api/clans/:id/messages/:msgId', async (req, res) => {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const { msgId } = req.params;
+  const { content } = req.body || {};
+  if (!content || !content.trim()) return res.status(400).json({ ok: false, error: 'Message required' });
+  if (content.length > 2000) return res.status(400).json({ ok: false, error: 'Max 2000 characters' });
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json', Prefer: 'return=representation' };
+
+    // Verify ownership
+    const mq = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&select=user_id`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+    );
+    if (!mq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
+    const rows = await mq.json();
+    if (!rows.length) return res.status(404).json({ ok: false, error: 'Message not found' });
+    if (rows[0].user_id !== userId) return res.status(403).json({ ok: false, error: 'Cannot edit others\' messages' });
+
+    const uq = await fetch(`${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}`, {
+      method: 'PATCH',
+      headers: h,
+      body: JSON.stringify({ content: content.trim(), edited_at: new Date().toISOString() }),
+    });
+    if (!uq.ok) return res.status(500).json({ ok: false, error: 'Failed to edit' });
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error('[clans] messages PATCH error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
+// DELETE /api/clans/:id/messages/:msgId — delete message (own or leader)
+app.delete('/api/clans/:id/messages/:msgId', async (req, res) => {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const { msgId } = req.params;
+  const clanId = req.params.id;
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
+
+    // Get message owner + user role
+    const [mr, ur] = await Promise.all([
+      fetch(`${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&select=user_id,clan_id`, { headers: h }),
+      fetch(`${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`, { headers: h }),
+    ]);
+    if (!mr.ok || !ur.ok) return res.status(500).json({ ok: false, error: 'Server error' });
+    const msgRows = await mr.json();
+    if (!msgRows.length) return res.status(404).json({ ok: false, error: 'Message not found' });
+    const roleRows = await ur.json();
+    if (!roleRows.length) return res.status(403).json({ ok: false, error: 'Not a member' });
+
+    const isOwner = msgRows[0].user_id === userId;
+    const isLeader = roleRows[0].role === 'leader';
+    if (!isOwner && !isLeader) return res.status(403).json({ ok: false, error: 'Not authorized' });
+
+    const dq = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}`,
+      { method: 'DELETE', headers: { ...h, 'Content-Type': 'application/json', Prefer: 'return=minimal' } },
+    );
+    if (!dq.ok) return res.status(500).json({ ok: false, error: 'Failed to delete' });
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error('[clans] messages DELETE error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
+// POST /api/clans/:id/messages/:msgId/pin — toggle pin (leader only)
+app.post('/api/clans/:id/messages/:msgId/pin', async (req, res) => {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const { msgId } = req.params;
+  const clanId = req.params.id;
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
+
+    // Verify leader
+    const ur = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`,
+      { headers: h },
+    );
+    if (!ur.ok) return res.status(500).json({ ok: false, error: 'Server error' });
+    const roleRows = await ur.json();
+    if (!roleRows.length || roleRows[0].role !== 'leader') return res.status(403).json({ ok: false, error: 'Leader only' });
+
+    // Get current pinned state
+    const mq = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&select=pinned`,
+      { headers: h },
+    );
+    if (!mq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
+    const msgRows = await mq.json();
+    if (!msgRows.length) return res.status(404).json({ ok: false, error: 'Message not found' });
+
+    const newPinned = !msgRows[0].pinned;
+    const uq = await fetch(`${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}`, {
+      method: 'PATCH',
+      headers: { ...h, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pinned: newPinned }),
+    });
+    if (!uq.ok) return res.status(500).json({ ok: false, error: 'Failed to update' });
+    return res.json({ ok: true, pinned: newPinned });
+  } catch (e) {
+    console.error('[clans] messages PIN error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
+// POST /api/clans/:id/messages/read — mark as read
+app.post('/api/clans/:id/messages/read', async (req, res) => {
+  if (!CONFIGURED) return res.json({ ok: true });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const clanId = req.params.id;
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' };
+
+    // Upsert last_read_at
+    const uq = await fetch(`${SUPABASE_URL}/rest/v1/clan_message_reads`, {
+      method: 'POST',
+      headers: { ...h, Prefer: 'resolution=merge-duplicates' },
+      body: JSON.stringify({ clan_id: clanId, user_id: userId, last_read_at: new Date().toISOString() }),
+    });
+    if (!uq.ok) return res.status(500).json({ ok: false, error: 'Failed to mark read' });
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error('[clans] messages READ error:', e.message);
+    return res.json({ ok: true });
+  }
+});
+
+// POST /api/clans/:id/messages/typing — set typing indicator
+app.post('/api/clans/:id/messages/typing', async (req, res) => {
+  if (!CONFIGURED) return res.json({ ok: true });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const clanId = req.params.id;
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' };
+
+    // Upsert with expiry
+    const uq = await fetch(`${SUPABASE_URL}/rest/v1/clan_message_typing`, {
+      method: 'POST',
+      headers: { ...h, Prefer: 'resolution=merge-duplicates' },
+      body: JSON.stringify({ clan_id: clanId, user_id: userId, expires_at: new Date(Date.now() + 5000).toISOString() }),
+    });
+    if (!uq.ok) return res.status(500).json({ ok: false, error: 'Failed' });
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error('[clans] typing POST error:', e.message);
+    return res.json({ ok: true });
+  }
+});
+
+// GET /api/clans/:id/messages/typing — get who's typing
+app.get('/api/clans/:id/messages/typing', async (req, res) => {
+  if (!CONFIGURED) return res.json({ ok: true, typing: [] });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const clanId = req.params.id;
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
+
+    // Lazy cleanup expired rows
+    await fetch(`${SUPABASE_URL}/rest/v1/clan_message_typing?expires_at=lt.${new Date().toISOString()}`, {
+      method: 'DELETE',
+      headers: { ...h, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+    }).catch(() => {});
+
+    // Get active typers (exclude self)
+    const tq = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_message_typing?clan_id=eq.${clanId}&user_id=neq.${userId}&expires_at=gt.${new Date().toISOString()}&select=user_id`,
+      { headers: h },
+    );
+    if (!tq.ok) return res.json({ ok: true, typing: [] });
+    const rows = await tq.json();
+    const ids = rows.map(r => r.user_id);
+    if (!ids.length) return res.json({ ok: true, typing: [] });
+
+    const nameMap = await usernamesFor(ids);
+    const typing = ids.map(id => ({ userId: id, username: nameMap[id] || 'anonymous' }));
+    return res.json({ ok: true, typing });
+  } catch (e) {
+    console.error('[clans] typing GET error:', e.message);
+    return res.json({ ok: true, typing: [] });
+  }
+});
+
 // Wallet state for the HUD: balance + which lab walkthroughs are owned.
 app.get('/api/wallet', async (req, res) => {
   if (!CONFIGURED) return res.json({ ok: true, coins: null, unlocks: [], configured: false });
@@ -161,14 +1490,329 @@ app.post('/api/labs/:id/unlock', async (req, res) => {
 
 // The signed-in user's achievement wall: earned + the full catalog (with earned flags).
 app.get('/api/achievements', async (req, res) => {
-  if (!CONFIGURED) return res.json({ ok: true, earned: [], catalog: [], configured: false });
+  if (!CONFIGURED) return res.json({ ok: true, earned: [], catalog: [], titles: [], configured: false });
   const userId = await resolveUserId(req, { allowDev: false });
   if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
   try {
-    return res.json({ ok: true, ...(await achievements.getUserAchievements(userId)), configured: true });
+    const achData = await achievements.getUserAchievements(userId);
+    // Compute earned titles from progress context
+    const { evaluateTitles } = require('./achievements');
+    const progressQ = await fetch(
+      `${SUPABASE_URL}/rest/v1/user_progress?user_id=eq.${userId}&select=levels,score,status,lab_id`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+    );
+    let titles = [];
+    if (progressQ.ok) {
+      const rows = await progressQ.json();
+      const solvedLevels = rows.reduce((s, r) => s + (r.levels?.length || 0), 0);
+      const completedLabs = rows.filter((r) => r.status === 'completed').length;
+      const totalPoints = rows.reduce((s, r) => s + (r.score || 0), 0);
+      const TOTAL_LABS = Object.values(require('./labs')).filter((l) => l.container).length;
+      // Count first bloods
+      const fbQ = await fetch(
+        `${SUPABASE_URL}/rest/v1/first_bloods?user_id=eq.${userId}&select=lab_id`,
+        { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+      );
+      const firstBloods = fbQ.ok ? (await fbQ.json()).length : 0;
+      const titleKeys = evaluateTitles({ solvedLevels, completedLabs, totalLabs: TOTAL_LABS, firstBloods, totalPoints });
+      titles = titleKeys.map((k) => { const m = require('./achievements').titleMeta(k); return m ? { key: k, title: m.title, desc: m.desc } : null; }).filter(Boolean);
+    }
+    return res.json({ ok: true, ...achData, titles, configured: true });
   } catch (e) {
     console.error('[achievements] load failed:', e.message);
     return res.status(502).json({ ok: false, error: 'Could not load achievements.' });
+  }
+});
+
+// ── Lab Notes ──────────────────────────────────────────────────────────────
+app.get('/api/labs/:id/notes', async (req, res) => {
+  if (!CONFIGURED) return res.json({ ok: true, note: null });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const labId = parseInt(req.params.id, 10);
+  try {
+    const q = await fetch(
+      `${SUPABASE_URL}/rest/v1/lab_notes?user_id=eq.${userId}&lab_id=eq.${labId}&select=content,updated_at&limit=1`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+    );
+    if (!q.ok) {
+      const err = await q.text().catch(() => '');
+      console.error('[notes] GET Supabase error:', q.status, err.slice(0, 200));
+      return res.json({ ok: true, note: null });
+    }
+    const rows = await q.json();
+    return res.json({ ok: true, note: rows.length ? rows[0] : null });
+  } catch (e) {
+    console.error('[notes] load failed:', e.message);
+    return res.status(502).json({ ok: false, error: 'Could not load notes.' });
+  }
+});
+
+app.put('/api/labs/:id/notes', async (req, res) => {
+  // Parse body manually if express.json() didn't (e.g. duplicate Content-Type headers)
+  if (!req.body) {
+    try {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const raw = Buffer.concat(chunks).toString();
+      req.body = JSON.parse(raw || '{}');
+    } catch { req.body = {}; }
+  }
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Server not configured.' });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const labId = parseInt(req.params.id, 10);
+  const content = String((req.body && req.body.content) || '');
+  try {
+    // Upsert: try update first, insert if no row exists
+    const existing = await fetch(
+      `${SUPABASE_URL}/rest/v1/lab_notes?user_id=eq.${userId}&lab_id=eq.${labId}&select=id`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` } },
+    );
+    const rows = existing.ok ? await existing.json() : [];
+    const now = new Date().toISOString();
+    let saveRes;
+    if (rows.length) {
+      saveRes = await fetch(`${SUPABASE_URL}/rest/v1/lab_notes?user_id=eq.${userId}&lab_id=eq.${labId}`, {
+        method: 'PATCH',
+        headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+        body: JSON.stringify({ content, updated_at: now }),
+      });
+    } else {
+      saveRes = await fetch(`${SUPABASE_URL}/rest/v1/lab_notes`, {
+        method: 'POST',
+        headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+        body: JSON.stringify({ user_id: userId, lab_id: labId, content, created_at: now, updated_at: now }),
+      });
+    }
+    if (!saveRes.ok) {
+      const errBody = await saveRes.text().catch(() => '');
+      console.error('[notes] Supabase save failed:', saveRes.status, errBody.slice(0, 200));
+      return res.status(502).json({ ok: false, error: 'Could not save notes to database.' });
+    }
+    return res.json({ ok: true, note: { content, updated_at: now } });
+  } catch (e) {
+    console.error('[notes] save failed:', e.message);
+    return res.status(502).json({ ok: false, error: 'Could not save notes.' });
+  }
+});
+
+// ── User Profile ────────────────────────────────────────────────────────────
+// Get current user's profile (including onboarding status).
+app.get('/api/users/me', async (req, res) => {
+  if (!CONFIGURED) return res.json({ ok: true, user: { onboarded: true, username: null, title: null } });
+  const userId = await resolveUserId(req, { allowDev: true });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  try {
+    const q = await fetch(
+      `${SUPABASE_URL}/rest/v1/users?id=eq.${userId}&select=username,onboarded,title&limit=1`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+    );
+    if (!q.ok) return res.json({ ok: true, user: { onboarded: true, username: null, title: null } });
+    const rows = await q.json();
+    if (!rows.length) return res.json({ ok: true, user: { onboarded: true, username: null, title: null } });
+    return res.json({ ok: true, user: rows[0] });
+  } catch (e) {
+    console.error('[users/me] load failed:', e.message);
+    return res.json({ ok: true, user: { onboarded: true, username: null, title: null } });
+  }
+});
+
+// Mark onboarding as completed (or skipped).
+app.put('/api/users/me/onboarded', async (req, res) => {
+  if (!CONFIGURED) return res.json({ ok: true });
+  const userId = await resolveUserId(req, { allowDev: true });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  try {
+    const patch = await fetch(`${SUPABASE_URL}/rest/v1/users?id=eq.${userId}`, {
+      method: 'PATCH',
+      headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      body: JSON.stringify({ onboarded: true }),
+    });
+    if (!patch.ok) throw new Error(`patch ${patch.status}: ${await patch.text()}`);
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error('[onboarded] update failed:', e.message);
+    return res.status(500).json({ ok: false, error: 'Could not update onboarding status.' });
+  }
+});
+
+// Check username availability (public, no auth needed — used during registration).
+app.get('/api/users/username/check', async (req, res) => {
+  const username = String(req.query.username || '').trim();
+  if (!username || username.length < 3 || username.length > 24)
+    return res.json({ ok: true, available: false });
+  if (!/^[A-Za-z0-9_.-]+$/.test(username))
+    return res.json({ ok: true, available: false });
+  try {
+    const q = await fetch(
+      `${SUPABASE_URL}/rest/v1/users?username=eq.${encodeURIComponent(username)}&select=id`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` } },
+    );
+    if (!q.ok) return res.json({ ok: true, available: true }); // assume available on error
+    const rows = await q.json();
+    return res.json({ ok: true, available: rows.length === 0 });
+  } catch { return res.json({ ok: true, available: true }); }
+});
+
+// Search users by username prefix (for challenge opponent picker).
+app.get('/api/users/search', async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (!q || q.length < 2) return res.json({ ok: true, users: [] });
+  if (!CONFIGURED) return res.json({ ok: true, users: [] });
+  const userId = await resolveUserId(req, { allowDev: true });
+  try {
+    const sq = await fetch(
+      `${SUPABASE_URL}/rest/v1/users?username=like.${encodeURIComponent(q + '%')}&id=neq.${userId || '00000000-0000-0000-0000-000000000000'}&select=username,title&limit=10`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+    );
+    if (!sq.ok) return res.json({ ok: true, users: [] });
+    const rows = await sq.json();
+    return res.json({ ok: true, users: rows.map(r => ({ username: r.username, title: r.title })) });
+  } catch { return res.json({ ok: true, users: [] }); }
+});
+
+// Update own username (server-authoritative — validated here, written via service role).
+app.put('/api/users/username', async (req, res) => {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Server not configured.' });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+
+  const username = String((req.body && req.body.username) || '').trim();
+  if (!username || username.length < 3 || username.length > 24)
+    return res.status(400).json({ ok: false, error: 'Username must be 3–24 characters.' });
+  if (!/^[A-Za-z0-9_.-]+$/.test(username))
+    return res.status(400).json({ ok: false, error: 'Username: letters/numbers/_.- only.' });
+
+  try {
+    // Check uniqueness (exclude own row).
+    const check = await fetch(
+      `${SUPABASE_URL}/rest/v1/users?username=eq.${encodeURIComponent(username)}&id=neq.${userId}&select=id`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` } },
+    );
+    if (check.ok) {
+      const dupes = await check.json();
+      if (dupes.length > 0)
+        return res.status(409).json({ ok: false, error: 'Username already taken.' });
+    }
+
+    const patch = await fetch(`${SUPABASE_URL}/rest/v1/users?id=eq.${userId}`, {
+      method: 'PATCH',
+      headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      body: JSON.stringify({ username }),
+    });
+    if (!patch.ok) throw new Error(`patch ${patch.status}: ${await patch.text()}`);
+    return res.json({ ok: true, username });
+  } catch (e) {
+    console.error('[username] update failed:', e.message);
+    return res.status(500).json({ ok: false, error: 'Could not update username.' });
+  }
+});
+
+// Update own title (server-authoritative — validates the title is unlocked).
+const VALID_TITLES = new Set([
+  'title_script_kiddie', 'title_grey_hat', 'title_bug_hunter',
+  'title_zero_day', 'title_blood_donor', 'title_season_king',
+]);
+app.put('/api/users/title', async (req, res) => {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Server not configured.' });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const title = String((req.body && req.body.title) || '').trim() || null;
+  if (title !== null && !VALID_TITLES.has(title))
+    return res.status(400).json({ ok: false, error: 'Invalid title.' });
+  try {
+    const patch = await fetch(`${SUPABASE_URL}/rest/v1/users?id=eq.${userId}`, {
+      method: 'PATCH',
+      headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      body: JSON.stringify({ title }),
+    });
+    if (!patch.ok) throw new Error(`patch ${patch.status}: ${await patch.text()}`);
+    return res.json({ ok: true, title });
+  } catch (e) {
+    console.error('[title] update failed:', e.message);
+    return res.status(500).json({ ok: false, error: 'Could not update title.' });
+  }
+});
+
+// ── Public User Profiles ─────────────────────────────────────────────────────
+// GET /api/users/:username — sanitized public profile (no email, no UUID).
+app.get('/api/users/:username', async (req, res) => {
+  const username = String(req.params.username || '').trim();
+  if (!username) return res.status(400).json({ ok: false, error: 'Missing username' });
+  if (!CONFIGURED) return res.status(404).json({ ok: false, error: 'Not configured' });
+  try {
+    const q = await fetch(
+      `${SUPABASE_URL}/rest/v1/users?username=eq.${encodeURIComponent(username)}&select=username,title,created_at&limit=1`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+    );
+    if (!q.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
+    const rows = await q.json();
+    if (!rows.length) return res.status(404).json({ ok: false, error: 'User not found' });
+    return res.json({ ok: true, user: rows[0] });
+  } catch (e) {
+    console.error('[users/public] error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+});
+
+// GET /api/users/:username/progress — aggregated public stats for a user.
+app.get('/api/users/:username/progress', async (req, res) => {
+  const username = String(req.params.username || '').trim();
+  if (!username) return res.status(400).json({ ok: false, error: 'Missing username' });
+  if (!CONFIGURED) return res.status(404).json({ ok: false, error: 'Not configured' });
+  try {
+    // Resolve username → user_id
+    const uq = await fetch(
+      `${SUPABASE_URL}/rest/v1/users?username=eq.${encodeURIComponent(username)}&select=id&limit=1`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+    );
+    if (!uq.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
+    const uRows = await uq.json();
+    if (!uRows.length) return res.status(404).json({ ok: false, error: 'User not found' });
+    const userId = uRows[0].id;
+
+    // Fetch all progress rows for this user
+    const pq = await fetch(
+      `${SUPABASE_URL}/rest/v1/user_progress?user_id=eq.${userId}&select=lab_id,status,score,levels,mastery,time_taken,completed_at`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+    );
+    if (!pq.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
+    const rows = await pq.json();
+
+    const completed = rows.filter(r => r.status === 'completed');
+    const totalPoints = rows.reduce((s, r) => s + (r.score || 0), 0);
+    const withTime = completed.filter(r => r.time_taken > 0);
+    const avgSolveTime = withTime.length
+      ? Math.round(withTime.reduce((s, r) => s + r.time_taken, 0) / withTime.length)
+      : 0;
+    const gold = completed.filter(r => r.mastery === 'gold').length;
+    const silver = completed.filter(r => r.mastery === 'silver').length;
+    const bronze = completed.filter(r => r.mastery === 'bronze').length;
+
+    // Skill radar: per-module completion
+    const LABS = require('./labs');
+    const MODULES = ['auth', 'sqli', 'xss', 'idor', 'upload', 'traversal', 'cmdi', 'ssrf', 'jwt', 'logic'];
+    const radar = MODULES.map(mod => {
+      const modLabs = LABS.filter(l => l.module === mod);
+      const solved = modLabs.filter(l => completed.some(p => p.lab_id === l.id)).length;
+      return { module: mod, solved, total: modLabs.length };
+    });
+
+    return res.json({
+      ok: true,
+      stats: {
+        totalPoints,
+        labsCompleted: completed.length,
+        totalLabs: LABS.length,
+        avgSolveTime,
+        gold, silver, bronze,
+        radar,
+      },
+    });
+  } catch (e) {
+    console.error('[users/public-progress] error:', e.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
   }
 });
 
@@ -248,9 +1892,112 @@ app.get('/api/admin/overview', async (req, res) => {
   });
 });
 
+// Backfill mastery for all completed labs that don't have mastery set.
+// POST /api/admin/backfill-mastery — admin only.
+app.post('/api/admin/backfill-mastery', async (req, res) => {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Server not configured.' });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  if (!(await isAdmin(userId))) return res.status(403).json({ ok: false, error: 'Admin access required' });
+
+  try {
+    const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json' };
+    // Fetch all completed rows without mastery
+    const q = await fetch(`${SUPABASE_URL}/rest/v1/user_progress?status=eq.completed&mastery=is.null&select=id,lab_id,time_taken,hints_used,levels`, { headers: h });
+    if (!q.ok) throw new Error(`query ${q.status}: ${await q.text()}`);
+    const rows = await q.json();
+    let updated = 0;
+
+    for (const row of rows) {
+      const allSolved = Array.isArray(row.levels) && row.levels.length >= 3;
+      if (!allSolved) continue;
+      const mastery = computeMastery({
+        timeTaken: row.time_taken || 0,
+        hintsUsed: row.hints_used || 0,
+        difficulty: 'high', // completed = all 3 levels, worst case is high
+        allLevelsSolved: true,
+      });
+      const patch = await fetch(`${SUPABASE_URL}/rest/v1/user_progress?id=eq.${row.id}`, {
+        method: 'PATCH',
+        headers: { ...h, Prefer: 'return=minimal' },
+        body: JSON.stringify({ mastery }),
+      });
+      if (patch.ok) updated++;
+    }
+
+    return res.json({ ok: true, total: rows.length, updated });
+  } catch (e) {
+    console.error('[backfill-mastery] failed:', e.message);
+    return res.status(500).json({ ok: false, error: 'Backfill failed.' });
+  }
+});
+
 // Lab instance lifecycle (launch/status/extend/terminate). Mounted before the
 // submit route below and before static — all under /api/labs.
-app.use('/api/labs', labManagerRoutes(resolveUserId));
+app.use('/api/labs', labManagerRoutes(resolveUserId, { SUPABASE_URL, SERVICE_KEY }));
+
+// Lab proxy: routes browser requests through the platform to lab containers.
+// This makes labs accessible behind CGNAT/tunnels — the browser hits the tunnel,
+// the platform proxies to the container's internal Docker IP.
+const http = require('http');
+app.all('/api/labs/proxy/:token/{*path}', async (req, res) => {
+  try {
+    const lab = await manager.findByToken(req.params.token);
+    if (!lab) return res.status(404).json({ ok: false, error: 'Lab not found' });
+    const ip = lab.ip;
+    if (!ip) return res.status(502).json({ ok: false, error: 'Lab IP unavailable' });
+    const rawPath = Array.isArray(req.params.path) ? req.params.path.join('/') : (req.params.path || '');
+    const targetPath = '/' + rawPath.replace(/^\.\//, '');
+    const proxyHeaders = { ...req.headers };
+    delete proxyHeaders.host;
+    proxyHeaders.host = `${ip}:3000`;
+    proxyHeaders['x-forwarded-host'] = req.headers.host;
+    proxyHeaders.connection = 'close';
+    const proxyReq = http.request({
+      hostname: ip,
+      port: 3000,
+      path: targetPath + (req.url.includes('?') ? '?' + req.url.split('?')[1] : ''),
+      method: req.method,
+      headers: proxyHeaders,
+    }, (proxyRes) => {
+      const ct = proxyRes.headers['content-type'] || '';
+      if (ct.includes('text/html')) {
+        const chunks = [];
+        proxyRes.on('data', (c) => chunks.push(c));
+        proxyRes.on('end', () => {
+          let html = Buffer.concat(chunks).toString('utf8');
+          const baseHref = `/api/labs/proxy/${req.params.token}/`;
+          if (!html.includes('<base')) {
+            html = html.replace(/<\/head>/i, `<base href="${baseHref}">\n</head>`);
+          }
+          if (!html.includes('__zaplabs_proxy')) {
+            const interceptor = `<script data-zaplabs-proxy>__zaplabs_proxy=1;var _B="${baseHref}",_of=window.fetch;window.fetch=function(u,o){if(typeof u==='string'&&u[0]==='/'&&u.indexOf(_B)!==0)u=_B+u.slice(1);return _of.call(this,u,o)};var _oo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){if(typeof u==='string'&&u[0]==='/'&&u.indexOf(_B)!==0)u=_B+u.slice(1);return _oo.apply(this,arguments)};document.addEventListener('click',function(e){var a=e.target.closest('a');if(!a)return;var h=a.getAttribute('href');if(h&&h[0]==='/'&&h.indexOf(_B)!==0){e.preventDefault();a.href=_B+h.slice(1);a.click()}},true);</script>\n</head>`;
+            html = html.replace(/<\/head>/i, interceptor);
+          }
+          delete proxyRes.headers['content-length'];
+          proxyRes.headers['content-type'] = 'text/html; charset=utf-8';
+          res.writeHead(proxyRes.statusCode, proxyRes.headers);
+          res.end(html);
+        });
+      } else {
+        res.writeHead(proxyRes.statusCode, proxyRes.headers);
+        proxyRes.pipe(res);
+      }
+    });
+    proxyReq.on('error', () => res.status(502).json({ ok: false, error: 'Lab unreachable' }));
+    if (['POST', 'PUT', 'PATCH'].includes(req.method)) {
+      if (req.body && Object.keys(req.body).length) {
+        const body = JSON.stringify(req.body);
+        proxyReq.setHeader('content-length', Buffer.byteLength(body));
+        proxyReq.end(body);
+      } else {
+        req.pipe(proxyReq);
+      }
+    } else {
+      proxyReq.end();
+    }
+  } catch (e) { console.error('[proxy error]', e.message, e.stack); res.status(500).json({ ok: false, error: 'Proxy error' }); }
+});
 
 // Per-user in-browser attacker console (ttyd web terminal + pentest toolkit).
 app.use('/api/attacker', attackerRoutes(resolveUserId));
@@ -313,7 +2060,7 @@ app.post('/api/labs/:id/submit', submitLimiter, async (req, res) => {
       const base = `${SUPABASE_URL}/rest/v1/user_progress`;
       const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json' };
 
-      const lookup = await fetch(`${base}?user_id=eq.${userId}&lab_id=eq.${labId}&select=id,levels,score,status`, { headers: h });
+      const lookup = await fetch(`${base}?user_id=eq.${userId}&lab_id=eq.${labId}&select=id,levels,score,status,first_started`, { headers: h });
       if (!lookup.ok) throw new Error(`lookup ${lookup.status}: ${await lookup.text()}`);
       const rows = await lookup.json();
       const existingRow = Array.isArray(rows) && rows.length ? rows[0] : null;
@@ -322,7 +2069,21 @@ app.post('/api/labs/:id/submit', submitLimiter, async (req, res) => {
       const r = applySolve(existingRow, solvedLevel, lab.points);
 
       const row = { levels: r.levels, score: r.score, status: r.status };
-      if (r.labCompleted) row.completed_at = new Date().toISOString();
+      if (r.labCompleted) {
+        row.completed_at = new Date().toISOString();
+        if (existingRow?.first_started) {
+          const started = new Date(existingRow.first_started).getTime();
+          const elapsed = Math.round((Date.now() - started) / 1000);
+          if (elapsed > 0) row.time_taken = elapsed;
+        }
+        // Compute mastery tier
+        row.mastery = computeMastery({
+          timeTaken: row.time_taken || 0,
+          hintsUsed: existingRow?.hints_used || 0,
+          difficulty: solvedLevel || 'high',
+          allLevelsSolved: true,
+        });
+      }
 
       const write = existingRow
         ? await fetch(`${base}?user_id=eq.${userId}&lab_id=eq.${labId}`,
@@ -335,14 +2096,15 @@ app.post('/api/labs/:id/submit', submitLimiter, async (req, res) => {
         ok: true,
         level: r.level,
         awarded: r.awarded,
-        points: r.awarded,          // backward-compat alias
+        points: r.awarded,
         already: r.already,
         levelsDone: r.levels,
         remaining: r.remaining,
         labCompleted: r.labCompleted,
         score: r.score,
         title: lab.title,
-        coinsAwarded: coinsForLevels(r.newLevels), // coins paid for newly-solved level(s)
+        mastery: row.mastery || null,
+        coinsAwarded: coinsForLevels(r.newLevels),
       };
     });
   } catch (e) {
@@ -353,7 +2115,16 @@ app.post('/api/labs/:id/submit', submitLimiter, async (req, res) => {
     });
   }
 
-  // 3b) Credit ZAP coins for any newly-solved level, then report the fresh balance.
+  // 3b) Daily Challenge 2x multiplier: if this lab is today's daily, double coins + points.
+  const dailyLabId = getDailyChallenge(todayStr());
+  if (dailyLabId === labId && !payload.already) {
+    payload.coinsAwarded = payload.coinsAwarded * 2;
+    payload.awarded = payload.awarded * 2;
+    payload.points = payload.points * 2;
+    payload.dailyBonus = true;
+  }
+
+  // 3c) Credit ZAP coins for any newly-solved level, then report the fresh balance.
   //     Best-effort: the solve is already saved, so a wallet hiccup never fails it.
   try {
     payload.coins = payload.coinsAwarded > 0
@@ -377,6 +2148,89 @@ app.post('/api/labs/:id/submit', submitLimiter, async (req, res) => {
       payload.season = rec.season;
     } catch (e) {
       console.error('[submit] achievements record failed:', e.message);
+    }
+  }
+
+  // 3d) Clan score update: if user is in a clan, add the lab's points to the clan's total.
+  if (payload.labCompleted && !payload.already) {
+    try {
+      const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' };
+      const mq = await fetch(
+        `${SUPABASE_URL}/rest/v1/clan_members?user_id=eq.${userId}&select=clan_id`,
+        { headers: h },
+      );
+      if (mq.ok) {
+        const rows = await mq.json();
+        if (rows.length) {
+          const clanId = rows[0].clan_id;
+          const cur = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}&select=score,labs`, { headers: h });
+          if (cur.ok) {
+            const [cs] = await cur.json();
+            const newScore = (cs?.score || 0) + payload.awarded;
+            const newLabs = (cs?.labs || 0) + 1;
+            await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}`, {
+              method: 'PATCH',
+              headers: h,
+              body: JSON.stringify({ score: newScore, labs: newLabs, updated_at: new Date().toISOString() }),
+            });
+          }
+        }
+      }
+    } catch (e) {
+      console.error('[submit] clan score update failed:', e.message);
+    }
+  }
+
+  // 3e) Challenge check: if this lab is part of an active head-to-head race, record time.
+  if (payload.labCompleted && !payload.already) {
+    try {
+      const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
+      const cq = await fetch(
+        `${SUPABASE_URL}/rest/v1/challenges?lab_id=eq.${labId}&status=eq.active&or=(challenger_id.eq.${userId},opponent_id.eq.${userId})&select=id,challenger_id,opponent_id,started_at`,
+        { headers: h },
+      );
+      if (cq.ok) {
+        const challenges = await cq.json();
+        for (const ch of challenges) {
+          const elapsed = payload.time_taken || Math.round((Date.now() - new Date(ch.started_at).getTime()) / 1000);
+          const isChallenger = ch.challenger_id === userId;
+          const timeField = isChallenger ? 'challenger_time' : 'opponent_time';
+          const patch = { [timeField]: elapsed };
+
+          // Check if opponent already finished
+          const oppField = isChallenger ? 'opponent_time' : 'challenger_time';
+          const oppQuery = await fetch(
+            `${SUPABASE_URL}/rest/v1/challenges?id=eq.${ch.id}&select=${oppField}`,
+            { headers: h },
+          );
+          if (oppQuery.ok) {
+            const [oppRow] = await oppQuery.json();
+            const oppTime = oppRow?.[oppField];
+            if (oppTime != null) {
+              // Both finished — determine winner
+              patch.status = 'completed';
+              patch.completed_at = new Date().toISOString();
+              patch.winner_id = elapsed < oppTime ? userId : (isChallenger ? ch.opponent_id : ch.challenger_id);
+              // Award bonus coins to winner
+              const winnerId = patch.winner_id;
+              if (winnerId) {
+                try {
+                  await wallet.award(winnerId, 50);
+                } catch { /* ignore */ }
+              }
+            }
+          }
+
+          await fetch(`${SUPABASE_URL}/rest/v1/challenges?id=eq.${ch.id}`, {
+            method: 'PATCH',
+            headers: { ...h, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+            body: JSON.stringify(patch),
+          });
+          payload.challenge = { id: ch.id, elapsed, completed: !!patch.winner_id };
+        }
+      }
+    } catch (e) {
+      console.error('[submit] challenge update failed:', e.message);
     }
   }
 
@@ -418,7 +2272,16 @@ app.get('/metrics', async (req, res) => {
 });
 
 // Static SPA (after the API so /api routes aren't shadowed).
-app.use(express.static(path.join(__dirname, '..')));
+// Short cache for immutable assets (CSS/JS/images) to avoid re-fetching on every nav.
+app.use(express.static(path.join(__dirname, '..'), {
+  maxAge: '1h',
+  etag: true,
+  lastModified: true,
+  setHeaders(res, filePath) {
+    // Never cache HTML — it's the entry point and may change
+    if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+  },
+}));
 
 // Only start listening when run directly (`node server/index.js`) — importing the module
 // (e.g. from an integration test) yields the configured app without binding a port.

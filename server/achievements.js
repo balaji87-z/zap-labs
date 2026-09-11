@@ -1,3 +1,25 @@
+// Titles — cosmetic display names unlocked at milestones. User selects one as
+// their active title. Same context as achievements, so no extra DB queries.
+const TITLES = [
+  { key: 'title_script_kiddie', title: 'Script Kiddie', desc: 'Complete 1 lab',          test: (c) => c.completedLabs >= 1 },
+  { key: 'title_grey_hat',      title: 'Grey Hat',      desc: 'Complete 5 labs',         test: (c) => c.completedLabs >= 5 },
+  { key: 'title_bug_hunter',    title: 'Bug Bounty Hunter', desc: 'Complete 10 labs',    test: (c) => c.completedLabs >= 10 },
+  { key: 'title_zero_day',      title: 'Zero Day Legend',    desc: 'Complete all 20 labs', test: (c) => c.totalLabs > 0 && c.completedLabs >= c.totalLabs },
+  { key: 'title_blood_donor',   title: 'Blood Donor',   desc: 'Claim 5 first bloods',   test: (c) => c.firstBloods >= 5 },
+  { key: 'title_season_king',   title: 'Season Champion', desc: 'Win a weekly season',   event: true, test: () => false },
+];
+
+const TITLE_BY_KEY = new Map(TITLES.map((t) => [t.key, t]));
+
+function evaluateTitles(ctx) {
+  const c = { solvedLevels: 0, completedLabs: 0, totalLabs: 0, firstBloods: 0, totalPoints: 0, ...(ctx || {}) };
+  return TITLES.filter((t) => t.test(c)).map((t) => t.key);
+}
+
+function titleMeta(key) {
+  return TITLE_BY_KEY.get(key) || null;
+}
+
 // Achievements — pure definitions + evaluation, no I/O (unit-testable). The store
 // (server/achievements-store.js) persists earned rows; this module only decides
 // which achievements a given progress snapshot qualifies for. Keeping it pure means
@@ -47,4 +69,4 @@ function meta(key) {
   return BY_KEY.get(key) || null;
 }
 
-module.exports = { ACHIEVEMENTS, evaluate, newlyEarned, meta };
+module.exports = { ACHIEVEMENTS, evaluate, newlyEarned, meta, TITLES, evaluateTitles, titleMeta };

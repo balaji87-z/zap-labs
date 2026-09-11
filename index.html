@@ -6,11 +6,12 @@
   <title>ZAP-LABS // Access</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/tokens.css">
   <link rel="stylesheet" href="style.css">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
-  <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+  <script defer src="vendor/gsap.min.js"></script>
+  <script defer src="vendor/supabase.min.js"></script>
   <script type="module" src="js/form.js"></script>
   <script src="js/cookie-notice.js" defer></script>
 </head>
@@ -22,7 +23,7 @@
 <video id="sourceVideo"
   src="videos/4f6f0a8c74aea9d54e5c9abd24251afa_720w.mp4"
   crossorigin="anonymous"
-  autoplay loop muted playsinline></video>
+  preload="none" autoplay loop muted playsinline></video>
 
 <canvas id="offscreen"></canvas>
 
@@ -148,6 +149,9 @@
   const video = document.getElementById('sourceVideo');
   const ASCII_RAMP = ' .,:;i1tfLCG08@';
   const CHAR_W = 6, CHAR_H = 8;
+  const off = document.createElement('canvas');
+  const offCtx = off.getContext('2d');
+  let imgData = null; // reused across frames to avoid GC pressure
 
   function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
 
@@ -158,10 +162,17 @@
       const cols = Math.ceil(canvas.width / CHAR_W);
       const rows = Math.ceil(canvas.height / CHAR_H);
       const sampleW = Math.min(200, cols), sampleH = Math.min(150, rows);
-      const off = document.createElement('canvas');
-      off.width = sampleW; off.height = sampleH;
-      off.getContext('2d').drawImage(video, 0, 0, sampleW, sampleH);
-      const px = off.getContext('2d').getImageData(0, 0, sampleW, sampleH).data;
+      if (off.width !== sampleW || off.height !== sampleH) {
+        off.width = sampleW; off.height = sampleH;
+        imgData = null; // invalidate cached ImageData on resize
+      }
+      offCtx.drawImage(video, 0, 0, sampleW, sampleH);
+      if (!imgData || imgData.width !== sampleW || imgData.height !== sampleH) {
+        imgData = offCtx.getImageData(0, 0, sampleW, sampleH);
+      } else {
+        offCtx.getImageData(0, 0, sampleW, sampleH, imgData);
+      }
+      const px = imgData.data;
       ctx.font = `${CHAR_W}px monospace`; ctx.textBaseline = 'top';
       for (let y = 0; y < rows; y++) {
         for (let x = 0; x < cols; x++) {

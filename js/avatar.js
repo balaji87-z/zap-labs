@@ -51,7 +51,12 @@ export class ProfileAvatar {
 
   async load(url = '/models/avatar.glb') {
     const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
-    const gltf = await new GLTFLoader().loadAsync(url);
+    const { DRACOLoader } = await import('three/addons/loaders/DRACOLoader.js');
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath('./vendor/three/examples/jsm/libs/draco/');
+    const loader = new GLTFLoader();
+    loader.setDRACOLoader(dracoLoader);
+    const gltf = await loader.loadAsync(url);
     const model = gltf.scene;
 
     // Fit to frame and stand the feet on y=0, centered horizontally.

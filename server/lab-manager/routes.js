@@ -26,7 +26,7 @@ function publicView(inst) {
   };
 }
 
-module.exports = function labManagerRoutes(resolveUserId) {
+module.exports = function labManagerRoutes(resolveUserId, { SUPABASE_URL, SERVICE_KEY } = {}) {
   const r = express.Router();
 
   // Launching/terminating a lab requires a real authenticated user so instances
@@ -73,6 +73,28 @@ module.exports = function labManagerRoutes(resolveUserId) {
       if (inst && !inst.reused) {
         metrics.inc('zaplabs_lab_launches_total');
         log.info('lab.launched', { labId, userId, secLevel: level });
+        // Set first_started on user_progress for time tracking (best-effort)
+        if (SUPABASE_URL && SERVICE_KEY) {
+          const base = `${SUPABASE_URL}/rest/v1/user_progress`;
+          const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json' };
+          fetch(`${base}?user_id=eq.${userId}&lab_id=eq.${labId}&select=id,first_started`, { headers: h })
+            .then(r => r.json())
+            .then(rows => {
+              if (Array.isArray(rows) && rows.length && !rows[0].first_started) {
+                fetch(`${base}?user_id=eq.${userId}&lab_id=eq.${labId}`, {
+                  method: 'PATCH',
+                  headers: { ...h, Prefer: 'return=minimal' },
+                  body: JSON.stringify({ first_started: new Date().toISOString() }),
+                }).catch(() => {});
+              } else if (!rows || !rows.length) {
+                fetch(base, {
+                  method: 'POST',
+                  headers: { ...h, Prefer: 'return=minimal' },
+                  body: JSON.stringify({ user_id: userId, lab_id: labId, first_started: new Date().toISOString(), status: 'in_progress' }),
+                }).catch(() => {});
+              }
+            }).catch(() => {});
+        }
       }
     }).catch((e) => {
       // No open request to reject (we already 202'd) — record the reason so the client's

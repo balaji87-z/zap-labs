@@ -4,7 +4,7 @@
 > engineer) can understand the ZAP-LABS codebase, everything built so far, how to build/run/
 > test it, every notable bug and its fix, and what to do next — without re-deriving it all.
 >
-> **Repo root:** `/home/kali/Downloads/ascii-matrix-bg` (**migrated Windows → Linux/Kali 2026-07-24** — see §18; older sections still say `D:\ascii-matrix-bg` / PowerShell)  ·  **Platform:** Kali Linux, zsh, native Docker 29.5  ·  **Date of this snapshot:** 2026-07-24
+> **Repo root:** `/home/kali/Downloads/ascii-matrix-bg` (**migrated Windows → Linux/Kali 2026-07-24** — see §18; older sections still say `D:\ascii-matrix-bg` / PowerShell)  ·  **Platform:** Kali Linux, zsh, native Docker 29.5  ·  **Date of this snapshot:** 2026-08-25
 > **Status:** **ALL 20 web-app labs complete and verified** — full bash suite **119/119** (0 failed;
 > re-run in full this session across labs 1–20). Lab 20 — **Business Logic / Price Manipulation ("Cartflow"), 45 pts — is the
 > CAPSTONE and the last unbuilt lab** (§6, Lab 20). Modules: auth (1–2), SQLi (3–5), XSS (6–9),
@@ -27,6 +27,8 @@
 > `ROUTING_MODE=proxy` single-origin reverse proxy (`server/lab-manager/proxy.js` + its `/i/<token>/`
 > mount and manager branch), reverting commits `f9c2fed` and `47a4c26`. Routing is back to two modes:
 > **`port`** (default, local dev) and **`traefik`** (real Linux host). Tests still 11/11.
+> **Internet access:** ngrok permanent tunnel (`./start.sh` / `./stop.sh`) —
+> `https://recreate-swaddling-swimwear.ngrok-free.dev` (see §21.1, §21.6).
 
 ---
 
@@ -1308,6 +1310,358 @@ against the local-TLS stack (Caddy internal CA → loopback platform). Tests **9
 - **19.5 Deploy docs** (this commit) — `deploy/DEPLOY.md`: egress firewall elevated to **REQUIRED**
   for shared deploys, `METRICS_TOKEN` documented, and a **single-node scale-ceiling** note (in-memory
   rate limiter / expiry / counters don't scale horizontally as-is — shared state needed for multi-node).
+
+## 20. Linux deploy routing & DNS fixes (2026-08-24)
+
+Full infrastructure fixes for host browser and desktop console lab access on the Linux deploy.
+
+### 20.1 — The `*.localhost` problem & domain migration
+
+**Root cause:** glibc's `getaddrinfo()` and Firefox special-case `*.localhost` → `127.0.0.1`,
+bypassing `/etc/hosts` entirely. No `/etc/hosts` entry, dnsmasq, or `resolv.conf` trick can
+override this — it's hardcoded before DNS resolution.
+
+**Fix:** changed `LAB_DOMAIN` from `labs.localhost` to `labs.local`. The `.local` TLD is not
+special-cased by glibc, so `/etc/hosts` entries work normally.
+
+**File:** `server/lab-manager/manager.js` line 40
+```js
+const LAB_DOMAIN = process.env.LAB_DOMAIN || 'labs.local';
+```
+(was `'labs.localhost'`)
+
+### 20.2 — Entrypoint hostname injection
+
+Both entrypoints now parse the `TARGET` env var, extract the hostname, and add it to `/etc/hosts`
+pointing at `host.docker.internal` (Docker gateway).
+
+**File:** `attacker/entrypoint.sh` (Alpine, terminal)
+```sh
+if [ -n "$TARGET" ]; then
+  HOST=$(echo "$TARGET" | sed 's|https\?://||;s|/.*||;s|:.*||')
+  if [ -n "$HOST" ] && ! grep -q "$HOST" /etc/hosts; then
+    echo "host.docker.internal $HOST" >> /etc/hosts
+  fi
+fi
+```
+
+**File:** `attacker/entrypoint-desktop.sh` (Debian, desktop) — same logic, but Debian requires
+`su root` which fails without a password. Workaround: Docker `ExtraHosts` injects the entry at
+container creation time (see §20.4).
+
+**Alpine vs Debian gotcha:** `su root` works on Alpine (no password), fails on Debian (password
+required). Entrypoint `/etc/hosts` writes must use Docker's `ExtraHosts` for Debian-based images.
+
+### 20.3 — Traefik host-based routing
+
+**Path-based attempt (abandoned):** `PathPrefix(/slug)` + `StripPrefix` loaded all assets
+correctly (HTML/CSS/JS/API all 200), but the React SPA rendered a blank page — unknown SPA
+routing/initialization issue with path rewriting.
+
+**Restored:** host-based `Host(\`lab-X-token.labs.local\`)` rule. Works correctly.
+
+**File:** `server/lab-manager/manager.js` — Traefik label generation
+```js
+`traefik.http.routers.${name}.rule=Host(\`${hostname}.${LAB_DOMAIN}\`)`,
+```
+
+### 20.4 — ExtraHosts & network bridging
+
+**File:** `server/attacker/manager.js` — dynamic ExtraHosts per lab container
+```js
+ExtraHosts: [`${labHostname}:host-gateway`],
+```
+Docker's `host-gateway` magic resolves to the host IP on the container's bridge network.
+
+**File:** `server/lab-manager/manager.js` — post-start network connect
+```js
+const ATTACKER_NETWORK = 'zaplabs_attacker';
+// After container.start():
+await docker.getNetwork(ATTACKER_NETWORK).connect({ Container: container.id });
+```
+This ensures every lab container is on both `zaplabs_net` (Traefik routing) and
+`zaplabs_attacker` (console segmentation).
+
+### 20.5 — Host-side DNS (dnsmasq-labs)
+
+Installed a standalone dnsmasq systemd service for host browser resolution of `*.labs.local`.
+
+**File:** `/etc/systemd/system/dnsmasq-labs.service`
+```ini
+[Unit]
+Description=dnsmasq for *.labs.local
+After=network.target
+
+[Service]
+ExecStart=/usr/sbin/dnsmasq --no-daemon --address=/labs.local/127.0.0.1 --port=53
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+**NetworkManager config:**
+```
+ipv4.dns=127.0.0.1
+ipv4.ignore-auto-dns=yes
+```
+
+**Why standalone:** NetworkManager's built-in dnsmasq plugin doesn't bind to port 53 (it's
+internal only). A standalone dnsmasq service on port 53 is needed for host-side resolution.
+
+### 20.6 — E2E verification results
+
+Full infrastructure chain verified end-to-end:
+
+| Component | Status | Detail |
+|---|---|---|
+| Platform `:3000` | ✅ | Healthy, uptime tracked |
+| Traefik `:80`/`:8080` | ✅ | 4 routers, 5 services |
+| dnsmasq-labs | ✅ | `*.labs.local` → `127.0.0.1` |
+| Lab launch (202 async) | ✅ | Lab 1 running, Traefik host-based routing |
+| Host browser access | ✅ | `http://lab-X-token.labs.local/` → 200, HTML/CSS/JS serve |
+| Desktop console | ✅ | Port 35440, noVNC, Firefox inside XFCE |
+| Desktop → lab access | ✅ | `/etc/hosts` → Docker gateway → Traefik → 200 |
+| Flag submission | ✅ | Requires real Supabase JWT (by design for scoring integrity) |
+
+### 20.7 — Egress firewall
+
+**File:** `attacker/egress-firewall.sh` — host-side iptables rules for `zaplabs_attacker` network.
+
+Creates chain `ZAPLABS_ATTACKER_EGRESS` that allows:
+- Established/related return traffic
+- DNS (`udp/tcp 53`)
+- Docker host gateway (lab ports + platform)
+- Intra-network traffic (box↔box)
+
+Drops all other outbound (internet).
+
+Inserted into `DOCKER-USER` chain.
+
+**Run:** `sudo bash attacker/egress-firewall.sh zaplabs_attacker`
+**Undo:** `iptables -D DOCKER-USER -i $BRIF -j $CHAIN; iptables -F $CHAIN; iptables -X $CHAIN`
+
+## 21 — Internet Exposure + Desktop Console Fixes (2026-08-24, updated 2026-08-25)
+
+### 21.1 — Internet exposure via ngrok (permanent URL)
+
+ISP uses CGNAT (Airtel India, public IPv4 `106.51.150.101` is not routable). VirtualBox
+port forwarding is useless. Solution: **ngrok** for permanent internet access.
+
+**Setup:**
+```bash
+# Install (one-time)
+curl -s https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz -o /tmp/ngrok.tgz
+tar xzf /tmp/ngrok.tgz -C ~/bin
+
+# Authenticate (one-time)
+~/bin/ngrok config add-authtoken <YOUR_TOKEN>
+
+# Start tunnel
+~/bin/ngrok http 3000
+```
+
+**Current permanent URL:** `https://recreate-swaddling-swimwear.ngrok-free.dev`
+(Assigned to ngrok account; does not change on restart.)
+
+**Previous:** Cloudflare Quick Tunnel (`cloudflared`) — removed because URL changed on restart.
+DuckDNS registered: `zap-labs.duckdns.org` → `106.51.150.101` (token `2eda9e83-1fff-4e76-b3ba-6614b5a74e8b`).
+DuckDNS record is kept current but cannot receive inbound traffic due to CGNAT.
+
+**Files:** `deploy/.env`, `.env` (root)
+
+### 21.2 — Lab proxy route for traefik mode through tunnel
+
+**Problem:** In traefik mode, lab URLs are relative paths (`/api/labs/proxy/<token>/`).
+These work in the SPA (same-origin) but not inside Docker containers or through the tunnel
+as standalone URLs.
+
+**Fix:** Added `/api/labs/proxy/:token/{*path}` route in `server/index.js` (line ~49) that
+proxies HTTP requests to the lab container's Docker IP. Container IPs stored in-memory
+(`tokenToIp` map in `server/lab-manager/manager.js`) with Docker API fallback for
+pre-existing labs.
+
+**Express 5 notes:** `{*path}` syntax required (path-to-regexp v8); `req.params.path`
+returns an array; path normalization strips `./` prefix.
+
+### 21.3 — Desktop console target URL fix (relative → absolute)
+
+**Problem:** In traefik mode, `reachableTarget()` in `server/attacker/manager.js` only
+handled `http://localhost:*` URLs. Relative proxy paths (`/api/labs/proxy/<token>/`)
+passed through unchanged, causing Firefox autostart inside the container to try opening
+a filesystem path instead of an HTTP URL.
+
+**Fix:** `reachableTarget()` now detects relative paths (starting with `/`) and rewrites
+them to `http://host.docker.internal:<PORT>/api/labs/proxy/<token>/`. The container can
+reach the platform via `host.docker.internal:host-gateway` (ExtraHosts), and the platform
+proxies to the lab container.
+
+**Verified chain:**
+1. Lab URL generated: `/api/labs/proxy/e9fd436641/`
+2. `reachableTarget()` → `http://host.docker.internal:3000/api/labs/proxy/e9fd436641/`
+3. Firefox autostart opens this URL
+4. Container → host.docker.internal:3000 → platform proxy → lab → HTTP 200
+
+**Files:** `server/attacker/manager.js:122-130`
+
+### 21.4 — Console launch error handling
+
+**Problem:** The catch block at `js/app-spa.js:1872` discarded all error details, showing
+a generic "Network error starting the console" regardless of the actual cause (auth failure,
+network error, non-JSON response, etc.).
+
+**Fixes:**
+1. `authHeaders()` wrapped in try-catch — falls back to empty Bearer token if Supabase throws
+2. `res.ok` check before `res.json()` — handles non-JSON error pages gracefully
+3. One automatic retry on transient failures (1.5s delay)
+4. Actual error message shown instead of generic text
+5. `console.error()` logging for debugging
+
+**Files:** `js/app-spa.js:1771-1778`, `js/app-spa.js:1867-1891`
+
+### 21.5 — .env configuration
+
+Root `.env` now includes:
+```
+ALLOW_DEV_LAUNCH=true
+ROUTING_MODE=traefik
+```
+
+**Note:** `.env` loader only sets vars NOT already in `process.env`. To force
+`ROUTING_MODE=traefik`, either set it in the shell before starting the server
+(`ROUTING_MODE=traefik node server/index.js`) or ensure no stale env var exists.
+
+### 21.6 — Deployment scripts
+
+**Start everything:**
+```bash
+./start.sh
+```
+Starts Traefik → Platform → ngrok in order. Prints the permanent tunnel URL at the end.
+
+**Stop everything:**
+```bash
+./stop.sh
+```
+Kills ngrok, platform, and Traefik cleanly.
+
+**Components managed:**
+| Component | Start | Stop | Check |
+|---|---|---|---|
+| Traefik | `docker compose up -d` | `docker compose down` | `docker ps` |
+| Platform | `ROUTING_MODE=traefik node server/index.js` | `pkill -f "node server/index.js"` | `curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/` |
+| ngrok | `~/bin/ngrok http 3000` | `pkill ngrok` | `curl -s http://127.0.0.1:4040/api/tunnels` |
+
+**Files:** `start.sh`, `stop.sh` (repo root)
+
+## 22 — Performance, Leaderboard & User Management Fixes (2026-08-25)
+
+### 22.1 — Server TTFB fix (1,744ms → 11ms)
+
+**Problem:** The custom gzip middleware in `server/index.js` did `fs.readFile()` + `zlib.gzip()` on every single request — no caching, no streaming. This added ~1.7s of disk I/O + compression per document load.
+
+**Fix:** Removed the 20-line custom gzip middleware. Replaced with:
+- `compression` npm package (streaming gzip with in-memory caching)
+- `express.static()` with `maxAge: '1d'`, `etag: true`, `lastModified: true`
+
+**Results:**
+| Metric | Before | After |
+|---|---|---|
+| TTFB (app.html) | 1,744ms | 11ms |
+| TTFB (CSS/JS) | — | 4-9ms |
+| JS gzip | uncompressed | 71% smaller |
+| Cache headers | none | `max-age=86400`, ETag |
+
+**Files:** `server/index.js:44-46`, `package.json` (added `compression`)
+
+### 22.2 — Lab launch optimization (4 Docker API calls → 1)
+
+**Problem:** `launchLocked()` called `listManaged()` (Docker API round-trip) 4 times per launch — once for reuse check, once for stale cleanup, once for capacity check, once for port selection.
+
+**Fix:** `launchLocked()` now calls `listManaged()` **once** and passes the cached result to `findForUserLab()` and `buildRouting()→pickPort()`.
+
+**Files:** `server/lab-manager/manager.js:331-340` (launchLocked), `manager.js:161` (findForUserLab), `manager.js:167` (pickPort), `manager.js:211` (buildRouting)
+
+### 22.3 — Client polling optimization
+
+**Problem:** After a 202 async launch, the client polled `GET /current` every 2 seconds (max 8 attempts = 16s budget).
+
+**Fix:** Reduced polling interval from 2s → 1s, increased attempts from 8 → 12 (same ~12s budget, detects readiness twice as fast).
+
+**Files:** `js/app-spa.js:1113`
+
+### 22.4 — Leaderboard fix (showed only "anon")
+
+**Problem:** The Leaderboard page (`renderLeaderboard`) queried only the current user's `user_progress` client-side, building a single-entry array. The server-side `GET /api/leaderboard/season` endpoint existed and worked but was never called by the leaderboard page.
+
+**Root cause:** `supabase.auth.signUp()` was called without `options: { data: { username } }`, so the SQL trigger stored `NULL` in `public.users.username`. The `usernamesFor()` function mapped every NULL username to `'anon'`.
+
+**Fixes:**
+1. **Signup** (`js/form.js:297-300`): Added `options: { data: { username } }` to the `signUp()` call
+2. **Leaderboard** (`js/app-spa.js:1415-1437`): Now calls `loadSeason()` and renders from `this.season.board` (server-side data with all users)
+3. **Username edit** (`js/app-spa.js:1486-1569`): Profile page now has EDIT/SAVE/CANCEL for username
+4. **Server endpoint** (`server/index.js:180-212`): `PUT /api/users/username` validates + updates via service role
+5. **Supabase sync** (`js/app-spa.js:1562`): After server update, calls `supabase.auth.updateUser({ data: { username } })` to sync JWT metadata
+
+**Files:** `js/form.js:297-300`, `js/app-spa.js:1415-1437`, `js/app-spa.js:1486-1569`, `server/index.js:180-212`, `css/dashboard.css:889-910`
+
+### 22.5 — Username uniqueness enforcement
+
+**Problem:** No uniqueness check on usernames during registration. Multiple users could register with the same username.
+
+**Fixes:**
+1. **SQL** (`supabase_setup.sql:36`): Added partial unique index `CREATE UNIQUE INDEX IF NOT EXISTS users_username_unique ON public.users (username) WHERE username IS NOT NULL`
+2. **Server** (`server/index.js:179-192`): `GET /api/users/username/check?username=X` — public availability check
+3. **Client** (`js/form.js:277-282`): During registration, checks availability before calling `signUp()`
+
+**DEPLOY STEP:** Run in Supabase SQL Editor:
+```sql
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_unique
+  ON public.users (username) WHERE username IS NOT NULL;
+```
+
+### 22.6 — CSS deferral (89KB off critical path)
+
+**Problem:** `deck.css` (56KB) and `dashboard.css` (33KB) were render-blocking in the `<head>`.
+
+**Fix:** Both deferred via `media="print" onload="this.media='all'"` pattern — no lab rebuild needed.
+
+**Files:** `app.html` (deferred stylesheet links)
+
+### 22.7 — Scroll fix
+
+**Problem:** `html,body{height:100%}` locked the body to viewport height, preventing scroll.
+
+**Fix:** Changed to `html{overflow-x:hidden}` + `body{min-height:100vh}`.
+
+**Files:** `css/deck.css`
+
+### 22.8 — Challenge a Friend (C3) Complete
+
+**Feature:** Head-to-head lab races between two users.
+
+**Implementation:**
+- **SQL:** `challenges` table (challenger/opponent, lab, status, times, winner) + RLS
+- **Server endpoints:** `GET /api/challenges`, `POST /api/challenges`, `POST /api/challenges/:id/accept`, `POST /api/challenges/:id/decline`, `GET /api/users/search`
+- **Submit integration:** When a lab is completed, checks for active challenges involving the user. Records time, determines winner if both finished, awards +50 coins
+- **Client:** "Challenges" nav item, challenges page with pending/active/completed sections, polling every 5s
+- **Launch modal:** "Challenge a Friend" section with user search, send challenge button
+- **CSS:** Challenge card styles, search results, countdown timer, win/loss badges
+
+**Files:** `server/index.js`, `server/lab-manager/auth.js`, `js/icons.js`, `js/app-spa.js`, `css/deck.css`, `app.html`
+
+### 22.9 — Clans (C1) Complete
+
+**Feature:** Team-based groups that contribute to a shared clan score.
+
+**Implementation:**
+- **SQL:** `clans`, `clan_members`, `clan_scores` tables with RLS policies
+- **Server endpoints:** `GET /api/clans`, `GET /api/clans/my`, `POST /api/clans`, `POST /api/clans/:id/join`, `POST /api/clans/:id/leave`
+- **Submit integration:** When a lab is completed, points are added to the user's clan score
+- **Client:** "Clans" nav item, clans page showing all clans + your clan, create/join/leave UI, member list
+- **CSS:** Clan cards, create modal, member badges, tag styling
+
+**Files:** `server/index.js`, `js/icons.js`, `js/app-spa.js`, `css/deck.css`, `app.html`
 
 *End of handoff. When in doubt, read `labs/_template/README.md` for the lab recipe and
 `server/labs.js` + `js/labs-data.js` for how a lab is wired into the platform.*

@@ -73,7 +73,7 @@ body {
   border-radius: 12px;
   color: var(--text2);
   text-decoration: none;
-  transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
   margin-bottom: 8px;
   position: relative;
   transform-style: preserve-3d;
@@ -128,8 +128,7 @@ body {
 
 /* Main Content */
 .main {
-  margin-left: 72px;
-  padding: 32px;
+  padding: 32px 32px 32px 20px;
   min-height: 100vh;
   position: relative;
   z-index: 1;
@@ -200,7 +199,7 @@ body {
   backdrop-filter: blur(25px);
   -webkit-backdrop-filter: blur(25px);
   transform-style: preserve-3d;
-  transition: all 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
   box-shadow:
     0 10px 40px rgba(0, 0, 0, 0.4),
     0 0 0 1px rgba(255, 255, 255, 0.03) inset,
@@ -571,7 +570,7 @@ body {
 }
 
 .lab-security-label {
-  font-size: 9px;
+  font-size: 10px;
   color: var(--text2);
   letter-spacing: 1px;
   text-transform: uppercase;
@@ -688,7 +687,7 @@ body {
 }
 
 .badge-desc {
-  font-size: 9px;
+  font-size: 10px;
   color: var(--text2);
 }
 
@@ -745,13 +744,17 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.04);
   border-radius: 14px;
   font-size: 13px;
-  transition: all 0.3s;
+  transition: all 0.2s;
 }
 
 .activity-item:hover {
   background: linear-gradient(145deg, rgba(35, 35, 45, 0.6), rgba(18, 18, 25, 0.7));
   border-color: rgba(255, 255, 255, 0.08);
   transform: translateX(5px);
+}
+.activity-item:active {
+  transform: translateX(2px) scale(0.99);
+  background: linear-gradient(145deg, rgba(40, 40, 50, 0.6), rgba(20, 20, 30, 0.7));
 }
 
 .activity-icon {
@@ -805,9 +808,19 @@ body {
   background: rgba(255, 255, 255, 0.02);
 }
 
-.rank-1 { color: #ffd700; font-size: 20px; }
-.rank-2 { color: #c0c0c0; font-size: 18px; }
-.rank-3 { color: #cd7f32; font-size: 18px; }
+.lb-username {
+  color: var(--text);
+  text-decoration: none;
+  transition: color 0.2s;
+}
+.lb-username:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.rank-1 { color: var(--medal-gold); font-size: 20px; }
+.rank-2 { color: var(--medal-silver); font-size: 18px; }
+.rank-3 { color: var(--medal-bronze); font-size: 18px; }
 
 /* Profile */
 .profile-header {
@@ -887,7 +900,24 @@ body {
 }
 
 .settings-item-label { font-size: 13px; }
-.settings-item-value { color: var(--text2); font-size: 12px; }
+.settings-item-value { color: var(--text2); font-size: 12px; display: flex; align-items: center; gap: 8px; }
+
+.settings-edit-btn, .settings-save-btn, .settings-cancel-btn {
+  padding: 4px 10px; border-radius: 6px; font-size: 11px; font-family: var(--font);
+  cursor: pointer; border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.05);
+  color: var(--text2); transition: all 0.15s;
+}
+.settings-edit-btn:hover { border-color: var(--accent-border); color: var(--accent); }
+.settings-save-btn { background: rgba(var(--accent-rgb), 0.1); border-color: var(--accent-border); color: var(--accent); }
+.settings-save-btn:hover { background: rgba(var(--accent-rgb), 0.2); }
+.settings-cancel-btn:hover { border-color: rgba(255,255,255,0.2); color: var(--text); }
+
+.settings-input {
+  background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.1); border-radius: 6px;
+  padding: 4px 8px; font-size: 12px; font-family: var(--font); color: var(--text); width: 140px;
+  transition: border-color 0.15s;
+}
+.settings-input:focus { outline: none; border-color: var(--accent-border); }
 
 .logout-btn {
   width: 100%;
@@ -938,12 +968,12 @@ body {
 
 .toast.show { transform: translateX(0); }
 .toast-success { border-left: 3px solid var(--accent); }
-.toast-error { border-left: 3px solid #ff4444; }
-.toast-info { border-left: 3px solid #4488ff; }
+.toast-error { border-left: 3px solid var(--danger); }
+.toast-info { border-left: 3px solid var(--info); }
 .toast-icon { font-size: 18px; }
 .toast-success .toast-icon { color: var(--accent); }
-.toast-error .toast-icon { color: #ff4444; }
-.toast-info .toast-icon { color: #4488ff; }
+.toast-error .toast-icon { color: var(--danger); }
+.toast-info .toast-icon { color: var(--info); }
 
 /* Search & Filter */
 .search-input {
@@ -1135,7 +1165,7 @@ body {
 .chart-labels {
   display: flex;
   justify-content: space-between;
-  font-size: 9px;
+  font-size: 10px;
   color: var(--text3);
   margin-top: 8px;
 }
@@ -1172,7 +1202,8 @@ body {
   }
 
   .logo { display: none; }
-  .nav-tooltip { display: none; }
+  .nav-tooltip { display: block; font-size: 10px; margin-top: 2px; position: absolute; bottom: 2px; }
+  .nav-item { flex-direction: column; gap: 0; width: auto; height: auto; padding: 6px 12px 4px; }
 
   .main {
     margin-left: 0;

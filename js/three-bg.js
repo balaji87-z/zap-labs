@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { gameBus } from './game-events.js';
 
+// Race a dynamic import against a timeout so a slow CDN never blocks first paint.
+const IMPORT_TIMEOUT_MS = 3000;
+function importWithTimeout(specifier) {
+  return Promise.race([
+    import(specifier),
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`import timeout: ${specifier}`)), IMPORT_TIMEOUT_MS)),
+  ]);
+}
+
 // "Abyss" background + scroll-driven 3D rail system.
 // Layers: nebula glow plane (far), starfields, wireframe data shards,
 // deep-blue grid horizon under exponential fog, then the rail system
@@ -466,9 +475,9 @@ export class DeckScene {
   async setupBloom() {
     try {
       const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }] = await Promise.all([
-        import('three/addons/postprocessing/EffectComposer.js'),
-        import('three/addons/postprocessing/RenderPass.js'),
-        import('three/addons/postprocessing/UnrealBloomPass.js'),
+        importWithTimeout('three/addons/postprocessing/EffectComposer.js'),
+        importWithTimeout('three/addons/postprocessing/RenderPass.js'),
+        importWithTimeout('three/addons/postprocessing/UnrealBloomPass.js'),
       ]);
       const size = new THREE.Vector2(window.innerWidth, window.innerHeight);
       const composer = new EffectComposer(this.renderer);
@@ -492,7 +501,7 @@ export class DeckScene {
       // environment to reflect, which is why the model looked dark. A neutral
       // studio env (PMREM) lights every PBR surface properly and brightly.
       try {
-        const { RoomEnvironment } = await import('three/addons/environments/RoomEnvironment.js');
+        const { RoomEnvironment } = await importWithTimeout('three/addons/environments/RoomEnvironment.js');
         const pmrem = new THREE.PMREMGenerator(this.renderer);
         this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
         pmrem.dispose();
@@ -500,11 +509,15 @@ export class DeckScene {
         console.warn('[bg] environment map unavailable (model may look dim)', e);
       }
 
-      const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+      const { GLTFLoader } = await importWithTimeout('three/addons/loaders/GLTFLoader.js');
+      const { DRACOLoader } = await importWithTimeout('three/addons/loaders/DRACOLoader.js');
       // SkeletonUtils.clone correctly duplicates rigged/skinned models (e.g.
       // RobotExpressive); a plain .clone() would break their skeleton binding.
-      const { clone: cloneModel } = await import('three/addons/utils/SkeletonUtils.js');
+      const { clone: cloneModel } = await importWithTimeout('three/addons/utils/SkeletonUtils.js');
+      const dracoLoader = new DRACOLoader();
+      dracoLoader.setDecoderPath('./vendor/three/examples/jsm/libs/draco/');
       const loader = new GLTFLoader();
+      loader.setDRACOLoader(dracoLoader);
 
       // Load each distinct model once (settled, so one bad file doesn't sink
       // the rest), then normalize its footprint to a consistent on-screen size.
@@ -577,8 +590,13 @@ export class DeckScene {
   // waypoint) is no longer empty — a "destination" the flythrough arrives at.
   async loadEndModel() {
     try {
-      const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
-      const gltf = await new GLTFLoader().loadAsync(END_MODEL_URL);
+      const { GLTFLoader } = await importWithTimeout('three/addons/loaders/GLTFLoader.js');
+      const { DRACOLoader } = await importWithTimeout('three/addons/loaders/DRACOLoader.js');
+      const dracoLoader = new DRACOLoader();
+      dracoLoader.setDecoderPath('./vendor/three/examples/jsm/libs/draco/');
+      const loader = new GLTFLoader();
+      loader.setDRACOLoader(dracoLoader);
+      const gltf = await loader.loadAsync(END_MODEL_URL);
       const root = gltf.scene;
       root.traverse((o) => {
         if (o.isMesh && o.material) {
@@ -1081,10 +1099,16 @@ export class DeckScene {
   stop() {
     this.running = false;
     window.removeEventListener('resize', this.onResize);
+    document.removeEventListener('visibilitychange', this.onVisibility);
   }
 
   loop() {
     if (!this.running) return;
+    // Pause rendering when tab is hidden to save CPU/GPU
+    if (document.hidden) {
+      requestAnimationFrame(() => this.loop());
+      return;
+    }
     try {
       const now = performance.now();
       const dt = Math.min(0.05, (now - (this._lastFrame || now)) / 1000);

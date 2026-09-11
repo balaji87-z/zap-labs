@@ -24,11 +24,25 @@
 
   /* Status */
   --warning: #ffaa00;
+  --warning-dim: rgba(255,170,0,0.1);
   --danger-rgb: 255, 68, 68;
   --danger: rgb(var(--danger-rgb));
+  --danger-dim: rgba(var(--danger-rgb), 0.1);
+  --danger-border: rgba(var(--danger-rgb), 0.2);
+  --info: #4488ff;
+  --success: #4ade80;
+  --error: #f87171;
   --easy: #44ff44;
   --medium: #ffaa00;
   --hard: #ff4444;
+
+  /* Accent variants */
+  --accent2: #3ec9ff;
+  --accent2-dim: rgba(62, 201, 255, 0.12);
+  --flame: #ff8a44;
+  --medal-gold: #ffd700;
+  --medal-silver: #c0c0c0;
+  --medal-bronze: #cd7f32;
 
   /* Shape & motion */
   --radius-sm: 6px;

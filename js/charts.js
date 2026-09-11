@@ -48,3 +48,72 @@ export function renderLineChart(points) {
     </div>
   `;
 }
+
+// Render a radar/spider chart as an inline SVG string.
+// `data` = [{ label, value, solved, total }] where value is 0-1 fraction.
+export function renderRadarChart(data) {
+  if (!data.length || data.every(d => d.value === 0)) {
+    return '<div class="chart-empty">No modules attempted yet</div>';
+  }
+
+  const cx = 150, cy = 150; // center
+  const maxR = 120;         // max radius
+  const n = data.length;
+  const angleStep = (2 * Math.PI) / n;
+  const gridLevels = [0.25, 0.5, 0.75, 1.0];
+
+  // Compute polygon points for the data
+  const dataPoints = data.map((d, i) => {
+    const angle = i * angleStep - Math.PI / 2; // start from top
+    const r = d.value * maxR;
+    return { x: cx + r * Math.cos(angle), y: cy + r * Math.sin(angle) };
+  });
+  const dataPolygon = dataPoints.map(p => `${p.x},${p.y}`).join(' ');
+
+  // Grid polygons (concentric decagons)
+  const gridPolygons = gridLevels.map(level => {
+    const r = level * maxR;
+    const pts = data.map((_, i) => {
+      const angle = i * angleStep - Math.PI / 2;
+      return `${cx + r * Math.cos(angle)},${cy + r * Math.sin(angle)}`;
+    }).join(' ');
+    return `<polygon points="${pts}" fill="none" stroke="var(--deck-line)" stroke-width="0.5" opacity="0.5"/>`;
+  }).join('');
+
+  // Axis lines from center to each vertex
+  const axisLines = data.map((_, i) => {
+    const angle = i * angleStep - Math.PI / 2;
+    const x2 = cx + maxR * Math.cos(angle);
+    const y2 = cy + maxR * Math.sin(angle);
+    return `<line x1="${cx}" y1="${cy}" x2="${x2}" y2="${y2}" stroke="var(--deck-line)" stroke-width="0.5" opacity="0.3"/>`;
+  }).join('');
+
+  // Labels at each axis
+  const labels = data.map((d, i) => {
+    const angle = i * angleStep - Math.PI / 2;
+    const lr = maxR + 22; // label radius
+    const x = cx + lr * Math.cos(angle);
+    const y = cy + lr * Math.sin(angle);
+    // Abbreviate long names
+    const short = d.label.length > 8 ? d.label.slice(0, 7) + '…' : d.label;
+    const anchor = Math.abs(Math.cos(angle)) < 0.1 ? 'middle' : Math.cos(angle) > 0 ? 'start' : 'end';
+    return `<text x="${x}" y="${y}" text-anchor="${anchor}" dominant-baseline="central" class="radar-label" data-label="${d.label}" data-value="${d.solved}/${d.total}">${short}</text>`;
+  }).join('');
+
+  // Data point dots
+  const dots = dataPoints.map((p, i) =>
+    `<circle cx="${p.x}" cy="${p.y}" r="3" fill="var(--accent)" stroke="var(--card-b)" stroke-width="1.5" class="radar-dot" tabindex="0" data-label="${data[i].label}" data-value="${data[i].solved}/${data[i].total}"/>`
+  ).join('');
+
+  return `
+    <div class="radar-chart">
+      <svg viewBox="0 0 300 300" class="radar-svg">
+        ${gridPolygons}
+        ${axisLines}
+        <polygon points="${dataPolygon}" fill="var(--accent)" fill-opacity="0.15" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>
+        ${dots}
+        ${labels}
+      </svg>
+    </div>
+  `;
+}

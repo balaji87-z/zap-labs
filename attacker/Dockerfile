@@ -8,7 +8,7 @@ FROM alpine:3.20
 # stays small and reproducible (no source builds). ffuf/gobuster aren't in Alpine, so
 # directory brute-forcing is covered by a bundled wordlist + curl loops (see MOTD).
 RUN apk add --no-cache \
-      bash ttyd \
+      bash ttyd dnsmasq \
       curl wget openssl netcat-openbsd bind-tools \
       nmap nmap-scripts \
       python3 py3-pip py3-requests \
@@ -26,6 +26,7 @@ RUN for p in hydra john hashcat nikto whatweb masscan tmux socat imagemagick exi
 COPY install-extras.sh /usr/local/bin/install-extras.sh
 RUN chmod +x /usr/local/bin/install-extras.sh && /usr/local/bin/install-extras.sh
 
+COPY dnsmasq-labs.conf /etc/dnsmasq.d/labs.conf
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY motd.sh /home/hacker/.motd.sh
 COPY wordlist.txt /home/hacker/wordlist.txt

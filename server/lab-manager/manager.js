@@ -37,8 +37,9 @@ const ROUTING_MODE = process.env.ROUTING_MODE === 'traefik' ? 'traefik' : 'port'
 const PUBLISH_IP = process.env.PUBLISH_IP || '127.0.0.1';
 const LAB_NETWORK = process.env.LAB_NETWORK || 'zaplabs_net';
 const ISOLATED_NETWORK = process.env.LAB_ISOLATED_NETWORK || 'zaplabs_isolated';
-const LAB_DOMAIN = process.env.LAB_DOMAIN || 'labs.localhost';
-const TRAEFIK_PORT = String(process.env.TRAEFIK_PORT || '80');
+const LAB_DOMAIN = process.env.LAB_DOMAIN || 'labs.local';
+const _TRAEFIK_PORT = String(process.env.TRAEFIK_PORT || '80');
+const ATTACKER_NETWORK = process.env.ATTACKER_NETWORK || 'zaplabs_attacker';
 
 // Resource guardrails: never run more than MAX_INSTANCES containers on the host,
 // nor more than MAX_PER_USER per user. Reusing an existing instance for the same
@@ -48,6 +49,8 @@ const MAX_PER_USER = Number(process.env.MAX_INSTANCES_PER_USER || 3);
 
 // containerId -> expiresAt(ms). Seeded from the zaplabs.expires label on discovery.
 const expiryOverride = new Map();
+// Token → Docker container IP (for the proxy route). Populated on launch.
+const tokenToIp = new Map();
 
 // Background-launch failures, keyed "userId:labId" -> { error, code, at }. The launch
 // route ACKs a new box with 202 and creates the container in the BACKGROUND (so the POST
@@ -155,14 +158,14 @@ function matchesUserLab(c, userId, labId, runningOnly) {
   );
 }
 
-async function findForUserLab(userId, labId, { runningOnly = false } = {}) {
-  const list = await listManaged();
+async function findForUserLab(userId, labId, { runningOnly = false, allContainers } = {}) {
+  const list = allContainers || await listManaged();
   const match = list.filter((c) => matchesUserLab(c, userId, labId, runningOnly));
   return match.length ? describe(pickBest(match)) : null;
 }
 
-async function pickPort() {
-  const list = await listManaged();
+async function pickPort(allContainers) {
+  const list = allContainers || await listManaged();
   const used = new Set();
   for (const c of list) for (const p of c.Ports || []) if (p.PublicPort) used.add(p.PublicPort);
   for (let i = 0; i < 50; i++) {
@@ -205,15 +208,18 @@ async function ensureIsolatedNetwork() {
 
 // Build per-mode routing: the container's HostConfig bits, extra labels, and the
 // public URL to hand back. Isolated labs (port mode) join the segmented network.
-async function buildRouting(labId) {
+async function buildRouting(labId, allContainers) {
   if (ROUTING_MODE === 'traefik') {
     await ensureNetwork();
     const token = genToken();
     const host = `lab-${labId}-${token}.${LAB_DOMAIN}`;
     const router = `lab-${labId}-${token}`;
-    const url = TRAEFIK_PORT === '80' ? `http://${host}` : `http://${host}:${TRAEFIK_PORT}`;
+    const _appUrl = process.env.APP_URL || `http://localhost:${process.env.PORT || 3000}`;
+    const url = `/api/labs/proxy/${token}/`;
     return {
       url,
+      token,
+      host,
       hostConfig: { NetworkMode: LAB_NETWORK },
       exposedPorts: { [CONTAINER_PORT]: {} },
       labels: {
@@ -225,7 +231,7 @@ async function buildRouting(labId) {
     };
   }
   // port mode: publish a host port; isolated labs sit on the segmented network.
-  const port = await pickPort();
+  const port = await pickPort(allContainers);
   const hostConfig = { PortBindings: { [CONTAINER_PORT]: [{ HostIp: PUBLISH_IP, HostPort: String(port) }] } };
   if (isolatedFor(labId)) {
     await ensureIsolatedNetwork();
@@ -325,16 +331,20 @@ async function waitHealthy(container, { timeoutMs = 15000, intervalMs = 400 } = 
 async function launchLocked(userId, labId, level) {
   const image = imageFor(labId);
 
+  // Fetch all managed containers ONCE — reused by reuse check, stale cleanup,
+  // capacity check, and port selection (avoids 3 redundant Docker API calls).
+  const allContainers = await listManaged();
+
   // One instance per (user, lab): reuse if already running.
-  const existing = await findForUserLab(userId, labId, { runningOnly: true });
+  const existing = await findForUserLab(userId, labId, { runningOnly: true, allContainers });
   if (existing) return { result: { ...existing, reused: true }, container: null };
 
   // Clear any stale exited container for this pair before creating a new one.
-  const stale = await findForUserLab(userId, labId);
+  const stale = await findForUserLab(userId, labId, { allContainers });
   if (stale) await removeContainer(stale.id);
 
   // Capacity guardrails (only creating a NEW container is gated).
-  const running = (await listManaged()).filter((c) => c.State === 'running');
+  const running = allContainers.filter((c) => c.State === 'running');
   if (running.length >= MAX_INSTANCES)
     throw Object.assign(new Error(`Server is at capacity (${MAX_INSTANCES} labs running) — try again shortly`), { code: 'CAP_GLOBAL' });
   if (running.filter((c) => c.Labels?.['zaplabs.user'] === String(userId)).length >= MAX_PER_USER)
@@ -351,7 +361,7 @@ async function launchLocked(userId, labId, level) {
   let container = null;
   let routing;
   for (let attempt = 1; ; attempt++) {
-    routing = await buildRouting(labId);
+    routing = await buildRouting(labId, allContainers);
     try {
       container = await docker.createContainer({
         Image: image,
@@ -364,6 +374,7 @@ async function launchLocked(userId, labId, level) {
           'zaplabs.flag': flag,
           'zaplabs.url': routing.url,
           'zaplabs.expires': String(expiresAt),
+          ...(routing.token ? { 'zaplabs.token': routing.token } : {}),
           ...routing.labels,
         },
         ExposedPorts: routing.exposedPorts,
@@ -380,6 +391,15 @@ async function launchLocked(userId, labId, level) {
         },
       });
       await container.start();
+      // In traefik mode, connect the lab to the attacker network so the attacker console
+      // can reach it directly (labs are on zaplabs_net for Traefik, but the attacker box
+      // sits on zaplabs_attacker — this bridge lets it reach the lab's container IP).
+      if (ROUTING_MODE === 'traefik') {
+        try {
+          const attackerNet = docker.getNetwork(ATTACKER_NETWORK);
+          await attackerNet.connect({ Container: container.id });
+        } catch { /* best-effort — lab still works via Traefik if this fails */ }
+      }
       break;
     } catch (e) {
       if (container) { try { await container.remove({ force: true }); } catch { /* ignore */ } container = null; }
@@ -390,6 +410,19 @@ async function launchLocked(userId, labId, level) {
   }
 
   expiryOverride.set(container.id, expiresAt);
+  // Store the container's Docker IP in memory for the proxy route (traefik mode).
+  if (ROUTING_MODE === 'traefik' && routing.token) {
+    try {
+      const info = await container.inspect();
+      const networks = info.NetworkSettings?.Networks || {};
+      for (const net of Object.values(networks)) {
+        if (net.IPAddress) {
+          tokenToIp.set(routing.token, net.IPAddress);
+          break;
+        }
+      }
+    } catch { /* best-effort — proxy will fail gracefully */ }
+  }
   return {
     result: {
       id: container.id,
@@ -507,10 +540,39 @@ async function init() {
   } catch { /* Docker may be unavailable at boot; ignore */ }
 }
 
+// Find a running container by its routing token (for the proxy route).
+async function findByToken(token) {
+  // Fast path: check in-memory map first.
+  const ip = tokenToIp.get(token);
+  if (ip) {
+    const list = await listManaged();
+    const c = list.find((x) => x.State === 'running' && x.Labels?.['zaplabs.token'] === token);
+    if (c) return { ...describe(c), ip };
+  }
+  // Slow path: scan all containers (covers labs launched before this code change).
+  const list = await listManaged();
+  const c = list.find((x) => x.State === 'running' && x.Labels?.['zaplabs.token'] === token);
+  if (!c) return null;
+  // Extract IP from Docker inspect.
+  let containerIp = ip || null;
+  if (!containerIp) {
+    try {
+      const info = await docker.getContainer(c.Id).inspect();
+      const networks = info.NetworkSettings?.Networks || {};
+      for (const net of Object.values(networks)) {
+        if (net.IPAddress) { containerIp = net.IPAddress; break; }
+      }
+      if (containerIp) tokenToIp.set(token, containerIp);
+    } catch { /* best-effort */ }
+  }
+  return { ...describe(c), ip: containerIp };
+}
+
 module.exports = {
   imageFor, precheck, launch, current, listForUser, terminate, extend, flagForUserLab, instanceMeta,
   listInstances, startReaper, init, missingImages, TTL_MS,
   noteLaunchFailure, getLaunchFailure, clearLaunchFailure,
-  routingMode: ROUTING_MODE, labNetwork: LAB_NETWORK,
+  routingMode: ROUTING_MODE, labNetwork: LAB_NETWORK, attackerNetwork: ATTACKER_NETWORK,
   pickBest, // exported for unit testing (instance selection among duplicates)
+  docker, findByToken, // exported for the proxy route
 };

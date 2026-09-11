@@ -26,9 +26,11 @@ module.exports = function makeAuth({ SUPABASE_URL, SERVICE_KEY, CONFIGURED }) {
     }
 
     if (allowDev) {
-      return token
-        ? 'dev-' + crypto.createHash('sha256').update(token).digest('hex').slice(0, 12)
-        : 'local-dev';
+      const hash = token
+        ? crypto.createHash('sha256').update(token).digest('hex')
+        : crypto.createHash('sha256').update('local-dev').digest('hex');
+      // Deterministic UUID v4 from token hash (valid UUID for PostgREST)
+      return `${hash.slice(0,8)}-${hash.slice(8,12)}-4${hash.slice(13,16)}-${((parseInt(hash[16],16)&3)|8).toString(16)}${hash.slice(17,20)}-${hash.slice(20,32)}`;
     }
     return null;
   };

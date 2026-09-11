@@ -1,6 +1,7 @@
 /* Shared styling for the static legal pages (privacy.html, terms.html). Self-contained,
    dark theme + matrix-green accent to match the app. */
 :root {
+  color-scheme: dark;
   --bg: #05070a;
   --panel: #0a0e14;
   --text: #e6edf3;
@@ -8,6 +9,7 @@
   --accent-rgb: 68, 255, 130;
   --accent: rgb(var(--accent-rgb));
   --line: rgba(68, 255, 130, 0.16);
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
 }
 * { box-sizing: border-box; }
 body {
@@ -34,6 +36,7 @@ body {
   transition: color .15s, border-color .15s;
 }
 .legal-back:hover { color: var(--accent); border-color: var(--accent); }
+.legal-back:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 h1 { font-size: clamp(26px, 4vw, 34px); margin: 0 0 6px; letter-spacing: -0.01em; }
 .legal-updated { color: var(--text2); font-size: 13px; margin: 0 0 8px; font-family: ui-monospace, monospace; }
 .legal-note {
@@ -46,7 +49,9 @@ h2 {
 }
 h3 { font-size: 15px; margin: 22px 0 6px; color: var(--text); }
 p, li { color: var(--text2); font-size: 15px; }
-a { color: var(--accent); }
+a { color: var(--accent); transition: color 0.15s; }
+a:hover { color: #fff; }
+a:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 ul { padding-left: 22px; }
 li { margin-bottom: 6px; }
 code { font-family: ui-monospace, monospace; background: rgba(255,255,255,0.06); padding: 1px 6px; border-radius: 4px; color: var(--text); font-size: 13px; }
