@@ -16,7 +16,7 @@ RUN npm config set fetch-timeout 120000 && npm config set fetch-retries 5 && npm
 FROM node:20-alpine AS build
 WORKDIR /app
 COPY package*.json tsconfig.json ./
-RUN npm ci
+RUN npm config set fetch-timeout 120000 && npm config set fetch-retries 5 && npm ci
 COPY src ./src
 RUN npm run build:server   # -> /app/dist
 

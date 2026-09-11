@@ -20,7 +20,7 @@ FROM node:20-alpine
 WORKDIR /app
 ENV NODE_ENV=production SEC_LEVEL=low PORT=3000
 COPY package*.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN npm config set fetch-timeout 120000 && npm config set fetch-retries 5 && npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY --from=web /web/dist ./public
 USER node
