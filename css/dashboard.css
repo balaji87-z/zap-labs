@@ -1245,7 +1245,15 @@ body {
   .camera { width: 100%; margin-left: 0; }
 
   .logo { display: none; }
-  .nav-tooltip { display: block; font-size: 11px; margin-top: 2px; position: absolute; bottom: 2px; }
+  /* Bottom-tab tooltips pop ABOVE the icon (the desktop left:60px flyout
+     overflows 390px viewports and lands on the neighboring tab). */
+  .nav-tooltip { left: auto; right: 50%; bottom: calc(100% + 10px); transform: translateX(50%); font-size: 11px; }
+  .nav-item:hover .nav-tooltip,
+  .nav-item:focus-visible .nav-tooltip,
+  .nav-item:focus-within .nav-tooltip { transform: translateX(50%); }
+  /* Active marker becomes a top bar — the desktop left-edge bar has no
+     meaning on a bottom rail. */
+  .nav-item.active::after { left: 12px; right: 12px; top: -9px; bottom: auto; width: auto; height: 3px; }
   .nav-item { flex-direction: column; gap: 0; width: auto; height: auto; padding: 6px 12px 4px; }
 
   .main {

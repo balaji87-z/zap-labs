@@ -1407,6 +1407,10 @@ html, body { overflow-x: hidden; }
   grid-template-columns: repeat(3, 1fr);
   gap: 18px;
 }
+/* Grid items default to min-width:auto: one long unbreakable run (nowrap
+   figure, medal tally) can force the whole track past the viewport on
+   phones — intermittently, depending on which webfont won the race. */
+.profile-stats-hud > *, .token-grid > *, .ach-grid > *, .deck-console > * { min-width: 0; }
 @media (max-width: 768px) {
   .profile-stats-hud { grid-template-columns: 1fr; }
 }
