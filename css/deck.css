@@ -189,7 +189,7 @@ html, body { overflow-x: hidden; }
   color: var(--text);
 }
 .onboard-mod {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 1px;
   color: var(--accent);
   background: var(--accent-dim);
@@ -199,7 +199,7 @@ html, body { overflow-x: hidden; }
 }
 .onboard-diff {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 1px;
   padding: 2px 6px;
   border-radius: 3px;
@@ -293,7 +293,7 @@ html, body { overflow-x: hidden; }
 .title-chip.active .title-chip-name { color: var(--accent); }
 .title-chip-desc {
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text2);
 }
 
@@ -337,7 +337,7 @@ html, body { overflow-x: hidden; }
   background: #ff3b3b;
   color: var(--text);
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   display: flex;
   align-items: center;
@@ -376,7 +376,7 @@ html, body { overflow-x: hidden; }
 .notif-dropdown.open { display: block; }
 .notif-header {
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 1.5px;
   color: var(--text2);
@@ -387,7 +387,7 @@ html, body { overflow-x: hidden; }
 }
 .notif-clear {
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text2);
   cursor: pointer;
   background: none;
@@ -441,7 +441,7 @@ html, body { overflow-x: hidden; }
 }
 .notif-2x {
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 900;
   color: var(--accent);
   background: var(--accent-dim);
@@ -452,7 +452,7 @@ html, body { overflow-x: hidden; }
 }
 .notif-desc {
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text2);
   line-height: 1.4;
   margin-bottom: 6px;
@@ -476,7 +476,7 @@ html, body { overflow-x: hidden; }
 .notif-timer svg { width: 12px; height: 12px; color: var(--text2); }
 .notif-accept {
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 1px;
   color: var(--accent);
@@ -492,7 +492,7 @@ html, body { overflow-x: hidden; }
 .notif-accept:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .notif-solved {
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--success);
   display: flex;
@@ -575,7 +575,7 @@ html, body { overflow-x: hidden; }
 .quiz-close:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .quiz-progress {
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text2);
   letter-spacing: 1px;
   margin-bottom: 16px;
@@ -617,7 +617,7 @@ html, body { overflow-x: hidden; }
   justify-content: center;
   flex-shrink: 0;
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   transition: border-color 0.15s, background 0.15s, color 0.15s;
 }
@@ -636,7 +636,7 @@ html, body { overflow-x: hidden; }
 }
 .quiz-skip {
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--text2);
   background: none;
@@ -716,7 +716,7 @@ html, body { overflow-x: hidden; }
   gap: 8px;
   padding: 6px 0;
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text2);
 }
 .quiz-result-item .correct { color: var(--success); }
@@ -849,7 +849,7 @@ html, body { overflow-x: hidden; }
 }
 
 .holo-kicker {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 3px;
   color: var(--accent2);
   text-transform: uppercase;
@@ -968,7 +968,7 @@ html, body { overflow-x: hidden; }
 }
 .xp-readout {
   margin-top: 10px;
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 2px;
   color: var(--text2);
   text-transform: uppercase;
@@ -1028,7 +1028,7 @@ html, body { overflow-x: hidden; }
   text-shadow: 0 0 30px var(--accent-glow), 0 0 70px var(--accent-glow);
 }
 .gyro-label {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 4px;
   color: var(--text2);
   margin-top: 6px;
@@ -1058,12 +1058,14 @@ html, body { overflow-x: hidden; }
   /* Fixed-width digits so count-up animation doesn't shimmer horizontally
      (body font is proportional Rajdhani). */
   font-variant-numeric: tabular-nums;
+  /* Short figures (ranks, medal tallies) never split across lines. */
+  white-space: nowrap;
 }
 /* Any live-updating figure in the proportional body font gets tabular digits. */
 [data-count], .hero-name, .gyro-level { font-variant-numeric: tabular-nums; }
 .stat-note {
   margin-top: 10px;
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 1px;
   color: var(--text2);
   text-transform: uppercase;
@@ -1228,9 +1230,9 @@ html, body { overflow-x: hidden; }
 
 .token-ico { font-size: 40px; color: var(--accent); filter: drop-shadow(0 0 14px rgba(var(--accent-rgb), 0.4)); }
 .token-name { font-size: 11px; font-weight: 700; letter-spacing: 1px; }
-.token-desc { font-size: 10px; color: var(--text2); }
-.token-req { font-size: 10px; color: var(--text2); line-height: 1.5; }
-.token-state { font-size: 10px; font-weight: 700; letter-spacing: 1px; color: var(--text3); }
+.token-desc { font-size: 11px; color: var(--text2); }
+.token-req { font-size: 11px; color: var(--text2); line-height: 1.5; }
+.token-state { font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--text3); }
 .token-state.unlocked { color: var(--accent); }
 .token-state span { display: block; font-weight: 400; color: var(--text2); margin-top: 2px; }
 
@@ -1253,7 +1255,7 @@ html, body { overflow-x: hidden; }
   padding: 12px 18px;
   border-bottom: 1px solid var(--deck-line);
   color: var(--text3);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 1px;
 }
 .term-head i {
@@ -1339,7 +1341,7 @@ html, body { overflow-x: hidden; }
   transform: translateY(-50%) rotate(-45deg);
   transform-origin: right center;
   font-family: var(--font);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 2px;
   color: var(--text2);
   background: rgba(0, 0, 0, 0.85);
@@ -1394,7 +1396,7 @@ html, body { overflow-x: hidden; }
 }
 .rail-hud-meta {
   font-family: var(--font);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 1.5px;
   color: var(--text2);
 }
@@ -1430,6 +1432,10 @@ html, body { overflow-x: hidden; }
   /* Nudge the secondary caption up for readability on small screens (desktop
      keeps its tighter 10px). */
   .stat-note { font-size: 11.5px; letter-spacing: 0.5px; }
+  /* Panels go more opaque so copy stays legible over the fixed 3D scene,
+     which crowds text at phone widths. */
+  .holo { background: linear-gradient(160deg, rgba(10, 15, 26, 0.88), rgba(4, 7, 12, 0.94)); }
+  .radar-svg { max-width: 300px; }
 }
 
 /* ---------- reduced motion ---------- */
@@ -1518,7 +1524,7 @@ body {
   align-items: center;
   gap: 6px;
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 1px;
   color: var(--text2);
@@ -1548,7 +1554,7 @@ body {
 
 .sec-row-label {
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 2px;
   color: var(--text3);
   margin-right: 4px;
@@ -1574,13 +1580,13 @@ body {
 }
 .lab-mod {
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 1px;
   color: var(--accent2);
 }
 .diff-chip {
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 1.5px;
   padding: 3px 9px;
@@ -1601,7 +1607,7 @@ body {
   display: flex;
   align-items: baseline;
   gap: 10px;
-  font-size: 10px;
+  font-size: 11px;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
   padding-top: 12px;
 }
@@ -1615,7 +1621,7 @@ body {
   gap: 12px;
 }
 .lab-pts { font-size: 12px; font-weight: 700; color: var(--accent); letter-spacing: 1px; }
-.lab-state { font-size: 10px; color: var(--text3); letter-spacing: 1px; }
+.lab-state { font-size: 11px; color: var(--text3); letter-spacing: 1px; }
 .lab-holo.pwned .lab-state { color: var(--accent); }
 
 .hud-btn {
@@ -1813,7 +1819,7 @@ body {
   align-items: center;
   gap: 6px;
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 1.5px;
   color: var(--accent);
@@ -1847,7 +1853,7 @@ body {
 .lab-scenario-tag {
   flex: 0 0 auto;
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 1px;
   color: var(--accent);
@@ -2016,7 +2022,7 @@ body {
 .hud-btn.danger:hover { background: rgba(var(--danger-rgb, 255, 70, 70), 0.12); }
 .launch-level-name { font-family: 'Rajdhani', var(--font), sans-serif; font-weight: 700; font-size: 18px; letter-spacing: 1px; }
 .launch-level-desc { font-family: var(--font), monospace; font-size: 12px; color: var(--text2); }
-.launch-level-prot { font-family: var(--font), monospace; font-size: 10px; color: var(--text3); letter-spacing: 1px; white-space: nowrap; }
+.launch-level-prot { font-family: var(--font), monospace; font-size: 11px; color: var(--text3); letter-spacing: 1px; white-space: nowrap; }
 /* A level already solved: green tint + check, so progress across the 3 levels reads at a glance. */
 .launch-level.solved { border-color: rgba(68, 255, 130, 0.5); background: rgba(68, 255, 130, 0.08); }
 .launch-level.solved .launch-level-prot { color: #44ff82; }
@@ -2043,7 +2049,7 @@ body {
 
 /* Labs whose container isn't built yet: dimmed + a SOON chip, launch disabled. */
 .lab-row.soon { opacity: 0.55; }
-.soon-chip { font-family: var(--font), monospace; font-size: 10px; letter-spacing: 1px;
+.soon-chip { font-family: var(--font), monospace; font-size: 11px; letter-spacing: 1px;
   color: var(--text3); border: 1px solid rgba(255,255,255,0.14); border-radius: 4px; padding: 1px 6px; }
 .start-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .start-btn:disabled:hover { background: rgba(255, 255, 255, 0.04); }
@@ -2066,7 +2072,7 @@ body {
 .lab-row .lab-name { font-size: 16px; }
 .quiz-badge {
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.5px;
   color: var(--accent);
@@ -2088,7 +2094,7 @@ body {
 .quiz-badge.taken:hover { box-shadow: none; }
 .lab-row-mod {
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 1px;
   color: var(--text3);
   text-transform: uppercase;
@@ -2143,7 +2149,7 @@ body {
   .lab-row-ico { width: 36px; height: 36px; }
   .lab-row-ico svg { width: 18px; height: 18px; }
   .lab-row .lab-name { font-size: 14px; }
-  .diff-chip { font-size: 10px; padding: 2px 5px; }
+  .diff-chip { font-size: 11px; padding: 2px 5px; }
   .start-btn { font-size: 12px; padding: 8px 14px; }
   .hud-chip { padding: 10px 16px; min-height: 44px; }
   .notes-toolbar { flex-wrap: wrap; gap: 4px; }
@@ -2162,7 +2168,7 @@ body {
 }
 .ach-count, .season-id {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 1px;
   color: var(--text2);
 }
@@ -2247,7 +2253,7 @@ body {
 }
 .ct-name { font-weight: 600; font-size: 13px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ct-level {
-  font-family: var(--font), monospace; font-size: 10px; letter-spacing: 1px; text-transform: uppercase;
+  font-family: var(--font), monospace; font-size: 11px; letter-spacing: 1px; text-transform: uppercase;
   color: var(--accent2); border: 1px solid var(--deck-line); border-radius: 5px; padding: 2px 7px;
 }
 .ct-left { font-family: var(--font), monospace; font-size: 11px; color: var(--text2); }
@@ -2271,7 +2277,7 @@ body {
 }
 .season-note b { color: var(--accent); }
 .season-champions { margin-top: 14px; border-top: 1px solid var(--deck-line); padding-top: 12px; }
-.champ-head { font-size: 10px; letter-spacing: 2px; color: var(--accent2); margin-bottom: 8px; font-family: var(--font), monospace; }
+.champ-head { font-size: 11px; letter-spacing: 2px; color: var(--accent2); margin-bottom: 8px; font-family: var(--font), monospace; }
 .champ-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .champ-row {
   display: grid;
@@ -2281,7 +2287,7 @@ body {
   font-size: 12px;
 }
 .champ-crown { color: #f5c542; display: inline-flex; }
-.champ-season { font-family: var(--font), monospace; font-size: 10px; color: var(--text2); }
+.champ-season { font-family: var(--font), monospace; font-size: 11px; color: var(--text2); }
 .champ-name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .champ-pts { font-family: var(--font), monospace; font-size: 11px; color: var(--accent); }
 
@@ -2304,7 +2310,7 @@ body {
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
 }
-.console-mode-btn span { font-family: var(--font), monospace; font-weight: 400; font-size: 10px; color: var(--text2); letter-spacing: 0; }
+.console-mode-btn span { font-family: var(--font), monospace; font-weight: 400; font-size: 11px; color: var(--text2); letter-spacing: 0; }
 .console-mode-btn:hover { border-color: var(--accent-border); }
 .console-mode-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .console-mode-btn.on { border-color: var(--accent); background: var(--accent-dim); color: var(--accent); }
@@ -2436,7 +2442,7 @@ body {
 .notes-status {
   margin-top: 6px;
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text2);
 }
 
@@ -2475,7 +2481,7 @@ body {
 }
 .note-card-module {
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 1px;
   text-transform: uppercase;
   color: var(--accent2);
@@ -2486,7 +2492,7 @@ body {
 .note-card-time {
   margin-left: auto;
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text2);
 }
 .note-card-preview {
@@ -2513,17 +2519,22 @@ body {
 }
 .radar-label {
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   fill: var(--text2);
   letter-spacing: 0.5px;
 }
 .radar-dot {
   cursor: pointer;
   transition: r 0.15s ease;
+  /* Invisible halo: 3px dot keeps its look, but the ≥28px-equivalent hit
+     region makes touch/keyboard use viable on small screens. */
+  stroke: transparent;
+  stroke-width: 14;
 }
 .radar-dot:hover, .radar-dot:focus-visible {
   r: 5;
   outline: none;
+  filter: drop-shadow(0 0 6px var(--accent-glow));
 }
 .radar-label:hover, .radar-label:focus-visible {
   fill: var(--accent);
@@ -2610,7 +2621,7 @@ body {
   font-variant-numeric: tabular-nums;
 }
 .fo-time-left.low { color: var(--error); }
-.fo-time-label { font-size: 10px; color: var(--text2); }
+.fo-time-label { font-size: 11px; color: var(--text2); }
 .fo-timer-bar {
   height: 3px;
   background: var(--deck-line);
@@ -2639,7 +2650,7 @@ body {
   margin-bottom: 4px;
 }
 .fo-notes-label {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 1px;
   color: var(--text2);
@@ -2663,7 +2674,7 @@ body {
   background: rgba(var(--accent-rgb), 0.03);
   color: var(--text2);
   font-family: var(--font), monospace;
-  font-size: 10px;
+  font-size: 11px;
   cursor: pointer;
   transition: all 0.12s ease;
 }
@@ -2703,7 +2714,7 @@ body {
   border: 1px solid var(--accent-border);
   border-radius: 3px;
   padding: 0 4px;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--accent);
 }
 .fo-notes-editor b, .fo-notes-editor strong { color: var(--text); }
@@ -2711,7 +2722,7 @@ body {
 .fo-notes-editor ul { padding-left: 16px; margin: 2px 0; }
 .fo-notes-status {
   margin-top: 4px;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text2);
 }
 
@@ -2725,7 +2736,8 @@ body {
   .floating-overlay {
     width: calc(100vw - 24px);
     right: 12px;
-    bottom: 12px;
+    /* Clear the 60px bottom nav + safe area instead of sitting under it. */
+    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -2814,7 +2826,7 @@ body {
 }
 
 .comment-time {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text2);
   margin-left: auto;
 }
@@ -2912,7 +2924,7 @@ body {
 }
 
 .comment-char-count {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text2);
 }
 
@@ -3136,7 +3148,7 @@ body {
   background: rgba(255,255,255,0.03);
 }
 .clan-msg-pinned { border-left: 3px solid var(--accent); }
-.clan-msg-pin-badge { font-size: 10px; color: var(--accent); margin-bottom: 2px; }
+.clan-msg-pin-badge { font-size: 11px; color: var(--accent); margin-bottom: 2px; }
 .clan-msg-head { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
 .clan-msg-avatar {
   width: 22px; height: 22px; border-radius: 50%;
@@ -3147,7 +3159,7 @@ body {
 .clan-msg-user { font-size: 12px; font-weight: 600; color: var(--text); }
 .clan-msg-time { font-size: 11px; color: var(--text2); }
 .clan-msg-body { font-size: 13px; line-height: 1.45; color: var(--text); word-break: break-word; }
-.clan-msg-edited { font-size: 10px; color: var(--text2); }
+.clan-msg-edited { font-size: 11px; color: var(--text2); }
 .clan-msg-actions { display: flex; gap: 8px; margin-top: 4px; }
 .clan-msg-action {
   background: none; border: none; color: var(--text2); font-size: 11px;

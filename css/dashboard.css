@@ -105,6 +105,19 @@ body {
   transform: translateZ(15px);
 }
 
+/* Non-color active marker: position + shape, not hue alone */
+.nav-item.active::after {
+  content: '';
+  position: absolute;
+  left: -14px;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent-glow);
+}
+
 .nav-item svg { width: 20px; height: 20px; }
 
 .nav-tooltip {
@@ -124,7 +137,9 @@ body {
   box-shadow: 0 5px 20px rgba(0, 0, 0, 0.5);
 }
 
-.nav-item:hover .nav-tooltip { opacity: 1; transform: translateX(5px); }
+.nav-item:hover .nav-tooltip,
+.nav-item:focus-visible .nav-tooltip,
+.nav-item:focus-within .nav-tooltip { opacity: 1; transform: translateX(5px); }
 
 /* Main Content */
 .main {
@@ -351,7 +366,7 @@ body {
 
 .stat-label {
   color: var(--text2);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 1.5px;
   margin-bottom: 8px;
   text-transform: uppercase;
@@ -513,14 +528,14 @@ body {
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 8px;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text2);
 }
 
 .difficulty-badge {
   padding: 6px 14px;
   border-radius: 8px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 1px;
   text-transform: uppercase;
@@ -570,7 +585,7 @@ body {
 }
 
 .lab-security-label {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text2);
   letter-spacing: 1px;
   text-transform: uppercase;
@@ -687,7 +702,7 @@ body {
 }
 
 .badge-desc {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text2);
 }
 
@@ -795,7 +810,7 @@ body {
 
 .leaderboard-table th {
   color: var(--text2);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 1.5px;
   font-weight: 500;
   text-transform: uppercase;
@@ -874,7 +889,7 @@ body {
 }
 
 .profile-stat-label {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text2);
   margin-top: 4px;
   letter-spacing: 1px;
@@ -882,10 +897,17 @@ body {
 
 .settings-group { margin-bottom: 24px; }
 
+/* The `hidden` attribute (used for the username edit-row toggle) only hides via
+   the UA rule `[hidden]{display:none}`, which author `display:flex` overrides —
+   without this both rows show at once. */
+.settings-item[hidden] { display: none; }
+
 .settings-item {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 4px 12px;
+  flex-wrap: wrap;
   padding: 16px;
   background: rgba(0, 0, 0, 0.3);
   border-radius: 12px;
@@ -900,7 +922,7 @@ body {
 }
 
 .settings-item-label { font-size: 13px; }
-.settings-item-value { color: var(--text2); font-size: 12px; display: flex; align-items: center; gap: 8px; }
+.settings-item-value { color: var(--text2); font-size: 12px; display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 
 .settings-edit-btn, .settings-save-btn, .settings-cancel-btn {
   padding: 4px 10px; border-radius: 6px; font-size: 11px; font-family: var(--font);
@@ -1054,7 +1076,7 @@ body {
 
 .chart-label {
   width: 90px;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text2);
   text-align: right;
 }
@@ -1158,14 +1180,14 @@ body {
 
 .chart-tooltip span {
   color: var(--text2);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.5px;
 }
 
 .chart-labels {
   display: flex;
   justify-content: space-between;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text3);
   margin-top: 8px;
 }
@@ -1176,6 +1198,23 @@ body {
   font-size: 12px;
   padding: 20px;
 }
+
+/* Accessible data-table fallback for charts (details/summary, keyboard-native) */
+.chart-data { margin-top: 12px; }
+.chart-data summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text3);
+  padding: 6px 4px;
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+}
+.chart-data summary:hover { color: var(--accent); }
+.chart-data summary:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: 6px; }
+.chart-data table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; }
+.chart-data th, .chart-data td { padding: 8px 10px; text-align: left; border-bottom: 1px solid rgba(255,255,255,0.06); }
+.chart-data th[scope="col"] { color: var(--text3); font-weight: 600; text-transform: uppercase; letter-spacing: 1px; font-size: 11px; }
 
 /* Focus-visible rings — keyboard-nav parity for controls that only had a :hover treatment */
 .nav-item:focus-visible,
@@ -1197,17 +1236,21 @@ body {
     width: 100%; height: 60px;
     flex-direction: row;
     bottom: 0; top: auto;
-    padding: 0 16px;
+    padding: 0 16px calc(0px + env(safe-area-inset-bottom));
     justify-content: space-around;
   }
 
+  /* .camera owns the 72px desktop offset (app.html) — reset it so content
+     uses the full width instead of leaving a dead gutter. */
+  .camera { width: 100%; margin-left: 0; }
+
   .logo { display: none; }
-  .nav-tooltip { display: block; font-size: 10px; margin-top: 2px; position: absolute; bottom: 2px; }
+  .nav-tooltip { display: block; font-size: 11px; margin-top: 2px; position: absolute; bottom: 2px; }
   .nav-item { flex-direction: column; gap: 0; width: auto; height: auto; padding: 6px 12px 4px; }
 
   .main {
     margin-left: 0;
-    margin-bottom: 60px;
+    margin-bottom: calc(60px + env(safe-area-inset-bottom, 0px));
     padding: 16px;
   }
 
@@ -1303,7 +1346,7 @@ body {
 
 .xp-text {
   margin-top: 8px;
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 1px;
   color: var(--text2);
   text-transform: uppercase;
@@ -1375,13 +1418,13 @@ body {
 }
 
 .badge-req {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text2);
   line-height: 1.5;
 }
 
 .badge-status {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 1px;
   color: var(--text3);
@@ -1473,4 +1516,11 @@ body {
   .badge-inner { transition: none; }
   .badge-card.revealing .badge-inner { animation: none; }
   .levelup-num, .levelup-title, .levelup-sub, .levelup-overlay { animation: none; }
+}
+
+/* Manual motion override from Profile → Motion toggle (mirrors OS setting) */
+body.motion-reduced *, body.motion-reduced *::before, body.motion-reduced *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
 }

@@ -208,8 +208,11 @@ class SPA {
   // available → Three.js abyss scene (dynamic import so a CDN failure is
   // a catchable rejection); anything else → the same static paint.
   async initBackground() {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      console.info('[bg] prefers-reduced-motion is ON → static 2D backdrop (by design).');
+    let stored = null;
+    try { stored = localStorage.getItem('zaplabs_motion'); } catch { stored = null; }
+    if (stored === 'reduced' || (stored !== 'full' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+      document.body.classList.add('motion-reduced');
+      console.info('[bg] motion preference is reduced → static 2D backdrop (by design).');
       this.renderStaticBg();
       return;
     }
@@ -568,8 +571,9 @@ class SPA {
 
         <section class="deck-section deck-telemetry" data-nav="TELEMETRY" data-depth="0.9">
           <h2 class="sr-only">Telemetry</h2>
-          <article class="holo bars-panel">
+          <figure class="holo bars-panel">
             <div class="holo-kicker">Module Sweep</div>
+            <figcaption class="sr-only">Module progress: ${moduleData.map(d => `${d.label} ${d.completed} of ${d.total}`).join(', ') || 'no modules'}</figcaption>
             <div class="bars3d-stage" role="img" aria-label="Module progress: ${moduleData.map(d => `${d.label} ${d.completed} of ${d.total}`).join(', ')}">
               <div class="bars3d">${moduleData.map((d, i) => {
                 const pct = d.total > 0 ? (d.completed / d.total) * 100 : 0;
@@ -580,13 +584,30 @@ class SPA {
                 </div>`;
               }).join('')}</div>
             </div>
-          </article>
-          <article class="holo wave-panel">
+            <details class="chart-data">
+              <summary>View module data as table</summary>
+              <table>
+                <caption class="sr-only">Module completion by module</caption>
+                <thead><tr><th scope="col">Module</th><th scope="col">Solved</th><th scope="col">Total</th></tr></thead>
+                <tbody>${moduleData.map(d => `<tr><th scope="row">${escHtml(d.label)}</th><td>${d.completed}</td><td>${d.total}</td></tr>`).join('')}</tbody>
+              </table>
+            </details>
+          </figure>
+          <figure class="holo wave-panel">
             <div class="holo-kicker">Points / 7 Days</div>
-            <div role="img" aria-label="Weekly points trend: ${weeklyData.map((d, i) => `Day ${i + 1}: ${d}`).join(', ')}">
+            <figcaption class="sr-only">Weekly points: ${weeklyData.map((d) => `${d.label} ${d.value} points`).join(', ')} — ${weeklyData.reduce((s, d) => s + d.value, 0)} total</figcaption>
+            <div role="img" aria-label="Weekly points trend: ${weeklyData.map((d) => `${d.label} ${d.value} points`).join(', ')}">
               ${renderLineChart(weeklyData)}
             </div>
-          </article>
+            <details class="chart-data">
+              <summary>View weekly points as table</summary>
+              <table>
+                <caption class="sr-only">Points per day, last 7 days</caption>
+                <thead><tr><th scope="col">Day</th><th scope="col">Points</th></tr></thead>
+                <tbody>${weeklyData.map((d) => `<tr><th scope="row">${escHtml(d.label)}</th><td>${d.value}</td></tr>`).join('')}</tbody>
+              </table>
+            </details>
+          </figure>
         </section>
 
         <section class="deck-section" data-nav="BADGES" data-depth="0.85">
@@ -2849,6 +2870,14 @@ class SPA {
           <div class="holo">
             <div class="holo-kicker">SKILL RADAR</div>
             ${renderRadarChart(radarData)}
+            <details class="chart-data">
+              <summary>View skill data as table</summary>
+              <table>
+                <caption class="sr-only">Solved labs per module</caption>
+                <thead><tr><th scope="col">Module</th><th scope="col">Solved</th><th scope="col">Total</th></tr></thead>
+                <tbody>${radarData.map(r => `<tr><th scope="row">${escHtml(r.label)}</th><td>${r.solved}</td><td>${r.total}</td></tr>`).join('')}</tbody>
+              </table>
+            </details>
           </div>
         </section>` : ''}
 
@@ -2940,6 +2969,18 @@ class SPA {
                 total: modLabs.length,
               };
             }))}
+            <details class="chart-data">
+              <summary>View skill data as table</summary>
+              <table>
+                <caption class="sr-only">Solved labs per module</caption>
+                <thead><tr><th scope="col">Module</th><th scope="col">Solved</th><th scope="col">Total</th></tr></thead>
+                <tbody>${MODULES.map(m => {
+                  const modLabs = LABS.filter(l => l.module === m.id);
+                  const solved = modLabs.filter(l => completed.some(p => p.lab_id === l.id)).length;
+                  return `<tr><th scope="row">${escHtml(m.name)}</th><td>${solved}</td><td>${modLabs.length}</td></tr>`;
+                }).join('')}</tbody>
+              </table>
+            </details>
           </div>
         </section>
 
@@ -2979,6 +3020,12 @@ class SPA {
               ${row('Member Since', joined)}
               ${row('Default Security', this.securityLevel)}
               ${row('Two-Factor Auth', 'Not enabled', ' style="color:var(--warning)"')}
+              <div class="settings-item">
+                <span class="settings-item-label">Motion</span>
+                <span class="settings-item-value">
+                  <button class="settings-edit-btn" id="motionToggle" aria-pressed="false" aria-label="Reduce background motion">FULL</button>
+                </span>
+              </div>
             </div>
           </div>
         </section>
@@ -2997,6 +3044,31 @@ class SPA {
         await supabase.auth.signOut();
         window.location.href = '/';
       });
+
+      // Motion preference: manual override over OS setting, pauses 3D bg
+      const motionBtn = document.getElementById('motionToggle');
+      const applyMotion = (mode) => {
+        const reduced = mode === 'reduced';
+        document.body.classList.toggle('motion-reduced', reduced);
+        if (motionBtn) {
+          motionBtn.textContent = reduced ? 'REDUCED' : 'FULL';
+          motionBtn.setAttribute('aria-pressed', String(reduced));
+        }
+        try {
+          if (reduced) this.bg?.stop();
+          else if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) this.bg?.start();
+        } catch { /* bg not ready */ }
+      };
+      if (motionBtn) {
+        const stored = (() => { try { return localStorage.getItem('zaplabs_motion'); } catch { return null; } })();
+        const initial = stored || (window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduced' : 'full');
+        applyMotion(initial);
+        motionBtn.addEventListener('click', () => {
+          const next = document.body.classList.contains('motion-reduced') ? 'full' : 'reduced';
+          try { localStorage.setItem('zaplabs_motion', next); } catch { /* ignore */ }
+          applyMotion(next);
+        });
+      }
 
       // Username edit toggle
       const editBtn = document.getElementById('editUsernameBtn');

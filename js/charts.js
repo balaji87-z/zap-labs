@@ -42,7 +42,7 @@ export function renderLineChart(points) {
         </defs>
         <polygon points="${areaPoints}" fill="url(#chartGrad)"/>
         <polyline points="${pathPoints}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="100" class="line-chart-path"/>
-        ${coords.map((c) => `<circle cx="${c.x}" cy="${c.y}" r="2.6" fill="var(--accent)" stroke="var(--card-b)" stroke-width="1.5" class="line-chart-dot" tabindex="0" data-label="${c.label}" data-value="${c.value}"/>`).join('')}
+        ${coords.map((c) => `<circle cx="${c.x}" cy="${c.y}" r="2.6" fill="var(--accent)" stroke="var(--card-b)" stroke-width="1.5" class="line-chart-dot" tabindex="0" role="img" aria-label="${c.label}: ${c.value} points" data-label="${c.label}" data-value="${c.value}"/>`).join('')}
       </svg>
       <div class="chart-labels">${points.map((p) => `<span>${p.label}</span>`).join('')}</div>
     </div>
@@ -102,7 +102,7 @@ export function renderRadarChart(data) {
 
   // Data point dots
   const dots = dataPoints.map((p, i) =>
-    `<circle cx="${p.x}" cy="${p.y}" r="3" fill="var(--accent)" stroke="var(--card-b)" stroke-width="1.5" class="radar-dot" tabindex="0" data-label="${data[i].label}" data-value="${data[i].solved}/${data[i].total}"/>`
+    `<circle cx="${p.x}" cy="${p.y}" r="3" fill="var(--accent)" stroke="var(--card-b)" stroke-width="1.5" class="radar-dot" tabindex="0" role="img" aria-label="${data[i].label}: ${data[i].solved} of ${data[i].total}" data-label="${data[i].label}" data-value="${data[i].solved}/${data[i].total}"/>`
   ).join('');
 
   return `
