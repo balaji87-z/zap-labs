@@ -29,6 +29,10 @@ export class FormHandler {
     this.forgotForm = document.getElementById('forgotForm');
     this.forgotEmail = document.getElementById('forgotEmail');
     this.isRegisterMode = false;
+    this.lastFocused = null;
+    this.handleForgotEscape = (e) => {
+      if (e.key === 'Escape') this.hideForgotModal();
+    };
 
     this.init();
   }
@@ -85,12 +89,14 @@ export class FormHandler {
       subtitle.textContent = 'Create your account';
       btn.textContent = 'Register';
       toggleLink.textContent = 'Sign in';
+      this.passwordInput.setAttribute('autocomplete', 'new-password');
       if (usernameField) usernameField.style.display = 'block';
       if (consentField) consentField.style.display = 'block';
     } else {
       title.textContent = 'SYSTEM ACCESS';
       subtitle.textContent = 'Sign in to your account';
       btn.textContent = 'Sign In';
+      this.passwordInput.setAttribute('autocomplete', 'current-password');
       toggleLink.textContent = 'Sign up';
       if (usernameField) usernameField.style.display = 'none';
       if (consentField) consentField.style.display = 'none';
@@ -124,6 +130,7 @@ export class FormHandler {
 
   showToast(message, type = 'success') {
     this.toast.className = `toast ${type}`;
+    this.toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
     this.toastIcon.innerHTML = type === 'success' ? TOAST_ICONS.success : TOAST_ICONS.error;
     this.toastMessage.textContent = message;
     this.toast.classList.add('show');
@@ -175,12 +182,19 @@ export class FormHandler {
   }
 
   showForgotModal() {
+    this.lastFocused = document.activeElement;
     this.forgotModal.classList.add('show');
+    this.forgotEmail.focus();
+    document.addEventListener('keydown', this.handleForgotEscape);
   }
 
   hideForgotModal() {
     this.forgotModal.classList.remove('show');
     this.forgotEmail.value = '';
+    document.removeEventListener('keydown', this.handleForgotEscape);
+    if (this.lastFocused && typeof this.lastFocused.focus === 'function') {
+      this.lastFocused.focus();
+    }
   }
 
   async handleForgotPassword(e) {

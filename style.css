@@ -51,6 +51,9 @@ body {
   align-items: center;
   justify-content: center;
   z-index: 10;
+  /* Short viewports (landscape phones) scroll instead of clipping the card. */
+  overflow-y: auto;
+  padding: 24px 16px;
 }
 
 /* Brand stage: hidden on small screens, owns the left on wide ones. */
@@ -59,7 +62,7 @@ body {
 /* Wide screens: asymmetric split — 3D stage left, form docked right as a
    full-height glass rail instead of a floating centered card. */
 @media (min-width: 900px) {
-  .login-wrapper { justify-content: flex-end; align-items: stretch; }
+  .login-wrapper { justify-content: flex-end; align-items: stretch; padding: 0; }
   .login-hero {
     display: flex;
     flex-direction: column;
