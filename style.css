@@ -53,20 +53,108 @@ body {
   z-index: 10;
 }
 
+/* Brand stage: hidden on small screens, owns the left on wide ones. */
+.login-hero { display: none; }
+
+/* Wide screens: asymmetric split — 3D stage left, form docked right as a
+   full-height glass rail instead of a floating centered card. */
+@media (min-width: 900px) {
+  .login-wrapper { justify-content: flex-end; align-items: stretch; }
+  .login-hero {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0 48px 0 64px;
+    pointer-events: none;
+  }
+  .login-hero-eyebrow {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 6px;
+    color: var(--accent2);
+    margin-bottom: 18px;
+  }
+  .login-hero-title {
+    font-family: 'Rajdhani', 'JetBrains Mono', sans-serif;
+    font-size: clamp(56px, 7vw, 110px);
+    font-weight: 700;
+    line-height: 0.95;
+    letter-spacing: 2px;
+    color: #fff;
+    text-shadow: 0 4px 30px rgba(0, 0, 0, 0.8);
+  }
+  .login-hero-title span {
+    background: linear-gradient(120deg, #fff 20%, rgba(var(--accent-rgb), 0.9) 75%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .login-hero-sub {
+    margin-top: 18px;
+    font-size: 13px;
+    color: var(--text3);
+    letter-spacing: 1px;
+    max-width: 44ch;
+    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9);
+  }
+  .login-wrapper .login-card {
+    width: 400px;
+    flex: 0 0 auto;
+    min-height: calc(100vh - 48px);
+    margin: 24px 100px 24px 0;
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .login-wrapper .login-card::before { top: 12px; }
+  .login-wrapper .login-card::after { bottom: 12px; }
+}
+
 .login-card {
   width: 320px;
   padding: 32px 28px;
-  background: linear-gradient(160deg, rgba(10, 15, 26, 0.78), rgba(4, 7, 12, 0.88));
+  /* Layered glass: noise grain (anti-banding) + hover sheen sweep + tint.
+     Sheen sits at 250% size off-canvas; hover slides it across. */
+  background:
+    linear-gradient(105deg, transparent 42%, rgba(255, 255, 255, 0.07) 50%, transparent 58%) 180% 0 / 250% 100% no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.05'/%3E%3C/svg%3E"),
+    linear-gradient(160deg, rgba(10, 15, 26, 0.66), rgba(4, 7, 12, 0.82));
   border: 1px solid rgba(255, 255, 255, 0.08);
+  /* Lit edge: brighter top-left catching light, dim bottom-right. */
+  border-color: rgba(255, 255, 255, 0.2) rgba(255, 255, 255, 0.08) rgba(255, 255, 255, 0.05) rgba(255, 255, 255, 0.13);
   border-radius: 6px;
   box-shadow:
     0 24px 60px rgba(0, 0, 0, 0.5),
-    inset 0 1px 0 rgba(var(--accent-rgb), 0.14);
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35);
   font-family: 'JetBrains Mono', monospace;
   position: relative;
-  backdrop-filter: blur(22px) saturate(1.15);
-  -webkit-backdrop-filter: blur(22px) saturate(1.15);
+  backdrop-filter: blur(10px) saturate(1.1);
+  -webkit-backdrop-filter: blur(10px) saturate(1.1);
   transform: perspective(1400px) rotateX(var(--camRX, 0deg)) rotateY(var(--camRY, 0deg));
+  transition: background-position 0.9s ease, border-color 0.3s ease, box-shadow 0.4s ease;
+  animation: cardEnter 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes cardEnter {
+  from { opacity: 0; transform: perspective(1400px) translateY(18px); }
+  to { opacity: 1; }
+}
+
+/* Hover/focus: sheen sweeps, edge brightens, panel lifts. Blur radius is
+   left alone — re-blurring every frame is the expensive path. */
+.login-card:hover,
+.login-card:focus-within {
+  background-position: -80% 0, 0 0, 0 0;
+  border-color: rgba(255, 255, 255, 0.3) rgba(255, 255, 255, 0.12) rgba(255, 255, 255, 0.08) rgba(255, 255, 255, 0.2);
+  box-shadow:
+    0 32px 80px rgba(0, 0, 0, 0.6),
+    0 0 40px rgba(var(--accent-rgb), 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35);
 }
 
 /* HUD corner brackets — the app's signature, shared with .holo panels */
@@ -744,6 +832,28 @@ body {
 .legal-links a { color: var(--text3); text-decoration: none; padding: 6px 4px; display: inline-block; min-height: 28px; }
 .legal-links a:hover { color: var(--accent); }
 .legal-links a:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* Glass is decoration: solid, legible panel when transparency is reduced
+   (OS setting or .reduce-transparency mirror for headless checks),
+   still when motion is reduced, opaque when backdrop-filter is missing. */
+@media (prefers-reduced-transparency: reduce) {
+  .login-card {
+    background: #0a0f1a;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+.reduce-transparency .login-card {
+  background: #0a0f1a;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .login-card { animation: none; transition: none; }
+}
+@supports not (backdrop-filter: blur(1px)) {
+  .login-card { background: rgba(8, 12, 20, 0.96); }
+}
 
 /* Brand-colored social icons */
 .social-btn.google svg { color: #4285F4; }
