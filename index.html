@@ -34,7 +34,7 @@
 <div class="login-wrapper">
   <div class="login-card">
     <h2>SYSTEM ACCESS</h2>
-    <p class="subtitle">authenticate to proceed</p>
+    <p class="subtitle">sign in to your account</p>
 
     <div class="social-login">
       <button class="social-btn google" type="button">
@@ -60,17 +60,17 @@
         </div>
       </div>
       <div class="field">
-        <label>Identity</label>
+        <label>Email</label>
         <div class="input-wrapper">
           <span class="input-icon">
             <svg viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M20 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"/></svg>
           </span>
-          <input type="email" id="emailInput" placeholder="user@network.dev" autofocus>
+          <input type="email" id="emailInput" placeholder="you@example.com" autofocus>
         </div>
         <span class="field-error" id="emailError"></span>
       </div>
       <div class="field">
-        <label>Passphrase</label>
+        <label>Password</label>
         <div class="input-wrapper">
           <span class="input-icon">
             <svg viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/></svg>
@@ -102,7 +102,7 @@
         <span class="field-error" id="consentError"></span>
       </div>
       <button type="submit" class="login-btn" id="loginBtn">
-        <span class="btn-text">Initialize Link</span>
+        <span class="btn-text">Sign In</span>
         <span class="btn-spinner"></span>
       </button>
     </form>
@@ -135,7 +135,7 @@
     <p class="modal-subtitle">Enter your email to receive a reset link</p>
     <form id="forgotForm">
       <div class="field">
-        <input type="email" id="forgotEmail" placeholder="user@network.dev">
+        <input type="email" id="forgotEmail" placeholder="you@example.com">
       </div>
       <button type="submit" class="login-btn">Send Reset Link</button>
       <button type="button" class="cancel-btn" id="cancelForgot">Cancel</button>
@@ -181,7 +181,7 @@
           const brightness = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
           if (brightness < 0.15) continue;
           const ci = Math.min(Math.floor(brightness * (ASCII_RAMP.length - 1)), ASCII_RAMP.length - 1);
-          ctx.fillStyle = `rgba(${r*.7|0},${g*.7|0},${b*.7|0},${0.4+brightness*0.5})`;
+          ctx.fillStyle = `rgba(${r*.7|0},${g*.7|0},${b*.7|0},${0.15+brightness*0.3})`|0},${g*.7|0},${b*.7|0},${0.4+brightness*0.5})`;
           ctx.fillText(ASCII_RAMP[ci], x * CHAR_W, y * CHAR_H);
         }
       }

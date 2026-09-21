@@ -13,7 +13,7 @@
   --text2: rgba(255, 255, 255, 0.62);
   /* Muted tier raised from 0.40 → 0.56 so small labels clear WCAG AA (4.5:1)
      on the dark holo panels; 0.40 measured ~3.6:1 and failed. */
-  --text3: rgba(255, 255, 255, 0.56);
+  --text3: rgba(255, 255, 255, 0.6);
 
   /* Brand accent — matrix/neon green, ties into the ASCII background theme */
   --accent-rgb: 68, 255, 130;

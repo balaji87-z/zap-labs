@@ -142,7 +142,7 @@ body {
 
 .auth-sub {
   color: var(--text3);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.5px;
   margin-top: 6px;
   margin-bottom: 26px;
@@ -246,7 +246,7 @@ body {
   border-radius: var(--radius-sm);
   color: var(--accent);
   font-family: var(--font);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   letter-spacing: 1px;
   text-transform: uppercase;

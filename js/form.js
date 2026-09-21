@@ -82,15 +82,15 @@ export class FormHandler {
 
     if (this.isRegisterMode) {
       title.textContent = 'CREATE ACCOUNT';
-      subtitle.textContent = 'join the network';
+      subtitle.textContent = 'create your account';
       btn.textContent = 'REGISTER';
       toggleLink.textContent = 'Sign in';
       if (usernameField) usernameField.style.display = 'block';
       if (consentField) consentField.style.display = 'block';
     } else {
       title.textContent = 'SYSTEM ACCESS';
-      subtitle.textContent = 'authenticate to proceed';
-      btn.textContent = 'INITIALIZE LINK';
+      subtitle.textContent = 'sign in to your account';
+      btn.textContent = 'SIGN IN';
       toggleLink.textContent = 'Sign up';
       if (usernameField) usernameField.style.display = 'none';
       if (consentField) consentField.style.display = 'none';
@@ -380,7 +380,7 @@ export class FormHandler {
   resetForm() {
     this.loginBtn.classList.remove('success');
     this.loginBtn.disabled = false;
-    this.loginBtn.querySelector('.btn-text').textContent = 'INITIALIZE LINK';
+    this.loginBtn.querySelector('.btn-text').textContent = 'SIGN IN';
     this.emailInput.classList.remove('success');
     this.passwordInput.classList.remove('success');
     this.emailInput.value = '';
