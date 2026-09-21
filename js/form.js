@@ -73,7 +73,7 @@ export class FormHandler {
 
   toggleMode() {
     this.isRegisterMode = !this.isRegisterMode;
-    const title = document.querySelector('.login-card h2');
+    const title = document.querySelector('.login-card h1');
     const subtitle = document.querySelector('.login-card .subtitle');
     const btn = this.loginBtn.querySelector('.btn-text');
     const toggleLink = document.getElementById('authToggle');
@@ -82,15 +82,15 @@ export class FormHandler {
 
     if (this.isRegisterMode) {
       title.textContent = 'CREATE ACCOUNT';
-      subtitle.textContent = 'create your account';
-      btn.textContent = 'REGISTER';
+      subtitle.textContent = 'Create your account';
+      btn.textContent = 'Register';
       toggleLink.textContent = 'Sign in';
       if (usernameField) usernameField.style.display = 'block';
       if (consentField) consentField.style.display = 'block';
     } else {
       title.textContent = 'SYSTEM ACCESS';
-      subtitle.textContent = 'sign in to your account';
-      btn.textContent = 'SIGN IN';
+      subtitle.textContent = 'Sign in to your account';
+      btn.textContent = 'Sign In';
       toggleLink.textContent = 'Sign up';
       if (usernameField) usernameField.style.display = 'none';
       if (consentField) consentField.style.display = 'none';
@@ -133,7 +133,9 @@ export class FormHandler {
   handleTogglePassword() {
     const type = this.passwordInput.type === 'password' ? 'text' : 'password';
     this.passwordInput.type = type;
-    this.togglePassword.textContent = type === 'password' ? 'SHOW' : 'HIDE';
+    const show = type === 'password';
+    this.togglePassword.textContent = show ? 'SHOW' : 'HIDE';
+    this.togglePassword.setAttribute('aria-label', show ? 'Show password' : 'Hide password');
   }
 
   handleCapsLock(e) {
@@ -380,7 +382,7 @@ export class FormHandler {
   resetForm() {
     this.loginBtn.classList.remove('success');
     this.loginBtn.disabled = false;
-    this.loginBtn.querySelector('.btn-text').textContent = 'SIGN IN';
+    this.loginBtn.querySelector('.btn-text').textContent = 'Sign In';
     this.emailInput.classList.remove('success');
     this.passwordInput.classList.remove('success');
     this.emailInput.value = '';

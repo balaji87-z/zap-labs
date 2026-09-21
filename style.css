@@ -57,7 +57,7 @@ body {
   50% { border-color: rgba(255, 255, 255, 0.25); }
 }
 
-.login-card h2 {
+.login-card h1 {
   text-align: center;
   color: rgba(255, 255, 255, 0.9);
   font-size: 20px;
@@ -68,7 +68,7 @@ body {
 
 .login-card .subtitle {
   text-align: center;
-  color: rgba(255, 255, 255, 0.7);
+  color: var(--text3);
   font-size: 12px;
   margin-bottom: 24px;
   letter-spacing: 1px;
@@ -80,7 +80,7 @@ body {
 
 .field label {
   display: block;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--text3);
   font-size: 12px;
   margin-bottom: 5px;
   letter-spacing: 0.5px;
@@ -100,7 +100,8 @@ body {
 }
 
 .field input::placeholder {
-  color: rgba(255, 255, 255, 0.4);
+  color: var(--text3);
+  opacity: 1;
 }
 
 .field input:focus {
@@ -122,7 +123,7 @@ body {
 .field-error {
   display: block;
   color: rgba(255, 80, 80, 0.9);
-  font-size: 9px;
+  font-size: 11px;
   margin-top: 4px;
   min-height: 12px;
   letter-spacing: 0.5px;
@@ -131,7 +132,7 @@ body {
 .caps-lock-warning {
   display: none;
   color: rgba(255, 200, 60, 0.9);
-  font-size: 9px;
+  font-size: 11px;
   margin-top: 4px;
   letter-spacing: 1px;
 }
@@ -149,7 +150,7 @@ body {
 .input-icon {
   position: absolute;
   left: 10px;
-  color: rgba(255, 255, 255, 0.25);
+  color: var(--text3);
   display: flex;
   align-items: center;
   pointer-events: none;
@@ -192,7 +193,7 @@ body {
 
 .strength-label {
   display: block;
-  font-size: 9px;
+  font-size: 11px;
   margin-top: 2px;
   min-height: 12px;
   letter-spacing: 0.5px;
@@ -200,17 +201,24 @@ body {
 
 .toggle-password {
   position: absolute;
-  right: 10px;
+  right: 6px;
   top: 50%;
   transform: translateY(-50%);
   background: none;
   border: none;
-  color: rgba(255, 255, 255, 0.4);
+  border-radius: 4px;
+  color: var(--text3);
   font-family: 'JetBrains Mono', monospace;
-  font-size: 10px;
+  font-size: 12px;
   cursor: pointer;
   letter-spacing: 1px;
   transition: color 0.2s;
+  min-width: 44px;
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px;
 }
 
 .toggle-password:hover {
@@ -222,13 +230,13 @@ body {
   padding: 14px;
   min-height: 44px;
   margin-top: 6px;
-  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.22), rgba(var(--accent-rgb), 0.08));
-  border: 1px solid var(--accent-border);
+  background: var(--accent);
+  border: 1px solid transparent;
   border-radius: 5px;
-  color: var(--accent);
+  color: #04120a;
   font-family: 'JetBrains Mono', monospace;
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 700;
   letter-spacing: 1px;
   text-transform: uppercase;
   cursor: pointer;
@@ -242,9 +250,9 @@ body {
 }
 
 .login-btn.success {
-  background: var(--accent-dim);
-  border-color: var(--accent-border);
-  color: var(--accent);
+  background: var(--accent);
+  border-color: transparent;
+  color: #04120a;
 }
 
 .login-btn::before {
@@ -260,7 +268,7 @@ body {
 }
 
 .login-btn:hover {
-  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.32), rgba(var(--accent-rgb), 0.14));
+  filter: brightness(1.08);
   box-shadow: 0 0 28px var(--accent-glow);
   transform: translateY(-1px);
 }
@@ -297,8 +305,8 @@ body {
 
 .footer-text {
   text-align: center;
-  color: rgba(255, 255, 255, 0.4);
-  font-size: 11px;
+  color: var(--text3);
+  font-size: 12px;
   margin-top: 16px;
   letter-spacing: 1px;
 }
@@ -313,28 +321,41 @@ body {
 .checkbox-label {
   display: flex;
   align-items: center;
-  gap: 6px;
-  color: rgba(255, 255, 255, 0.4);
+  gap: 8px;
+  color: var(--text3);
   font-size: 12px;
   cursor: pointer;
   transition: color 0.2s;
+  min-height: 28px;
+  padding: 4px 2px;
+  position: relative;
 }
 
 .checkbox-label:hover {
-  color: rgba(255, 255, 255, 0.7);
+  color: rgba(255, 255, 255, 0.85);
 }
 
 .checkbox-label input[type="checkbox"] {
-  display: none;
+  position: absolute;
+  opacity: 0;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  cursor: pointer;
 }
 
 .checkmark {
   width: 18px;
   height: 18px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  flex: 0 0 18px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
   border-radius: 3px;
   position: relative;
   transition: all 0.2s;
+}
+
+.checkbox-label input[type="checkbox"]:focus-visible + .checkmark {
+  box-shadow: var(--focus-ring);
 }
 
 .checkbox-label input[type="checkbox"]:checked + .checkmark {
@@ -356,7 +377,10 @@ body {
 
 .forgot-link {
   padding: 8px 4px;
-  color: rgba(255, 255, 255, 0.7);
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--text3);
   font-size: 12px;
   text-decoration: none;
   transition: color 0.2s;
@@ -412,7 +436,7 @@ body {
 }
 
 .divider span {
-  color: rgba(255, 255, 255, 0.25);
+  color: var(--text3);
   font-size: 12px;
   letter-spacing: 1px;
 }
@@ -486,6 +510,7 @@ body {
 }
 
 /* Focus-visible rings — keyboard-nav parity for controls that only had a :hover treatment */
+.login-btn:focus-visible,
 .social-btn:focus-visible,
 .cancel-btn:focus-visible,
 .toggle-password:focus-visible,
@@ -497,12 +522,24 @@ body {
   box-shadow: var(--focus-ring);
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 @media (max-width: 400px) {
   .login-card {
     width: 90vw;
     padding: 24px 20px;
   }
-  .login-card h2 { font-size: 18px; }
+  .login-card h1 { font-size: 18px; }
 }
 
 .modal-overlay {
@@ -528,7 +565,7 @@ body {
   backdrop-filter: blur(12px);
 }
 
-.modal-card h3 {
+.modal-card h2 {
   color: rgba(255, 255, 255, 0.9);
   font-size: 16px;
   margin: 0 0 4px 0;
@@ -536,8 +573,8 @@ body {
 }
 
 .modal-subtitle {
-  color: rgba(255, 255, 255, 0.7);
-  font-size: 10px;
+  color: var(--text3);
+  font-size: 12px;
   text-align: center;
   margin-bottom: 20px;
 }
@@ -657,8 +694,9 @@ body {
 .consent-label a { color: var(--accent); text-decoration: none; }
 .consent-label a:hover { text-decoration: underline; }
 .legal-links { text-align: center; font-size: 12px; margin: 8px 0 0; }
-.legal-links a { color: rgba(255, 255, 255, 0.4); text-decoration: none; }
+.legal-links a { color: var(--text3); text-decoration: none; padding: 6px 4px; display: inline-block; min-height: 28px; }
 .legal-links a:hover { color: var(--accent); }
+.legal-links a:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /* Brand-colored social icons */
 .social-btn.google svg { color: #4285F4; }

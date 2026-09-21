@@ -11,7 +11,7 @@
 
     var style = document.createElement('style');
     style.textContent =
-      '#zapStorageNotice{position:fixed;left:16px;right:16px;bottom:16px;z-index:2147483000;' +
+      '#zapStorageNotice{position:fixed;left:16px;right:16px;bottom:max(16px, env(safe-area-inset-bottom));z-index:2147483000;' +
       'max-width:720px;margin:0 auto;display:flex;align-items:center;gap:14px;flex-wrap:wrap;' +
       'background:#0a0e14;border:1px solid rgba(68,255,130,.35);border-radius:12px;' +
       'padding:12px 16px;box-shadow:0 10px 40px rgba(0,0,0,.5);' +
@@ -21,8 +21,9 @@
       '#zapStorageNotice a:hover{text-decoration:underline}' +
       '#zapStorageNotice button{flex:0 0 auto;cursor:pointer;border:1px solid rgba(68,255,130,.5);' +
       'background:rgba(68,255,130,.12);color:rgb(68,255,130);font-weight:600;font-size:12.5px;' +
-      'padding:8px 16px;border-radius:8px;font-family:inherit;transition:background .15s}' +
-      '#zapStorageNotice button:hover{background:rgba(68,255,130,.22)}';
+      'padding:8px 16px;min-height:32px;border-radius:8px;font-family:inherit;transition:background .15s}' +
+      '#zapStorageNotice button:hover{background:rgba(68,255,130,.22)}' +
+      '#zapStorageNotice button:focus-visible{outline:none;box-shadow:0 0 0 2px #0a0e14,0 0 0 4px rgba(68,255,130,.5)}';
     document.head.appendChild(style);
 
     var bar = document.createElement('div');
