@@ -106,13 +106,15 @@ function transitionPage(container, html, callback, dir = navDir) {
     if (callback) callback();
     return;
   }
+  if (container.__pageAnim) { try { container.__pageAnim.cancel(); } catch (_) {} }
   const exit = container.animate(
     [
       { opacity: 1, transform: 'translateZ(0) rotateY(0)' },
       { opacity: 0, transform: `translateZ(70px) rotateY(${dir * 5}deg)` },
     ],
-    { duration: 180, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' }
+    { duration: 160, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'forwards' }
   );
+  container.__pageAnim = exit;
   exit.onfinish = () => {
     container.innerHTML = html;
     const enter = container.animate(
@@ -120,9 +122,10 @@ function transitionPage(container, html, callback, dir = navDir) {
         { opacity: 0, transform: `translateZ(-90px) rotateY(${dir * -5}deg)`, filter: 'blur(3px)' },
         { opacity: 1, transform: 'translateZ(0) rotateY(0)', filter: 'blur(0)' },
       ],
-      { duration: 320, easing: 'cubic-bezier(0.175, 0.885, 0.32, 1.275)' }
+      { duration: 240, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' }
     );
-    enter.onfinish = () => exit.cancel(); // release fill:forwards
+    container.__pageAnim = enter;
+    enter.onfinish = () => { exit.cancel(); container.__pageAnim = null; }; // release fill:forwards
     if (callback) callback();
   };
 }
@@ -539,7 +542,7 @@ class SPA {
               <span class="stat-ghost" aria-hidden="true">${icon('zap')}</span>
               <div class="holo-kicker">Total Points</div>
               <div class="stat-big" data-count="${totalPoints}" aria-live="polite">${totalPoints}</div>
-              <div class="stat-track"><i style="--w:${(totalPoints / getTotalPoints()) * 100}%"></i></div>
+              <div class="stat-track"><i style="--p:${(totalPoints / getTotalPoints()).toFixed(4)}"></i></div>
               <div class="stat-note">${getTotalPoints()} in catalog</div>
             </article>
           </div>
@@ -548,7 +551,7 @@ class SPA {
               <span class="stat-ghost" aria-hidden="true">${icon('target')}</span>
               <div class="holo-kicker">Labs Cleared</div>
               <div class="stat-big" data-count="${completed.length}" aria-live="polite">${completed.length}</div>
-              <div class="stat-track"><i style="--w:${(completed.length / LABS.length) * 100}%"></i></div>
+              <div class="stat-track"><i style="--p:${(completed.length / LABS.length).toFixed(4)}"></i></div>
               <div class="stat-note">${(() => {
                 const withTime = completed.filter(p => p.time_taken > 0);
                 if (!withTime.length) return `of ${LABS.length} total`;
@@ -563,7 +566,7 @@ class SPA {
               <span class="stat-ghost" aria-hidden="true">${icon('trophy')}</span>
               <div class="holo-kicker">Global Rank</div>
               <div class="stat-big" aria-live="polite">#${getRank(totalPoints)}</div>
-              <div class="stat-track"><i style="--w:${rankInfo.pct}%"></i></div>
+              <div class="stat-track"><i style="--p:${(rankInfo.pct / 100).toFixed(4)}"></i></div>
               <div class="stat-note">${rankInfo.next ? `${rankInfo.ptsToNext} pts to rank #${rankInfo.next}` : 'top rank achieved'}</div>
             </article>
           </div>
@@ -572,7 +575,7 @@ class SPA {
               <span class="stat-ghost" aria-hidden="true">${icon('medal')}</span>
               <div class="holo-kicker">Badges</div>
               <div class="stat-big" data-count="${earnedBadges.length}" aria-live="polite">${earnedBadges.length}</div>
-              <div class="stat-track"><i style="--w:${(earnedBadges.length / 4) * 100}%"></i></div>
+              <div class="stat-track"><i style="--p:${(earnedBadges.length / 4).toFixed(4)}"></i></div>
               <div class="stat-note">of 4 earned</div>
             </article>
           </div>
@@ -675,6 +678,7 @@ class SPA {
 
     // First-run CTA → jump straight into the Labs page.
     container.querySelector('#startFirstLab')?.addEventListener('click', () => this.navigate('labs'));
+    container.querySelector('#startChecklist')?.addEventListener('click', () => this.navigate('labs'));
     container.querySelector('#startChecklist')?.addEventListener('click', () => this.navigate('labs'));
     container.querySelector('#onboardDismiss')?.addEventListener('click', () => {
       try { localStorage.setItem(this.onboardKey(), '1'); } catch { /* ignore */ }
@@ -1120,7 +1124,7 @@ class SPA {
             <button class="labs-cover" id="labsToggle" type="button" aria-expanded="false" aria-controls="labsBody">
               <span class="labs-cover-ico" aria-hidden="true">${icon('target')}</span>
               <span class="labs-cover-text">
-                <span class="holo-kicker">// CATEGORY</span>
+                <span class="holo-kicker">CATEGORY</span>
                 <span class="labs-cover-title">Web Security Labs</span>
                 <span class="labs-cover-sub"><b id="labsCount" aria-live="polite">${LABS.length}</b> targets · <b>${pwned}</b> pwned</span>
               </span>
@@ -1146,7 +1150,7 @@ class SPA {
             <button class="labs-cover" type="button" aria-expanded="false" aria-controls="machineBody">
               <span class="labs-cover-ico" aria-hidden="true">${icon('server')}</span>
               <span class="labs-cover-text">
-                <span class="holo-kicker">// CATEGORY</span>
+                <span class="holo-kicker">CATEGORY</span>
                 <span class="labs-cover-title">Machine Labs</span>
                 <span class="labs-cover-sub"><b>${MACHINES.length}</b> virtual machines · coming soon</span>
               </span>
@@ -1250,23 +1254,8 @@ class SPA {
     });
   }
 
-  // Which category cards the user has left open — persisted so the catalog
-  // keeps its shape across navigation and reloads. Loaded lazily, tolerant of a
-  // blocked/corrupt localStorage.
-  loadOpenCats() {
-    if (this._openCats) return this._openCats;
-    try { this._openCats = new Set(JSON.parse(localStorage.getItem('zap.openCats') || '[]')); }
-    catch { this._openCats = new Set(); }
-    return this._openCats;
-  }
-
-  saveOpenCats() {
-    try { localStorage.setItem('zap.openCats', JSON.stringify([...this.loadOpenCats()])); } catch { /* storage blocked */ }
-  }
-
-  // Expand/collapse one nested category card, keeping ARIA + the CTA label in
-  // sync and persisting the open set. Shared by the card cover click and the
-  // jump-to-category chips.
+  // Expand/collapse one nested category card, keeping ARIA + the CTA label
+  // in sync. Categories always render closed — no persisted open state.
   setCatOpen(card, open) {
     const cover = card.querySelector('.lab-cat-cover');
     const body = card.querySelector('.lab-cat-body');
@@ -1276,9 +1265,6 @@ class SPA {
     card.classList.toggle('open', open);
     const cta = cover.querySelector('.lab-cat-cta-txt');
     if (cta) cta.textContent = open ? 'CLOSE' : 'OPEN';
-    const set = this.loadOpenCats();
-    if (open) set.add(card.dataset.module); else set.delete(card.dataset.module);
-    this.saveOpenCats();
   }
 
   // Jump to a category (chip click or a #/labs/<module> deep link): clear any
@@ -1347,7 +1333,7 @@ class SPA {
     overlay.innerHTML = `
       <div class="launch-modal" role="dialog" aria-modal="true" aria-labelledby="launchTitle">
         <button class="launch-close" type="button" aria-label="Close">${icon('chevron')}</button>
-        <div class="holo-kicker">// ENGAGE TARGET</div>
+        <div class="holo-kicker">ENGAGE TARGET</div>
         <h3 class="launch-title" id="launchTitle">${escHtml(lab.title)}</h3>
         ${lab.scenario ? `<p class="launch-scenario"><span class="lab-scenario-tag">SITE</span> ${escHtml(lab.scenario)}</p>` : ''}
         <p class="launch-sub">Solve all 3 levels to complete this lab — each awards its own points. <b>Impossible</b> is the secure build: study-only, no flag.</p>
@@ -1366,7 +1352,7 @@ class SPA {
           }).join('')}
         </div>
         <div class="launch-instance" id="instancePanel">
-          <div class="holo-kicker">// TARGET INSTANCE</div>
+          <div class="holo-kicker">TARGET INSTANCE</div>
           <div class="inst-idle">
             <p class="inst-hint">Launch a private container for this lab, then open it and capture the flag.</p>
             <button class="onboard-cta" id="instLaunch" type="button">LAUNCH TARGET</button>
@@ -1386,7 +1372,7 @@ class SPA {
           <div class="launch-msg" id="instMsg" role="status" aria-live="polite"></div>
         </div>
         <div class="launch-flag">
-          <label class="holo-kicker" for="flagInput">// SUBMIT CAPTURED FLAG</label>
+          <label class="holo-kicker" for="flagInput">SUBMIT CAPTURED FLAG</label>
           <div class="flag-row">
             <input id="flagInput" class="hud-input" placeholder="launch a target first" autocomplete="off" spellcheck="false" disabled>
             <button class="onboard-cta" id="flagSubmit" type="button" disabled>SUBMIT</button>
@@ -1394,7 +1380,7 @@ class SPA {
           <div class="launch-msg" id="flagMsg" role="status" aria-live="polite"></div>
         </div>
         <div class="launch-intel">
-          <div class="holo-kicker">// INTEL</div>
+          <div class="holo-kicker">INTEL</div>
           <p class="intel-lead">Stuck? Hints are free. The full step-by-step walkthrough costs <b>${WALKTHROUGH_COST} coins</b> per lab — solve it yourself first to keep your coins.</p>
           <ol class="intel-hints" id="intelHints"></ol>
           <div class="intel-actions">
@@ -1424,7 +1410,7 @@ class SPA {
           </div>
         </div>
         <div class="launch-challenge">
-          <div class="holo-kicker">// CHALLENGE A FRIEND</div>
+          <div class="holo-kicker">CHALLENGE A FRIEND</div>
           <div class="challenge-create-form">
             <div class="challenge-search-wrap">
               <input id="challengeUserSearch" class="hud-input challenge-search" placeholder="Search by username..." autocomplete="off" spellcheck="false">
@@ -2058,10 +2044,9 @@ class SPA {
       .map(mod => ({ mod, items: labs.filter(l => l.module === mod.id) }))
       .filter(g => g.items.length);
     if (!groups.length) return '<div class="labs-empty">// no targets match — widen the sweep</div>';
-    const openSet = this.loadOpenCats();
     return groups.map(({ mod, items }) => {
-      // Open when a search forces it, or when the user last left this card open.
-      const open = forceOpen || openSet.has(mod.id);
+      // Open only when a search forces it — otherwise everything loads closed.
+      const open = forceOpen;
       const bodyId = `labcat-${mod.id}`;
       // Progress at a glance: how many labs in this category are fully pwned.
       const done = items.filter(l => this.progress.some(p => p.lab_id === l.id && p.status === 'completed')).length;

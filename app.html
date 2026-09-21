@@ -120,5 +120,14 @@
 
   <script type="module" src="js/app-spa.js"></script>
   <script src="js/cookie-notice.js" defer></script>
+  <script type="module">
+    // Page-bottom edge fade (GradualBlur port): softens content sliding under
+    // the viewport edge. Subtle preset, below the rail, above content.
+    import { mountGradualBlur } from './js/gradual-blur.js';
+    mountGradualBlur(document.body, {
+      target: 'page', position: 'bottom', height: '5rem',
+      strength: 1.5, divCount: 6, curve: 'bezier', opacity: 0.9, zIndex: 50,
+    });
+  </script>
 </body>
 </html>

@@ -15,7 +15,7 @@ function importWithTimeout(specifier, ms = 3000) {
 
 const CORE_COLOR = 0x44ff82;
 const RING_COLOR = 0x3ec9ff;
-const STAR_COUNT = 1400;
+const STAR_COUNT = 700;
 const RING_COUNT = 11;
 const SHARD_COUNT = 22;
 const TUNNEL_LEN = 150;
@@ -169,6 +169,13 @@ export class LoginScene {
       composer.addPass(new RenderPass(this.scene, this.camera));
       composer.addPass(new UnrealBloomPass(size, 0.85, 0.55, 0.55));
       this.composer = composer;
+      if (composer.setPixelRatio) composer.setPixelRatio(Math.min(window.devicePixelRatio, 1) * 0.5);
+      // Quality gate (mirrors DeckScene): skip fullscreen bloom where it
+      // can't be appreciated or costs too much.
+      this.bloomOK = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        && !window.matchMedia('(prefers-reduced-transparency: reduce)').matches
+        && Math.min(window.innerWidth, window.innerHeight) >= 500
+        && !(navigator.connection && navigator.connection.saveData);
     } catch (e) {
       console.warn('LoginScene: bloom unavailable, rendering without postprocessing', e);
       this.composer = null;
@@ -233,10 +240,12 @@ export class LoginScene {
           s.position.y = Math.sin(a) * r;
         }
       }
-      // Stars streak past.
+      // Stars streak past — alternate halves per frame; imperceptible at
+      // streak speed, halves attribute churn (plans/012).
+      this._starParity = !this._starParity;
       const sp = this.stars.geometry.attributes.position;
-      for (let i = 0; i < sp.count; i++) {
-        let z = sp.getZ(i) + vel * dt * 1.4;
+      for (let i = this._starParity ? 0 : 1; i < sp.count; i += 2) {
+        let z = sp.getZ(i) + vel * dt * 1.4 * 2;
         if (z > 10) z -= TUNNEL_LEN;
         sp.setZ(i, z);
       }
@@ -252,7 +261,7 @@ export class LoginScene {
       this.camera.lookAt(this.camera.position.x * 0.4, this.camera.position.y * 0.4, -30);
       this.camera.rotation.z += ((-yaw * 0.12) - this.camera.rotation.z) * 0.06;
 
-      if (this.composer) this.composer.render();
+      if (this.composer && this.bloomOK) this.composer.render();
       else this.renderer.render(this.scene, this.camera);
     } catch (e) {
       console.error('LoginScene loop error:', e);

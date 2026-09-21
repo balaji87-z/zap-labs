@@ -47,6 +47,10 @@ export class SceneCamera {
     this.yaw = c.x * MAX_YAW * this.sensitivity;
     this.pitch = c.y * MAX_PITCH * this.sensitivity;
 
+    // At rest the values settle: skip the DOM write entirely so no descendant
+    // style recalc happens. yaw/pitch stay live for the render loops above.
+    if (Math.abs(c.x - (this._lx || 0)) < 0.0005 && Math.abs(c.y - (this._ly || 0)) < 0.0005) return;
+    this._lx = c.x; this._ly = c.y;
     const s = document.body.style;
     s.setProperty('--camRX', `${(c.y * 3.2 * this.sensitivity).toFixed(3)}deg`);
     s.setProperty('--camRY', `${(c.x * 3.2 * this.sensitivity).toFixed(3)}deg`);

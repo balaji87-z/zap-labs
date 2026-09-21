@@ -50,6 +50,8 @@
   --radius-lg: 20px;
   --ease-bounce: cubic-bezier(0.175, 0.885, 0.32, 1.275);
   --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --font: 'JetBrains Mono', monospace;
 
   /* Focus ring, shared across all interactive elements */
@@ -63,7 +65,13 @@
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+  /* Comprehension aids keep a fast fade: focus, validation, progress. */
+  .toast, .field input, .login-btn, .start-btn {
+    transition-duration: 0.12s !important;
+  }
+  *:not(.toast):not(.field input):not(.login-btn):not(.start-btn) {
+    transition-duration: 0.01ms !important;
   }
 }

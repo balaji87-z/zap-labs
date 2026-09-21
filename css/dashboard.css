@@ -75,7 +75,7 @@ body {
   border-radius: 12px;
   color: var(--text2);
   text-decoration: none;
-  transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  transition: transform 0.2s var(--ease-bounce), opacity 0.2s var(--ease-bounce), background-color 0.2s var(--ease-bounce), border-color 0.2s var(--ease-bounce), box-shadow 0.2s var(--ease-bounce), color 0.2s var(--ease-bounce), text-shadow 0.2s var(--ease-bounce)
   margin-bottom: 8px;
   position: relative;
   transform-style: preserve-3d;
@@ -133,7 +133,7 @@ body {
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
-  transition: all 0.2s;
+  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease
   z-index: 200;
   backdrop-filter: blur(10px);
   box-shadow: 0 5px 20px rgba(0, 0, 0, 0.5);
@@ -217,7 +217,7 @@ body {
   backdrop-filter: blur(25px) saturate(1.15);
   -webkit-backdrop-filter: blur(25px) saturate(1.15);
   transform-style: preserve-3d;
-  transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  transition: transform 0.3s var(--ease-bounce), opacity 0.3s var(--ease-bounce), background-color 0.3s var(--ease-bounce), border-color 0.3s var(--ease-bounce), box-shadow 0.3s var(--ease-bounce), color 0.3s var(--ease-bounce), text-shadow 0.3s var(--ease-bounce)
   box-shadow:
     0 10px 40px rgba(0, 0, 0, 0.4),
     0 0 0 1px rgba(255, 255, 255, 0.03) inset,
@@ -229,10 +229,11 @@ body {
 .card-3d::before {
   content: '';
   position: absolute;
-  top: 0; left: -100%;
+  top: 0; left: 0;
   width: 100%; height: 100%;
   background: linear-gradient(90deg, transparent, rgba(255,255,255,0.03), transparent);
-  transition: left 0.6s;
+  transform: translateX(-110%);
+  transition: transform 0.6s var(--ease-smooth);
   pointer-events: none;
 }
 
@@ -245,7 +246,7 @@ body {
   border-color: rgba(255, 255, 255, 0.1);
 }
 
-.card-3d:hover::before { left: 100%; }
+.card-3d:hover::before { transform: translateX(110%); }
 
 /* Enhanced Stat Cards */
 .stats-grid {
@@ -316,7 +317,7 @@ body {
   padding: 24px;
   backdrop-filter: blur(25px) saturate(1.15);
   transform-style: preserve-3d;
-  transition: all 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  transition: transform 0.25s var(--ease-bounce), opacity 0.25s var(--ease-bounce), background-color 0.25s var(--ease-bounce), border-color 0.25s var(--ease-bounce), box-shadow 0.25s var(--ease-bounce), color 0.25s var(--ease-bounce), text-shadow 0.25s var(--ease-bounce)
   position: relative;
   overflow: hidden;
 }
@@ -405,7 +406,7 @@ body {
   height: 100%;
   background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.5), var(--accent));
   border-radius: 4px;
-  transition: width 1s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: width 1s var(--ease-smooth);
   position: relative;
   box-shadow: 0 0 15px var(--accent-glow);
 }
@@ -448,7 +449,7 @@ body {
   font-weight: 600;
   letter-spacing: 1px;
   cursor: pointer;
-  transition: all 0.3s;
+  transition: transform 0.3s ease, opacity 0.3s ease, background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease, text-shadow 0.3s ease
   position: relative;
 }
 
@@ -479,7 +480,7 @@ body {
   border-color: rgba(255, 255, 255, 0.14) rgba(255, 255, 255, 0.06) rgba(255, 255, 255, 0.05) rgba(255, 255, 255, 0.09);
   border-radius: 20px;
   padding: 24px;
-  transition: all 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  transition: transform 0.25s var(--ease-bounce), opacity 0.25s var(--ease-bounce), background-color 0.25s var(--ease-bounce), border-color 0.25s var(--ease-bounce), box-shadow 0.25s var(--ease-bounce), color 0.25s var(--ease-bounce), text-shadow 0.25s var(--ease-bounce)
   cursor: pointer;
   position: relative;
   overflow: hidden;
@@ -499,10 +500,11 @@ body {
 .lab-card::after {
   content: '';
   position: absolute;
-  top: 0; left: -100%;
+  top: 0; left: 0;
   width: 100%; height: 100%;
   background: linear-gradient(90deg, transparent, rgba(255,255,255,0.03), transparent);
-  transition: left 0.7s;
+  transform: translateX(-110%);
+  transition: transform 0.7s var(--ease-smooth), opacity 0.4s var(--ease-smooth);
   pointer-events: none;
 }
 
@@ -514,8 +516,8 @@ body {
     0 0 40px rgba(255, 255, 255, 0.03);
 }
 
-.lab-card:hover::before,
-.lab-card:hover::after { opacity: 1; left: 0; }
+.lab-card:hover::before { opacity: 1; }
+.lab-card:hover::after { opacity: 1; transform: translateX(0); }
 
 .lab-card-header {
   display: flex;
@@ -639,7 +641,7 @@ body {
   font-weight: 600;
   letter-spacing: 1px;
   cursor: pointer;
-  transition: all 0.4s;
+  transition: transform 0.16s ease, opacity 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease, text-shadow 0.16s ease
   position: relative;
   overflow: hidden;
   transform: translateZ(5px);
@@ -648,10 +650,11 @@ body {
 .start-btn::before {
   content: '';
   position: absolute;
-  top: 0; left: -100%;
+  top: 0; left: 0;
   width: 100%; height: 100%;
   background: linear-gradient(90deg, transparent, rgba(255,255,255,0.08), transparent);
-  transition: left 0.5s;
+  transform: translateX(-110%);
+  transition: transform 0.5s var(--ease-smooth);
   pointer-events: none;
 }
 
@@ -662,7 +665,7 @@ body {
   border-color: var(--accent-border);
 }
 
-.start-btn:hover::before { left: 100%; }
+.start-btn:hover::before { transform: translateX(110%); }
 
 /* Enhanced Badges */
 .badges-grid {
@@ -680,7 +683,7 @@ body {
   padding: 20px;
   text-align: center;
   opacity: 0.4;
-  transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  transition: transform 0.25s var(--ease-bounce), opacity 0.25s var(--ease-bounce), background-color 0.25s var(--ease-bounce), border-color 0.25s var(--ease-bounce), box-shadow 0.25s var(--ease-bounce), color 0.25s var(--ease-bounce), text-shadow 0.25s var(--ease-bounce)
   transform-style: preserve-3d;
 }
 
@@ -741,7 +744,7 @@ body {
   color: var(--accent);
   font-size: 12px;
   text-decoration: none;
-  transition: all 0.3s;
+  transition: transform 0.3s ease, opacity 0.3s ease, background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease, text-shadow 0.3s ease
 }
 
 .section-link:hover {
@@ -765,7 +768,7 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.04);
   border-radius: 14px;
   font-size: 13px;
-  transition: all 0.2s;
+  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease
 }
 
 .activity-item:hover {
@@ -919,7 +922,7 @@ body {
   border-radius: 12px;
   margin-bottom: 8px;
   border: 1px solid rgba(255, 255, 255, 0.04);
-  transition: all 0.2s;
+  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease
 }
 
 .settings-item:hover {
@@ -933,7 +936,7 @@ body {
 .settings-edit-btn, .settings-save-btn, .settings-cancel-btn {
   padding: 4px 10px; border-radius: 6px; font-size: 11px; font-family: var(--font);
   cursor: pointer; border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.05);
-  color: var(--text2); transition: all 0.15s;
+  color: var(--text2); transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease, text-shadow 0.15s ease
 }
 .settings-edit-btn:hover { border-color: var(--accent-border); color: var(--accent); }
 .settings-save-btn { background: rgba(var(--accent-rgb), 0.1); border-color: var(--accent-border); color: var(--accent); }
@@ -959,7 +962,7 @@ body {
   font-weight: 600;
   letter-spacing: 1px;
   cursor: pointer;
-  transition: all 0.3s;
+  transition: transform 0.3s ease, opacity 0.3s ease, background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease, text-shadow 0.3s ease
 }
 
 .logout-btn:hover {
@@ -990,7 +993,7 @@ body {
   color: white;
   font-size: 13px;
   transform: translateX(120%);
-  transition: transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  transition: transform 0.25s var(--ease-bounce);
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
 }
 
@@ -1015,7 +1018,7 @@ body {
   font-family: inherit;
   font-size: 13px;
   outline: none;
-  transition: all 0.3s;
+  transition: transform 0.3s ease, opacity 0.3s ease, background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease, text-shadow 0.3s ease
 }
 
 .search-input:focus {
@@ -1042,7 +1045,7 @@ body {
   font-family: inherit;
   font-size: 11px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease
 }
 
 .filter-btn:hover {
@@ -1098,9 +1101,11 @@ body {
 
 .chart-bar-fill {
   height: 100%;
-  width: 0;
+  width: var(--target-w);
   border-radius: 5px;
   background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.45), var(--accent));
+  transform: scaleX(0);
+  transform-origin: left;
   animation: barGrow 0.8s var(--ease-smooth) forwards;
   animation-delay: calc(var(--i, 0) * 70ms + 0.15s);
   cursor: pointer;
@@ -1113,8 +1118,8 @@ body {
 }
 
 @keyframes barGrow {
-  from { width: 0; }
-  to { width: var(--target-w); }
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
 }
 
 .chart-value {
@@ -1138,7 +1143,7 @@ body {
 
 .line-chart-dot {
   opacity: 0;
-  animation: dotFadeIn 0.4s ease forwards;
+  animation: dotFadeIn 0.2s var(--ease-out) forwards;
   animation-delay: 1.1s;
   cursor: pointer;
   transition: r 0.15s ease;
@@ -1318,7 +1323,7 @@ body {
   stroke-width: 5;
   stroke-linecap: round;
   filter: drop-shadow(0 0 6px var(--accent-glow));
-  transition: stroke-dashoffset 1.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: stroke-dashoffset 1.2s var(--ease-smooth);
 }
 
 .level-num {
@@ -1362,7 +1367,7 @@ body {
   background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.5), var(--accent));
   border-radius: 4px;
   box-shadow: 0 0 15px var(--accent-glow);
-  transition: width 1.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: width 1.2s var(--ease-smooth);
 }
 
 .xp-text {
@@ -1459,10 +1464,11 @@ body {
 
 /* First-earn reveal: 720° spin + scale, fired once per badge (localStorage) */
 .badge-card.revealing .badge-inner {
-  animation: badgeReveal 1.2s cubic-bezier(0.175, 0.885, 0.32, 1.275) 0.5s both;
+  animation: badgeReveal 1.2s var(--ease-bounce) 0.5s both;
 }
 
 @keyframes badgeReveal {
+  /* deliberate (plans/013): rare-delight pop, keep unless slow-mo says cheap */
   0% { transform: rotateY(0) scale(0.4); }
   60% { transform: rotateY(720deg) scale(1.15); }
   100% { transform: rotateY(720deg) scale(1); }
@@ -1484,7 +1490,7 @@ body {
   perspective: 800px;
 }
 
-.levelup-overlay.closing { animation: overlayOut 0.3s ease-in forwards; }
+.levelup-overlay.closing { animation: overlayOut 0.3s cubic-bezier(0.23, 1, 0.32, 1) forwards; }
 
 @keyframes overlayIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes overlayOut { from { opacity: 1; } to { opacity: 0; } }
@@ -1504,6 +1510,7 @@ body {
 }
 
 @keyframes levelUpSpin {
+  /* deliberate (plans/013): rare-delight pop, keep unless slow-mo says cheap */
   0% { transform: rotateY(0) translateZ(-200px) scale(0.3); opacity: 0; }
   100% { transform: rotateY(360deg) translateZ(0) scale(1); opacity: 1; }
 }
@@ -1537,11 +1544,36 @@ body {
   .badge-inner { transition: none; }
   .badge-card.revealing .badge-inner { animation: none; }
   .levelup-num, .levelup-title, .levelup-sub, .levelup-overlay { animation: none; }
+  .logo { animation: none; }
+  .progress-fill::after { animation: none; }
 }
 
-/* Manual motion override from Profile → Motion toggle (mirrors OS setting) */
+/* Manual motion override from Profile → Motion toggle (mirrors OS setting).
+   Like the media query, it kills movement but keeps fast opacity/color
+   feedback on focus, validation, and progress controls. */
 body.motion-reduced *, body.motion-reduced *::before, body.motion-reduced *::after {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
+}
+body.motion-reduced .toast, body.motion-reduced .field input,
+body.motion-reduced .login-btn, body.motion-reduced .start-btn {
+  transition-duration: 0.12s !important;
+}
+body.motion-reduced *:not(.toast):not(.field input):not(.login-btn):not(.start-btn) {
   transition-duration: 0.01ms !important;
+}
+
+/* Touch: hover transforms never fire intentionally on tap — neutralize the
+   lift/squash, keep color/border feedback (plans/010). */
+@media (hover: none), (pointer: coarse) {
+  .nav-item:hover, .stat-card:hover, .lab-card:hover, .start-btn:hover,
+  .logout-btn:hover, .activity-item:hover, .settings-item:hover { transform: none; }
+}
+
+/* Press feedback: subtle squash on every pressable (plans/011). Placed last
+   so it wins over hover transforms during press. */
+.toggle-btn:active, .filter-btn:active, .lab-card:active, .badge-card:active,
+.logout-btn:active {
+  transform: scale(0.97);
+  transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
 }

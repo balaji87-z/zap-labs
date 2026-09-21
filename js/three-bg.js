@@ -502,6 +502,13 @@ export class DeckScene {
       this.bloom = new UnrealBloomPass(size, BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD);
       composer.addPass(this.bloom);
       this.composer = composer;
+      if (composer.setPixelRatio) composer.setPixelRatio(Math.min(window.devicePixelRatio, 1) * 0.5);
+      // Quality gate: skip the fullscreen bloom pass where it can't be
+      // appreciated or costs too much — direct render looks identical there.
+      this.bloomOK = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        && !window.matchMedia('(prefers-reduced-transparency: reduce)').matches
+        && Math.min(window.innerWidth, window.innerHeight) >= 500
+        && !(navigator.connection && navigator.connection.saveData);
     } catch (e) {
       console.warn('DeckScene: bloom unavailable, rendering without postprocessing', e);
       this.composer = null;
@@ -1220,8 +1227,8 @@ export class DeckScene {
       c.updateProjectionMatrix();
     }
 
-    // ── Render (through the bloom composer when it loaded) ──
-    if (this.composer) this.composer.render();
+    // ── Render (through the bloom composer when it loaded and gated in) ──
+    if (this.composer && this.bloomOK) this.composer.render();
     else this.renderer.render(this.scene, c);
     this.trackFps();
   }
