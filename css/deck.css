@@ -822,18 +822,25 @@ html, body { overflow-x: hidden; }
 .holo {
   position: relative;
   /* Light glass: translucent so the luminous WebGL scene reads through the
-     panel; heavy blur keeps bloom-bright spots behind as soft glow, not noise. */
-  background: linear-gradient(160deg, rgba(10, 15, 26, 0.56), rgba(4, 7, 12, 0.74));
+     panel; heavy blur keeps bloom-bright spots behind as soft glow, not noise.
+     Layered as sheen sweep (slides on hover) + anti-banding grain + tint. */
+  background:
+    linear-gradient(105deg, transparent 42%, rgba(255, 255, 255, 0.06) 50%, transparent 58%) 180% 0 / 250% 100% no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.05'/%3E%3C/svg%3E"),
+    linear-gradient(160deg, rgba(10, 15, 26, 0.56), rgba(4, 7, 12, 0.74));
+  /* Lit edge: bright top-left catching light, dim bottom-right. */
   border: 1px solid var(--deck-line);
+  border-color: rgba(255, 255, 255, 0.16) var(--deck-line) var(--deck-line) rgba(255, 255, 255, 0.1);
   border-radius: 6px;
   padding: 26px 28px;
-  backdrop-filter: blur(22px) saturate(1.15);
-  -webkit-backdrop-filter: blur(22px) saturate(1.15);
+  backdrop-filter: blur(28px) saturate(1.2);
+  -webkit-backdrop-filter: blur(28px) saturate(1.2);
   box-shadow:
     0 24px 60px rgba(0, 0, 0, 0.5),
-    inset 0 1px 0 rgba(var(--accent-rgb), 0.14);
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.3);
   transform-style: preserve-3d;
-  transition: transform 0.5s var(--ease-smooth), border-color 0.3s, box-shadow 0.5s;
+  transition: transform 0.5s var(--ease-smooth), border-color 0.3s, box-shadow 0.5s, background-position 0.9s ease;
 }
 
 /* Text-dense lab cards stay a touch more opaque so descriptions read cleanly
@@ -865,6 +872,7 @@ html, body { overflow-x: hidden; }
 
 .holo:hover {
   border-color: rgba(var(--accent-rgb), 0.32);
+  background-position: -80% 0, 0 0, 0 0;
   box-shadow:
     0 30px 70px rgba(0, 0, 0, 0.6),
     0 0 40px rgba(var(--accent-rgb), 0.07),
@@ -3264,4 +3272,32 @@ body {
   .note-card { transition: none; }
   .notes-toolbar button { transition: none; }
   .notes-editor { transition: none; }
+}
+
+/* ── Reduced transparency: glass is decoration, so every frosted surface
+   falls back to a solid legible panel. The .reduce-transparency mirror
+   exists for headless checks (same pattern as the login page). ── */
+@media (prefers-reduced-transparency: reduce) {
+  .holo, .lab-holo, .card-3d, .stat-card, .lab-card, .badge-card,
+  .sidebar, .modal-card, .toast, .notif-dropdown, .floating-overlay {
+    background: #0b111c;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+.reduce-transparency .holo, .reduce-transparency .lab-holo,
+.reduce-transparency .card-3d, .reduce-transparency .stat-card,
+.reduce-transparency .lab-card, .reduce-transparency .badge-card,
+.reduce-transparency .sidebar, .reduce-transparency .modal-card,
+.reduce-transparency .toast, .reduce-transparency .notif-dropdown,
+.reduce-transparency .floating-overlay {
+  background: #0b111c;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+@supports not (backdrop-filter: blur(1px)) {
+  .holo, .lab-holo, .card-3d, .stat-card, .lab-card, .badge-card,
+  .modal-card, .toast {
+    background: rgba(10, 15, 26, 0.94);
+  }
 }

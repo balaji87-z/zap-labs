@@ -140,7 +140,19 @@ export class LoginScene {
       this.renderer.setSize(window.innerWidth, window.innerHeight);
       this.composer?.setSize(window.innerWidth, window.innerHeight);
     };
-    this.onVisibility = () => (document.hidden ? this.stop() : this.start());
+    this.onVisibility = () => {
+      if (document.hidden) {
+        this._resumeAfterHide = this.running;
+        this.stop();
+      } else if (this._resumeAfterHide) {
+        this._resumeAfterHide = false;
+        this.start();
+      }
+    };
+    // Registered once for the instance lifetime — stop() never removes it,
+    // or minimize/restore can never wake the scene (same contract as DeckScene).
+    this._resumeAfterHide = false;
+    document.addEventListener('visibilitychange', this.onVisibility);
     this.onClick = () => { this.burst = Math.min(this.burst + 0.9, 1.4); };
     this.composer = null;
   }
@@ -167,7 +179,6 @@ export class LoginScene {
     if (this.running) return;
     this.running = true;
     window.addEventListener('resize', this.onResize);
-    document.addEventListener('visibilitychange', this.onVisibility);
     window.addEventListener('pointerdown', this.onClick);
     this.last = performance.now();
     this.loop();
@@ -176,7 +187,6 @@ export class LoginScene {
   stop() {
     this.running = false;
     window.removeEventListener('resize', this.onResize);
-    document.removeEventListener('visibilitychange', this.onVisibility);
     window.removeEventListener('pointerdown', this.onClick);
   }
 

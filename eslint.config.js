@@ -12,6 +12,7 @@ module.exports = [
     // Vendored / generated / binary trees — never lint these.
     ignores: [
       'node_modules/**',
+      '.agents/**', // installed agent skills (third-party, own repos) — not our code
       '.claude/**', // Claude Code skill scripts — not this project's source
       'labs/*/**', // per-lab vendored apps (labs/*.mjs tooling at the top level IS linted)
       'attacker/*/**', // vendored console assets; attacker/*.mjs tooling stays linted
