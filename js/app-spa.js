@@ -153,6 +153,7 @@ class SPA {
     this.achievements = { earned: [], catalog: [] };   // badge wall (server-evaluated)
     this.season = { board: [], season: null };         // current-season leaderboard
     this.seasonResults = [];                            // past season champions (hall of fame)
+    this.firstBloods = null;                            // lazy-loaded global first-blood feed
     this.targets = [];                                  // my live lab instances (attacker-console targets)
     this.consoleVariant = 'terminal';                   // 'terminal' (ttyd) or 'desktop' (noVNC GUI)
     this.consoleImages = { terminal: false, desktop: false }; // which console images are built
@@ -490,7 +491,7 @@ class SPA {
             <div class="glitch-title" data-text="// OPERATIVE PROFILE">// OPERATIVE PROFILE</div>
             <h1 class="hero-name">${escHtml(name)}</h1>
             ${this.userProfile?.title ? (() => { const t = this.achievements?.titles?.find(x => x.key === this.userProfile.title); return t ? `<span class="hero-title">${escHtml(t.title)}</span>` : ''; })() : ''}
-            <p class="hero-meta">clearance <b>LVL ${lvl.level}</b> &nbsp;//&nbsp; global rank <b>#${getRank(totalPoints)}</b> &nbsp;//&nbsp; <b>${streak}</b>-day streak ${streak > 0 ? `<span class="streak-flame" aria-hidden="true">${icon('flame')}</span>` : ''}</p>
+            <p class="hero-meta"><span class="meta-chip">clearance <b>LVL ${lvl.level}</b></span><span class="meta-sep" aria-hidden="true">//</span><span class="meta-chip">global rank <b>#${getRank(totalPoints)}</b></span><span class="meta-sep" aria-hidden="true">//</span><span class="meta-chip"><b>${streak}</b>-day streak ${streak > 0 ? `<span class="streak-flame" aria-hidden="true">${icon('flame')}</span>` : ''}</span></p>
             <div class="hero-coins" title="ZAP coins — earn by solving levels (low +10, medium +20, high +30), spend 50 to unlock a lab's walkthrough. Separate from points.">${icon('zap')} <b>${coins ?? '—'}</b> <span>ZAP coins</span></div>
             <div class="hero-xp">
               <div class="xp-cells">${Array.from({ length: xpCells }, (_, i) =>
@@ -511,7 +512,7 @@ class SPA {
 
         ${completed.length === 0 ? `
         <section class="deck-section">
-          <article class="holo onboard">
+          <article class="holo onboard" id="onboardBanner" ${this.onboardDismissed() ? 'hidden' : ''}>
             <div class="onboard-badge" aria-hidden="true">${icon('zap')}</div>
             <div class="onboard-copy">
               <div class="holo-kicker">FIRST RUN</div>
@@ -519,6 +520,14 @@ class SPA {
               <p class="onboard-sub">No targets breached yet. Clear your first lab to earn XP, climb the global ranks, and unlock your first badge.</p>
             </div>
             <button class="onboard-cta" id="startFirstLab" type="button">${icon('target')} START FIRST LAB</button>
+            <button class="onboard-dismiss" id="onboardDismiss" type="button" aria-label="Dismiss welcome banner">✕</button>
+          </article>
+          <article class="holo onboard-check" id="onboardChecklist" ${this.onboardDismissed() ? '' : 'hidden'}>
+            <div class="holo-kicker">FIRST BLOOD CHECKLIST</div>
+            <ol class="check-list">
+              ${this.renderChecklist(completed)}
+            </ol>
+            <button class="onboard-cta" id="startChecklist" type="button">${icon('target')} CONTINUE</button>
           </article>
         </section>
         ` : ''}
@@ -574,6 +583,11 @@ class SPA {
           <figure class="holo bars-panel">
             <div class="holo-kicker">Module Sweep</div>
             <figcaption class="sr-only">Module progress: ${moduleData.map(d => `${d.label} ${d.completed} of ${d.total}`).join(', ') || 'no modules'}</figcaption>
+            <p class="chart-headline" aria-hidden="true">${(() => {
+              const touched = moduleData.filter(d => d.completed > 0).length;
+              const solved = moduleData.reduce((s, d) => s + d.completed, 0);
+              return touched ? `${touched} of ${moduleData.length} modules touched · ${solved} labs solved` : 'No modules touched yet — launch a lab to start the sweep';
+            })()}</p>
             <div class="bars3d-stage" role="img" aria-label="Module progress: ${moduleData.map(d => `${d.label} ${d.completed} of ${d.total}`).join(', ')}">
               <div class="bars3d">${moduleData.map((d, i) => {
                 const pct = d.total > 0 ? (d.completed / d.total) * 100 : 0;
@@ -596,6 +610,12 @@ class SPA {
           <figure class="holo wave-panel">
             <div class="holo-kicker">Points / 7 Days</div>
             <figcaption class="sr-only">Weekly points: ${weeklyData.map((d) => `${d.label} ${d.value} points`).join(', ')} — ${weeklyData.reduce((s, d) => s + d.value, 0)} total</figcaption>
+            <p class="chart-headline" aria-hidden="true">${(() => {
+              const total = weeklyData.reduce((s, d) => s + d.value, 0);
+              if (!total) return 'No points yet — solve a level to start the trend';
+              const best = weeklyData.reduce((a, b) => (b.value > a.value ? b : a), weeklyData[0]);
+              return `+${total} pts this week · best day ${best.label}`;
+            })()}</p>
             <div role="img" aria-label="Weekly points trend: ${weeklyData.map((d) => `${d.label} ${d.value} points`).join(', ')}">
               ${renderLineChart(weeklyData)}
             </div>
@@ -632,8 +652,13 @@ class SPA {
         <section class="deck-section" data-nav="LOG" data-depth="0.85">
           <h2 class="sr-only">Activity log</h2>
           <article class="holo terminal">
-            <div class="term-head"><i></i> tail -f /var/log/zap/activity.log</div>
-            <div class="term-body">${this.renderActivity()}</div>
+            <div class="term-head"><i aria-hidden="true"></i> tail -f /var/log/zap/activity.log
+              <div class="term-tabs" role="tablist" aria-label="Activity feed filter">
+                <button class="term-tab" role="tab" aria-selected="true" data-feed="all" type="button">MY SOLVES</button>
+                <button class="term-tab" role="tab" aria-selected="false" data-feed="bloods" type="button">FIRST BLOODS</button>
+              </div>
+            </div>
+            <div class="term-body" id="termBody" role="tabpanel">${this.renderActivity('all')}</div>
           </article>
         </section>
 
@@ -650,6 +675,23 @@ class SPA {
 
     // First-run CTA → jump straight into the Labs page.
     container.querySelector('#startFirstLab')?.addEventListener('click', () => this.navigate('labs'));
+    container.querySelector('#startChecklist')?.addEventListener('click', () => this.navigate('labs'));
+    container.querySelector('#onboardDismiss')?.addEventListener('click', () => {
+      try { localStorage.setItem(this.onboardKey(), '1'); } catch { /* ignore */ }
+      document.getElementById('onboardBanner')?.remove();
+      document.getElementById('onboardChecklist')?.removeAttribute('hidden');
+    });
+
+    // Activity feed tabs: my solves vs global first bloods (lazy-loaded).
+    container.querySelectorAll('.term-tab').forEach(tab => {
+      tab.addEventListener('click', async () => {
+        container.querySelectorAll('.term-tab').forEach(t => t.setAttribute('aria-selected', String(t === tab)));
+        const body = document.getElementById('termBody');
+        if (!body) return;
+        if (tab.dataset.feed === 'bloods') await this.loadFirstBloods();
+        body.innerHTML = this.renderActivity(tab.dataset.feed);
+      });
+    });
 
     // Waypoint focus no longer pops a HUD panel — the flythrough speaks for
     // itself and the transient popup read as an unwanted toast on scroll.
@@ -1069,7 +1111,7 @@ class SPA {
         <header class="deck-section labs-brief" data-nav="BRIEF" data-depth="1">
           <div class="glitch-title" data-text="// MISSION CATALOG">// MISSION CATALOG</div>
           <h1 class="hero-name">Security Labs</h1>
-          <p class="hero-meta"><b>${LABS.length}</b> targets &nbsp;//&nbsp; <b>${pwned}</b> pwned &nbsp;//&nbsp; difficulty chosen at launch</p>
+          <p class="hero-meta"><span class="meta-chip"><b>${LABS.length}</b> targets</span><span class="meta-sep" aria-hidden="true">//</span><span class="meta-chip"><b>${pwned}</b> pwned</span><span class="meta-sep" aria-hidden="true">//</span><span class="meta-chip">difficulty chosen at launch</span></p>
         </header>
 
         <section class="deck-section" data-nav="CATALOG" data-depth="0.8">
@@ -2138,13 +2180,15 @@ class SPA {
         const body = document.getElementById('lbBody');
         if (!body) return;
         if (!board.length) {
-          body.innerHTML = '<tr><td colspan="3" style="text-align:center;padding:60px;color:var(--text2)">No data yet</td></tr>';
+          body.innerHTML = `<tr><td colspan="3" style="text-align:center;padding:48px 24px;color:var(--text2);font-size:13px;line-height:1.7">No scores this week yet — clear a lab to claim the board.<br><button class="start-btn" id="lbStart" type="button" style="max-width:280px;margin:16px auto 0">START A LAB</button></td></tr>`;
+          document.getElementById('lbStart')?.addEventListener('click', () => this.navigate('labs'));
           return;
         }
         body.innerHTML = board.map((row) => `<tr class="${row.username.toLowerCase() === me ? 'is-me' : ''}"><td><span class="lb-rank">${row.rank === 1 ? `<span class="lb-medal" aria-label="1st place">${icon('medal')}</span>` : `#${row.rank}`}</span></td><td><a href="#/profile/${encodeURIComponent(row.username)}" class="lb-username">${escHtml(row.username)}</a></td><td style="color:var(--accent)">${row.points}</td></tr>`).join('');
       } catch {
         const body = document.getElementById('lbBody');
-        if (body) body.innerHTML = '<tr><td colspan="3" style="text-align:center;padding:60px;color:var(--text2)">No data yet</td></tr>';
+        if (body) body.innerHTML = `<tr><td colspan="3" style="text-align:center;padding:48px 24px;color:var(--text2);font-size:13px;line-height:1.7">Couldn&apos;t load the standings — check your connection.<br><button class="start-btn" id="lbRetry" type="button" style="max-width:280px;margin:16px auto 0">TRY AGAIN</button></td></tr>`;
+        document.getElementById('lbRetry')?.addEventListener('click', () => this.renderLeaderboard(container));
       }
       initMotion(container);
     });
@@ -2836,7 +2880,7 @@ class SPA {
         <header class="deck-section" style="margin-bottom:36px">
           <div class="glitch-title" data-text="// OPERATIVE PROFILE">// OPERATIVE PROFILE</div>
           <h1 class="hero-name">${escHtml(name)}</h1>
-          <p class="hero-meta"><b>LEVEL ${lvl.level}</b> &nbsp;·&nbsp; GLOBAL RANK <b>#${rank}</b></p>
+          <p class="hero-meta"><span class="meta-chip"><b>LEVEL ${lvl.level}</b></span><span class="meta-sep" aria-hidden="true">·</span><span class="meta-chip">GLOBAL RANK <b>#${rank}</b></span></p>
           <div class="holo" style="display:flex;align-items:center;gap:26px;flex-wrap:wrap;margin-top:20px">
             <div class="avatar-3d">
               <div class="profile-avatar avatar-letter">${escHtml(name[0].toUpperCase())}</div>
@@ -2870,6 +2914,10 @@ class SPA {
           <div class="holo">
             <div class="holo-kicker">SKILL RADAR</div>
             ${renderRadarChart(radarData)}
+            <p class="chart-headline" aria-hidden="true">${(() => {
+              const touched = radarData.filter(r => r.solved > 0).length;
+              return touched ? `${touched} of ${radarData.length} modules touched` : 'No modules touched yet';
+            })()}</p>
             <details class="chart-data">
               <summary>View skill data as table</summary>
               <table>
@@ -2928,7 +2976,7 @@ class SPA {
             <div style="min-width:0">
               <h1 class="hero-name" style="font-size:clamp(28px,4vw,40px);margin:0">${escHtml(name)}</h1>
               ${activeTitle ? (() => { const t = earnedTitles.find(x => x.key === activeTitle); return t ? `<span class="hero-title" style="font-size:12px">${escHtml(t.title)}</span>` : ''; })() : ''}
-              <div class="hero-meta">${escHtml(u.email)} &nbsp;·&nbsp; <b>LEVEL ${lvl.level}</b> &nbsp;·&nbsp; GLOBAL RANK <b>#${rank}</b></div>
+              <div class="hero-meta"><span class="meta-chip">${escHtml(u.email)}</span><span class="meta-sep" aria-hidden="true">·</span><span class="meta-chip"><b>LEVEL ${lvl.level}</b></span><span class="meta-sep" aria-hidden="true">·</span><span class="meta-chip">GLOBAL RANK <b>#${rank}</b></span></div>
             </div>
           </div>
         </header>
@@ -2969,6 +3017,10 @@ class SPA {
                 total: modLabs.length,
               };
             }))}
+            <p class="chart-headline" aria-hidden="true">${(() => {
+              const touched = MODULES.filter(m => LABS.filter(l => l.module === m.id).some(l => completed.some(p => p.lab_id === l.id))).length;
+              return touched ? `${touched} of ${MODULES.length} modules touched` : 'No modules touched yet';
+            })()}</p>
             <details class="chart-data">
               <summary>View skill data as table</summary>
               <table>
@@ -3019,7 +3071,7 @@ class SPA {
               </div>
               ${row('Member Since', joined)}
               ${row('Default Security', this.securityLevel)}
-              ${row('Two-Factor Auth', 'Not enabled', ' style="color:var(--warning)"')}
+              ${row('Two-Factor Auth', 'Coming soon')}
               <div class="settings-item">
                 <span class="settings-item-label">Motion</span>
                 <span class="settings-item-value">
@@ -3522,7 +3574,34 @@ class SPA {
   }
 
   // Terminal-log lines for the deck's LOG section (typed in by CSS).
-  renderActivity() {
+  // First-run banner dismissal (per user) + the persistent checklist that
+  // replaces it: three steps derived from real progress, never aspirational.
+  onboardKey() {
+    const id = this.user?.id || this.user?.email || 'anon';
+    return `zaplabs_onboard_dismissed_${id}`;
+  }
+
+  onboardDismissed() {
+    try { return localStorage.getItem(this.onboardKey()) === '1'; } catch { return false; }
+  }
+
+  renderChecklist(completed) {
+    const attempted = this.progress.length > 0;
+    const scored = this.progress.some(p => (p.score || 0) > 0);
+    const steps = [
+      { done: attempted, label: 'Launch a lab', hint: 'pick any target in the catalog' },
+      { done: scored, label: 'Score points', hint: 'solve any level' },
+      { done: completed.length > 0, label: 'Clear a full lab', hint: 'claim your first badge' },
+    ];
+    return steps.map(s => `
+      <li class="check-row${s.done ? ' done' : ''}">
+        <span class="check-box" aria-hidden="true">${s.done ? '✓' : '○'}</span>
+        <span class="check-text">${escHtml(s.label)}<small>${escHtml(s.hint)}</small></span>
+        <span class="sr-only">${s.done ? 'done' : 'not done yet'}</span>
+      </li>`).join('');
+  }
+
+  renderActivity(filter = 'all') {    if (filter === 'bloods') return this.renderBloods();
     const recent = this.progress.filter(p => p.completed_at).sort((a, b) => new Date(b.completed_at) - new Date(a.completed_at)).slice(0, 6);
     if (!recent.length) {
       return `<div class="term-line" style="--i:0"><span class="tprefix">&gt;</span> no entries — awaiting first exploit<span class="term-cursor"></span></div>`;
@@ -3532,6 +3611,33 @@ class SPA {
       const date = new Date(p.completed_at).toLocaleDateString();
       const last = i === recent.length - 1;
       return `<div class="term-line ${last ? 'term-cursor' : ''}" style="--i:${i}"><span class="tprefix">&gt;</span> [${date}] pwned: <b>${lab?.title || 'Lab'}</b> +${p.score || 0} pts</div>`;
+    }).join('');
+  }
+
+  // Global first-blood feed (public /api/first-bloods). Lazy-loaded on first
+  // tab select so the dashboard never waits on it; null = not loaded yet.
+  async loadFirstBloods() {
+    if (this.firstBloods) return this.firstBloods;
+    try {
+      const res = await fetch('/api/first-bloods');
+      const data = await res.json();
+      this.firstBloods = data.ok ? (data.firstBloods || []) : [];
+    } catch { this.firstBloods = []; }
+    return this.firstBloods;
+  }
+
+  renderBloods() {
+    if (!this.firstBloods) {
+      return `<div class="term-line" style="--i:0"><span class="tprefix">&gt;</span> querying blood ledger…<span class="term-cursor"></span></div>`;
+    }
+    if (!this.firstBloods.length) {
+      return `<div class="term-line" style="--i:0"><span class="tprefix">&gt;</span> no bloods recorded yet — be the first<span class="term-cursor"></span></div>`;
+    }
+    return this.firstBloods.slice(0, 6).map((b, i) => {
+      const lab = LABS.find(l => l.id === b.labId);
+      const date = b.at ? new Date(b.at).toLocaleDateString() : '';
+      const last = i === Math.min(this.firstBloods.length, 6) - 1;
+      return `<div class="term-line ${last ? 'term-cursor' : ''}" style="--i:${i}"><span class="tprefix">&gt;</span> [${date}] FIRST BLOOD: <b>${escHtml(b.username || 'anon')}</b> — ${escHtml(lab?.title || b.labId || 'Lab')}</div>`;
     }).join('');
   }
 

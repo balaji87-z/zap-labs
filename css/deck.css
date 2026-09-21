@@ -64,6 +64,7 @@ html, body { overflow-x: hidden; }
   flex-wrap: wrap;
   border: 1px solid var(--accent-border);
   box-shadow: 0 0 40px var(--accent-glow), inset 0 0 30px rgba(var(--accent-rgb), 0.06);
+  position: relative;
 }
 .onboard-badge {
   flex: 0 0 auto;
@@ -114,6 +115,35 @@ html, body { overflow-x: hidden; }
 .onboard-cta:hover { transform: translateY(-2px) scale(1.03); box-shadow: 0 0 34px var(--accent-glow); }
 .onboard-cta:active { transform: translateY(0) scale(0.99); }
 .onboard-cta:focus-visible { outline: none; box-shadow: var(--focus-ring), 0 0 24px var(--accent-glow); }
+
+/* Dismiss × pinned to the banner corner: 28px minimum, quiet until hover. */
+.onboard-dismiss {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text3);
+  font-size: 12px;
+  cursor: pointer;
+}
+.onboard-dismiss:hover { color: var(--text); border-color: rgba(255,255,255,0.15); }
+.onboard-dismiss:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* Persistent first-run checklist: the banner's replacement once dismissed. */
+.onboard-check .holo-kicker { margin-bottom: 12px; }
+.check-list { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.check-row { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text2); }
+.check-box { color: var(--text3); font-size: 14px; flex: 0 0 auto; }
+.check-row.done { color: var(--text); }
+.check-row.done .check-box { color: var(--accent); }
+.check-text { display: flex; flex-direction: column; gap: 1px; }
+.check-text small { font-size: 11px; color: var(--text3); }
 
 /* ── Onboarding Wizard (skippable multi-step) ── */
 .onboard-wrap {
@@ -922,8 +952,15 @@ html, body { overflow-x: hidden; }
   font-size: 12px;
   color: var(--text2);
   letter-spacing: 1.5px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
 }
 .hero-meta b { color: var(--accent); font-weight: 600; }
+/* Meta segments wrap as units so separators never strand at line ends. */
+.hero-meta .meta-chip { white-space: nowrap; }
+.hero-meta .meta-sep { color: var(--text3); }
 
 /* ZAP-coin balance pill (top HUD) */
 .hero-coins {
@@ -1265,6 +1302,29 @@ html, body { overflow-x: hidden; }
   box-shadow: 0 0 8px var(--accent-glow);
   animation: termPulse 2s ease-in-out infinite;
 }
+/* Feed filter lives at the head's trailing edge: native buttons, one tab
+   stop, arrow-key-free — the two-tab set is fully reachable by Tab. */
+.term-tabs { display: flex; gap: 6px; margin-left: auto; }
+.term-tab {
+  font-family: var(--font), monospace;
+  font-size: 11px;
+  letter-spacing: 1px;
+  padding: 6px 10px;
+  min-height: 28px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text3);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.term-tab:hover { color: var(--text); }
+.term-tab[aria-selected="true"] {
+  color: var(--accent);
+  background: var(--accent-dim);
+  border-color: var(--accent-border);
+}
+.term-tab:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 @keyframes termPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 .term-body { padding: 16px 18px 20px; }
 .term-line {

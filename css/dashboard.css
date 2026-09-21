@@ -1199,6 +1199,13 @@ body {
   padding: 20px;
 }
 
+/* One-line takeaway under a chart kicker (aria-hidden: the same text lives
+   in the figure's figcaption for assistive tech). */
+.chart-headline {
+  margin: -10px 0 14px;
+  font-size: 12px;
+  color: var(--text2);
+}
 /* Accessible data-table fallback for charts (details/summary, keyboard-native) */
 .chart-data { margin-top: 12px; }
 .chart-data summary {
