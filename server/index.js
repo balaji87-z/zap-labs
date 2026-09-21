@@ -2279,7 +2279,15 @@ app.use(express.static(path.join(__dirname, '..'), {
   lastModified: true,
   setHeaders(res, filePath) {
     // Never cache HTML — it's the entry point and may change
-    if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+    if (filePath.endsWith('.html')) {
+      res.setHeader('Cache-Control', 'no-cache');
+      return;
+    }
+    // Content-stable vendor/model blobs: immutable year-long cache so
+    // repeat visits and index→app navigations never re-download them.
+    if (/[/\\](vendor|models)[/\\]/.test(filePath)) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    }
   },
 }));
 

@@ -435,8 +435,12 @@ export class DeckScene {
     this.buildParallaxSilhouettes();
 
     // Swap glyph placeholders for the real 3D model once it loads (non-blocking).
-    this.loadWaypointModels();
-    this.loadEndModel(); // decorative destination at the rail's end
+    // Deferred past first paint: placeholders carry the scene, so model
+    // fetch + parse never competes with initial render on the main thread.
+    // (Decorative destination at the rail's end.)
+    const loadModelsIdle = () => { this.loadWaypointModels(); this.loadEndModel(); };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(loadModelsIdle, { timeout: 4000 });
+    else setTimeout(loadModelsIdle, 1500);
 
     // HUD callback and deck reference (set by app-spa.js)
     this.onWaypointChange = null;
@@ -456,7 +460,20 @@ export class DeckScene {
     // Scroll → camera position is fed via setScrollT() by the SPA (window scroll),
     // and mouse look-around comes from SceneCamera. DeckScene registers no
     // wheel/mousemove of its own, so normal DOM scrolling is never intercepted.
-    this.onVisibility = () => (document.hidden ? this.stop() : this.start());
+    // The visibility listener lives for the whole instance (registered once
+    // here, removed in dispose) — stop() must NOT remove it, or a
+    // minimize/restore cycle can never wake the scene back up.
+    this._resumeAfterHide = false;
+    this.onVisibility = () => {
+      if (document.hidden) {
+        this._resumeAfterHide = this.running;
+        this.stop();
+      } else if (this._resumeAfterHide) {
+        this._resumeAfterHide = false;
+        this.start();
+      }
+    };
+    document.addEventListener('visibilitychange', this.onVisibility);
     this.onResize = () => {
       clearTimeout(this.resizeTimer);
       this.resizeTimer = setTimeout(() => {
@@ -1092,14 +1109,12 @@ export class DeckScene {
     if (this.running) return;
     this.running = true;
     window.addEventListener('resize', this.onResize);
-    document.addEventListener('visibilitychange', this.onVisibility);
     this.loop();
   }
 
   stop() {
     this.running = false;
     window.removeEventListener('resize', this.onResize);
-    document.removeEventListener('visibilitychange', this.onVisibility);
   }
 
   loop() {

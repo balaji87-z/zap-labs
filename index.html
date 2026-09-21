@@ -32,7 +32,7 @@
 <video id="sourceVideo"
   src="videos/4f6f0a8c74aea9d54e5c9abd24251afa_720w.mp4"
   crossorigin="anonymous"
-  preload="none" autoplay loop muted playsinline></video>
+  preload="none" loop muted playsinline></video>
 
 <canvas id="offscreen"></canvas>
 
@@ -214,8 +214,27 @@
     try { video.pause(); } catch (e) { /* ignore */ }
     document.getElementById('asciiCanvas')?.classList.add('faded');
   };
-  resize(); video.play().catch(()=>{}); draw();
-  window.addEventListener('resize', resize);
+  // Backdrop path, decided BEFORE any byte is spent: small coarse-pointer
+  // screens and data-saver users get a static backdrop (no video, no 3D) —
+  // the card + scanlines carry the look on their own.
+  const __saveData = (navigator.connection && navigator.connection.saveData) === true;
+  const __smallCoarse = window.matchMedia('(pointer: coarse)').matches
+    && Math.min(window.innerWidth, window.innerHeight) < 500;
+  window.__zapStaticBg = __saveData || __smallCoarse;
+  if (!window.__zapStaticBg) {
+    resize();
+    window.addEventListener('resize', resize);
+    // Video is first-paint insurance, not the plan: give 3D an 800ms head
+    // start and only download the file if the scene hasn't taken over.
+    // (Card LCP lands ~400ms regardless — this never blocks content.)
+    window.__zap3DReady = false;
+    setTimeout(() => {
+      if (!window.__zap3DReady && !window.__zapStaticBg && asciiAlive) {
+        video.play().catch(()=>{});
+        draw();
+      }
+    }, 800);
+  }
 
 </script>
 
@@ -229,6 +248,7 @@
   // or when WebGL is unavailable.
   (async () => {
     try {
+      if (window.__zapStaticBg) return;
       if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
       try {
         if (localStorage.getItem('zaplabs_motion') === 'reduced') return;
@@ -250,6 +270,7 @@
       mouseCamera.start();
       // Hand over only after a real frame exists — avoids a black flash.
       requestAnimationFrame(() => requestAnimationFrame(() => {
+        window.__zap3DReady = true;
         window.__zapAsciiStop?.();
       }));
     } catch (err) {
