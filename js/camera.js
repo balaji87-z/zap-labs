@@ -12,7 +12,8 @@ const MAX_YAW = 0.15;
 const MAX_PITCH = 0.08;
 
 export class SceneCamera {
-  constructor() {
+  constructor({ sensitivity = 1 } = {}) {
+    this.sensitivity = sensitivity;
     this.reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.target = { x: 0, y: 0 };
     this.current = { x: 0, y: 0 };
@@ -43,12 +44,12 @@ export class SceneCamera {
     const t = this.target, c = this.current;
     c.x += (t.x - c.x) * MOUSE_DAMPING;
     c.y += (t.y - c.y) * MOUSE_DAMPING;
-    this.yaw = c.x * MAX_YAW;
-    this.pitch = c.y * MAX_PITCH;
+    this.yaw = c.x * MAX_YAW * this.sensitivity;
+    this.pitch = c.y * MAX_PITCH * this.sensitivity;
 
     const s = document.body.style;
-    s.setProperty('--camRX', `${(c.y * 3.2).toFixed(3)}deg`);
-    s.setProperty('--camRY', `${(c.x * 3.2).toFixed(3)}deg`);
+    s.setProperty('--camRX', `${(c.y * 3.2 * this.sensitivity).toFixed(3)}deg`);
+    s.setProperty('--camRY', `${(c.x * 3.2 * this.sensitivity).toFixed(3)}deg`);
     s.setProperty('--camN', c.x.toFixed(3));
     s.setProperty('--camPX', `${(50 + c.x * 12).toFixed(2)}%`);
     s.setProperty('--camPY', `${(50 + c.y * 12).toFixed(2)}%`);

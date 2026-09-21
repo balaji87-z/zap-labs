@@ -7,9 +7,17 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/tokens.css">
   <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+      }
+    }
+  </script>
   <script defer src="vendor/gsap.min.js"></script>
   <script defer src="vendor/supabase.min.js"></script>
   <script type="module" src="js/form.js"></script>
@@ -17,6 +25,7 @@
 </head>
 <body>
 
+<canvas id="bgCanvas" aria-hidden="true"></canvas>
 <canvas id="asciiCanvas" class="canvas-layer"></canvas>
 <div class="scanline-overlay"></div>
 
@@ -33,6 +42,7 @@
 
 <div class="login-wrapper">
   <div class="login-card">
+    <div class="login-eyebrow" data-text="// ACCESS TERMINAL">// ACCESS TERMINAL</div>
     <h1>SYSTEM ACCESS</h1>
     <p class="subtitle">Sign in to your account</p>
 
@@ -157,6 +167,7 @@
   function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
 
   function draw() {
+    if (!asciiAlive) return;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.15)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     if (video.readyState >= 2) {
@@ -182,15 +193,64 @@
           const brightness = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
           if (brightness < 0.15) continue;
           const ci = Math.min(Math.floor(brightness * (ASCII_RAMP.length - 1)), ASCII_RAMP.length - 1);
-          ctx.fillStyle = `rgba(${r*.7|0},${g*.7|0},${b*.7|0},${0.15+brightness*0.3})`|0},${g*.7|0},${b*.7|0},${0.4+brightness*0.5})`;
+          ctx.fillStyle = `rgba(${r*.7|0},${g*.7|0},${b*.7|0},${0.4+brightness*0.5})`;
           ctx.fillText(ASCII_RAMP[ci], x * CHAR_W, y * CHAR_H);
         }
       }
     }
     requestAnimationFrame(draw);
   }
+  let asciiAlive = true;
+  // Handoff hook for the 3D background: stops the ASCII loop and video so
+  // only one backdrop renders at a time. ASCII stays as the fallback
+  // whenever WebGL or the 3D modules are unavailable.
+  window.__zapAsciiStop = () => {
+    asciiAlive = false;
+    try { video.pause(); } catch (e) { /* ignore */ }
+    document.getElementById('asciiCanvas')?.classList.add('faded');
+  };
   resize(); video.play().catch(()=>{}); draw();
   window.addEventListener('resize', resize);
+
+</script>
+
+<script type="module">
+  // Immersive 3D login backdrop: a login-only "signal core" scene (nested
+  // wireframes + orbit rings + starfield) — deliberately different from the
+  // dashboard rail/mech. Cursor-reactive look-around via SceneCamera.
+  // ASCII video stays as the instant first paint AND the fallback — 3D only
+  // takes over once its first frame is on screen. Skipped entirely when the
+  // user prefers reduced motion (OS setting or the Profile motion toggle)
+  // or when WebGL is unavailable.
+  (async () => {
+    try {
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      try {
+        if (localStorage.getItem('zaplabs_motion') === 'reduced') return;
+      } catch (e) { /* storage unavailable — continue to 3D */ }
+      const probe = document.createElement('canvas');
+      if (!(probe.getContext('webgl2') || probe.getContext('webgl'))) return;
+
+      const [{ LoginScene }, { SceneCamera }] = await Promise.all([
+        import('./js/login-bg.js'),
+        import('./js/camera.js'),
+      ]);
+      const bg = new LoginScene('bgCanvas');
+      // Login runs hotter than the dashboard: ~2.2x cursor response for a
+      // more reactive feel. Dashboard constructs SceneCamera() bare (1x).
+      const mouseCamera = new SceneCamera({ sensitivity: 2.2 });
+      bg.mouseCamera = mouseCamera;
+      await bg.setupBloom().catch(() => { /* bloom is enhancement-only */ });
+      bg.start();
+      mouseCamera.start();
+      // Hand over only after a real frame exists — avoids a black flash.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        window.__zapAsciiStop?.();
+      }));
+    } catch (err) {
+      console.warn('[login-bg] 3D backdrop unavailable, keeping ASCII:', err?.message || err);
+    }
+  })();
 </script>
 
 </body>

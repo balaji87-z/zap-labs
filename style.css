@@ -14,7 +14,22 @@ body {
   width: 100vw; height: 100vh;
 }
 
-#asciiCanvas { z-index: 1; }
+#asciiCanvas { z-index: 1; transition: opacity 1.2s ease; }
+#asciiCanvas.faded { opacity: 0; pointer-events: none; }
+
+#bgCanvas {
+  position: fixed;
+  top: 0; left: 0;
+  width: 100vw; height: 100vh;
+  z-index: 0;
+}
+
+/* Cursor-reactive tilt: SceneCamera writes --camRX/--camRY on body every
+   frame (max ±3.2deg). No motion when reduced-motion is on — the camera
+   never starts, so the vars stay unset and this is a no-op. */
+.login-card {
+  transform: perspective(1400px) rotateX(var(--camRX, 0deg)) rotateY(var(--camRY, 0deg));
+}
 
 .scanline-overlay {
   position: fixed;
@@ -41,29 +56,61 @@ body {
 .login-card {
   width: 320px;
   padding: 32px 28px;
-  background: rgba(0, 0, 0, 0.7);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: 10px;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+  background: linear-gradient(160deg, rgba(10, 15, 26, 0.78), rgba(4, 7, 12, 0.88));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(var(--accent-rgb), 0.14);
   font-family: 'JetBrains Mono', monospace;
   position: relative;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  animation: borderPulse 3s ease-in-out infinite;
+  backdrop-filter: blur(22px) saturate(1.15);
+  -webkit-backdrop-filter: blur(22px) saturate(1.15);
+  transform: perspective(1400px) rotateX(var(--camRX, 0deg)) rotateY(var(--camRY, 0deg));
 }
 
-@keyframes borderPulse {
-  0%, 100% { border-color: rgba(255, 255, 255, 0.1); }
-  50% { border-color: rgba(255, 255, 255, 0.25); }
+/* HUD corner brackets — the app's signature, shared with .holo panels */
+.login-card::before,
+.login-card::after {
+  content: '';
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+}
+.login-card::before {
+  top: -1px; left: -1px;
+  border-top: 2px solid var(--accent);
+  border-left: 2px solid var(--accent);
+}
+.login-card::after {
+  bottom: -1px; right: -1px;
+  border-bottom: 2px solid var(--accent);
+  border-right: 2px solid var(--accent);
+}
+
+.login-eyebrow {
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 6px;
+  color: var(--accent2);
+  margin-bottom: 14px;
 }
 
 .login-card h1 {
   text-align: center;
-  color: rgba(255, 255, 255, 0.9);
-  font-size: 20px;
-  font-weight: 600;
+  font-family: 'Rajdhani', 'JetBrains Mono', sans-serif;
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: 3px;
   margin: 0 0 4px 0;
-  letter-spacing: 2px;
+  background: linear-gradient(120deg, #fff 20%, rgba(var(--accent-rgb), 0.9) 75%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 4px 18px rgba(var(--accent-rgb), 0.18));
 }
 
 .login-card .subtitle {
@@ -539,7 +586,7 @@ body {
     width: 90vw;
     padding: 24px 20px;
   }
-  .login-card h1 { font-size: 18px; }
+  .login-card h1 { font-size: 24px; }
 }
 
 .modal-overlay {
