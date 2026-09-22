@@ -299,7 +299,7 @@ class SPA {
   }
 
   setupNavigation() {
-    document.querySelectorAll('.nav-item').forEach(item => {
+    document.querySelectorAll('.nav-item, .dock-item[data-page]').forEach(item => {
       item.addEventListener('click', (e) => {
         e.preventDefault();
         this.navigate(item.dataset.page);
@@ -411,7 +411,7 @@ class SPA {
     this.avatar = null;
     teardownMotion(); // revert previous page's scroll reveals / triggers
     this.currentPage = page;
-    document.querySelectorAll('.nav-item').forEach(item => {
+    document.querySelectorAll('.nav-item, .dock-item[data-page]').forEach(item => {
       const isActive = item.dataset.page === page;
       item.classList.toggle('active', isActive);
       if (isActive) item.setAttribute('aria-current', 'page');
@@ -725,14 +725,19 @@ class SPA {
         e.stopPropagation();
         this.renderNotifDropdown();
         dropdown.classList.toggle('open');
+        bell.setAttribute('aria-expanded', String(dropdown.classList.contains('open')));
       });
       document.addEventListener('click', (e) => {
         if (!dropdown.contains(e.target) && !bell.contains(e.target)) {
           dropdown.classList.remove('open');
+          bell.setAttribute('aria-expanded', 'false');
         }
       });
       document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') dropdown.classList.remove('open');
+        if (e.key === 'Escape') {
+          dropdown.classList.remove('open');
+          bell.setAttribute('aria-expanded', 'false');
+        }
       });
     }
   }
