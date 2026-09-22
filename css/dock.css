@@ -11,12 +11,12 @@
   transform: translateX(-50%);
   width: max-content;
   max-width: calc(100vw - 24px);
-  height: 56px;
+  height: 62px;
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  gap: 8px;
-  padding: 8px;
+  gap: 12px;
+  padding: 10px;
   /* Below modals/toasts, above page content. */
   z-index: 900;
   box-sizing: border-box;
@@ -56,10 +56,10 @@
 
 .dock-item {
   position: relative;
-  width: 42px;
-  height: 42px;
-  min-width: 42px;
-  flex: 0 0 42px;
+  width: 46px;
+  height: 46px;
+  min-width: 46px;
+  flex: 0 0 46px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -77,8 +77,8 @@
 }
 
 .dock-item svg {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   display: block;
   pointer-events: none;
   transition: transform 180ms cubic-bezier(.2,.8,.2,1), filter 180ms ease;
@@ -172,9 +172,9 @@
 
 .dock-notification-wrapper {
   position: relative;
-  width: 42px;
-  height: 42px;
-  flex: 0 0 42px;
+  width: 46px;
+  height: 46px;
+  flex: 0 0 46px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -280,17 +280,36 @@
   .dock-nav {
     bottom: 10px;
     max-width: calc(100vw - 16px);
-    gap: 4px;
-    padding: 7px;
-    height: 54px;
+    gap: 6px;
+    padding: 8px;
+    height: 58px;
     border-radius: 15px;
   }
+  .dock-item {
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    flex-basis: 40px;
+    border-radius: 10px;
+  }
+  .dock-notification-wrapper {
+    width: 40px;
+    height: 40px;
+    flex-basis: 40px;
+  }
+  .dock-item svg { width: 17px; height: 17px; }
+  .dock-item:hover { transform: translate3d(0, -5px, 0) scale(1.18); }
+  .dock-tooltip { display: none; }
+  .onboard-wrap { margin-left: -16px; }
+}
+
+@media (max-width: 480px) {
+  .dock-nav { gap: 4px; padding: 7px; max-width: calc(100vw - 10px); }
   .dock-item {
     width: 37px;
     height: 37px;
     min-width: 37px;
     flex-basis: 37px;
-    border-radius: 10px;
   }
   .dock-notification-wrapper {
     width: 37px;
@@ -298,23 +317,4 @@
     flex-basis: 37px;
   }
   .dock-item svg { width: 16px; height: 16px; }
-  .dock-item:hover { transform: translate3d(0, -5px, 0) scale(1.18); }
-  .dock-tooltip { display: none; }
-  .onboard-wrap { margin-left: -16px; }
-}
-
-@media (max-width: 480px) {
-  .dock-nav { gap: 2px; padding: 6px; max-width: calc(100vw - 10px); }
-  .dock-item {
-    width: 34px;
-    height: 34px;
-    min-width: 34px;
-    flex-basis: 34px;
-  }
-  .dock-notification-wrapper {
-    width: 34px;
-    height: 34px;
-    flex-basis: 34px;
-  }
-  .dock-item svg { width: 15px; height: 15px; }
 }
