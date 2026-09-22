@@ -1,8 +1,14 @@
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
+html {
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
 body {
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   background: #000;
   font-family: 'JetBrains Mono', monospace;
@@ -53,7 +59,8 @@ body {
   z-index: 10;
   /* Short viewports (landscape phones) scroll instead of clipping the card. */
   overflow-y: auto;
-  padding: 24px 16px;
+  overscroll-behavior: contain;
+  padding: calc(24px + env(safe-area-inset-top, 0px)) 16px 24px;
 }
 
 /* Brand stage: hidden on small screens, owns the left on wide ones. */
@@ -63,13 +70,20 @@ body {
    full-height glass rail instead of a floating centered card. */
 @media (min-width: 900px) {
   .login-wrapper { justify-content: flex-end; align-items: stretch; padding: 0; }
+  /* Short viewports: the rail would compress and clip its own title —
+     top-anchor and scroll instead. */
+  @media (max-height: 860px) {
+    .login-wrapper { align-items: flex-start; padding: 24px 0; }
+    .login-wrapper .login-card { min-height: auto; margin: auto 100px auto 0; }
+  }
   .login-hero {
     display: flex;
     flex-direction: column;
-    justify-content: center;
+    justify-content: space-between;
     flex: 1 1 auto;
     min-width: 0;
-    padding: 0 48px 0 64px;
+    min-height: 0;
+    padding: 84px 48px 120px 64px;
     pointer-events: none;
   }
   .login-hero-eyebrow {
@@ -116,11 +130,32 @@ body {
   }
   .login-wrapper .login-card::before { top: 12px; }
   .login-wrapper .login-card::after { bottom: 12px; }
+  /* Compact form density so register fits ~700px heights with no scroll.
+     Lives after the rail rule so ties resolve in its favor. */
+  @media (max-height: 800px) {
+    .login-wrapper { padding: 12px 0 0; }
+    .login-wrapper .login-hero { align-self: stretch; padding: 40px 48px 64px 64px; }
+    .login-wrapper .login-card { padding: 20px 28px; margin: auto 100px auto 0; min-height: auto; }
+    .login-wrapper .login-card h1 { font-size: 24px; }
+    .login-wrapper .login-card .subtitle { display: none; }
+    .login-wrapper .social-login { margin-bottom: 10px; }
+    .login-wrapper .social-btn { padding: 10px; min-height: 40px; }
+    .login-wrapper .divider { margin: 10px 0; }
+    .login-wrapper .field { margin-bottom: 10px; }
+    .login-wrapper .field input { padding: 11px 12px; }
+    .login-wrapper .input-wrapper input { padding-left: 32px; }
+    .login-wrapper .extras-row { margin: 8px 0 4px; }
+    .login-wrapper .login-btn { padding: 12px; }
+    .login-wrapper .signup-text { margin-top: 10px; }
+    .login-wrapper .footer-text { margin-top: 8px; }
+  }
 }
 
 .login-card {
   width: 320px;
   padding: 32px 28px;
+  margin-top: auto;
+  margin-bottom: auto;
   /* Layered glass: noise grain (anti-banding) + hover sheen sweep + tint.
      Sheen sits at 250% size off-canvas; hover slides it across. */
   background:
@@ -151,8 +186,7 @@ body {
 
 /* Hover/focus: sheen sweeps, edge brightens, panel lifts. Blur radius is
    left alone — re-blurring every frame is the expensive path. */
-.login-card:hover,
-.login-card:focus-within {
+.login-card:focus-within{
   background-position: -80% 0, 0 0, 0 0;
   border-color: rgba(255, 255, 255, 0.3) rgba(255, 255, 255, 0.12) rgba(255, 255, 255, 0.08) rgba(255, 255, 255, 0.2);
   box-shadow:
@@ -161,6 +195,18 @@ body {
     inset 0 1px 0 rgba(255, 255, 255, 0.35),
     inset 0 -1px 0 rgba(0, 0, 0, 0.35);
 }
+@media (hover: hover) and (pointer: fine) {
+.login-card:hover {
+  background-position: -80% 0, 0 0, 0 0;
+  border-color: rgba(255, 255, 255, 0.3) rgba(255, 255, 255, 0.12) rgba(255, 255, 255, 0.08) rgba(255, 255, 255, 0.2);
+  box-shadow:
+    0 32px 80px rgba(0, 0, 0, 0.6),
+    0 0 40px rgba(var(--accent-rgb), 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+}
+}
+
 
 /* HUD corner brackets — the app's signature, shared with .holo panels */
 .login-card::before,
@@ -361,15 +407,19 @@ body {
   padding: 6px 10px;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .toggle-password:hover {
   color: rgba(255, 255, 255, 0.8);
 }
+}
+
 
 .login-btn {
   width: 100%;
   padding: 14px;
   min-height: 44px;
-  margin-top: 6px;
+  /* margin-top lives on .login-btn-wrap (canvas geometry assumes flush box) */
   background: var(--accent);
   border: 1px solid transparent;
   border-radius: 5px;
@@ -408,15 +458,23 @@ body {
   pointer-events: none;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .login-btn:hover {
   filter: brightness(1.08);
   box-shadow: 0 0 28px var(--accent-glow);
   transform: translateY(-1px);
 }
+}
 
+
+
+@media (hover: hover) and (pointer: fine) {
 .login-btn:hover::before {
   transform: translateX(110%);
 }
+}
+
 
 .login-btn:active {
   transform: translateY(0);
@@ -432,15 +490,21 @@ body {
   animation: spin 0.8s linear infinite;
 }
 
-/* SpecularButton edge highlight (vanilla port): canvas sits over the fill,
-   label stays above the canvas. */
-.login-btn .specular-button__fx {
+/* SpecularButton edge highlight (vanilla port): the fx layer lives in the
+   button's wrapper (NOT inside the button) so overflow:hidden — needed by
+   the sheen sweep — can't chop its bleed or offset its anchor. */
+.login-btn-wrap {
+  position: relative;
+  display: block;
+  margin-top: 6px;
+}
+.login-btn-wrap .specular-button__fx {
   position: absolute;
-  inset: -20px;
+  inset: -24px;
   pointer-events: none;
   z-index: 1;
 }
-.login-btn .specular-button__fx canvas {
+.login-btn-wrap .specular-button__fx canvas {
   display: block;
   width: 100%;
   height: 100%;
@@ -491,9 +555,13 @@ body {
   position: relative;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .checkbox-label:hover {
   color: rgba(255, 255, 255, 0.85);
 }
+}
+
 
 .checkbox-label input[type="checkbox"] {
   position: absolute;
@@ -546,9 +614,13 @@ body {
   transition: color 0.2s;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .forgot-link:hover {
   color: var(--accent);
 }
+}
+
 
 .social-login {
   display: flex;
@@ -574,11 +646,15 @@ body {
   transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .social-btn:hover {
   background: rgba(255, 255, 255, 0.1);
   border-color: rgba(255, 255, 255, 0.4);
   color: rgba(255, 255, 255, 0.9);
 }
+}
+
 
 .divider {
   display: flex;
@@ -612,11 +688,17 @@ body {
   color: rgba(255, 255, 255, 0.7);
   text-decoration: none;
   transition: color 0.2s;
+  /* WCAG 2.5.8: 24px target via padding — inline, so no layout shift. */
+  padding: 6px 2px;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .signup-link:hover {
   color: var(--accent);
 }
+}
+
 
 .toast {
   position: fixed;
@@ -695,6 +777,12 @@ body {
 }
 
 @media (max-width: 400px) {
+  .login-wrapper {
+    /* Top-anchor + end space so tall forms (register) clear the fixed
+       cookie banner instead of sliding under it. */
+    align-items: flex-start;
+    padding: 24px 16px 170px;
+  }
   .login-card {
     width: 90vw;
     padding: 24px 20px;
@@ -769,10 +857,14 @@ body {
   transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .cancel-btn:hover {
   border-color: rgba(255, 255, 255, 0.4);
   color: rgba(255, 255, 255, 0.7);
 }
+}
+
 
 .debug-panel {
   position: fixed;
@@ -814,6 +906,7 @@ body {
   padding: 8px 12px;
   max-height: 300px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   color: rgba(255, 255, 255, 0.7);
 }
 
@@ -853,10 +946,14 @@ body {
   transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .debug-btn:hover {
   border-color: rgba(255, 255, 255, 0.4);
   color: rgba(255, 255, 255, 0.8);
 }
+}
+
 
 /* ── Signup consent checkbox + legal footer links ── */
 .consent-field { margin-top: 2px; }
@@ -867,11 +964,19 @@ body {
   color: rgba(255, 255, 255, 0.7);
 }
 .consent-label .checkmark { flex: 0 0 14px; margin-top: 1px; }
-.consent-label a { color: var(--accent); text-decoration: none; }
+.consent-label a { color: var(--accent); text-decoration: none; padding: 6px 2px; }
+
+@media (hover: hover) and (pointer: fine) {
 .consent-label a:hover { text-decoration: underline; }
+}
+
 .legal-links { text-align: center; font-size: 12px; margin: 8px 0 0; }
 .legal-links a { color: var(--text3); text-decoration: none; padding: 6px 4px; display: inline-block; min-height: 28px; }
+
+@media (hover: hover) and (pointer: fine) {
 .legal-links a:hover { color: var(--accent); }
+}
+
 .legal-links a:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /* Glass is decoration: solid, legible panel when transparency is reduced
@@ -900,8 +1005,16 @@ body {
 /* Brand-colored social icons */
 .social-btn.google svg { color: #4285F4; }
 .social-btn.github svg { color: #fff; }
+
+@media (hover: hover) and (pointer: fine) {
 .social-btn.google:hover { border-color: rgba(66, 133, 244, 0.4); }
+}
+
+
+@media (hover: hover) and (pointer: fine) {
 .social-btn.github:hover { border-color: rgba(255, 255, 255, 0.3); }
+}
+
 
 /* Touch: neutralize hover lift, keep color/border feedback (plans/010). */
 @media (hover: none), (pointer: coarse) {
@@ -913,3 +1026,11 @@ body {
   transform: scale(0.97);
   transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
 }
+
+
+/* ── mobile-native platform layer ─────────────────────────────────── */
+button, [role="button"], input, textarea, select { touch-action: manipulation; }
+a { touch-action: manipulation; }
+button, [role="button"] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+@media (pointer: coarse) { input:not([type="checkbox"]), textarea, select { font-size: 16px; } }
+.toggle-password:active, a:active { opacity: 0.7; }

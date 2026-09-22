@@ -9,6 +9,7 @@ body {
   color: var(--text);
   font-family: 'JetBrains Mono', monospace;
   min-height: 100vh;
+  min-height: 100dvh;
   overflow-x: hidden;
 }
 
@@ -75,7 +76,7 @@ body {
   border-radius: 12px;
   color: var(--text2);
   text-decoration: none;
-  transition: transform 0.2s var(--ease-bounce), opacity 0.2s var(--ease-bounce), background-color 0.2s var(--ease-bounce), border-color 0.2s var(--ease-bounce), box-shadow 0.2s var(--ease-bounce), color 0.2s var(--ease-bounce), text-shadow 0.2s var(--ease-bounce)
+  transition: transform 0.2s var(--ease-bounce), opacity 0.2s var(--ease-bounce), background-color 0.2s var(--ease-bounce), border-color 0.2s var(--ease-bounce), box-shadow 0.2s var(--ease-bounce), color 0.2s var(--ease-bounce), text-shadow 0.2s var(--ease-bounce);
   margin-bottom: 8px;
   position: relative;
   transform-style: preserve-3d;
@@ -92,13 +93,21 @@ body {
   pointer-events: none;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .nav-item:hover {
   background: rgba(255, 255, 255, 0.08);
   color: var(--text);
   transform: scale(1.15) translateZ(10px);
 }
+}
 
+
+
+@media (hover: hover) and (pointer: fine) {
 .nav-item:hover::before { opacity: 1; }
+}
+
 
 .nav-item.active {
   background: linear-gradient(135deg, var(--accent-dim), rgba(255,255,255,0.05));
@@ -133,20 +142,23 @@ body {
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
-  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease
+  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease;
   z-index: 200;
   backdrop-filter: blur(10px);
   box-shadow: 0 5px 20px rgba(0, 0, 0, 0.5);
 }
 
-.nav-item:hover .nav-tooltip,
-.nav-item:focus-visible .nav-tooltip,
-.nav-item:focus-within .nav-tooltip { opacity: 1; transform: translateX(5px); }
+.nav-item:focus-visible .nav-tooltip,.nav-item:focus-within .nav-tooltip{ opacity: 1; transform: translateX(5px); }
+@media (hover: hover) and (pointer: fine) {
+.nav-item:hover .nav-tooltip { opacity: 1; transform: translateX(5px); }
+}
+
 
 /* Main Content */
 .main {
   padding: 32px 32px 32px 20px;
   min-height: 100vh;
+  min-height: 100dvh;
   position: relative;
   z-index: 1;
   transform-style: preserve-3d; /* page transitions dolly on translateZ */
@@ -217,7 +229,7 @@ body {
   backdrop-filter: blur(25px) saturate(1.15);
   -webkit-backdrop-filter: blur(25px) saturate(1.15);
   transform-style: preserve-3d;
-  transition: transform 0.3s var(--ease-bounce), opacity 0.3s var(--ease-bounce), background-color 0.3s var(--ease-bounce), border-color 0.3s var(--ease-bounce), box-shadow 0.3s var(--ease-bounce), color 0.3s var(--ease-bounce), text-shadow 0.3s var(--ease-bounce)
+  transition: transform 0.3s var(--ease-bounce), opacity 0.3s var(--ease-bounce), background-color 0.3s var(--ease-bounce), border-color 0.3s var(--ease-bounce), box-shadow 0.3s var(--ease-bounce), color 0.3s var(--ease-bounce), text-shadow 0.3s var(--ease-bounce);
   box-shadow:
     0 10px 40px rgba(0, 0, 0, 0.4),
     0 0 0 1px rgba(255, 255, 255, 0.03) inset,
@@ -237,6 +249,8 @@ body {
   pointer-events: none;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .card-3d:hover {
   transform: translateY(-5px) translateZ(8px);
   box-shadow:
@@ -245,8 +259,14 @@ body {
     0 0 0 1px rgba(255, 255, 255, 0.08) inset;
   border-color: rgba(255, 255, 255, 0.1);
 }
+}
 
+
+
+@media (hover: hover) and (pointer: fine) {
 .card-3d:hover::before { transform: translateX(110%); }
+}
+
 
 /* Enhanced Stat Cards */
 .stats-grid {
@@ -317,7 +337,7 @@ body {
   padding: 24px;
   backdrop-filter: blur(25px) saturate(1.15);
   transform-style: preserve-3d;
-  transition: transform 0.25s var(--ease-bounce), opacity 0.25s var(--ease-bounce), background-color 0.25s var(--ease-bounce), border-color 0.25s var(--ease-bounce), box-shadow 0.25s var(--ease-bounce), color 0.25s var(--ease-bounce), text-shadow 0.25s var(--ease-bounce)
+  transition: transform 0.25s var(--ease-bounce), opacity 0.25s var(--ease-bounce), background-color 0.25s var(--ease-bounce), border-color 0.25s var(--ease-bounce), box-shadow 0.25s var(--ease-bounce), color 0.25s var(--ease-bounce), text-shadow 0.25s var(--ease-bounce);
   position: relative;
   overflow: hidden;
 }
@@ -344,6 +364,8 @@ body {
   pointer-events: none;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .stat-card:hover {
   transform: translateY(-8px) translateZ(10px);
   box-shadow:
@@ -351,9 +373,15 @@ body {
     0 0 40px rgba(255, 255, 255, 0.04);
   border-color: rgba(255, 255, 255, 0.1);
 }
+}
 
-.stat-card:hover::before,
+
+
+@media (hover: hover) and (pointer: fine) {
+.stat-card:hover::before { opacity: 1; }
 .stat-card:hover::after { opacity: 1; }
+}
+
 
 .stat-icon {
   width: 52px; height: 52px;
@@ -449,14 +477,18 @@ body {
   font-weight: 600;
   letter-spacing: 1px;
   cursor: pointer;
-  transition: transform 0.3s ease, opacity 0.3s ease, background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease, text-shadow 0.3s ease
+  transition: transform 0.3s ease, opacity 0.3s ease, background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease, text-shadow 0.3s ease;
   position: relative;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .toggle-btn:hover {
   color: var(--text);
   background: rgba(255, 255, 255, 0.04);
 }
+}
+
 
 .toggle-btn.active {
   background: var(--accent-dim);
@@ -480,7 +512,7 @@ body {
   border-color: rgba(255, 255, 255, 0.14) rgba(255, 255, 255, 0.06) rgba(255, 255, 255, 0.05) rgba(255, 255, 255, 0.09);
   border-radius: 20px;
   padding: 24px;
-  transition: transform 0.25s var(--ease-bounce), opacity 0.25s var(--ease-bounce), background-color 0.25s var(--ease-bounce), border-color 0.25s var(--ease-bounce), box-shadow 0.25s var(--ease-bounce), color 0.25s var(--ease-bounce), text-shadow 0.25s var(--ease-bounce)
+  transition: transform 0.25s var(--ease-bounce), opacity 0.25s var(--ease-bounce), background-color 0.25s var(--ease-bounce), border-color 0.25s var(--ease-bounce), box-shadow 0.25s var(--ease-bounce), color 0.25s var(--ease-bounce), text-shadow 0.25s var(--ease-bounce);
   cursor: pointer;
   position: relative;
   overflow: hidden;
@@ -508,6 +540,8 @@ body {
   pointer-events: none;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .lab-card:hover {
   transform: translateY(-10px) translateZ(12px);
   border-color: rgba(255, 255, 255, 0.1);
@@ -515,9 +549,19 @@ body {
     0 25px 50px rgba(0, 0, 0, 0.5),
     0 0 40px rgba(255, 255, 255, 0.03);
 }
+}
 
+
+
+@media (hover: hover) and (pointer: fine) {
 .lab-card:hover::before { opacity: 1; }
+}
+
+
+@media (hover: hover) and (pointer: fine) {
 .lab-card:hover::after { opacity: 1; transform: translateX(0); }
+}
+
 
 .lab-card-header {
   display: flex;
@@ -641,7 +685,7 @@ body {
   font-weight: 600;
   letter-spacing: 1px;
   cursor: pointer;
-  transition: transform 0.16s ease, opacity 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease, text-shadow 0.16s ease
+  transition: transform 0.16s ease, opacity 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease, text-shadow 0.16s ease;
   position: relative;
   overflow: hidden;
   transform: translateZ(5px);
@@ -658,14 +702,22 @@ body {
   pointer-events: none;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .start-btn:hover {
   background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.26), rgba(var(--accent-rgb), 0.1));
   box-shadow: 0 0 35px var(--accent-glow);
   transform: translateY(-3px) translateZ(10px);
   border-color: var(--accent-border);
 }
+}
 
+
+
+@media (hover: hover) and (pointer: fine) {
 .start-btn:hover::before { transform: translateX(110%); }
+}
+
 
 /* Enhanced Badges */
 .badges-grid {
@@ -683,13 +735,17 @@ body {
   padding: 20px;
   text-align: center;
   opacity: 0.4;
-  transition: transform 0.25s var(--ease-bounce), opacity 0.25s var(--ease-bounce), background-color 0.25s var(--ease-bounce), border-color 0.25s var(--ease-bounce), box-shadow 0.25s var(--ease-bounce), color 0.25s var(--ease-bounce), text-shadow 0.25s var(--ease-bounce)
+  transition: transform 0.25s var(--ease-bounce), opacity 0.25s var(--ease-bounce), background-color 0.25s var(--ease-bounce), border-color 0.25s var(--ease-bounce), box-shadow 0.25s var(--ease-bounce), color 0.25s var(--ease-bounce), text-shadow 0.25s var(--ease-bounce);
   transform-style: preserve-3d;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .badge-card:hover {
   transform: translateY(-5px) rotateX(3deg);
 }
+}
+
 
 .badge-card.earned {
   opacity: 1;
@@ -744,13 +800,17 @@ body {
   color: var(--accent);
   font-size: 12px;
   text-decoration: none;
-  transition: transform 0.3s ease, opacity 0.3s ease, background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease, text-shadow 0.3s ease
+  transition: transform 0.3s ease, opacity 0.3s ease, background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease, text-shadow 0.3s ease;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .section-link:hover {
   text-shadow: 0 0 15px var(--accent-glow);
   transform: translateX(3px);
 }
+}
+
 
 /* Activity Feed */
 .activity-list {
@@ -768,14 +828,18 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.04);
   border-radius: 14px;
   font-size: 13px;
-  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease
+  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .activity-item:hover {
   background: linear-gradient(145deg, rgba(35, 35, 45, 0.6), rgba(18, 18, 25, 0.7));
   border-color: rgba(255, 255, 255, 0.08);
   transform: translateX(5px);
 }
+}
+
 .activity-item:active {
   transform: translateX(2px) scale(0.99);
   background: linear-gradient(145deg, rgba(40, 40, 50, 0.6), rgba(20, 20, 30, 0.7));
@@ -828,19 +892,27 @@ body {
 
 .leaderboard-table td { font-size: 13px; }
 
+
+@media (hover: hover) and (pointer: fine) {
 .leaderboard-table tr:hover td {
   background: rgba(255, 255, 255, 0.02);
 }
+}
+
 
 .lb-username {
   color: var(--text);
   text-decoration: none;
   transition: color 0.2s;
 }
+
+@media (hover: hover) and (pointer: fine) {
 .lb-username:hover {
   color: var(--accent);
   text-decoration: underline;
 }
+}
+
 
 .rank-1 { color: var(--medal-gold); font-size: 20px; }
 .rank-2 { color: var(--medal-silver); font-size: 18px; }
@@ -868,9 +940,13 @@ body {
   transition: transform 0.3s;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .profile-avatar:hover {
   transform: rotateY(3deg) scale(1.03);
 }
+}
+
 
 .profile-info h2 { font-size: 26px; margin-bottom: 4px; }
 .profile-info p { color: var(--text2); font-size: 13px; }
@@ -922,13 +998,17 @@ body {
   border-radius: 12px;
   margin-bottom: 8px;
   border: 1px solid rgba(255, 255, 255, 0.04);
-  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease
+  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .settings-item:hover {
   border-color: rgba(255, 255, 255, 0.08);
   transform: translateX(3px);
 }
+}
+
 
 .settings-item-label { font-size: 13px; }
 .settings-item-value { color: var(--text2); font-size: 12px; display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
@@ -938,10 +1018,22 @@ body {
   cursor: pointer; border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.05);
   color: var(--text2); transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease, text-shadow 0.15s ease
 }
+
+@media (hover: hover) and (pointer: fine) {
 .settings-edit-btn:hover { border-color: var(--accent-border); color: var(--accent); }
+}
+
 .settings-save-btn { background: rgba(var(--accent-rgb), 0.1); border-color: var(--accent-border); color: var(--accent); }
+
+@media (hover: hover) and (pointer: fine) {
 .settings-save-btn:hover { background: rgba(var(--accent-rgb), 0.2); }
+}
+
+
+@media (hover: hover) and (pointer: fine) {
 .settings-cancel-btn:hover { border-color: rgba(255,255,255,0.2); color: var(--text); }
+}
+
 
 .settings-input {
   background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.1); border-radius: 6px;
@@ -962,14 +1054,18 @@ body {
   font-weight: 600;
   letter-spacing: 1px;
   cursor: pointer;
-  transition: transform 0.3s ease, opacity 0.3s ease, background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease, text-shadow 0.3s ease
+  transition: transform 0.3s ease, opacity 0.3s ease, background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease, text-shadow 0.3s ease;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .logout-btn:hover {
   background: rgba(var(--danger-rgb), 0.15);
   box-shadow: 0 0 25px rgba(var(--danger-rgb), 0.15);
   transform: translateY(-2px);
 }
+}
+
 
 /* Toast Notifications */
 .toast-container {
@@ -1018,7 +1114,7 @@ body {
   font-family: inherit;
   font-size: 13px;
   outline: none;
-  transition: transform 0.3s ease, opacity 0.3s ease, background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease, text-shadow 0.3s ease
+  transition: transform 0.3s ease, opacity 0.3s ease, background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease, text-shadow 0.3s ease;
 }
 
 .search-input:focus {
@@ -1045,13 +1141,17 @@ body {
   font-family: inherit;
   font-size: 11px;
   cursor: pointer;
-  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease
+  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease;
 }
 
+
+@media (hover: hover) and (pointer: fine) {
 .filter-btn:hover {
   background: rgba(255, 255, 255, 0.06);
   color: rgba(255, 255, 255, 0.7);
 }
+}
+
 
 .filter-btn.active {
   background: var(--accent-dim);
@@ -1112,10 +1212,17 @@ body {
   box-shadow: 0 0 10px var(--accent-glow);
 }
 
-.chart-bar-fill:hover, .chart-bar-fill:focus-visible {
+.chart-bar-fill:focus-visible{
   filter: brightness(1.2);
   outline: none;
 }
+@media (hover: hover) and (pointer: fine) {
+.chart-bar-fill:hover {
+  filter: brightness(1.2);
+  outline: none;
+}
+}
+
 
 @keyframes barGrow {
   from { transform: scaleX(0); }
@@ -1149,10 +1256,17 @@ body {
   transition: r 0.15s ease;
 }
 
-.line-chart-dot:hover, .line-chart-dot:focus-visible {
+.line-chart-dot:focus-visible{
   r: 4.2;
   outline: none;
 }
+@media (hover: hover) and (pointer: fine) {
+.line-chart-dot:hover {
+  r: 4.2;
+  outline: none;
+}
+}
+
 
 @keyframes dotFadeIn {
   to { opacity: 1; }
@@ -1228,7 +1342,11 @@ body {
   display: inline-flex;
   align-items: center;
 }
+
+@media (hover: hover) and (pointer: fine) {
 .chart-data summary:hover { color: var(--accent); }
+}
+
 .chart-data summary:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: 6px; }
 .chart-data table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; }
 .chart-data th, .chart-data td { padding: 8px 10px; text-align: left; border-bottom: 1px solid rgba(255,255,255,0.06); }
@@ -1266,9 +1384,11 @@ body {
   /* Bottom-tab tooltips pop ABOVE the icon (the desktop left:60px flyout
      overflows 390px viewports and lands on the neighboring tab). */
   .nav-tooltip { left: auto; right: 50%; bottom: calc(100% + 10px); transform: translateX(50%); font-size: 11px; }
-  .nav-item:hover .nav-tooltip,
-  .nav-item:focus-visible .nav-tooltip,
-  .nav-item:focus-within .nav-tooltip { transform: translateX(50%); }
+  .nav-item:focus-visible .nav-tooltip,.nav-item:focus-within .nav-tooltip{ transform: translateX(50%); }
+@media (hover: hover) and (pointer: fine) {
+.nav-item:hover .nav-tooltip { transform: translateX(50%); }
+}
+
   /* Active marker becomes a top bar — the desktop left-edge bar has no
      meaning on a bottom rail. */
   .nav-item.active::after { left: 12px; right: 12px; top: -9px; bottom: auto; width: auto; height: 3px; }
@@ -1276,7 +1396,7 @@ body {
 
   .main {
     margin-left: 0;
-    margin-bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+    margin-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
     padding: 16px;
   }
 
@@ -1425,10 +1545,15 @@ body {
   transition: transform 0.6s var(--ease-bounce);
 }
 
-.badge-card:hover .badge-inner,
-.badge-card:focus-visible .badge-inner {
+.badge-card:focus-visible .badge-inner{
   transform: rotateY(180deg);
 }
+@media (hover: hover) and (pointer: fine) {
+.badge-card:hover .badge-inner {
+  transform: rotateY(180deg);
+}
+}
+
 
 .badge-face { backface-visibility: hidden; }
 
@@ -1576,4 +1701,12 @@ body.motion-reduced *:not(.toast):not(.field input):not(.login-btn):not(.start-b
 .logout-btn:active {
   transform: scale(0.97);
   transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+
+/* Press feedback: :hover is gated to fine pointers; touch gets :active. */
+.start-btn:active, .section-link:active, .settings-edit-btn:active,
+.settings-save-btn:active, .settings-cancel-btn:active, .lb-username:active {
+  transform: scale(0.97);
+  filter: brightness(1.12);
 }

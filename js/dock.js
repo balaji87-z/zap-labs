@@ -47,6 +47,11 @@
   }
 
   dock.addEventListener('pointermove', function (event) {
+    // Mouse-only: a touch pointermove (finger dragging or landing on a tap)
+    // would lift/scale items mid-tap, moving the click target out from under
+    // the finger and leaving magnified residue. Touch gets :active instead.
+    // Empty pointerType (synthetic events) is treated as mouse.
+    if (event.pointerType && event.pointerType !== 'mouse') return;
     mouseX = event.clientX;
     if (!animationFrame) animationFrame = requestAnimationFrame(updateDock);
   }, { passive: true });

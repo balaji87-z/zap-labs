@@ -4,7 +4,7 @@
 # The permanent tunnel URL is printed at the end.
 
 set +e
-cd /home/kali/Downloads/ascii-matrix-bg
+cd /var/labsstorage/home/Kavinharish/zap-labs || exit 1
 
 echo "=== ZAP-LABS Start ==="
 
@@ -35,7 +35,7 @@ fi
 pkill -f "ngrok http" 2>/dev/null || true
 sleep 1
 echo "[3/3] Starting ngrok tunnel..."
-~/bin/ngrok http 3000 --log=stdout > /tmp/ngrok.log 2>&1 &
+ngrok http 3000 --log=stdout > /tmp/ngrok.log 2>&1 &
 
 # Wait for ngrok to establish tunnel (poll API + log, up to 60s)
 URL=""

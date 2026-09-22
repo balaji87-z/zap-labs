@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark">
   <title>ZAP-LABS // Access</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -72,7 +74,7 @@
           <span class="input-icon">
             <svg viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
           </span>
-          <input type="text" id="usernameInput" name="username" placeholder="choose a username" autocomplete="username">
+          <input type="text" id="usernameInput" name="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="choose a username" autocomplete="username">
         </div>
       </div>
       <div class="field">
@@ -81,7 +83,7 @@
           <span class="input-icon">
             <svg viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M20 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"/></svg>
           </span>
-          <input type="email" id="emailInput" name="email" placeholder="you@example.com" autofocus autocomplete="email" aria-describedby="emailError">
+          <input type="email" id="emailInput" name="email" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="you@example.com" autofocus autocomplete="email" aria-describedby="emailError">
         </div>
         <span class="field-error" id="emailError" aria-live="polite"></span>
       </div>
@@ -91,7 +93,7 @@
           <span class="input-icon">
             <svg viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/></svg>
           </span>
-          <input type="password" id="passwordInput" name="password" placeholder="••••••••••••" autocomplete="current-password" aria-describedby="passwordError">
+          <input type="password" id="passwordInput" name="password" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="••••••••••••" autocomplete="current-password" aria-describedby="passwordError">
           <button type="button" class="toggle-password" id="togglePassword" aria-label="Show password" aria-controls="passwordInput">SHOW</button>
         </div>
         <div class="password-strength" id="passwordStrength">
@@ -117,10 +119,12 @@
         </label>
         <span class="field-error" id="consentError"></span>
       </div>
-      <button type="submit" class="login-btn" id="loginBtn">
-        <span class="btn-text">Sign In</span>
-        <span class="btn-spinner"></span>
-      </button>
+      <span class="login-btn-wrap">
+        <button type="submit" class="login-btn" id="loginBtn">
+          <span class="btn-text">Sign In</span>
+          <span class="btn-spinner"></span>
+        </button>
+      </span>
     </form>
 
     <p class="signup-text">Don't have an account? <a href="#" class="signup-link" id="authToggle">Sign up</a></p>
@@ -152,7 +156,7 @@
     <form id="forgotForm">
       <div class="field">
         <label for="forgotEmail" class="sr-only">Email for password reset</label>
-        <input type="email" id="forgotEmail" placeholder="you@example.com" autocomplete="email">
+        <input type="email" id="forgotEmail" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder="you@example.com" autocomplete="email">
       </div>
       <button type="submit" class="login-btn">Send Reset Link</button>
       <button type="button" class="cancel-btn" id="cancelForgot">Cancel</button>

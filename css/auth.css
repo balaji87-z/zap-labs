@@ -181,7 +181,7 @@ body {
   font-family: var(--font);
   font-size: 12px;
   outline: none;
-  transition: border-color 0.25s var(--ease-smooth),
+  transition: border-color 0.25s var(--ease-smooth),;
               box-shadow 0.25s var(--ease-smooth),
               background 0.25s var(--ease-smooth);
 }
@@ -208,7 +208,11 @@ body {
   border-radius: 4px;
   transition: color 0.2s;
 }
+
+@media (hover: hover) and (pointer: fine) {
 .toggle-password:hover { color: var(--text); }
+}
+
 
 /* Password strength meter */
 .strength-bar {
@@ -254,7 +258,7 @@ body {
   cursor: pointer;
   position: relative;
   overflow: hidden;
-  transition: background 0.3s var(--ease-smooth),
+  transition: background 0.3s var(--ease-smooth),;
               box-shadow 0.3s var(--ease-smooth),
               transform 0.15s var(--ease-smooth);
 }
@@ -268,12 +272,20 @@ body {
   transition: left 0.5s;
   pointer-events: none;
 }
+
+@media (hover: hover) and (pointer: fine) {
 .auth-btn:hover {
   background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.32), rgba(var(--accent-rgb), 0.14));
   box-shadow: 0 0 28px var(--accent-glow);
   transform: translateY(-1px);
 }
+}
+
+
+@media (hover: hover) and (pointer: fine) {
 .auth-btn:hover::before { left: 100%; }
+}
+
 .auth-btn:active { transform: scale(0.97); }
 
 .auth-btn:disabled {
@@ -306,7 +318,11 @@ body {
   text-decoration: none;
   transition: color 0.2s;
 }
+
+@media (hover: hover) and (pointer: fine) {
 .auth-link:hover { color: var(--accent); }
+}
+
 
 /* ---- Inline status message ---------------------------------------------- */
 .auth-message {
@@ -390,3 +406,12 @@ body {
 @media (hover: none), (pointer: coarse) {
   .auth-btn:hover { transform: none; }
 }
+
+
+/* ── mobile-native platform layer (reset/verify pages) ─────────────────── */
+html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+button, [role="button"], input, textarea, select { touch-action: manipulation; }
+a { touch-action: manipulation; }
+button, [role="button"] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+@media (pointer: coarse) { input:not([type="checkbox"]), textarea, select { font-size: 16px; } }
+.toggle-password:active, a:active { opacity: 0.7; }

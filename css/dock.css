@@ -8,6 +8,7 @@
   position: fixed;
   left: 50%;
   bottom: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   width: max-content;
   max-width: calc(100vw - 24px);
@@ -84,18 +85,28 @@
   transition: transform 180ms cubic-bezier(.2,.8,.2,1), filter 180ms ease;
 }
 
-/* Hover lift is the fallback; js/dock.js magnification (inline transform)
-   takes over while the pointer is over the dock. */
-.dock-item:hover {
-  color: var(--accent);
-  background: rgba(15, 25, 24, 0.95);
-  border-color: rgba(var(--accent-rgb), 0.45);
-  transform: translate3d(0, -8px, 0) scale(1.4);
-  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.45), 0 0 20px rgba(var(--accent-rgb), 0.16);
+/* Hover is gated to real pointers: on touch the first tap applies :hover and
+   it STICKS until you tap elsewhere — a magnified, lifted bell after every
+   toggle is the classic "this is a website" tell. js/dock.js magnification
+   (inline transform) takes over for mice while the pointer is over the dock. */
+@media (hover: hover) and (pointer: fine) {
+  .dock-item:hover {
+    color: var(--accent);
+    background: rgba(15, 25, 24, 0.95);
+    border-color: rgba(var(--accent-rgb), 0.45);
+    transform: translate3d(0, -8px, 0) scale(1.4);
+    box-shadow: 0 8px 25px rgba(0, 0, 0, 0.45), 0 0 20px rgba(var(--accent-rgb), 0.16);
+  }
+
+  .dock-item:hover svg {
+    filter: drop-shadow(0 0 7px rgba(var(--accent-rgb), 0.6));
+  }
 }
 
-.dock-item:hover svg {
-  filter: drop-shadow(0 0 7px rgba(var(--accent-rgb), 0.6));
+/* Press feedback on every input type — this is what touch gets instead of
+   hover, and it responds on finger-down, not finger-up. */
+.dock-item:active {
+  transform: scale(0.94);
 }
 
 /* =========================================
@@ -159,11 +170,17 @@
   transition: opacity 140ms ease, transform 140ms ease;
 }
 
-.dock-item:hover .dock-tooltip,
 .dock-item:focus-visible .dock-tooltip,
 .dock-item:focus-within .dock-tooltip {
   opacity: 1;
   transform: translate(-50%, 0) scale(1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .dock-item:hover .dock-tooltip {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
 }
 
 /* =========================================
@@ -171,7 +188,10 @@
    ========================================= */
 
 .dock-notification-wrapper {
-  position: relative;
+  /* Not positioned on purpose: the dropdown below anchors to .dock-nav
+     (the fixed dock) so it centers on the dock. Anchored to this wrapper
+     it centered on the bell — the 2nd item — and clipped off-screen left
+     on 390px viewports. Badges anchor to .dock-item (position:relative). */
   width: 46px;
   height: 46px;
   flex: 0 0 46px;
@@ -239,6 +259,9 @@
   visibility: hidden;
   pointer-events: none;
   z-index: 1001;
+  /* It scrolls (overflow-y:auto from deck.css) — contain stops the list's
+     scroll chaining to the page / triggering pull-to-refresh at its ends. */
+  overscroll-behavior: contain;
   transition: opacity 160ms ease, transform 160ms ease, visibility 160ms ease;
 }
 
@@ -261,6 +284,8 @@
     transition: none;
   }
   .dock-item:hover { transform: none; }
+  /* Keep press feedback, drop the motion: instant background tint. */
+  .dock-item:active { transform: none; background: rgba(var(--accent-rgb), 0.14); }
 }
 
 @media (prefers-reduced-transparency: reduce) {
@@ -279,6 +304,7 @@
 @media (max-width: 700px) {
   .dock-nav {
     bottom: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
     max-width: calc(100vw - 16px);
     gap: 6px;
     padding: 8px;
@@ -298,9 +324,13 @@
     flex-basis: 40px;
   }
   .dock-item svg { width: 17px; height: 17px; }
-  .dock-item:hover { transform: translate3d(0, -5px, 0) scale(1.18); }
   .dock-tooltip { display: none; }
   .onboard-wrap { margin-left: -16px; }
+}
+
+/* Mobile-sized hover lift, still gated to devices that can truly hover. */
+@media (max-width: 700px) and (hover: hover) and (pointer: fine) {
+  .dock-item:hover { transform: translate3d(0, -5px, 0) scale(1.18); }
 }
 
 @media (max-width: 480px) {

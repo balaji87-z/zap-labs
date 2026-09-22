@@ -46,7 +46,7 @@ export class FormHandler {
     try {
       attachSpecular(this.loginBtn, {
         radius: 5, lineColor: '#3ec9ff', baseColor: '#052e1b',
-        intensity: 2.4, shineSize: 16, shineFade: 34, thickness: 2,
+        intensity: 3, shineSize: 16, shineFade: 34, thickness: 3,
         speed: 0.35, followMouse: true, proximity: 250, autoAnimate: false,
       });
     } catch (err) {
@@ -96,6 +96,7 @@ export class FormHandler {
     const toggleLink = document.getElementById('authToggle');
     const usernameField = document.getElementById('usernameField');
     const consentField = document.getElementById('consentField');
+    const extrasRow = document.querySelector('.extras-row');
 
     if (this.isRegisterMode) {
       title.textContent = 'CREATE ACCOUNT';
@@ -105,14 +106,16 @@ export class FormHandler {
       this.passwordInput.setAttribute('autocomplete', 'new-password');
       if (usernameField) usernameField.style.display = 'block';
       if (consentField) consentField.style.display = 'block';
+      // Remember-me / Forgot? belong to sign-in only.
+      if (extrasRow) extrasRow.style.display = 'none';
     } else {
       title.textContent = 'SYSTEM ACCESS';
       subtitle.textContent = 'Sign in to your account';
       btn.textContent = 'Sign In';
       this.passwordInput.setAttribute('autocomplete', 'current-password');
-      toggleLink.textContent = 'Sign up';
       if (usernameField) usernameField.style.display = 'none';
       if (consentField) consentField.style.display = 'none';
+      if (extrasRow) extrasRow.style.display = '';
     }
 
     this.clearErrors();

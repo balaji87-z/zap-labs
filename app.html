@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark">
   <meta name="description" content="ZAP-LABS — Browser-based cybersecurity training platform with real vulnerable labs, skill tree progression, and leaderboard tracking.">
   <title>ZAP-LABS</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
@@ -15,9 +17,14 @@
   <style>
     :root{--bg:#000;--surface:rgba(15,15,20,.7);--text:#fff;--text2:rgba(255,255,255,.62);--text3:rgba(255,255,255,.56);--accent-rgb:68,255,130;--accent:rgb(68,255,130);--accent-dim:rgba(68,255,130,.12);--accent-border:rgba(68,255,130,.35);--accent-glow:rgba(68,255,130,.35);--font:'JetBrains Mono',monospace;--ease-smooth:cubic-bezier(.4,0,.2,1)}
     *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-    html{overflow-x:hidden}
-    body{overflow-x:hidden;min-height:100vh;background:var(--bg);color:var(--text);font-family:var(--font);-webkit-font-smoothing:antialiased}
-    body.modal-open{overflow:hidden;height:100vh}
+    html{overflow-x:hidden;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
+    /* Controls: no gray tap flash, no 300ms double-tap delay, no long-press
+       text selection / copy callout on nav + buttons. */
+    button,[role="button"],.dock-item,a,input,textarea,select{touch-action:manipulation}
+    button,[role="button"],.dock-item{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+    @media (pointer:coarse){input:not([type="checkbox"]),textarea,select,[contenteditable="true"]{font-size:16px}}
+    body{overflow-x:hidden;min-height:100vh;min-height:100dvh;background:var(--bg);color:var(--text);font-family:var(--font);-webkit-font-smoothing:antialiased}
+    body.modal-open{overflow:hidden;height:100vh;height:100dvh}
     #bgCanvas{position:fixed;inset:0;width:100%;height:100%;z-index:-2}
     .scanline-overlay{position:fixed;inset:0;z-index:-1;pointer-events:none}
     #fxCanvas{position:fixed;inset:0;width:100%;height:100%;z-index:50;pointer-events:none}

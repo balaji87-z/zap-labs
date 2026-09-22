@@ -35,7 +35,11 @@ body {
   border: 1px solid var(--line); border-radius: 8px; padding: 7px 14px;
   transition: color .15s, border-color .15s;
 }
+
+@media (hover: hover) and (pointer: fine) {
 .legal-back:hover { color: var(--accent); border-color: var(--accent); }
+}
+
 .legal-back:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 h1 { font-size: clamp(26px, 4vw, 34px); margin: 0 0 6px; letter-spacing: -0.01em; }
 .legal-updated { color: var(--text2); font-size: 13px; margin: 0 0 8px; font-family: ui-monospace, monospace; }
@@ -50,7 +54,11 @@ h2 {
 h3 { font-size: 15px; margin: 22px 0 6px; color: var(--text); }
 p, li { color: var(--text2); font-size: 15px; }
 a { color: var(--accent); transition: color 0.15s; }
+
+@media (hover: hover) and (pointer: fine) {
 a:hover { color: #fff; }
+}
+
 a:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 ul { padding-left: 22px; }
 li { margin-bottom: 6px; }
@@ -60,3 +68,9 @@ th, td { border: 1px solid var(--line); padding: 9px 12px; text-align: left; ver
 th { color: var(--accent); font-weight: 600; }
 .legal-foot { margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 13px; color: var(--text2); }
 .legal-foot a { margin-right: 16px; }
+
+
+/* ── mobile-native platform layer ─────────────────────────────────── */
+html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+a, button { touch-action: manipulation; }
+.legal-back:active, a:active { opacity: 0.7; }

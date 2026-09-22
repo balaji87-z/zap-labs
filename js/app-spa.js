@@ -1150,7 +1150,7 @@ class SPA {
                 <div class="hud-search">
                   <label for="labSearch" class="sr-only">Search Labs</label>
                   <span class="hud-search-prefix" aria-hidden="true">$</span>
-                  <input type="text" id="labSearch" class="hud-input" placeholder="grep labs…">
+                  <input type="text" id="labSearch" class="hud-input" enterkeyhint="search" autocapitalize="none" autocorrect="off" placeholder="grep labs…">
                 </div>
                 <div class="chip-row" id="moduleJump" role="group" aria-label="Jump to a category">
                   ${MODULES.map(m => `<button type="button" class="hud-chip mod-chip" data-module="${m.id}" aria-label="Jump to ${m.name}"><span class="chip-ico" aria-hidden="true">${moduleIcon(m.id)}</span>${m.name}</button>`).join('')}
@@ -1388,7 +1388,7 @@ class SPA {
         <div class="launch-flag">
           <label class="holo-kicker" for="flagInput">SUBMIT CAPTURED FLAG</label>
           <div class="flag-row">
-            <input id="flagInput" class="hud-input" placeholder="launch a target first" autocomplete="off" spellcheck="false" disabled>
+            <input id="flagInput" class="hud-input" autocapitalize="none" autocorrect="off" placeholder="launch a target first" autocomplete="off" spellcheck="false" disabled>
             <button class="onboard-cta" id="flagSubmit" type="button" disabled>SUBMIT</button>
           </div>
           <div class="launch-msg" id="flagMsg" role="status" aria-live="polite"></div>
@@ -1427,7 +1427,7 @@ class SPA {
           <div class="holo-kicker">CHALLENGE A FRIEND</div>
           <div class="challenge-create-form">
             <div class="challenge-search-wrap">
-              <input id="challengeUserSearch" class="hud-input challenge-search" placeholder="Search by username..." autocomplete="off" spellcheck="false">
+              <input id="challengeUserSearch" class="hud-input challenge-search" enterkeyhint="search" autocapitalize="none" autocorrect="off" placeholder="Search by username..." autocomplete="off" spellcheck="false">
               <div class="challenge-search-results" id="challengeSearchResults" hidden></div>
             </div>
             <div class="challenge-preview" id="challengePreview" hidden>
@@ -2381,8 +2381,8 @@ class SPA {
       <div class="clan-create-modal" id="clanCreateModal" hidden>
         <div class="clan-create-form">
           <h3>Create Clan</h3>
-          <input id="clanNameInput" class="hud-input" placeholder="Clan name (max 30)" maxlength="30">
-          <input id="clanTagInput" class="hud-input" placeholder="Tag (max 6)" maxlength="6">
+          <input id="clanNameInput" class="hud-input" autocapitalize="none" autocorrect="off" placeholder="Clan name (max 30)" maxlength="30">
+          <input id="clanTagInput" class="hud-input" autocapitalize="none" autocorrect="off" placeholder="Tag (max 6)" maxlength="6">
           <textarea id="clanDescInput" class="hud-input" placeholder="Description (optional)" rows="2" maxlength="200"></textarea>
           <div class="clan-create-actions">
             <button class="hud-btn accent" id="clanCreateSubmit" type="button">CREATE</button>
@@ -3063,7 +3063,7 @@ class SPA {
               <div class="settings-item" id="usernameEditRow" hidden>
                 <span class="settings-item-label">Username</span>
                 <span class="settings-item-value">
-                  <input id="usernameInput" type="text" class="settings-input" value="${escHtml(name)}" minlength="3" maxlength="24" pattern="[A-Za-z0-9_.\\-]{3,24}" autocomplete="off">
+                  <input id="usernameInput" type="text" class="settings-input" autocapitalize="none" autocorrect="off" value="${escHtml(name)}" minlength="3" maxlength="24" pattern="[A-Za-z0-9_.\\-]{3,24}" autocomplete="off">
                   <button class="settings-save-btn" id="saveUsernameBtn">SAVE</button>
                   <button class="settings-cancel-btn" id="cancelUsernameBtn">CANCEL</button>
                 </span>
