@@ -11,7 +11,7 @@
   transform: translateX(-50%);
   width: max-content;
   max-width: calc(100vw - 24px);
-  height: 68px;
+  height: 56px;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -56,10 +56,10 @@
 
 .dock-item {
   position: relative;
-  width: 50px;
-  height: 50px;
-  min-width: 50px;
-  flex: 0 0 50px;
+  width: 42px;
+  height: 42px;
+  min-width: 42px;
+  flex: 0 0 42px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -67,7 +67,7 @@
   color: var(--text2);
   background: rgba(10, 14, 21, 0.78);
   border: 1px solid rgba(255, 255, 255, 0.055);
-  border-radius: 12px;
+  border-radius: 10px;
   text-decoration: none;
   cursor: pointer;
   transform: translate3d(0, 0, 0) scale(1);
@@ -77,8 +77,8 @@
 }
 
 .dock-item svg {
-  width: 21px;
-  height: 21px;
+  width: 18px;
+  height: 18px;
   display: block;
   pointer-events: none;
   transition: transform 180ms cubic-bezier(.2,.8,.2,1), filter 180ms ease;
@@ -172,9 +172,9 @@
 
 .dock-notification-wrapper {
   position: relative;
-  width: 50px;
-  height: 50px;
-  flex: 0 0 50px;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -282,22 +282,22 @@
     max-width: calc(100vw - 16px);
     gap: 4px;
     padding: 7px;
-    height: 62px;
+    height: 54px;
     border-radius: 15px;
   }
   .dock-item {
-    width: 43px;
-    height: 43px;
-    min-width: 43px;
-    flex-basis: 43px;
+    width: 37px;
+    height: 37px;
+    min-width: 37px;
+    flex-basis: 37px;
     border-radius: 10px;
   }
   .dock-notification-wrapper {
-    width: 43px;
-    height: 43px;
-    flex-basis: 43px;
+    width: 37px;
+    height: 37px;
+    flex-basis: 37px;
   }
-  .dock-item svg { width: 18px; height: 18px; }
+  .dock-item svg { width: 16px; height: 16px; }
   .dock-item:hover { transform: translate3d(0, -5px, 0) scale(1.18); }
   .dock-tooltip { display: none; }
   .onboard-wrap { margin-left: -16px; }
@@ -306,15 +306,15 @@
 @media (max-width: 480px) {
   .dock-nav { gap: 2px; padding: 6px; max-width: calc(100vw - 10px); }
   .dock-item {
-    width: 39px;
-    height: 39px;
-    min-width: 39px;
-    flex-basis: 39px;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    flex-basis: 34px;
   }
   .dock-notification-wrapper {
-    width: 39px;
-    height: 39px;
-    flex-basis: 39px;
+    width: 34px;
+    height: 34px;
+    flex-basis: 34px;
   }
-  .dock-item svg { width: 17px; height: 17px; }
+  .dock-item svg { width: 15px; height: 15px; }
 }

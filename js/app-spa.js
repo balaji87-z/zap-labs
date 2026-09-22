@@ -163,6 +163,7 @@ class SPA {
     this.securityLevel = localStorage.getItem('security_level') || 'low';
     this.quizScores = {};
     this.notifications = new Notifications();
+    this._notifBellBound = false; // notification bell listeners bind exactly once
     this.chartTooltip = new ChartTooltip();
     this._fetchCache = new Map(); // key → timestamp of last fetch
     this.init();
@@ -716,30 +717,38 @@ class SPA {
     checkLevelUp(lvl.level, this.notifications);
     initMotion(container);
 
-    // Notification Bell: toggle dropdown
+    // Notification Bell: refresh content each render, but bind listeners once.
+    // #notifBell/#notifDropdown are persistent (static app.html markup), so
+    // re-binding here stacked handlers per dashboard render — an even stack
+    // toggled 'open' twice per click and the dropdown never opened.
     this.renderNotifDropdown();
+    this.setupNotifBell();
+  }
+
+  setupNotifBell() {
+    if (this._notifBellBound) return; // persistent elements → bind exactly once
     const bell = document.getElementById('notifBell');
     const dropdown = document.getElementById('notifDropdown');
-    if (bell && dropdown) {
-      bell.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.renderNotifDropdown();
-        dropdown.classList.toggle('open');
-        bell.setAttribute('aria-expanded', String(dropdown.classList.contains('open')));
-      });
-      document.addEventListener('click', (e) => {
-        if (!dropdown.contains(e.target) && !bell.contains(e.target)) {
-          dropdown.classList.remove('open');
-          bell.setAttribute('aria-expanded', 'false');
-        }
-      });
-      document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
-          dropdown.classList.remove('open');
-          bell.setAttribute('aria-expanded', 'false');
-        }
-      });
-    }
+    if (!bell || !dropdown) return;
+    this._notifBellBound = true;
+    bell.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.renderNotifDropdown();
+      dropdown.classList.toggle('open');
+      bell.setAttribute('aria-expanded', String(dropdown.classList.contains('open')));
+    });
+    document.addEventListener('click', (e) => {
+      if (!dropdown.contains(e.target) && !bell.contains(e.target)) {
+        dropdown.classList.remove('open');
+        bell.setAttribute('aria-expanded', 'false');
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        dropdown.classList.remove('open');
+        bell.setAttribute('aria-expanded', 'false');
+      }
+    });
   }
 
   renderNotifDropdown() {
