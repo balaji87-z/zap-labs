@@ -1,4 +1,5 @@
 import { supabase } from './supabase.js';
+import { attachSpecular } from './specular-button.js';
 import { calculatePasswordStrength } from './password-strength.js';
 import { logAuditEvent } from './audit.js';
 import { logger } from './logger.js';
@@ -39,6 +40,18 @@ export class FormHandler {
 
   init() {
     logger.debug('FormHandler initializing');
+
+    // Specular edge highlight on SIGN IN (theme-tinted, cursor-steered).
+    // Reduced-motion returns a no-op; the button keeps its CSS look.
+    try {
+      attachSpecular(this.loginBtn, {
+        radius: 5, lineColor: '#3ec9ff', baseColor: '#052e1b',
+        intensity: 2.4, shineSize: 16, shineFade: 34, thickness: 2,
+        speed: 0.35, followMouse: true, proximity: 250, autoAnimate: false,
+      });
+    } catch (err) {
+      logger.warn('Specular edge unavailable', { error: err.message });
+    }
 
     this.togglePassword.addEventListener('click', () => this.handleTogglePassword());
     this.passwordInput.addEventListener('keyup', (e) => this.handleCapsLock(e));

@@ -236,7 +236,7 @@ body {
   font-family: 'JetBrains Mono', monospace;
   font-size: 14px;
   outline: none;
-  transition: transform 0.3s ease, opacity 0.3s ease, background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease, text-shadow 0.3s ease
+  transition: transform 0.3s ease, opacity 0.3s ease, background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease, text-shadow 0.3s ease;
 }
 
 .field input::placeholder {
@@ -328,7 +328,7 @@ body {
   height: 100%;
   width: 0%;
   border-radius: 2px;
-  transition: transform 0.3s ease, opacity 0.3s ease, background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease, text-shadow 0.3s ease
+  transition: transform 0.3s ease, opacity 0.3s ease, background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease, text-shadow 0.3s ease;
 }
 
 .strength-label {
@@ -380,7 +380,7 @@ body {
   letter-spacing: 1px;
   text-transform: uppercase;
   cursor: pointer;
-  transition: transform 0.3s ease, opacity 0.3s ease, background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease, text-shadow 0.3s ease
+  transition: transform 0.16s var(--ease-out), opacity 0.16s var(--ease-out), background-color 0.16s var(--ease-out), border-color 0.16s var(--ease-out), box-shadow 0.3s var(--ease-out), color 0.16s var(--ease-out), text-shadow 0.16s var(--ease-out);
   position: relative;
   overflow: hidden;
   display: flex;
@@ -399,11 +399,12 @@ body {
   content: '';
   position: absolute;
   top: 0;
-  left: -100%;
+  left: 0;
   width: 100%;
   height: 100%;
   background: linear-gradient(90deg, transparent, rgba(255,255,255,0.1), transparent);
-  transition: left 0.5s;
+  transform: translateX(-110%);
+  transition: transform 0.5s var(--ease-smooth);
   pointer-events: none;
 }
 
@@ -414,7 +415,7 @@ body {
 }
 
 .login-btn:hover::before {
-  left: 100%;
+  transform: translateX(110%);
 }
 
 .login-btn:active {
@@ -429,6 +430,25 @@ body {
   border-top-color: var(--accent);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
+}
+
+/* SpecularButton edge highlight (vanilla port): canvas sits over the fill,
+   label stays above the canvas. */
+.login-btn .specular-button__fx {
+  position: absolute;
+  inset: -20px;
+  pointer-events: none;
+  z-index: 1;
+}
+.login-btn .specular-button__fx canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.login-btn .btn-text,
+.login-btn .btn-spinner {
+  position: relative;
+  z-index: 2;
 }
 
 .login-btn.loading .btn-text {
@@ -491,7 +511,7 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.35);
   border-radius: 3px;
   position: relative;
-  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease
+  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease;
 }
 
 .checkbox-label input[type="checkbox"]:focus-visible + .checkmark {
@@ -551,7 +571,7 @@ body {
   font-family: 'JetBrains Mono', monospace;
   font-size: 12px;
   cursor: pointer;
-  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease
+  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease;
 }
 
 .social-btn:hover {
@@ -615,7 +635,7 @@ body {
   font-size: 12px;
   z-index: 200;
   opacity: 0;
-  transition: transform 0.25s var(--ease-bounce), opacity 0.25s var(--ease-bounce), background-color 0.25s var(--ease-bounce), border-color 0.25s var(--ease-bounce), box-shadow 0.25s var(--ease-bounce), color 0.25s var(--ease-bounce), text-shadow 0.25s var(--ease-bounce)
+  transition: transform 0.25s var(--ease-bounce), opacity 0.25s var(--ease-bounce), background-color 0.25s var(--ease-bounce), border-color 0.25s var(--ease-bounce), box-shadow 0.25s var(--ease-bounce), color 0.25s var(--ease-bounce), text-shadow 0.25s var(--ease-bounce);
 }
 
 .toast.show {
@@ -746,7 +766,7 @@ body {
   font-family: 'JetBrains Mono', monospace;
   font-size: 12px;
   cursor: pointer;
-  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease
+  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease;
 }
 
 .cancel-btn:hover {
@@ -830,7 +850,7 @@ body {
   font-size: 10px;
   cursor: pointer;
   z-index: 999;
-  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease
+  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease;
 }
 
 .debug-btn:hover {
