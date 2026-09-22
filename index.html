@@ -43,7 +43,7 @@
 <div class="login-wrapper">
   <aside class="login-hero" aria-hidden="true">
     <div class="login-hero-eyebrow">// ZAP-LABS // LIVE-FIRE RANGE</div>
-    <div class="login-hero-title">BREACH<br>THE<br><span>MAINFRAME</span></div>
+    <div class="login-hero-title" id="heroStroke" aria-hidden="true"></div>
     <p class="login-hero-sub">20 real vulnerable targets · attack from the browser · no local tooling</p>
   </aside>
   <div class="login-card">
@@ -273,6 +273,62 @@
         window.__zap3DReady = true;
         window.__zapAsciiStop?.();
       }));
+    } catch (err) {
+      console.warn('[login-bg] 3D backdrop unavailable, keeping ASCII:', err?.message || err);
+    }
+  })();
+</script>
+
+<script type="module">
+  // Stroke-drawn hero wordmark, independent of the 3D boot above: desktop
+  // stage only (hidden <900px). Falls back to plain text if the module or
+  // GSAP is unavailable; the port jumps to end state under reduced motion.
+  try {
+    const heroEl = document.getElementById('heroStroke');
+    if (heroEl && window.matchMedia('(min-width: 900px)').matches) {
+      let mountStrokeText;
+      try {
+        ({ mountStrokeText } = await import('./js/stroke-text.js'));
+      } catch (_) {
+        mountStrokeText = null;
+      }
+      if (!mountStrokeText) {
+        heroEl.innerHTML = ['BREACH', 'THE', 'MAINFRAME'].map((t) => `<div class="hero-fallback">${t}</div>`).join('');
+      } else {
+        const lines = [
+          { text: 'BREACH', fillColor: '#FFFFFF' },
+          { text: 'THE', fillColor: '#FFFFFF' },
+          { text: 'MAINFRAME', fillColor: '#44FF82' },
+        ];
+        lines.forEach((line, i) => {
+          const holder = document.createElement('div');
+          heroEl.appendChild(holder);
+          setTimeout(() => {
+            try {
+              mountStrokeText(holder, {
+                ...line,
+                strokeColor: '#44FF82',
+                strokeWidth: 1.6,
+                drawDuration: 1.1,
+                fillDelay: 0.15,
+                stagger: 0.045,
+                ease: 'power2.out',
+                fillMode: 'wipe',
+                fontSize: 110,
+                fontWeight: 700,
+                letterSpacing: 2,
+              });
+            } catch (_) {
+              holder.textContent = line.text;
+            }
+          }, i * 350);
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('[login-hero] stroke wordmark unavailable:', err?.message || err);
+  }
+</script>
     } catch (err) {
       console.warn('[login-bg] 3D backdrop unavailable, keeping ASCII:', err?.message || err);
     }

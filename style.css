@@ -81,19 +81,21 @@ body {
   }
   .login-hero-title {
     font-family: 'Rajdhani', 'JetBrains Mono', sans-serif;
+  }
+  .hero-fallback {
+    font-family: 'Rajdhani', 'JetBrains Mono', sans-serif;
     font-size: clamp(56px, 7vw, 110px);
     font-weight: 700;
     line-height: 0.95;
     letter-spacing: 2px;
     color: #fff;
-    text-shadow: 0 4px 30px rgba(0, 0, 0, 0.8);
   }
-  .login-hero-title span {
-    background: linear-gradient(120deg, #fff 20%, rgba(var(--accent-rgb), 0.9) 75%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-  }
+  /* StrokeText wordmark lines (vanilla port of React Bits). */
+  .stroke-text { display: block; width: 100%; line-height: 0; }
+  .stroke-text__svg { display: block; width: 100%; height: auto; }
+  .stroke-text__stroke, .stroke-text__fill { user-select: none; }
+  #heroStroke .stroke-text { margin-bottom: 0.35em; }
+  #heroStroke .stroke-text:last-child { margin-bottom: 0; }
   .login-hero-sub {
     margin-top: 18px;
     font-size: 13px;
