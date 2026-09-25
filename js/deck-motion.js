@@ -15,7 +15,10 @@ let pageCtx = null; // gsap.context for the current page (reverted on nav)
 // not gimmicky. quickTo interpolates, so no debounce is needed.
 export function magnetize(el, strength = 0.16) {
   const g = gsap();
-  if (!g || el.dataset.magnet) return;
+  // FlipCard back-face actions must never magnetize: a drifting OPEN
+  // CATEGORY button differs per card (hovered ones carry GSAP inline
+  // transforms, others don't). They keep :hover/:active CSS instead.
+  if (!g || el.dataset.magnet || el.closest?.('.flip-card')) return;
   el.dataset.magnet = '1';
   const xTo = g.quickTo(el, 'x', { duration: 0.5, ease: 'elastic.out(1, 0.4)' });
   const yTo = g.quickTo(el, 'y', { duration: 0.5, ease: 'elastic.out(1, 0.4)' });
@@ -48,7 +51,7 @@ export function initMotion(root) {
     // Staggered entrance — a plain tween (no ScrollTrigger gate) that runs to
     // completion on every render, so the glass content is guaranteed visible.
     const items = root.querySelectorAll(
-      '.hero-id, .gyro, .console-slot, .deck-telemetry .holo, .token, .labs-catalog, .lab-row, .page-header, .leaderboard-wrapper, .settings-item'
+      '.hero-id, .gyro, .console-slot, .deck-telemetry .holo, .token, .labs-catalog, .mini-card, .machine-card, .lab-row, .page-header, .leaderboard-wrapper, .settings-item'
     );
     if (items.length) {
       g.from(items, {
@@ -70,8 +73,11 @@ export function initMotion(root) {
       });
     }
 
-    // Magnetic hover on the tactile elements.
-    root.querySelectorAll('.hud-btn, .token, .logout-btn, .start-btn').forEach((el) => magnetize(el));
+    // Magnetic hover on the tactile elements — except FlipCard back-face
+    // actions: a magnetized OPEN CATEGORY button drifts under the cursor
+    // (GSAP inline transform), so flipped cards end up with moved buttons
+    // while unflipped ones don't. The button keeps its :hover/:active CSS.
+    root.querySelectorAll('.hud-btn:not(.zap-category-open), .token, .logout-btn, .start-btn').forEach((el) => magnetize(el));
   }, root);
 }
 

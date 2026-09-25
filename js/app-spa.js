@@ -6,6 +6,7 @@ import { getRank, getNextRankInfo, getLevel, getStreak, countUp, celebrate, chec
 import { DashboardDeck } from './deck.js';
 import { moduleIcon, badgeIcon, icon } from './icons.js';
 import { initMotion, initChromeMotion, teardownMotion } from './deck-motion.js';
+import { bindFlipCards } from './flipcard.js';
 import { escHtml, mdToHtml } from './markdown.js';
 import { renderLineChart, weeklyPoints, renderRadarChart } from './charts.js';
 
@@ -1119,10 +1120,25 @@ class SPA {
   }
 
   // ================================================================
-  // LABS with search/filter
+  // LABS with search/filter — three views driven by the hash (the existing
+  // router re-renders on hashchange, so no second routing system):
+  //   #/labs              → catalog (Web Security + Machine covers)
+  //   #/labs/categories   → 10 vulnerability category FlipCards
+  //   #/labs/<module>     → existing individual labs for that category
+  // (pre-existing deep-link format — old bookmarks now land on the
+  // category view instead of an expanded card).
   // ================================================================
   renderLabs(container) {
     const pwned = this.progress.filter(p => p.status === 'completed').length;
+    const seg = this.labCatFromHash();
+    let view = 'catalog';
+    let mod = null;
+    if (seg === 'categories') view = 'categories';
+    else if (seg === 'machines') view = 'machines';
+    else if (seg && MODULES.some(m => m.id === seg)) {
+      view = 'category';
+      mod = MODULES.find(m => m.id === seg);
+    }
     transitionPage(container, `
       <div class="deck deck-labs">
 
@@ -1132,50 +1148,10 @@ class SPA {
           <p class="hero-meta"><span class="meta-chip"><b>${LABS.length}</b> targets</span><span class="meta-sep" aria-hidden="true">//</span><span class="meta-chip"><b>${pwned}</b> pwned</span><span class="meta-sep" aria-hidden="true">//</span><span class="meta-chip">difficulty chosen at launch</span></p>
         </header>
 
-        <section class="deck-section" data-nav="CATALOG" data-depth="0.8">
-          <h2 class="sr-only">Lab catalog</h2>
-          <article class="holo labs-catalog" data-depth="0.6">
-            <button class="labs-cover" id="labsToggle" type="button" aria-expanded="false" aria-controls="labsBody">
-              <span class="labs-cover-ico" aria-hidden="true">${icon('target')}</span>
-              <span class="labs-cover-text">
-                <span class="holo-kicker">CATEGORY</span>
-                <span class="labs-cover-title">Web Security Labs</span>
-                <span class="labs-cover-sub"><b id="labsCount" aria-live="polite">${LABS.length}</b> targets · <b>${pwned}</b> pwned</span>
-              </span>
-              <span class="labs-cover-cta"><span class="labs-cover-cta-txt">OPEN</span><span class="labs-cover-chevron" aria-hidden="true">${icon('chevron')}</span></span>
-            </button>
-
-            <div class="labs-catalog-body" id="labsBody" hidden>
-              <div class="hud-controls labs-filters">
-                <div class="hud-search">
-                  <label for="labSearch" class="sr-only">Search Labs</label>
-                  <span class="hud-search-prefix" aria-hidden="true">$</span>
-                  <input type="text" id="labSearch" class="hud-input" enterkeyhint="search" autocapitalize="none" autocorrect="off" placeholder="grep labs…">
-                </div>
-                <div class="chip-row" id="moduleJump" role="group" aria-label="Jump to a category">
-                  ${MODULES.map(m => `<button type="button" class="hud-chip mod-chip" data-module="${m.id}" aria-label="Jump to ${m.name}"><span class="chip-ico" aria-hidden="true">${moduleIcon(m.id)}</span>${m.name}</button>`).join('')}
-                </div>
-              </div>
-              <div class="labs-groups" id="labsGrid">${this.renderLabGroups(LABS)}</div>
-            </div>
-          </article>
-
-          <article class="holo labs-catalog" data-depth="0.6">
-            <button class="labs-cover" type="button" aria-expanded="false" aria-controls="machineBody">
-              <span class="labs-cover-ico" aria-hidden="true">${icon('server')}</span>
-              <span class="labs-cover-text">
-                <span class="holo-kicker">CATEGORY</span>
-                <span class="labs-cover-title">Machine Labs</span>
-                <span class="labs-cover-sub"><b>${MACHINES.length}</b> virtual machines · coming soon</span>
-              </span>
-              <span class="labs-cover-cta"><span class="labs-cover-cta-txt">OPEN</span><span class="labs-cover-chevron" aria-hidden="true">${icon('chevron')}</span></span>
-            </button>
-            <div class="labs-catalog-body" id="machineBody" hidden>
-              <p style="margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--text2)">Machine labs (full VMs — Kali, VulnHub, Windows AD) are on the roadmap and can't be deployed yet. The web-app labs above are live.</p>
-              <div class="labs-list">${MACHINES.map(m => this.renderMachineRow(m)).join('')}</div>
-            </div>
-          </article>
-        </section>
+        ${view === 'catalog' ? this.labsCatalogHTML(pwned) : ''}
+        ${view === 'categories' ? this.labsCategoriesHTML(pwned) : ''}
+        ${view === 'category' && mod ? this.labsCategoryHTML(mod) : ''}
+        ${view === 'machines' ? this.labsMachinesHTML() : ''}
 
         <section class="deck-section deck-console-launch" data-nav="CONSOLE" data-depth="0.75">
           <h2 class="sr-only">Attacker console</h2>
@@ -1185,20 +1161,182 @@ class SPA {
       </div>
     `, () => {
       this._labsContainer = container; // reused to refresh rows after a flag solve
-      this.setupLabsEvents(container);
+      this.setupLabsEvents(container, view, mod);
       this.bindConsolePanel(container);   // works with current data immediately…
       this.refreshLabsConsole(container); // …then loads live targets + image status and rebinds
       this.deck = new DashboardDeck(container);
       this.deck.init(this.bg);
       if (this.bg) this.bg.setDeck(this.deck);
       initMotion(container);
-      // Deep link: #/labs/<module> opens that category and scrolls to it once
-      // the page + deck have settled.
-      const cat = this.labCatFromHash();
-      if (cat && MODULES.some(m => m.id === cat)) {
-        requestAnimationFrame(() => this.jumpToCategory(container, cat));
-      }
+      // New view → start at the top (instant under reduced motion).
+      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
     });
+  }
+
+  // LEVEL 1 — catalog: two compact cards side by side, same type, bold,
+  // no flip. Web Security navigates to the FlipCard grid; Machine Labs
+  // navigates to its own view (same VM cards + buttons, no toggle).
+  labsCatalogHTML(pwned) {
+    return `
+        <section class="deck-section" data-nav="CATALOG" data-depth="0.8">
+          <h2 class="sr-only">Lab catalog</h2>
+          <div class="mini-grid">
+            <button class="mini-card" id="labsToggle" type="button" data-goto="#/labs/categories" aria-label="Open Web Security Labs categories">
+              <span class="mini-ico" aria-hidden="true">${icon('target')}</span>
+              <span class="mini-kicker">CATEGORY</span>
+              <span class="mini-title">Web Security Labs</span>
+              <span class="mini-sub"><b>${LABS.length}</b> targets · <b>${pwned}</b> pwned</span>
+              <span class="mini-cta" aria-hidden="true">OPEN →</span>
+            </button>
+            <button class="mini-card" type="button" data-goto="#/labs/machines" aria-label="Open Machine Labs">
+              <span class="mini-ico" aria-hidden="true">${icon('server')}</span>
+              <span class="mini-kicker">CATEGORY</span>
+              <span class="mini-title">Machine Labs</span>
+              <span class="mini-sub"><b>${MACHINES.length}</b> virtual machines · coming soon</span>
+              <span class="mini-cta" aria-hidden="true">OPEN →</span>
+            </button>
+          </div>
+        </section>`;
+  }
+
+  // MACHINE LABS — its own view: the same 4 VM cards + buttons, BACK TO LABS.
+  labsMachinesHTML() {
+    return `
+        <section class="deck-section" data-nav="MACHINES" data-depth="0.8">
+          <button type="button" class="labs-back-btn back-to-labs" data-goto="#/labs">← BACK TO LABS</button>
+          <header class="websec-header">
+            <div class="holo-kicker">// MACHINE LABS</div>
+            <h2>Machine Labs</h2>
+            <p><b>${MACHINES.length}</b> virtual machines // coming soon</p>
+          </header>
+          <p style="margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--text2)">Machine labs (full VMs — Kali, VulnHub, Windows AD) are on the roadmap and can't be deployed yet. The web-app labs above are live.</p>
+          <div class="machine-grid">${MACHINES.map(m => this.renderMachineRow(m)).join('')}</div>
+        </section>`;
+  }
+
+  // LEVEL 2 — the 10 vulnerability category FlipCards.
+  labsCategoriesHTML(pwned) {
+    return `
+        <section class="deck-section" data-nav="CATEGORIES" data-depth="0.8">
+          <button type="button" class="labs-back-btn back-to-labs" data-goto="#/labs">← BACK TO LABS</button>
+          <header class="websec-header">
+            <div class="holo-kicker">// WEB SECURITY LABS</div>
+            <h2>Web Security Labs</h2>
+            <p><b>${LABS.length}</b> targets // <b>${pwned}</b> pwned</p>
+          </header>
+          <div class="hud-controls labs-filters">
+            <div class="hud-search">
+              <label for="labSearch" class="sr-only">Search categories</label>
+              <span class="hud-search-prefix" aria-hidden="true">$</span>
+              <input type="text" id="labSearch" class="hud-input" enterkeyhint="search" autocapitalize="none" autocorrect="off" placeholder="grep categories…">
+            </div>
+          </div>
+          <div class="category-grid" id="categoryGrid">${this.categoryCardsHTML('')}</div>
+        </section>`;
+  }
+
+  // LEVEL 3 — existing individual labs for one category, reusing renderLabRow.
+  labsCategoryHTML(mod) {
+    const items = LABS.filter(l => l.module === mod.id);
+    const done = items.filter(l => this.isLabPwned(l.id)).length;
+    return `
+        <section class="deck-section" data-nav="CATEGORY" data-depth="0.8">
+          <button type="button" class="labs-back-btn back-to-categories" data-goto="#/labs/categories">← BACK TO CATEGORIES</button>
+          <header class="websec-header">
+            <div class="holo-kicker">// ${escHtml(mod.name.toUpperCase())}</div>
+            <h2>${escHtml(mod.name)}</h2>
+            <p><b id="labsCount" aria-live="polite">${items.length}</b> targets // <b>${done}</b> pwned</p>
+          </header>
+          <div class="hud-controls labs-filters">
+            <div class="hud-search">
+              <label for="labSearch" class="sr-only">Search ${escHtml(mod.name)} labs</label>
+              <span class="hud-search-prefix" aria-hidden="true">$</span>
+              <input type="text" id="labSearch" class="hud-input" enterkeyhint="search" autocapitalize="none" autocorrect="off" placeholder="grep labs…">
+            </div>
+          </div>
+          <div class="labs-list" id="labsGrid">${items.map((lab, i) => this.renderLabRow(lab, i)).join('')}</div>
+        </section>`;
+  }
+
+  // Existing completion state, single lookup both faces share.
+  isLabPwned(labId) {
+    return this.progress.some(p => p.lab_id === labId && p.status === 'completed');
+  }
+
+  categoryLabs(modId) {
+    return LABS.filter(l => l.module === modId);
+  }
+
+  // FlipCard grid for the categories view, optionally filtered by search.
+  // Counts derive from LABS + progress every render — never hardcoded.
+  categoryCardsHTML(search = '') {
+    const q = search.toLowerCase();
+    const groups = MODULES
+      .map(mod => ({ mod, items: this.categoryLabs(mod.id) }))
+      .filter(g => g.items.length)
+      .filter(g => !q
+        || g.mod.name.toLowerCase().includes(q)
+        || (g.mod.desc || '').toLowerCase().includes(q)
+        || g.items.some(l => l.title.toLowerCase().includes(q)
+          || l.description.toLowerCase().includes(q)
+          || (l.scenario || '').toLowerCase().includes(q)));
+    if (!groups.length) return '<div class="category-empty">// no categories match — widen the sweep</div>';
+    return groups.map(({ mod, items }) => {
+      const done = items.filter(l => this.isLabPwned(l.id)).length;
+      return this.flipCardHTML(mod, items, done);
+    }).join('');
+  }
+
+  flipCardHTML(mod, items, done) {
+    // Back preview renders EVERY lab in the category (no slice, no cap) —
+    // rows are compact so the tallest category (4 labs) still fits the
+    // fixed card with the button bottom-pinned.
+    const preview = items.map(lab => {
+      const pwned = this.isLabPwned(lab.id);
+      return `
+            <div class="zap-category-lab-preview">
+              <span class="lab-status${pwned ? ' pwned' : ''}" aria-hidden="true">${pwned ? '✓' : '○'}</span>
+              <span class="lab-preview-name">${escHtml(lab.title)}</span>
+              <span class="lab-preview-meta">${escHtml(lab.difficulty.toUpperCase())} · ${this.labPoints(lab)} PTS</span>
+            </div>`;
+    }).join('');
+    return `
+      <div class="flip-card zap-flip" role="button" tabindex="0" aria-pressed="false"
+        aria-label="${escHtml(mod.name)} security labs — activate to flip" data-module="${mod.id}" data-axis="y">
+        <span class="flip-card__shadow" aria-hidden="true"></span>
+        <div class="flip-card__rotor">
+          <div class="flip-card__face flip-card__face--front" aria-hidden="false">
+            <div class="zap-category-face zap-category-front">
+              <div class="zap-category-kicker">// MODULE</div>
+              <div class="zap-category-icon" aria-hidden="true">${moduleIcon(mod.id)}</div>
+              <h3 class="zap-category-title">${escHtml(mod.name)}</h3>
+              <p class="zap-category-description">${escHtml(mod.desc || '')}</p>
+              <div class="zap-category-stats">
+                <span>${items.length} LABS</span>
+                <span>${done} PWNED</span>
+              </div>
+              <div class="zap-category-hint" aria-hidden="true">CLICK TO FLIP ↻</div>
+            </div>
+            <span class="flip-card__glare" aria-hidden="true"></span>
+          </div>
+          <div class="flip-card__face flip-card__face--back" aria-hidden="true">
+            <div class="zap-category-face zap-category-back">
+              <div class="zap-category-back-header">
+                <div class="zap-category-kicker">// CATEGORY</div>
+                <h3>${escHtml(mod.name)}</h3>
+              </div>
+              <div class="zap-category-back-stats">
+                <span>${items.length} LABS</span>
+                <span>${done} PWNED</span>
+              </div>
+              <div class="zap-category-preview">${preview}</div>
+              <button type="button" class="zap-category-open" data-open-category="${mod.id}" aria-label="Open ${escHtml(mod.name)} labs">OPEN CATEGORY →</button>
+            </div>
+            <span class="flip-card__glare" aria-hidden="true"></span>
+          </div>
+        </div>
+      </div>`;
   }
 
   // Call after anything changes the page height (expand/collapse a card,
@@ -1211,49 +1349,31 @@ class SPA {
     window.dispatchEvent(new Event('scroll')); // re-map bg camera t = scrollY / maxScroll
   }
 
-  setupLabsEvents(container) {
-    // Category cover cards (Web Security Labs, Machine Labs, …): click to
-    // open/close each card's body. Generic so any number of cards work.
-    container.querySelectorAll('.labs-cover').forEach((toggle) => {
-      toggle.addEventListener('click', () => {
-        const card = toggle.closest('.labs-catalog');
-        const body = card?.querySelector('.labs-catalog-body');
-        if (!body) return;
-        const open = toggle.getAttribute('aria-expanded') === 'true';
-        const nowOpen = !open;
-        toggle.setAttribute('aria-expanded', String(nowOpen));
-        body.hidden = open;               // collapse if it was open, else reveal
-        card.classList.toggle('open', nowOpen);
-        // Flip the affordance label to match state.
-        const cta = toggle.querySelector('.labs-cover-cta-txt');
-        if (cta) cta.textContent = nowOpen ? 'CLOSE' : 'OPEN';
-        // On open, drop focus straight into the search (no-op for cards without one).
-        if (nowOpen) body.querySelector('#labSearch')?.focus({ preventScroll: true });
-        this.afterLayoutChange();         // page height changed → resync scroll systems
-      });
+  setupLabsEvents(container, view, mod) {
+    // Hash-driven back buttons (BACK TO LABS / BACK TO CATEGORIES).
+    container.querySelectorAll('[data-goto]').forEach((btn) => {
+      btn.addEventListener('click', () => { location.hash = btn.dataset.goto; });
     });
-
-    // Category cards (nested inside "Web Security Labs"): collapse/expand each,
-    // like the outer cover. Delegated on the grid so it survives filterLabs()
-    // replacing the cards' markup.
-    container.querySelector('#labsGrid')?.addEventListener('click', (e) => {
-      const cover = e.target.closest('.lab-cat-cover');
-      if (!cover) return;
-      const card = cover.closest('.lab-cat');
-      if (!card) return;
-      this.setCatOpen(card, cover.getAttribute('aria-expanded') !== 'true');
-      this.afterLayoutChange();                // page height changed → resync scroll
-    });
-
-    // Search
+    // LEVEL 1 Web Security cover → the categories view (navigation, not an
+    // inline expansion — bound via data-goto below like the back buttons).
+    // LEVEL 1 mini cards + back buttons navigate by hash (bound above).
+    // LEVEL 2 search filters the FlipCard grid; LEVEL 3 search filters that
+    // category's rows.
     const searchInput = container.querySelector('#labSearch');
-    searchInput?.addEventListener('input', () => this.filterLabs(container));
+    // Start buttons (labs) + deploy buttons (machines)
+    this.bindStartButtons(container);
+    if (view === 'categories') {
+      searchInput?.addEventListener('input', () => this.filterCategories(container));
+      bindFlipCards(container);
+    } else if (view === 'category') {
+      searchInput?.addEventListener('input', () => this.filterLabs(container, mod));
+    }
 
-    // Category chips: jump to a category — open its card and scroll to it
-    // (not a filter; the cards already group the catalog).
-    container.querySelector('#moduleJump')?.addEventListener('click', (e) => {
-      const btn = e.target.closest('.mod-chip');
-      if (btn) this.jumpToCategory(container, btn.dataset.module);
+    // OPEN CATEGORY → on the back face: navigate (the flip binder ignores
+    // clicks from this button so the card doesn't flip underneath it).
+    container.querySelector('#categoryGrid')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-open-category]');
+      if (btn) location.hash = `#/labs/${btn.dataset.openCategory}`;
     });
 
     // Start buttons (labs) + deploy buttons (machines)
@@ -1268,39 +1388,15 @@ class SPA {
     });
   }
 
-  // Expand/collapse one nested category card, keeping ARIA + the CTA label
-  // in sync. Categories always render closed — no persisted open state.
-  setCatOpen(card, open) {
-    const cover = card.querySelector('.lab-cat-cover');
-    const body = card.querySelector('.lab-cat-body');
-    if (!cover || !body) return;
-    cover.setAttribute('aria-expanded', String(open));
-    body.hidden = !open;
-    card.classList.toggle('open', open);
-    const cta = cover.querySelector('.lab-cat-cta-txt');
-    if (cta) cta.textContent = open ? 'CLOSE' : 'OPEN';
-  }
-
-  // Jump to a category (chip click or a #/labs/<module> deep link): clear any
-  // active search so the card exists, make sure the outer catalog is open, open
-  // the card, scroll to it, focus its cover, and reflect it in the URL so the
-  // view is shareable.
-  jumpToCategory(container, moduleId) {
-    const searchInput = container.querySelector('#labSearch');
-    if (searchInput?.value) { searchInput.value = ''; this.filterLabs(container); }
-    const card = container.querySelector(`.lab-cat[data-module="${moduleId}"]`);
-    if (!card) return;
-    // The category cards live inside the collapsible "Web Security Labs" cover —
-    // open that first (its own toggle handler) so the card is actually visible.
-    const outerCover = card.closest('.labs-catalog')?.querySelector('.labs-cover');
-    if (outerCover && outerCover.getAttribute('aria-expanded') !== 'true') outerCover.click();
-    this.setCatOpen(card, true);
+  // Re-render the FlipCard grid for the current search. Counts recompute
+  // from LABS + progress, so a flag solved elsewhere reflects here too.
+  filterCategories(container) {
+    const search = container.querySelector('#labSearch')?.value || '';
+    const grid = container.querySelector('#categoryGrid');
+    if (!grid) return;
+    grid.innerHTML = this.categoryCardsHTML(search);
+    bindFlipCards(grid);
     this.afterLayoutChange();
-    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    card.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
-    card.querySelector('.lab-cat-cover')?.focus({ preventScroll: true });
-    // Shareable URL without triggering a re-render (replaceState fires no hashchange).
-    try { history.replaceState(null, '', `#/labs/${moduleId}`); } catch { /* ignore */ }
   }
 
   bindStartButtons(scope) {
@@ -2027,63 +2123,31 @@ class SPA {
     checkLevelUp(getLevel(totalPoints).level, this.notifications);
   }
 
-  filterLabs(container) {
-    const search = container.querySelector('#labSearch')?.value.toLowerCase() || '';
+  // LEVEL 3 search: filter one category's rows, reusing renderLabRow.
+  // `mod` comes from the view; the post-solve refresh path derives it from
+  // the hash instead. Called in the categories view, it re-renders the grid
+  // so pwned counts refresh after a solve.
+  filterLabs(container, mod = null) {
+    if (container.querySelector('#categoryGrid')) { this.filterCategories(container); return; }
     const grid = container.querySelector('#labsGrid');
-
-    const filtered = LABS.filter(lab => !search
+    if (!grid) return;
+    const cat = mod?.id || this.labCatFromHash();
+    const search = container.querySelector('#labSearch')?.value.toLowerCase() || '';
+    const items = LABS.filter(lab => lab.module === cat && (!search
       || lab.title.toLowerCase().includes(search)
       || lab.description.toLowerCase().includes(search)
-      || (lab.scenario || '').toLowerCase().includes(search));
+      || (lab.scenario || '').toLowerCase().includes(search)));
 
-    // With an active search, expand the matching cards so the hits are visible;
-    // when just browsing, keep every category collapsed.
-    grid.innerHTML = this.renderLabGroups(filtered, !!search);
+    grid.innerHTML = items.length
+      ? items.map((lab, i) => this.renderLabRow(lab, i)).join('')
+      : '<div class="labs-empty">// no targets match — widen the sweep</div>';
     const count = container.querySelector('#labsCount');
-    if (count) count.textContent = filtered.length;
+    if (count) count.textContent = items.length;
     this.bindStartButtons(grid);
     this.afterLayoutChange(); // row count changed → resync scroll systems
   }
 
-  // Group the given labs by module — in MODULES order — into collapsible
-  // category cards (all XSS labs under one card, all SQLi under another, etc.).
-  // Each card carries a short topic description and behaves like the outer
-  // "Web Security Labs" cover: closed by default, click to open. Empty modules
-  // are skipped, so this also renders a filtered subset. When `forceOpen` is
-  // true (an active search/filter) every matching card renders expanded so the
-  // hits are visible. `i` staggers the row reveal across the whole list.
-  renderLabGroups(labs, forceOpen = false) {
-    let i = 0;
-    const groups = MODULES
-      .map(mod => ({ mod, items: labs.filter(l => l.module === mod.id) }))
-      .filter(g => g.items.length);
-    if (!groups.length) return '<div class="labs-empty">// no targets match — widen the sweep</div>';
-    return groups.map(({ mod, items }) => {
-      // Open only when a search forces it — otherwise everything loads closed.
-      const open = forceOpen;
-      const bodyId = `labcat-${mod.id}`;
-      // Progress at a glance: how many labs in this category are fully pwned.
-      const done = items.filter(l => this.progress.some(p => p.lab_id === l.id && p.status === 'completed')).length;
-      const full = done === items.length && items.length > 0;
-      return `
-      <section class="lab-cat ${open ? 'open' : ''}" data-module="${mod.id}">
-        <button class="lab-cat-cover" type="button" aria-expanded="${open}" aria-controls="${bodyId}">
-          <span class="lab-cat-ico" aria-hidden="true">${moduleIcon(mod.id)}</span>
-          <span class="lab-cat-text">
-            <span class="lab-cat-name">${escHtml(mod.name)}</span>
-            <span class="lab-cat-desc">${escHtml(mod.desc || '')}</span>
-          </span>
-          <span class="lab-cat-count ${full ? 'full' : ''}" title="${done} of ${items.length} pwned" aria-label="${done} of ${items.length} pwned">${done}/${items.length}</span>
-          <span class="lab-cat-cta"><span class="lab-cat-cta-txt">${open ? 'CLOSE' : 'OPEN'}</span><span class="lab-cat-chevron" aria-hidden="true">${icon('chevron')}</span></span>
-        </button>
-        <div class="lab-cat-body" id="${bodyId}"${open ? '' : ' hidden'}>
-          <div class="labs-list">${items.map(lab => this.renderLabRow(lab, i++)).join('')}</div>
-        </div>
-      </section>`;
-    }).join('');
-  }
-
-  // One lab presented as a single row inside the "Web Security Labs" card.
+  // One lab presented as a single row inside a category view.
   // Difficulty (low/medium/high) is chosen at launch, not shown fixed here.
   renderLabRow(lab, i = 0) {
     const p = this.progress.find(x => x.lab_id === lab.id);
@@ -2130,24 +2194,24 @@ class SPA {
     `;
   }
 
-  // One virtual machine presented as a row inside the "Machine Labs" card.
+  // One virtual machine presented as a card inside the "Machine Labs"
+  // section. Same data attributes, button classes, and handlers the rows
+  // had — only the layout changed (rows → card grid).
   renderMachineRow(m) {
     return `
-      <div class="lab-row">
-        <span class="lab-row-ico" aria-hidden="true">${icon(m.icon)}</span>
-        <div class="lab-row-main">
-          <div class="lab-row-head">
-            <h3 class="lab-name">${m.name}</h3>
-            <span class="diff-chip role-${m.role}">${m.role.toUpperCase()}</span>
-            <span class="lab-row-mod">${m.os}</span>
-          </div>
-          <p class="lab-brief">${m.desc}</p>
-          <div class="lab-sec">
-            <span class="lab-sec-key">SPECS</span>
-            <span class="lab-sec-val">${m.specs}</span>
-          </div>
+      <div class="machine-card">
+        <span class="machine-card-ico" aria-hidden="true">${icon(m.icon)}</span>
+        <div class="machine-card-head">
+          <h3 class="lab-name">${m.name}</h3>
+          <span class="diff-chip role-${m.role}">${m.role.toUpperCase()}</span>
+          <span class="lab-row-mod">${m.os}</span>
         </div>
-        <div class="lab-row-end">
+        <p class="lab-brief">${m.desc}</p>
+        <div class="lab-sec">
+          <span class="lab-sec-key">SPECS</span>
+          <span class="lab-sec-val">${m.specs}</span>
+        </div>
+        <div class="machine-card-foot">
           <span class="lab-state">○ ROADMAP</span>
           <button class="hud-btn machine-btn" data-machine-id="${m.id}" aria-disabled="true" aria-label="${escHtml(m.name)} — coming soon">COMING SOON</button>
         </div>

@@ -3603,3 +3603,568 @@ body {
   background: rgba(255, 255, 255, 0.06);
   filter: brightness(1.2);
 }
+
+/* ============================================================
+   LAB CATEGORY FLIPCARDs — vanilla port of the official React Bits
+   FlipCard-JS-CSS (registry CSS reused verbatim below; the motion/spring
+   runtime is replaced by a CSS transition + pointer tilt in
+   js/flipcard.js because this project has no React/build pipeline).
+   Config parity: axis y, flipOnClick, draggable false, tiltMax 8,
+   glare 0.12, hoverScale 1.02, perspective 1000, 320x230, radius 12.
+   ============================================================ */
+.flip-card {
+  --fc-w: 100%;
+  --fc-h: 360px;
+  --fc-radius: 14px;
+  --fc-bg: transparent;
+  --fc-ink: var(--text);
+  --fc-shadow: #000000;
+  --fc-shadow-o: 0.35;
+  --fc-glare: 0.12;
+
+  position: relative;
+  display: inline-block;
+  width: var(--fc-w);
+  max-width: 100%;
+  height: var(--fc-h);
+  border-radius: var(--fc-radius);
+  outline: none;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: pan-y;
+}
+
+.flip-card__shadow {
+  position: absolute;
+  inset: 12% 9% -5%;
+  border-radius: var(--fc-radius);
+  background: rgba(0, 0, 0, var(--fc-shadow-o));
+  filter: blur(22px);
+  pointer-events: none;
+}
+
+.flip-card__rotor {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transition: transform 0.55s cubic-bezier(0.3, 0.7, 0.3, 1);
+  will-change: transform;
+}
+
+.flip-card__face {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: var(--fc-radius);
+  background: var(--fc-bg);
+  color: var(--fc-ink);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flip-card__face--back {
+  transform: rotateY(180deg);
+}
+
+.flip-card__glare {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle farthest-side at var(--fc-gx, 50%) var(--fc-gy, 50%),
+    rgba(255, 255, 255, var(--fc-glare)) 0%,
+    rgba(255, 255, 255, calc(var(--fc-glare) * 0.5)) 30%,
+    rgba(255, 255, 255, 0) 70%
+  );
+  opacity: var(--fc-sheen, 0);
+  pointer-events: none;
+}
+
+/* Reduced motion: instant crossfade swap, no 3D (mirrors official data-fade). */
+.flip-card[data-fade] .flip-card__rotor { transition: none; }
+.flip-card[data-fade] .flip-card__face {
+  transform: none;
+  opacity: 0;
+  backface-visibility: visible;
+  -webkit-backface-visibility: visible;
+  transition: opacity 150ms ease;
+}
+.flip-card[data-fade='front'] .flip-card__face--front,
+.flip-card[data-fade='back'] .flip-card__face--back {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flip-card__rotor { transition: none; }
+}
+
+/* ---------- category grid: 3 cols desktop / 2 tablet / 1 mobile ---------- */
+.category-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+  align-items: stretch;
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0;
+}
+
+@media (max-width: 700px) {
+  .category-grid { grid-template-columns: 1fr; }
+}
+
+/* ---------- ZAP faces: native dark HUD skin over the official frame ---------- */
+.zap-category-face {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 20px;
+  color: var(--text);
+  background: linear-gradient(145deg, rgba(8, 15, 24, 0.98), rgba(7, 11, 18, 0.96));
+  border: 1px solid rgba(0, 255, 128, 0.18);
+  border-radius: 14px;
+  overflow: hidden;
+  position: relative;
+}
+
+.zap-category-face::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(0, 255, 128, 0.035), transparent 35%, transparent 70%, rgba(0, 180, 255, 0.025));
+}
+
+.zap-category-kicker {
+  font-size: 11px;
+  letter-spacing: 0.24em;
+  font-weight: 700;
+  color: var(--accent);
+  text-transform: uppercase;
+}
+
+.zap-category-icon {
+  width: 62px;
+  height: 62px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 18px;
+  color: var(--accent);
+  border: 1px solid rgba(0, 255, 128, 0.22);
+  border-radius: 15px;
+  background: rgba(0, 255, 128, 0.045);
+  box-shadow: 0 0 18px rgba(0, 255, 128, 0.07);
+}
+
+.zap-category-icon svg { width: 30px; height: 30px; }
+
+.zap-category-title {
+  margin: 16px 0 6px;
+  font-size: 25px;
+  line-height: 1.1;
+  font-weight: 800;
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+}
+
+.zap-category-description {
+  max-width: 32ch;
+  margin: 10px 0 0;
+  color: var(--text2);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.zap-category-stats {
+  display: flex;
+  gap: 22px;
+  margin-top: auto;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--text2);
+}
+
+.zap-category-stats span:first-child { color: var(--accent); }
+
+.zap-category-hint {
+  margin-top: 14px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: rgba(255, 255, 255, 0.45);
+  text-align: right;
+}
+
+/* ---------- back face ---------- */
+.zap-category-back {
+  width: 100%;
+  height: 100%;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.zap-category-back-header { flex: 0 0 auto; }
+
+.zap-category-back-header h3 {
+  margin: 5px 0 0;
+  font-size: 22px;
+  line-height: 1.1;
+  font-weight: 800;
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+}
+
+.zap-category-back-stats {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  margin-top: 10px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--text2);
+}
+
+.zap-category-preview {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 12px;
+  overflow: hidden;
+}
+
+.zap-category-lab-preview {
+  flex: 0 0 42px;
+  height: 42px;
+  min-height: 42px;
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  align-items: center;
+  gap: 5px 8px;
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.025);
+  border-radius: 7px;
+}
+
+.lab-status {
+  grid-row: span 2;
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.lab-status.pwned {
+  color: var(--accent);
+  text-shadow: 0 0 8px rgba(0, 255, 128, 0.5);
+}
+
+.lab-preview-name {
+  font-size: 11px;
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: 0.025em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.lab-preview-meta {
+  font-size: 9px;
+  line-height: 1.1;
+  letter-spacing: 0.08em;
+  color: var(--text2);
+  white-space: nowrap;
+}
+
+/* Standalone spec style: fixed 46px geometry, bottom-pinned. (Previously
+   inherited .hud-btn for ENGAGE parity; the current spec fixes this button
+   explicitly, so it owns its font/colors again.) */
+.zap-category-open {
+  flex: 0 0 46px;
+  width: 100%;
+  height: 46px;
+  min-height: 46px;
+  max-height: 46px;
+  margin-top: auto;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  border: 1px solid rgba(0, 255, 128, 0.28);
+  border-radius: 7px;
+  background: rgba(0, 255, 128, 0.045);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .zap-category-open:hover {
+    background: rgba(0, 255, 128, 0.09);
+    border-color: rgba(0, 255, 128, 0.5);
+    box-shadow: 0 0 16px rgba(0, 255, 128, 0.08);
+  }
+}
+
+.zap-category-open:active {
+  background: rgba(0, 255, 128, 0.14);
+  transform: scale(0.98);
+}
+
+.zap-category-open:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ---------- view chrome: back buttons + headers ---------- */
+.labs-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text2);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .labs-back-btn:hover {
+    border-color: rgba(var(--accent-rgb), 0.4);
+    color: var(--accent);
+    background: rgba(var(--accent-rgb), 0.05);
+  }
+}
+
+.labs-back-btn:active { transform: scale(0.97); }
+
+.labs-back-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.websec-header {
+  margin-bottom: 18px;
+}
+
+.websec-header h2 {
+  margin: 6px 0 4px;
+  font-size: 26px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.websec-header p {
+  margin: 0;
+  color: var(--text2);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.websec-header p b { color: var(--accent); }
+
+.category-empty {
+  padding: 24px;
+  text-align: center;
+  color: var(--text2);
+  font-size: 12px;
+}
+
+/* ---------- machine VM card grid ---------- */
+.machine-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  width: 100%;
+}
+
+@media (max-width: 650px) {
+  .machine-grid { grid-template-columns: 1fr; }
+}
+
+.machine-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  color: var(--text);
+  background: linear-gradient(145deg, rgba(8, 15, 24, 0.98), rgba(7, 11, 18, 0.96));
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 12px;
+  position: relative;
+  overflow: hidden;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .machine-card:hover {
+    border-color: rgba(var(--accent-rgb), 0.3);
+    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.4);
+  }
+}
+
+.machine-card-ico {
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  border: 1px solid rgba(0, 255, 128, 0.22);
+  border-radius: 10px;
+  background: rgba(0, 255, 128, 0.045);
+}
+
+.machine-card-ico svg { width: 20px; height: 20px; }
+
+.machine-card-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.machine-card-head .lab-name { margin: 0; }
+
+.machine-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+/* ============================================================
+   LAB CATALOG MINI CARDS — two compact rectangles, same type,
+   bold titles, no flip. Web Security navigates to the FlipCard
+   grid; Machine Labs navigates to its own VM-card view.
+   ============================================================ */
+.mini-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: stretch;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+@media (max-width: 650px) {
+  .mini-grid { grid-template-columns: 1fr; }
+}
+
+.mini-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-height: 132px;
+  padding: 16px 18px;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  background: linear-gradient(145deg, rgba(8, 15, 24, 0.98), rgba(7, 11, 18, 0.96));
+  border: 1px solid rgba(0, 255, 128, 0.18);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+  touch-action: manipulation;
+  position: relative;
+  overflow: hidden;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background 150ms ease;
+}
+
+.mini-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(0, 255, 128, 0.035), transparent 45%, transparent 80%, rgba(0, 180, 255, 0.025));
+}
+
+.mini-ico {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  border: 1px solid rgba(0, 255, 128, 0.22);
+  border-radius: 9px;
+  background: rgba(0, 255, 128, 0.045);
+}
+
+.mini-ico svg { width: 18px; height: 18px; }
+
+.mini-kicker {
+  font-size: 10px;
+  letter-spacing: 0.22em;
+  color: var(--accent);
+  text-transform: uppercase;
+}
+
+.mini-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.mini-sub {
+  color: var(--text2);
+  font-size: 12px;
+  letter-spacing: 0.05em;
+}
+
+.mini-sub b { color: var(--accent); }
+
+.mini-cta {
+  margin-top: auto;
+  padding-top: 6px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .mini-card:hover {
+    border-color: rgba(0, 255, 128, 0.45);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), 0 0 18px rgba(0, 255, 128, 0.08);
+  }
+}
+
+.mini-card:active { transform: scale(0.98); }
+
+.mini-card:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
