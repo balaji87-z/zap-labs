@@ -2062,6 +2062,7 @@ body {
   display: grid;
   place-items: center;
   padding: 20px;
+  overflow-y: auto;
   background: rgba(2, 3, 8, 0.72);
   backdrop-filter: blur(4px);
   opacity: 0;
@@ -2082,7 +2083,7 @@ body {
   border: 1px solid var(--accent-border);
   border-radius: var(--radius-lg);
   box-shadow: 0 0 60px var(--accent-glow), 0 30px 80px rgba(0, 0, 0, 0.6);
-  padding: 28px 30px 30px;
+  padding: 24px 28px 24px;
   transform: translateY(10px) scale(0.98);
   transition: transform 0.25s var(--ease-bounce);
 }
@@ -2154,19 +2155,19 @@ body {
   color: var(--text);
 }
 .launch-sub {
-  margin: 0 0 20px;
+  margin: 0 0 10px;
   font-family: var(--font), monospace;
   font-size: 12px;
   color: var(--text3);
   letter-spacing: 0.5px;
 }
-.launch-levels { display: flex; flex-direction: column; gap: 10px; }
+.launch-levels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .launch-level {
   display: grid;
   grid-template-columns: 90px 1fr auto;
   align-items: center;
-  gap: 14px;
-  padding: 14px 16px;
+  gap: 10px;
+  padding: 10px 12px;
   min-height: 44px;
   text-align: left;
   background: var(--surface2);
@@ -2184,7 +2185,9 @@ body {
 .launch-level.sel { border-color: var(--accent); background: rgba(var(--accent-rgb), 0.1); box-shadow: inset 0 0 0 1px var(--accent-border); }
 
 /* Flag submit block inside the launch modal */
-.launch-flag { margin-top: 22px; padding-top: 18px; border-top: 1px solid rgba(var(--accent-rgb), 0.15); }
+.lab-actions-kicker { margin-top: 12px; }
+
+.launch-flag { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(var(--accent-rgb), 0.15); }
 .launch-flag .holo-kicker { display: block; margin-bottom: 10px; }
 .flag-row { display: flex; gap: 10px; }
 .flag-row .hud-input { flex: 1 1 auto; }
@@ -2197,8 +2200,8 @@ body {
 .launch-instance .holo-kicker { display: block; margin-bottom: 10px; }
 .inst-hint { font-family: var(--font), monospace; font-size: 12px; color: var(--text2); margin: 0 0 12px; }
 .inst-idle .onboard-cta { width: 100%; }
-.inst-row { display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 12px 14px; border: 1px solid rgba(var(--accent-rgb), 0.25); border-radius: 10px;
+.inst-row { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 10px; border: 1px solid rgba(var(--accent-rgb), 0.25); border-radius: 10px;
   background: rgba(var(--accent-rgb), 0.06); }
 .inst-url { font-family: var(--font), monospace; font-size: 13px; color: var(--accent);
   text-decoration: none; word-break: break-all; }
@@ -2474,7 +2477,7 @@ body {
 .console-blurb a:hover { color: var(--accent2); }
 }
 
-.console-targets { display: flex; flex-direction: column; gap: 8px; }
+.console-targets { display: flex; flex-direction: column; gap: 6px; }
 .console-target-row {
   display: grid;
   grid-template-columns: 1fr auto auto auto;
@@ -2532,7 +2535,7 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 8px 10px;
   border: 1px solid var(--deck-line);
   border-radius: 8px;
   background: rgba(var(--accent-rgb), 0.03);
@@ -3845,9 +3848,9 @@ body {
 }
 
 .zap-category-lab-preview {
-  flex: 0 0 42px;
-  height: 42px;
-  min-height: 42px;
+  flex: 0 0 46px;
+  height: 46px;
+  min-height: 46px;
   display: grid;
   grid-template-columns: 20px 1fr;
   align-items: center;
@@ -3888,9 +3891,8 @@ body {
   white-space: nowrap;
 }
 
-/* Standalone spec style: fixed 46px geometry, bottom-pinned. (Previously
-   inherited .hud-btn for ENGAGE parity; the current spec fixes this button
-   explicitly, so it owns its font/colors again.) */
+/* Fixed 46px geometry, bottom-pinned; font + colors inherited from .hud-btn
+   (same as ENGAGE) so the two buttons always match. */
 .zap-category-open {
   flex: 0 0 46px;
   width: 100%;
@@ -3898,30 +3900,7 @@ body {
   min-height: 46px;
   max-height: 46px;
   margin-top: auto;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 12px;
-  border: 1px solid rgba(0, 255, 128, 0.28);
-  border-radius: 7px;
-  background: rgba(0, 255, 128, 0.045);
-  color: var(--accent);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  line-height: 1;
-  cursor: pointer;
-  white-space: nowrap;
   touch-action: manipulation;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .zap-category-open:hover {
-    background: rgba(0, 255, 128, 0.09);
-    border-color: rgba(0, 255, 128, 0.5);
-    box-shadow: 0 0 16px rgba(0, 255, 128, 0.08);
-  }
 }
 
 .zap-category-open:active {
@@ -4168,3 +4147,273 @@ body {
   outline: none;
   box-shadow: var(--focus-ring);
 }
+
+/* ============================================================
+   BACK-FACE DENSITY — data-driven by lab count (class set in
+   flipCardHTML from items.length, never per-module). Outer card
+   dimensions and the bottom-pinned button never change; only the
+   internal rows/text/spacing adapt so every lab stays visible
+   with no scrollbar.
+   ============================================================ */
+/* 3 labs: medium rows */
+.zap-category-back.is-medium .zap-category-lab-preview {
+  flex-basis: 42px;
+  height: 42px;
+  min-height: 42px;
+}
+
+.zap-category-back.is-medium .lab-preview-name { font-size: 10.5px; }
+.zap-category-back.is-medium .lab-preview-meta { font-size: 8.5px; }
+
+/* 4+ labs: dense but readable — spacing shrinks before typography.
+   NOTE: back padding stays 22px like every other card on purpose: the
+   dense budget (322px) already fits the 360px card, and uniform padding
+   is what keeps all OPEN CATEGORY buttons pixel-identical. */
+.zap-category-back.is-dense .zap-category-back-stats { margin-top: 6px; }
+
+.zap-category-back.is-dense .zap-category-preview {
+  margin-top: 8px;
+  gap: 5px;
+}
+
+.zap-category-back.is-dense .zap-category-lab-preview {
+  flex-basis: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 5px 9px;
+}
+
+.zap-category-back.is-dense .lab-preview-name {
+  font-size: 10px;
+  line-height: 1.1;
+}
+
+.zap-category-back.is-dense .lab-preview-meta {
+  font-size: 8px;
+  line-height: 1;
+}
+
+/* ============================================================
+   LAB CONSOLE — primary workspace + secondary feature drawer.
+   Primary (mission/target/difficulty/flag) always keeps its size;
+   intel/walkthrough/discussion/challenge open in ONE reusable
+   overlay panel with its own scroll. No nested modals.
+   ============================================================ */
+.launch-modal {
+  width: min(1500px, 88vw);
+  height: auto;
+  max-height: calc(100dvh - 40px);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.launch-meta {
+  margin: 4px 0 0;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--text2);
+}
+
+.launch-primary {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: 0.95fr 1.05fr;
+  gap: 14px;
+  align-items: start;
+  padding: 12px 2px 14px;
+  margin-top: 6px;
+}
+
+@media (max-width: 860px) {
+  .launch-primary { grid-template-columns: 1fr; }
+}
+
+/* ---------- secondary panel: internal overlay, primary never moves ---------- */
+.lab-secondary-panel {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: 70px;
+  top: 80px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  background: rgba(5, 12, 20, 0.98);
+  border: 1px solid rgba(0, 255, 128, 0.3);
+  border-radius: 10px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  opacity: 0;
+  transform: translateY(12px);
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+
+.lab-secondary-panel[hidden] { display: none; }
+
+.lab-secondary-panel.open {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lab-secondary-panel { transition: none; transform: none; }
+}
+
+@media (max-width: 700px) {
+  .lab-secondary-panel { left: 10px; right: 10px; top: 10px; bottom: 68px; }
+}
+
+.lab-secondary-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--accent);
+}
+
+#labSecondaryClose {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--text2);
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 7px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #labSecondaryClose:hover { color: var(--accent); border-color: rgba(var(--accent-rgb), 0.4); }
+}
+
+#labSecondaryClose:active { transform: scale(0.94); }
+
+#labSecondaryClose:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.lab-secondary-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 22px;
+}
+
+/* ---------- bottom toolbar: fixed, always visible ---------- */
+.lab-secondary-toolbar {
+  flex: 0 0 58px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  padding: 8px 18px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(2, 8, 16, 0.95);
+}
+
+/* Tab type follows .hud-btn (same family as ENGAGE); only size/spacing
+   and the active/press states live here. margin-left:0 neutralizes
+   .hud-btn's auto margin so grid tabs keep equal widths. */
+.secondary-tab {
+  width: 100%;
+  margin-left: 0;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  border-radius: 6px;
+  touch-action: manipulation;
+  transition: border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, background 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .secondary-tab:hover {
+    border-color: rgba(0, 255, 128, 0.35);
+    color: var(--accent);
+  }
+}
+
+.secondary-tab.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 16px rgba(0, 255, 128, 0.1);
+}
+
+.secondary-tab:active { transform: scale(0.97); }
+
+.secondary-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ============================================================
+   LAB CONSOLE — compact mode. The primary area is fixed (no
+   scroll), so under short viewports / narrow screens the content
+   compacts to fit: tighter chrome, 2×2 difficulty grid, reduced
+   gaps. Readability floor respected (no text below 11px).
+   ============================================================ */
+@media (max-height: 820px), (max-width: 700px) {
+  .launch-modal { padding: 12px 16px 14px; }
+  .launch-modal > .holo-kicker { margin-bottom: 8px; }
+  .launch-title { font-size: 20px; margin: 4px 0 2px; }
+  .launch-meta { font-size: 10px; margin-top: 2px; }
+  .launch-primary { gap: 12px; padding: 8px 2px 12px; margin-top: 4px; }
+  .launch-sub { margin: 0 0 6px; }
+  .lab-actions-kicker { margin-top: 10px; }
+  .launch-levels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .launch-level { grid-template-columns: 1fr auto; gap: 8px; padding: 10px 12px; }
+  .launch-level-desc { display: none; }
+  .launch-flag { margin-top: 10px; padding-top: 10px; }
+  .launch-instance { margin-top: 14px; padding-top: 12px; }
+  .inst-hint { margin: 0 0 8px; }
+  .launch-msg { margin-top: 8px; min-height: 0; }
+  .mission-attacker-console { margin-top: 4px; padding-top: 8px; }
+  .mission-attacker-console .holo-kicker { margin-bottom: 8px; }
+  .mission-attacker-console .console-targets { gap: 6px; }
+  .mission-attacker-console .ach-empty { padding: 6px 10px; }
+  .mission-attacker-console .console-mode-btn { padding-top: 5px; padding-bottom: 5px; }
+  .mission-attacker-console #consoleBare { padding-top: 5px; padding-bottom: 5px; }
+  .utilities-kicker { margin-top: 6px; margin-bottom: 6px; }
+  .lab-secondary-toolbar { padding: 6px 12px; }
+}
+
+@media (max-width: 700px) {
+  .launch-modal { padding: 14px 16px 16px; }
+  .launch-title { font-size: 20px; }
+  .launch-primary { grid-template-columns: 1fr; gap: 10px; padding: 6px 2px 10px; }
+  .launch-primary-left .lab-brief { display: none; }
+  .launch-sub { margin-bottom: 8px; }
+  .launch-flag { margin-top: 12px; padding-top: 10px; }
+  .launch-instance { margin-top: 12px; padding-top: 10px; }
+  .flag-row .onboard-cta { padding: 0 14px; }
+  .launch-level { display: block; min-width: 0; padding: 8px 12px; }
+  .launch-level > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lab-secondary-toolbar { padding: 8px 12px; }
+  .secondary-tab { font-size: 9px; letter-spacing: 0.06em; padding: 6px 4px; }
+  .inst-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .inst-actions .hud-btn { margin: 0; width: 100%; padding-left: 8px; padding-right: 8px; }
+  .inst-row { padding: 10px 12px; }
+}
+
+/* ---------- mission attacker console: primary feature, always visible ---------- */
+.mission-attacker-console {
+  flex: 0 0 auto;
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(var(--accent-rgb), 0.15);
+}
+
+.utilities-kicker { margin-top: 8px; margin-bottom: 10px; }

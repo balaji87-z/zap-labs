@@ -15,10 +15,10 @@ let pageCtx = null; // gsap.context for the current page (reverted on nav)
 // not gimmicky. quickTo interpolates, so no debounce is needed.
 export function magnetize(el, strength = 0.16) {
   const g = gsap();
-  // FlipCard back-face actions must never magnetize: a drifting OPEN
-  // CATEGORY button differs per card (hovered ones carry GSAP inline
-  // transforms, others don't). They keep :hover/:active CSS instead.
-  if (!g || el.dataset.magnet || el.closest?.('.flip-card')) return;
+  // FlipCard back-face actions and console toolbar tabs must never
+  // magnetize: a drifting button differs per card/tab (hovered ones carry
+  // GSAP inline transforms, others don't). They keep :hover/:active CSS.
+  if (!g || el.dataset.magnet || el.closest?.('.flip-card') || el.classList.contains('secondary-tab')) return;
   el.dataset.magnet = '1';
   const xTo = g.quickTo(el, 'x', { duration: 0.5, ease: 'elastic.out(1, 0.4)' });
   const yTo = g.quickTo(el, 'y', { duration: 0.5, ease: 'elastic.out(1, 0.4)' });

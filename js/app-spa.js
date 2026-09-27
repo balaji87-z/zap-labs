@@ -1128,7 +1128,15 @@ class SPA {
   // (pre-existing deep-link format — old bookmarks now land on the
   // category view instead of an expanded card).
   // ================================================================
-  renderLabs(container) {
+  async renderLabs(container) {
+    // All labs views (catalog/categories/category/machines) derive pwned
+    // state from this.progress — ensure it is loaded (freshness-cached like
+    // renderDashboard) so cold boots straight to #/labs* render correctly.
+    if (!this._isFresh('labs-progress', 5000)) {
+      await this.loadProgress();
+      this._markFetched('labs-progress');
+    }
+    if (this.currentPage !== 'labs') return;
     const pwned = this.progress.filter(p => p.status === 'completed').length;
     const seg = this.labCatFromHash();
     let view = 'catalog';
@@ -1152,18 +1160,10 @@ class SPA {
         ${view === 'categories' ? this.labsCategoriesHTML(pwned) : ''}
         ${view === 'category' && mod ? this.labsCategoryHTML(mod) : ''}
         ${view === 'machines' ? this.labsMachinesHTML() : ''}
-
-        <section class="deck-section deck-console-launch" data-nav="CONSOLE" data-depth="0.75">
-          <h2 class="sr-only">Attacker console</h2>
-          <article class="holo console-launch" id="labsConsoleCard">${this.renderConsolePanel()}</article>
-        </section>
-
       </div>
     `, () => {
       this._labsContainer = container; // reused to refresh rows after a flag solve
       this.setupLabsEvents(container, view, mod);
-      this.bindConsolePanel(container);   // works with current data immediately…
-      this.refreshLabsConsole(container); // …then loads live targets + image status and rebinds
       this.deck = new DashboardDeck(container);
       this.deck.init(this.bg);
       if (this.bg) this.bg.setDeck(this.deck);
@@ -1289,6 +1289,9 @@ class SPA {
   }
 
   flipCardHTML(mod, items, done) {
+    // Density adapts the back face to the lab count (never the card size):
+    // 2 labs spacious, 3 medium, 4+ dense. Data-driven — no per-module cases.
+    const density = items.length >= 4 ? 'is-dense' : items.length === 3 ? 'is-medium' : 'is-normal';
     // Back preview renders EVERY lab in the category (no slice, no cap) —
     // rows are compact so the tallest category (4 labs) still fits the
     // fixed card with the button bottom-pinned.
@@ -1321,7 +1324,7 @@ class SPA {
             <span class="flip-card__glare" aria-hidden="true"></span>
           </div>
           <div class="flip-card__face flip-card__face--back" aria-hidden="true">
-            <div class="zap-category-face zap-category-back">
+            <div class="zap-category-face zap-category-back ${density}">
               <div class="zap-category-back-header">
                 <div class="zap-category-kicker">// CATEGORY</div>
                 <h3>${escHtml(mod.name)}</h3>
@@ -1331,7 +1334,7 @@ class SPA {
                 <span>${done} PWNED</span>
               </div>
               <div class="zap-category-preview">${preview}</div>
-              <button type="button" class="zap-category-open" data-open-category="${mod.id}" aria-label="Open ${escHtml(mod.name)} labs">OPEN CATEGORY →</button>
+              <button type="button" class="zap-category-open hud-btn" data-open-category="${mod.id}" aria-label="Open ${escHtml(mod.name)} labs">OPEN CATEGORY →</button>
             </div>
             <span class="flip-card__glare" aria-hidden="true"></span>
           </div>
@@ -1354,14 +1357,10 @@ class SPA {
     container.querySelectorAll('[data-goto]').forEach((btn) => {
       btn.addEventListener('click', () => { location.hash = btn.dataset.goto; });
     });
-    // LEVEL 1 Web Security cover → the categories view (navigation, not an
-    // inline expansion — bound via data-goto below like the back buttons).
     // LEVEL 1 mini cards + back buttons navigate by hash (bound above).
     // LEVEL 2 search filters the FlipCard grid; LEVEL 3 search filters that
     // category's rows.
     const searchInput = container.querySelector('#labSearch');
-    // Start buttons (labs) + deploy buttons (machines)
-    this.bindStartButtons(container);
     if (view === 'categories') {
       searchInput?.addEventListener('input', () => this.filterCategories(container));
       bindFlipCards(container);
@@ -1376,7 +1375,9 @@ class SPA {
       if (btn) location.hash = `#/labs/${btn.dataset.openCategory}`;
     });
 
-    // Start buttons (labs) + deploy buttons (machines)
+    // Start buttons (labs) + deploy buttons (machines). Bound ONCE per
+    // render: a second pass over the same nodes would stack duplicate
+    // click listeners and open the launch modal twice per ENGAGE click.
     this.bindStartButtons(container);
 
     // Machine labs have no orchestration yet (VMs need Proxmox + console/VPN — a later phase).
@@ -1418,7 +1419,21 @@ class SPA {
   // Engage a lab: pick the difficulty for this session, then submit the flag you
   // captured. The flag is validated server-side (control plane) which writes
   // progress with the service role — so a completion can't be faked client-side.
-  launchLab(lab) {
+  async launchLab(lab) {
+    // One modal at a time: a second ENGAGE while the launch dialog exists
+    // (including its 200ms close fade, or a rapid double-click) is ignored
+    // instead of stacking a duplicate overlay + backdrop + listeners.
+    if (document.querySelector('.launch-overlay')) return;
+    // Walkthrough/unlock UI needs wallet + per-level solved state, which are
+    // only guaranteed after Dashboard/a labs view ran. Ensure both (cached).
+    if (!this._isFresh('labs-progress', 5000)) {
+      await this.loadProgress();
+      this._markFetched('labs-progress');
+    }
+    if (!this._isFresh('launch-wallet', 5000)) {
+      await this.loadWallet();
+      this._markFetched('launch-wallet');
+    }
     let selected = ['low', 'medium', 'high'].includes(this.securityLevel) ? this.securityLevel : 'low';
     // Per-level state for this lab: which levels are already solved, and the points
     // each level is worth (low/medium = 3, high = the remainder). A pre-per-level
@@ -1438,6 +1453,7 @@ class SPA {
     const walkOwned = this.walletUnlocked(lab.id);
     const walkCoins = this.wallet?.coins;
     const walkLabel = walkOwned ? 'Full walkthrough' : `Unlock walkthrough (${WALKTHROUGH_COST} coins)`;
+    const modName = (MODULES.find(m => m.id === lab.module)?.name || lab.module || '').toUpperCase();
     const overlay = document.createElement('div');
     overlay.className = 'launch-overlay';
     overlay.innerHTML = `
@@ -1445,9 +1461,36 @@ class SPA {
         <button class="launch-close" type="button" aria-label="Close">${icon('chevron')}</button>
         <div class="holo-kicker">ENGAGE TARGET</div>
         <h3 class="launch-title" id="launchTitle">${escHtml(lab.title)}</h3>
-        ${lab.scenario ? `<p class="launch-scenario"><span class="lab-scenario-tag">SITE</span> ${escHtml(lab.scenario)}</p>` : ''}
-        <p class="launch-sub">Solve all 3 levels to complete this lab — each awards its own points. <b>Impossible</b> is the secure build: study-only, no flag.</p>
-        <div class="launch-levels" role="radiogroup" aria-label="Difficulty">
+        <p class="launch-meta">${escHtml(modName)} · ${escHtml(lab.difficulty.toUpperCase())} · ${totalPts} PTS</p>
+        <div class="launch-primary">
+          <div class="launch-primary-left">
+            <div class="holo-kicker">MISSION</div>
+            ${lab.scenario ? `<p class="launch-scenario"><span class="lab-scenario-tag">SITE</span> ${escHtml(lab.scenario)}</p>` : ''}
+            <p class="lab-brief">${escHtml(lab.description)}</p>
+            <div class="launch-instance" id="instancePanel">
+              <div class="holo-kicker">TARGET INSTANCE</div>
+              <div class="inst-idle">
+                <p class="inst-hint">Launch a private container for this lab, then open it and capture the flag.</p>
+                <button class="onboard-cta" id="instLaunch" type="button">LAUNCH TARGET</button>
+              </div>
+              <div class="inst-live" hidden>
+                <div class="inst-row">
+                  <a class="inst-url" id="instUrl" href="#" target="_blank" rel="noopener">open target ↗</a>
+                  <span class="inst-timer" id="instTimer" title="time left">--:--</span>
+                </div>
+                <div class="inst-actions">
+                  <button class="hud-btn accent" id="instConsole" type="button" title="Open an in-browser terminal (curl, sqlmap, nmap…) pointed at this target" aria-label="Open terminal">${icon('terminal')} Terminal</button>
+                  <button class="hud-btn accent" id="instConsoleDesktop" type="button" title="Open a full Linux desktop GUI (Burp CE · ZAP · Firefox) pointed at this target" aria-label="Open desktop GUI">${icon('crown')} Desktop GUI</button>
+                  <button class="hud-btn" id="instExtend" type="button">+15 min</button>
+                  <button class="hud-btn danger" id="instTerminate" type="button">Terminate</button>
+                </div>
+              </div>
+              <div class="launch-msg" id="instMsg" role="status" aria-live="polite"></div>
+            </div>
+          </div>
+          <div class="launch-primary-right">
+            <div class="holo-kicker">DIFFICULTY</div>
+            <div class="launch-levels" role="radiogroup" aria-label="Difficulty">
           ${['low', 'medium', 'high', 'impossible'].map(l => {
             const isImp = l === 'impossible';
             const s = isImp ? (lab.security.impossible || { label: 'Secure reference build' }) : lab.security[l];
@@ -1461,76 +1504,75 @@ class SPA {
             </button>`;
           }).join('')}
         </div>
-        <div class="launch-instance" id="instancePanel">
-          <div class="holo-kicker">TARGET INSTANCE</div>
-          <div class="inst-idle">
-            <p class="inst-hint">Launch a private container for this lab, then open it and capture the flag.</p>
-            <button class="onboard-cta" id="instLaunch" type="button">LAUNCH TARGET</button>
-          </div>
-          <div class="inst-live" hidden>
-            <div class="inst-row">
-              <a class="inst-url" id="instUrl" href="#" target="_blank" rel="noopener">open target ↗</a>
-              <span class="inst-timer" id="instTimer" title="time left">--:--</span>
+          <div class="holo-kicker lab-actions-kicker">LAB ACTIONS</div>
+          <p class="launch-sub">Solve all 3 levels to complete this lab — each awards its own points. <b>Impossible</b> is the secure build: study-only, no flag.</p>
+          <div class="launch-flag">
+            <label class="holo-kicker" for="flagInput">SUBMIT FLAG</label>
+            <div class="flag-row">
+              <input id="flagInput" class="hud-input" autocapitalize="none" autocorrect="off" placeholder="launch a target first" autocomplete="off" spellcheck="false" disabled>
+              <button class="onboard-cta" id="flagSubmit" type="button" disabled>SUBMIT</button>
             </div>
-            <div class="inst-actions">
-              <button class="hud-btn accent" id="instConsole" type="button" title="Open an in-browser terminal (curl, sqlmap, nmap…) pointed at this target" aria-label="Open terminal">${icon('terminal')} Terminal</button>
-              <button class="hud-btn accent" id="instConsoleDesktop" type="button" title="Open a full Linux desktop GUI (Burp CE · ZAP · Firefox) pointed at this target" aria-label="Open desktop GUI">${icon('crown')} Desktop GUI</button>
-              <button class="hud-btn" id="instExtend" type="button">+15 min</button>
-              <button class="hud-btn danger" id="instTerminate" type="button">Terminate</button>
-            </div>
+            <div class="launch-msg" id="flagMsg" role="status" aria-live="polite"></div>
           </div>
-          <div class="launch-msg" id="instMsg" role="status" aria-live="polite"></div>
         </div>
-        <div class="launch-flag">
-          <label class="holo-kicker" for="flagInput">SUBMIT CAPTURED FLAG</label>
-          <div class="flag-row">
-            <input id="flagInput" class="hud-input" autocapitalize="none" autocorrect="off" placeholder="launch a target first" autocomplete="off" spellcheck="false" disabled>
-            <button class="onboard-cta" id="flagSubmit" type="button" disabled>SUBMIT</button>
+        </div>
+        <section class="mission-attacker-console" aria-label="Attacker console">
+          <div id="labsConsoleCard">${this.renderConsolePanel()}</div>
+        </section>
+        <div class="holo-kicker utilities-kicker">MISSION UTILITIES</div>
+        <div class="lab-secondary-panel" id="labSecondaryPanel" hidden>
+          <div class="lab-secondary-header">
+            <span id="labSecondaryTitle">// INTEL</span>
+            <button id="labSecondaryClose" type="button" aria-label="Close panel">×</button>
           </div>
-          <div class="launch-msg" id="flagMsg" role="status" aria-live="polite"></div>
-        </div>
-        <div class="launch-intel">
-          <div class="holo-kicker">INTEL</div>
-          <p class="intel-lead">Stuck? Hints are free. The full step-by-step walkthrough costs <b>${WALKTHROUGH_COST} coins</b> per lab — solve it yourself first to keep your coins.</p>
-          <ol class="intel-hints" id="intelHints"></ol>
-          <div class="intel-actions">
-            <button class="hud-btn" id="hintBtn" type="button">Show a hint</button>
-            <button class="hud-btn" id="walkBtn" type="button">${walkLabel}</button>
-          </div>
-          <p class="intel-coins" id="intelCoins">Balance: <b>${walkCoins ?? '—'}</b> ZAP coins${walkOwned ? ' · walkthrough owned ✓' : ''}</p>
-          <div class="intel-walk" id="intelWalk" hidden></div>
-        </div>
-        <div class="launch-discussion">
-          <button class="holo-kicker discussion-toggle" id="discussionToggle" type="button">
-            // DISCUSSION <span class="discussion-count" id="discussionCount"></span>
-          </button>
-          <div class="discussion-body" id="discussionBody" hidden>
-            <div class="discussion-list" id="discussionList"></div>
-            <div class="comment-input-wrap">
-              <textarea class="comment-input" id="commentInput" placeholder="Add a comment... (use [spoiler] for spoilers)" rows="3" maxlength="2000"></textarea>
-              <div class="comment-input-actions">
-                <span class="comment-char-count"><span id="commentCharCount">0</span>/2000</span>
-                <button class="hud-btn" id="commentPost" type="button">POST</button>
+          <div class="lab-secondary-content" id="labSecondaryContent">
+            <section data-spage="intel">
+              <p class="intel-lead">Stuck? Hints are free. The full step-by-step walkthrough costs <b>${WALKTHROUGH_COST} coins</b> per lab — solve it yourself first to keep your coins.</p>
+              <ol class="intel-hints" id="intelHints"></ol>
+              <div class="intel-actions">
+                <button class="hud-btn" id="hintBtn" type="button">Show a hint</button>
+                <button class="hud-btn" id="walkBtn" type="button">${walkLabel}</button>
               </div>
-              <div class="comment-replying" id="commentReplying" hidden>
-                <span>Replying to <b id="replyingTo"></b></span>
-                <button class="comment-reply-cancel" id="commentReplyCancel" type="button">CANCEL</button>
+              <p class="intel-coins" id="intelCoins">Balance: <b>${walkCoins ?? '—'}</b> ZAP coins${walkOwned ? ' · walkthrough owned ✓' : ''}</p>
+            </section>
+            <section data-spage="walkthrough" hidden>
+              <div class="intel-walk" id="intelWalk" hidden></div>
+              <p class="intel-empty" id="intelWalkEmpty">The walkthrough lives here once unlocked — grab it from the INTEL tab.</p>
+            </section>
+            <section data-spage="discussion" hidden>
+              <div class="discussion-list" id="discussionList"></div>
+              <div class="comment-input-wrap">
+                <textarea class="comment-input" id="commentInput" placeholder="Add a comment... (use [spoiler] for spoilers)" rows="3" maxlength="2000"></textarea>
+                <div class="comment-input-actions">
+                  <span class="comment-char-count"><span id="commentCharCount">0</span>/2000</span>
+                  <button class="hud-btn" id="commentPost" type="button">POST</button>
+                </div>
+                <div class="comment-replying" id="commentReplying" hidden>
+                  <span>Replying to <b id="replyingTo"></b></span>
+                  <button class="comment-reply-cancel" id="commentReplyCancel" type="button">CANCEL</button>
+                </div>
               </div>
-            </div>
+            </section>
+            <section data-spage="challenge" hidden>
+              <div class="holo-kicker">CHALLENGE A FRIEND</div>
+              <div class="challenge-create-form">
+                <div class="challenge-search-wrap">
+                  <input id="challengeUserSearch" class="hud-input challenge-search" enterkeyhint="search" autocapitalize="none" autocorrect="off" placeholder="Search by username..." autocomplete="off" spellcheck="false">
+                  <div class="challenge-search-results" id="challengeSearchResults" hidden></div>
+                </div>
+                <div class="challenge-preview" id="challengePreview" hidden>
+                  <span>Race <b id="challengeTarget"></b> on this lab</span>
+                  <button class="btn btn-accent btn-sm" id="challengeSendBtn" type="button">SEND CHALLENGE</button>
+                </div>
+              </div>
+            </section>
           </div>
         </div>
-        <div class="launch-challenge">
-          <div class="holo-kicker">CHALLENGE A FRIEND</div>
-          <div class="challenge-create-form">
-            <div class="challenge-search-wrap">
-              <input id="challengeUserSearch" class="hud-input challenge-search" enterkeyhint="search" autocapitalize="none" autocorrect="off" placeholder="Search by username..." autocomplete="off" spellcheck="false">
-              <div class="challenge-search-results" id="challengeSearchResults" hidden></div>
-            </div>
-            <div class="challenge-preview" id="challengePreview" hidden>
-              <span>Race <b id="challengeTarget"></b> on this lab</span>
-              <button class="btn btn-accent btn-sm" id="challengeSendBtn" type="button">SEND CHALLENGE</button>
-            </div>
-          </div>
+        <div class="lab-secondary-toolbar" role="group" aria-label="Lab extras">
+          <button type="button" class="secondary-tab hud-btn" data-secondary="intel">INTEL</button>
+          <button type="button" class="secondary-tab hud-btn" data-secondary="walkthrough">WALKTHROUGH</button>
+          <button type="button" class="secondary-tab hud-btn" data-secondary="discussion">DISCUSSION</button>
+          <button type="button" class="secondary-tab hud-btn" data-secondary="challenge">CHALLENGE</button>
         </div>
       </div>`;
     document.body.appendChild(overlay);
@@ -1541,14 +1583,65 @@ class SPA {
       overlay.classList.remove('show');
       document.body.classList.remove('modal-open');
       document.removeEventListener('keydown', onKey);
+      document.removeEventListener('click', onDocClick);
       setTimeout(() => overlay.remove(), 200);
-      // A lab may have been launched/terminated in here → refresh the console's target list.
-      if (this.currentPage === 'labs' && this._labsContainer) this.refreshLabsConsole(this._labsContainer);
     };
-    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      // ESC hierarchy: secondary panel first, then the whole console.
+      const panel = overlay.querySelector('#labSecondaryPanel');
+      if (panel && !panel.hidden) { closeSecondary(); return; }
+      close();
+    };
     document.addEventListener('keydown', onKey);
     overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
     overlay.querySelector('.launch-close').addEventListener('click', close);
+
+    // ── Secondary panel: ONE overlay reusing all four extras. Tabs swap
+    //    the visible page + title; nodes (and their state/handlers) persist.
+    const secPanel = overlay.querySelector('#labSecondaryPanel');
+    const secTitle = overlay.querySelector('#labSecondaryTitle');
+    const secContent = overlay.querySelector('#labSecondaryContent');
+    const secTabs = [...overlay.querySelectorAll('.secondary-tab')];
+    let secReduced = false;
+    const TITLES = { intel: '// INTEL', walkthrough: '// WALKTHROUGH', discussion: '// DISCUSSION', challenge: '// CHALLENGE A FRIEND' };
+    const paintDiscTitle = () => {
+      if (secTitle.dataset.sec === 'discussion') secTitle.textContent = `// DISCUSSION${discTotal ? ` (${discTotal})` : ''}`;
+    };
+    function openSecondary(type) {
+      secReduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      secTitle.dataset.sec = type;
+      secTitle.textContent = TITLES[type] || type;
+      secContent.querySelectorAll('[data-spage]').forEach(pg => { pg.hidden = pg.dataset.spage !== type; });
+      secTabs.forEach(t => t.classList.toggle('is-active', t.dataset.secondary === type));
+      if (type === 'discussion') { paintDiscTitle(); loadDiscussion(); }
+      if (type === 'walkthrough') {
+        overlay.querySelector('#intelWalkEmpty').hidden = walkLoaded;
+        if (walkOwnedNow && !walkLoaded) fetchAndShow();
+      }
+      if (secPanel.hidden) {
+        secPanel.hidden = false;
+        if (!secReduced) requestAnimationFrame(() => requestAnimationFrame(() => secPanel.classList.add('open')));
+        else secPanel.classList.add('open');
+      }
+    }
+    function closeSecondary() {
+      if (secPanel.hidden) return;
+      secPanel.classList.remove('open');
+      secTabs.forEach(t => t.classList.remove('is-active'));
+      if (secReduced) { secPanel.hidden = true; return; }
+      setTimeout(() => { if (!secPanel.classList.contains('open')) secPanel.hidden = true; }, 200);
+    }
+    secTabs.forEach(t => t.addEventListener('click', () => {
+      // Same tab → toggle closed; another tab → swap content in place.
+      if (!secPanel.hidden && secTitle.dataset.sec === t.dataset.secondary) closeSecondary();
+      else openSecondary(t.dataset.secondary);
+    }));
+    overlay.querySelector('#labSecondaryClose').addEventListener('click', (e) => { e.stopPropagation(); closeSecondary(); });
+    // Clicks on the console behind the panel dismiss the panel only.
+    overlay.querySelector('.launch-modal').addEventListener('click', (e) => {
+      if (!secPanel.hidden && !secPanel.contains(e.target) && !e.target.closest('.lab-secondary-toolbar')) closeSecondary();
+    });
 
     // Difficulty selection (scored levels are remembered as the default; the
     // unscored "impossible" study build is not remembered).
@@ -1603,6 +1696,9 @@ class SPA {
         walkEl.hidden = false;
         walkLoaded = true;
         walkBtn.disabled = false; walkBtn.textContent = 'Hide walkthrough';
+        overlay.querySelector('#intelWalkEmpty').hidden = true;
+        // Bought (or already owned) from INTEL → land on the result.
+        openSecondary('walkthrough');
       } catch {
         walkEl.innerHTML = '<p class="intel-empty">Walkthrough not available for this lab yet.</p>';
         walkEl.hidden = false;
@@ -1642,11 +1738,9 @@ class SPA {
       }
     });
 
-    // ── Discussion / Comments ──
-    const discToggle = overlay.querySelector('#discussionToggle');
-    const discBody = overlay.querySelector('#discussionBody');
+    // ── Discussion / Comments (lives in the secondary panel; lazy-loads
+    //    on first open of the DISCUSSION tab, never touching primary layout)
     const discList = overlay.querySelector('#discussionList');
-    const discCount = overlay.querySelector('#discussionCount');
     const commentInput = overlay.querySelector('#commentInput');
     const commentCharCount = overlay.querySelector('#commentCharCount');
     const commentPost = overlay.querySelector('#commentPost');
@@ -1656,6 +1750,7 @@ class SPA {
     let commentsData = [];
     let replyingToId = null;
     let discLoaded = false;
+    let discTotal = 0;
 
     const renderComments = () => {
       const topLevel = commentsData.filter(c => !c.parentId);
@@ -1732,28 +1827,27 @@ class SPA {
             if (data.ok) {
               commentsData = commentsData.filter(c => c.id !== cid && c.parentId !== cid);
               renderComments();
-              discCount.textContent = `(${commentsData.length})`;
+              discTotal = commentsData.length;
+              paintDiscTitle();
             }
           } catch {}
         });
       });
     };
 
-    discToggle.addEventListener('click', async () => {
-      const wasHidden = discBody.hidden;
-      discBody.hidden = !wasHidden;
-      if (wasHidden && !discLoaded) {
-        discList.innerHTML = '<div class="comment-loading">Loading…</div>';
-        try {
-          const res = await fetch(`/api/labs/${lab.id}/comments`, { headers: await authHeaders() });
-          const data = await res.json();
-          if (data.ok) commentsData = data.comments || [];
-        } catch { commentsData = []; }
-        discLoaded = true;
-        renderComments();
-        discCount.textContent = `(${commentsData.length})`;
-      }
-    });
+    async function loadDiscussion() {
+      if (discLoaded) return;
+      discLoaded = true;
+      discList.innerHTML = '<div class="comment-loading">Loading…</div>';
+      try {
+        const res = await fetch(`/api/labs/${lab.id}/comments`, { headers: await authHeaders() });
+        const data = await res.json();
+        if (data.ok) commentsData = data.comments || [];
+      } catch { commentsData = []; }
+      renderComments();
+      discTotal = commentsData.length;
+      paintDiscTitle();
+    }
 
     commentInput.addEventListener('input', () => {
       commentCharCount.textContent = commentInput.value.length;
@@ -1777,7 +1871,8 @@ class SPA {
           replyingToId = null;
           commentReplying.hidden = true;
           renderComments();
-          discCount.textContent = `(${commentsData.length})`;
+          discTotal = commentsData.length;
+          paintDiscTitle();
         } else {
           this.showToast(data.error || 'Failed to post comment.', 'error');
         }
@@ -1855,11 +1950,21 @@ class SPA {
       }
     });
 
-    document.addEventListener('click', (e) => {
+    // Dismiss the user-search dropdown on outside click. Named (not
+    // anonymous) so close() removes it — otherwise every modal open would
+    // stack another document-level listener.
+    const onDocClick = (e) => {
       if (!challengeResults.hidden && !challengeResults.contains(e.target) && e.target !== challengeSearch) {
         challengeResults.hidden = true;
       }
-    });
+    };
+    document.addEventListener('click', onDocClick);
+
+    // Attacker console lives in this modal (moved off the Labs page — one
+    // instance, no duplicates): bind now for instant response, then refresh
+    // once live targets + image status load (re-renders the card, rebinds).
+    this.bindConsolePanel(overlay);
+    this.refreshLabsConsole(overlay);
 
     // ── Target instance lifecycle (launch → open → extend/terminate) ──
     const instMsg = overlay.querySelector('#instMsg');
@@ -1907,12 +2012,14 @@ class SPA {
       stopTimer(); tick(); instTimerId = setInterval(tick, 1000);
       // Show floating overlay with timer + notes (only once per lab session)
       if (!this._foEl || this._foLabId !== lab.id) this._showFloatingOverlay(lab, inst);
+      this.refreshLabsConsole(overlay); // console targets changed → update the in-modal list
     };
     const showIdle = (note) => {
       stopTimer();
       liveView.hidden = true; idleView.hidden = false;
       setFlagEnabled(false);
       if (note) { instMsg.className = 'launch-msg'; instMsg.textContent = note; }
+      this.refreshLabsConsole(overlay); // console targets changed → update the in-modal list
     };
 
     // A GET /instances/current that swallows transient network aborts. Starting a
@@ -3434,8 +3541,9 @@ class SPA {
     } catch { /* keep prior */ }
   }
 
-  // The attacker-console panel (mode toggle + live targets + bare launch). Lives on the Labs
-  // page, under the catalog — you attack the labs you launch, so it sits with them.
+  // The attacker-console panel (mode toggle + live targets + bare launch).
+  // Rendered once per open mission console — the single instance lives in
+  // the modal, so its IDs stay unique and listeners bind exactly once.
   renderConsolePanel() {
     const on = (v) => this.consoleVariant === v;
     return `

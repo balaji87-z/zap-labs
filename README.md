@@ -12,8 +12,8 @@ a per-instance `FLAG{…}`, and submit it back to score points, earn ZAP-coins, 
 
 - **Control plane** — a Node/Express server (`server/`) with a Dockerode-based lab manager that
   launches/reaps hardened containers, plus a service-role scoring + ZAP-coin economy backed by Supabase.
-- **Labs** (`labs/NN-*`) — 13 built vulnerable targets across SQL injection, XSS, access control, and
-  file upload. Each is a Vite+React SPA over a Fastify JSON API, with a 4-tier `SEC_LEVEL` model
+- **Labs** (`labs/NN-*`) — 20 built vulnerable targets across SQL injection, XSS, access control,
+  file upload, path traversal, command injection, SSRF, JWT, and business logic. Each is a Vite+React SPA over a Fastify JSON API, with a 4-tier `SEC_LEVEL` model
   (`low`/`medium`/`high` all solvable + scored; `impossible` is the secure reference).
 - **Front-end** (`index.html`, `js/`, `css/`) — a static multi-page SPA (auth, dashboard, launch
   modal, hints, walkthroughs, leaderboard).
@@ -25,6 +25,11 @@ a per-instance `FLAG{…}`, and submit it back to score points, earn ZAP-coins, 
 | XSS (real Chromium bots) | 06 reflected · 07 stored · 08 DOM · 09 filter-bypass |
 | Access control | 10 IDOR · 11 vertical priv-esc |
 | File upload | 12 unrestricted-upload (SSTI) · 13 content-type-bypass |
+| Path traversal | 14 directory-traversal · 15 null-byte-bypass |
+| Command injection | 16 command-injection · 17 blind-command-injection |
+| SSRF | 18 ssrf-internal-discovery |
+| JWT | 19 jwt-auth-bypass |
+| Business logic | 20 price-manipulation |
 
 ## Prerequisites
 
