@@ -64,7 +64,7 @@ test('sanitizeHistory enforces a combined budget, keeping the tail', () => {
 
 test('default model is the hosted 7B tutor', async () => {
   const { NVIDIA_MODEL, NVIDIA_MAX_TOKENS } = require('./assistant');
-  assert.equal(NVIDIA_MODEL, 'qwen/qwen2.5-7b-instruct');
+  assert.equal(NVIDIA_MODEL, 'mistralai/mistral-7b-instruct-v0.3');
   assert.equal(NVIDIA_MAX_TOKENS, 300);
 });
 
@@ -85,7 +85,7 @@ test('chatComplete sends the bounded OpenAI-compatible request', async () => {
   assert.match(seenUrl, /\/chat\/completions$/);
   assert.equal(seen.stream, false);
   assert.equal(seen.max_tokens, 300);
-  assert.equal(seen.model, 'qwen/qwen2.5-7b-instruct');
+  assert.equal(seen.model, 'mistralai/mistral-7b-instruct-v0.3');
   assert.equal(out.text, 'hi');
   assert.equal(out.promptTokens, 9);
   assert.equal(out.evalTokens, 2);
