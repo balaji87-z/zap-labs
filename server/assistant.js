@@ -1,7 +1,7 @@
-// AI tutor backend (NVIDIA free-tier API, OpenAI-compatible chat completions).
+// AI tutor backend (OpenRouter free-tier models, OpenAI-compatible chat).
 // Two modes share one pipeline: per-lab hints and a general companion chat.
 // History lives client-side; the server is stateless per request. The API key
-// lives in server env only (NVIDIA_API_KEY) and never reaches the client.
+// lives in server env only (OPENROUTER_API_KEY) and never reaches the client.
 //
 // Security posture (mirrors the review findings this repo was hardened under):
 // - Model output is UNTRUSTED input: FLAG{...} can never leave this module —
@@ -10,16 +10,16 @@
 // - The assistant has NO tools: no DB, no exec, no browsing. It can only talk.
 // - Replies render client-side through sanitizeRichHtml, never raw innerHTML.
 // - Authenticated only, per-minute limiter + per-user daily request cap so one
-//   user can't burn the shared free-tier budget (NVIDIA rate-limits the key).
+//   user can't burn the shared free-tier budget (OpenRouter rate-limits :free models).
 
 const LAB_FLAGS = require('./labs');
 const fs = require('fs');
 const path = require('path');
 
-const NVIDIA_API_URL = (process.env.NVIDIA_API_URL || 'https://integrate.api.nvidia.com/v1').replace(/\/$/, '');
-const NVIDIA_API_KEY = process.env.NVIDIA_API_KEY || '';
-const NVIDIA_MODEL = process.env.NVIDIA_MODEL || 'z-ai/glm-5.3-flash';
-const NVIDIA_MAX_TOKENS = Number(process.env.NVIDIA_MAX_TOKENS || 300);
+const OPENROUTER_API_URL = (process.env.OPENROUTER_API_URL || 'https://openrouter.ai/v1').replace(/\/$/, '');
+const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || '';
+const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || 'cohere/north-mini-code:free';
+const ASSISTANT_MAX_TOKENS = Number(process.env.ASSISTANT_MAX_TOKENS || 300);
 const DAILY_REQUEST_CAP = Number(process.env.ASSISTANT_DAILY_REQUESTS || 30);
 const MAX_HISTORY_MESSAGES = 12; // 6 turns max from the client
 const MAX_MESSAGE_CHARS = 1000;
@@ -124,30 +124,37 @@ function buildChatSystem() {
   ].join('\n');
 }
 
-// One NVIDIA chat round (OpenAI-compatible /chat/completions). fetchImpl is
+// One OpenRouter chat round (OpenAI-compatible /chat/completions). fetchImpl is
 // injectable for tests (defaults to global fetch).
 async function chatComplete({ system, messages, fetchImpl = fetch, timeoutMs = LLM_TIMEOUT_MS }) {
-  if (!NVIDIA_API_KEY) throw Object.assign(new Error('tutor not configured — set NVIDIA_API_KEY'), { status: 503 });
+  if (!OPENROUTER_API_KEY) throw Object.assign(new Error('tutor not configured — set OPENROUTER_API_KEY'), { status: 503 });
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const r = await fetchImpl(`${NVIDIA_API_URL}/chat/completions`, {
+    const r = await fetchImpl(`${OPENROUTER_API_URL}/chat/completions`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', Authorization: `Bearer ${NVIDIA_API_KEY}` },
+      headers: {
+        'content-type': 'application/json',
+        Authorization: `Bearer ${OPENROUTER_API_KEY}`,
+        'X-Title': 'ZAP-LABS tutor',
+      },
       body: JSON.stringify({
-        model: NVIDIA_MODEL,
+        model: OPENROUTER_MODEL,
         messages: [{ role: 'system', content: system }, ...messages],
         temperature: 0.7,
-        max_tokens: NVIDIA_MAX_TOKENS,
+        max_tokens: ASSISTANT_MAX_TOKENS,
         stream: false,
       }),
       signal: ctrl.signal,
     });
     if (r.status === 401 || r.status === 403) {
-      throw Object.assign(new Error('tutor auth rejected — check NVIDIA_API_KEY'), { status: 502 });
+      throw Object.assign(new Error('tutor auth rejected — check OPENROUTER_API_KEY'), { status: 502 });
     }
     if (r.status === 429) {
       throw Object.assign(new Error('tutor rate-limited by upstream'), { status: 502 });
+    }
+    if (r.status === 404) {
+      throw Object.assign(new Error(`tutor model not served: ${OPENROUTER_MODEL}`), { status: 502 });
     }
     if (!r.ok) throw Object.assign(new Error(`tutor upstream ${r.status}`), { status: 502 });
     const body = await r.json();
@@ -227,5 +234,5 @@ function makeAssistantUsage({ SUPABASE_URL, SERVICE_KEY }) {
 module.exports = {
   redactFlags, sanitizeHistory, labContext, scrubStaticFlags, buildHintSystem, buildChatSystem,
   chatComplete, makeAssistantUsage, decodeEntities,
-  NVIDIA_MODEL, NVIDIA_MAX_TOKENS, DAILY_REQUEST_CAP, MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS,
+  OPENROUTER_MODEL, ASSISTANT_MAX_TOKENS, DAILY_REQUEST_CAP, MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS,
 };

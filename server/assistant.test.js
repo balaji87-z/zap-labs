@@ -1,7 +1,7 @@
 const { test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 // Must precede requiring ./assistant (it reads env at load).
-process.env.NVIDIA_API_KEY = process.env.NVIDIA_API_KEY || 'test-key';
+process.env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || 'test-key';
 const {
   redactFlags, sanitizeHistory, labContext, scrubStaticFlags, buildHintSystem, buildChatSystem,
   chatComplete, makeAssistantUsage, decodeEntities,
@@ -62,10 +62,10 @@ test('sanitizeHistory enforces a combined budget, keeping the tail', () => {
   assert.ok(out[out.length - 1].content.startsWith('m7-'), 'newest turn survives');
 });
 
-test('default model is the hosted 7B tutor', async () => {
-  const { NVIDIA_MODEL, NVIDIA_MAX_TOKENS } = require('./assistant');
-  assert.equal(NVIDIA_MODEL, 'z-ai/glm-5.3-flash');
-  assert.equal(NVIDIA_MAX_TOKENS, 300);
+test('default model is the free OpenRouter tutor', async () => {
+  const { OPENROUTER_MODEL, ASSISTANT_MAX_TOKENS } = require('./assistant');
+  assert.equal(OPENROUTER_MODEL, 'cohere/north-mini-code:free');
+  assert.equal(ASSISTANT_MAX_TOKENS, 300);
 });
 
 test('chatComplete sends the bounded OpenAI-compatible request', async () => {
@@ -85,7 +85,7 @@ test('chatComplete sends the bounded OpenAI-compatible request', async () => {
   assert.match(seenUrl, /\/chat\/completions$/);
   assert.equal(seen.stream, false);
   assert.equal(seen.max_tokens, 300);
-  assert.equal(seen.model, 'z-ai/glm-5.3-flash');
+  assert.equal(seen.model, 'cohere/north-mini-code:free');
   assert.equal(out.text, 'hi');
   assert.equal(out.promptTokens, 9);
   assert.equal(out.evalTokens, 2);
@@ -94,6 +94,7 @@ test('chatComplete sends the bounded OpenAI-compatible request', async () => {
 test('chatComplete maps auth/rate-limit/empty upstreams distinctly', async () => {
   const mk = (status) => async () => ({ ok: false, status });
   await assert.rejects(chatComplete({ system: 's', messages: [], fetchImpl: mk(401) }), /auth rejected/);
+  await assert.rejects(chatComplete({ system: 's', messages: [], fetchImpl: mk(404) }), /not served/);
   await assert.rejects(chatComplete({ system: 's', messages: [], fetchImpl: mk(429) }), /rate-limited/);
   const empty = async () => ({ ok: true, async json() { return { choices: [] }; } });
   await assert.rejects(chatComplete({ system: 's', messages: [], fetchImpl: empty }), /empty reply/);

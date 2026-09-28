@@ -10,7 +10,7 @@
 process.env.SUPABASE_URL = 'http://sb.test';
 process.env.SUPABASE_SERVICE_KEY = 'svc-test-key';
 process.env.AUTO_TERMINATE_ON_SOLVE = 'false';
-process.env.NVIDIA_API_KEY = 'test-key'; // assistant routes require a configured key
+process.env.OPENROUTER_API_KEY = 'test-key'; // assistant routes require a configured key
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -480,13 +480,13 @@ test('comment upvotes are lab-scoped and exclude self-votes', async () => {
 });
 
 test('AI tutor hint: auth, validation, redaction, and daily cap', async () => {
-  const NVIDIA_HOST = 'integrate.api.nvidia.com';
+  const TUTOR_HOST = 'openrouter.ai';
   const today = new Date().toISOString().slice(0, 10);
   const tutorCalls = [];
   let tutorReply = 'Look at how the input is reflected.';
   const prevFetch = global.fetch;
   global.fetch = async (url, opts = {}) => {
-    if (String(url).includes(NVIDIA_HOST)) {
+    if (String(url).includes(TUTOR_HOST)) {
       tutorCalls.push(JSON.parse(opts.body));
       return {
         ok: true, status: 200,
