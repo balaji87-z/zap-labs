@@ -1,5 +1,7 @@
 const { test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
+// Must precede requiring ./assistant (it reads env at load).
+process.env.NVIDIA_API_KEY = process.env.NVIDIA_API_KEY || 'test-key';
 const {
   redactFlags, sanitizeHistory, labContext, scrubStaticFlags, buildHintSystem, buildChatSystem,
   chatComplete, makeAssistantUsage, decodeEntities,
@@ -60,23 +62,41 @@ test('sanitizeHistory enforces a combined budget, keeping the tail', () => {
   assert.ok(out[out.length - 1].content.startsWith('m7-'), 'newest turn survives');
 });
 
-test('default model is the light 1.5B tutor', async () => {
-  const { OLLAMA_MODEL, OLLAMA_NUM_CTX, OLLAMA_NUM_PREDICT } = require('./assistant');
-  assert.equal(OLLAMA_MODEL, 'qwen2.5:1.5b-instruct-q4_K_M');
-  assert.equal(OLLAMA_NUM_CTX, 2048);
-  assert.equal(OLLAMA_NUM_PREDICT, 150);
+test('default model is the hosted 7B tutor', async () => {
+  const { NVIDIA_MODEL, NVIDIA_MAX_TOKENS } = require('./assistant');
+  assert.equal(NVIDIA_MODEL, 'qwen/qwen2.5-7b-instruct');
+  assert.equal(NVIDIA_MAX_TOKENS, 300);
 });
 
-test('chatComplete sends the latency-bounding options', async () => {
+test('chatComplete sends the bounded OpenAI-compatible request', async () => {
   let seen = null;
-  const fake = async (_url, opts) => {
+  let seenUrl = '';
+  const fake = async (url, opts) => {
+    seenUrl = String(url);
     seen = JSON.parse(opts.body);
-    return { ok: true, async json() { return { message: { content: 'hi' } }; } };
+    return {
+      ok: true,
+      async json() {
+        return { choices: [{ message: { content: 'hi' } }], usage: { prompt_tokens: 9, completion_tokens: 2 } };
+      },
+    };
   };
-  await chatComplete({ system: 's', messages: [], fetchImpl: fake });
-  assert.equal(seen.options.num_predict, 150);
-  assert.equal(seen.options.num_ctx, 2048);
+  const out = await chatComplete({ system: 's', messages: [], fetchImpl: fake });
+  assert.match(seenUrl, /\/chat\/completions$/);
   assert.equal(seen.stream, false);
+  assert.equal(seen.max_tokens, 300);
+  assert.equal(seen.model, 'qwen/qwen2.5-7b-instruct');
+  assert.equal(out.text, 'hi');
+  assert.equal(out.promptTokens, 9);
+  assert.equal(out.evalTokens, 2);
+});
+
+test('chatComplete maps auth/rate-limit/empty upstreams distinctly', async () => {
+  const mk = (status) => async () => ({ ok: false, status });
+  await assert.rejects(chatComplete({ system: 's', messages: [], fetchImpl: mk(401) }), /auth rejected/);
+  await assert.rejects(chatComplete({ system: 's', messages: [], fetchImpl: mk(429) }), /rate-limited/);
+  const empty = async () => ({ ok: true, async json() { return { choices: [] }; } });
+  await assert.rejects(chatComplete({ system: 's', messages: [], fetchImpl: empty }), /empty reply/);
 });
 
 test('labContext exposes scrubbed metadata and no flaggable values', () => {
@@ -111,7 +131,10 @@ test('chatComplete returns text + token counts', async () => {
   const fake = async () => ({
     ok: true,
     async json() {
-      return { message: { content: 'hello there' }, prompt_eval_count: 11, eval_count: 3 };
+      return {
+        choices: [{ message: { content: 'hello there' } }],
+        usage: { prompt_tokens: 11, completion_tokens: 3 },
+      };
     },
   });
   const out = await chatComplete({ system: 's', messages: [], fetchImpl: fake });

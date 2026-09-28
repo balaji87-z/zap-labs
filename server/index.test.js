@@ -10,6 +10,7 @@
 process.env.SUPABASE_URL = 'http://sb.test';
 process.env.SUPABASE_SERVICE_KEY = 'svc-test-key';
 process.env.AUTO_TERMINATE_ON_SOLVE = 'false';
+process.env.NVIDIA_API_KEY = 'test-key'; // assistant routes require a configured key
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -479,17 +480,22 @@ test('comment upvotes are lab-scoped and exclude self-votes', async () => {
 });
 
 test('AI tutor hint: auth, validation, redaction, and daily cap', async () => {
-  const OLLAMA = 'http://127.0.0.1:11434';
+  const NVIDIA_HOST = 'integrate.api.nvidia.com';
   const today = new Date().toISOString().slice(0, 10);
-  const ollamaCalls = [];
-  let ollamaReply = 'Look at how the input is reflected.';
+  const tutorCalls = [];
+  let tutorReply = 'Look at how the input is reflected.';
   const prevFetch = global.fetch;
   global.fetch = async (url, opts = {}) => {
-    if (String(url).startsWith(OLLAMA)) {
-      ollamaCalls.push(JSON.parse(opts.body));
+    if (String(url).includes(NVIDIA_HOST)) {
+      tutorCalls.push(JSON.parse(opts.body));
       return {
         ok: true, status: 200,
-        async json() { return { message: { content: ollamaReply }, prompt_eval_count: 5, eval_count: 7 }; },
+        async json() {
+          return {
+            choices: [{ message: { content: tutorReply } }],
+            usage: { prompt_tokens: 50, completion_tokens: 12 },
+          };
+        },
       };
     }
     return prevFetch(url, opts);
@@ -500,7 +506,7 @@ test('AI tutor hint: auth, validation, redaction, and daily cap', async () => {
     // Unauthenticated: 401, tutor never called.
     let r = await http('/api/assistant/hint', jsonPost(null, { labId: 1 }));
     assert.equal(r.status, 401);
-    assert.equal(ollamaCalls.length, 0);
+    assert.equal(tutorCalls.length, 0);
 
     // Unknown lab: 404.
     r = await http('/api/assistant/hint', jsonPost('good-token', { labId: 9999 }));
@@ -512,7 +518,7 @@ test('AI tutor hint: auth, validation, redaction, and daily cap', async () => {
 
     // Happy path: reply + budget accounting; system prompt names the lab and
     // carries no flaggable value.
-    ollamaCalls.length = 0;
+    tutorCalls.length = 0;
     r = await http('/api/assistant/hint', jsonPost('good-token', {
       labId: 1, level: 2, history: [{ role: 'user', content: 'stuck on low' }],
     }));
@@ -521,27 +527,27 @@ test('AI tutor hint: auth, validation, redaction, and daily cap', async () => {
     assert.equal(b.ok, true);
     assert.equal(b.reply, 'Look at how the input is reflected.');
     assert.equal(typeof b.requestsLeft, 'number');
-    const sys = ollamaCalls[0].messages[0];
+    const sys = tutorCalls[0].messages[0];
     assert.equal(sys.role, 'system');
     assert.match(sys.content, /Credential Stuffing/);
     assert.doesNotMatch(sys.content, /FLAG\{[A-Za-z0-9_]+\}/);
 
     // Model blurts a flag: response is redacted, never passed through.
-    ollamaReply = 'just use FLAG{cred_stuffing_pwned} lol';
+    tutorReply = 'just use FLAG{cred_stuffing_pwned} lol';
     r = await http('/api/assistant/hint', jsonPost('good-token', { labId: 1 }));
     assert.equal(r.status, 200);
     assert.doesNotMatch((await r.json()).reply, /FLAG\{cred_stuffing_pwned\}/);
 
     // Daily cap spent: 429 without calling the tutor.
-    ollamaCalls.length = 0;
+    tutorCalls.length = 0;
     global.__usageState.set(`user-1:${today}`, { requests: 30, tokens: 0 });
     r = await http('/api/assistant/hint', jsonPost('good-token', { labId: 1 }));
     assert.equal(r.status, 429);
-    assert.equal(ollamaCalls.length, 0);
+    assert.equal(tutorCalls.length, 0);
 
     // Companion chat shares the pipeline.
     global.__usageState.clear();
-    ollamaReply = 'Try the XSS labs next.';
+    tutorReply = 'Try the XSS labs next.';
     r = await http('/api/assistant/chat', jsonPost('good-token', { history: [] }));
     assert.equal(r.status, 200);
     assert.equal((await r.json()).reply, 'Try the XSS labs next.');

@@ -1675,10 +1675,10 @@ app.put('/api/labs/:id/notes', async (req, res) => {
   }
 });
 
-// Throttle the AI tutor hard: CPU inference is slow and serial — one user must
-// not monopolize the box. Per-minute limiter here, per-user daily request cap
-// inside the route (assistant_usage table). Unknown/user errors still consume
-// budget only AFTER validation (reserve happens post-validation).
+// Throttle the AI tutor hard: the NVIDIA free tier is rate-limited per key, so
+// one user must not burn the shared budget. Per-minute limiter here, per-user
+// daily request cap inside the route (assistant_usage table). Unknown/user
+// errors still consume budget only AFTER validation (reserve happens post-validation).
 const assistantLimiter = rateLimiter({ windowMs: 60_000, max: 10 });
 
 // ── AI Tutor (self-hosted Ollama) ───────────────────────────────────────────

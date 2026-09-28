@@ -53,31 +53,6 @@ services:
     networks:
       - zaplabs_net
 
-  # Self-hosted AI tutor (Ollama). Serves the small instruction model the
-  # platform's /api/assistant/* routes call. Loopback-bound port ONLY: the
-  # platform runs on the host and reaches it at 127.0.0.1:11434; the ngrok
-  # tunnel forwards :3000 alone, so the model is never publicly reachable.
-  # First run on the Docker host: docker compose up -d ollama &&
-  #   docker exec zaplabs-ollama ollama pull qwen2.5:1.5b-instruct-q4_K_M
-  ollama:
-    image: ollama/ollama
-    container_name: zaplabs-ollama
-    restart: unless-stopped
-    volumes:
-      - ollama-models:/root/.ollama
-    environment:
-      - OLLAMA_NUM_CTX=2048
-      - OLLAMA_KEEP_ALIVE=10m    # unload after 10 idle min — don't pin RAM 24/7
-    # NOTE: OLLAMA_NUM_PREDICT lives in the platform .env (the platform sends it
-    # per request); setting it here would do nothing.
-    ports:
-      - "127.0.0.1:11434:11434"
-    networks:
-      - zaplabs_net
-
-volumes:
-  ollama-models:
-
 # External so it is shared with the lab containers the manager attaches. Create it
 # once with `docker network create zaplabs_net` (the server also auto-creates it in
 # traefik mode on boot).

@@ -1,7 +1,7 @@
-// AI tutor backend (self-hosted). The platform calls a local Ollama daemon
-// (see docker-compose.yml — loopback-bound, never exposed) hosting a small
-// instruction model. Two modes share one pipeline: per-lab hints and a general
-// companion chat. History lives client-side; the server is stateless per request.
+// AI tutor backend (NVIDIA free-tier API, OpenAI-compatible chat completions).
+// Two modes share one pipeline: per-lab hints and a general companion chat.
+// History lives client-side; the server is stateless per request. The API key
+// lives in server env only (NVIDIA_API_KEY) and never reaches the client.
 //
 // Security posture (mirrors the review findings this repo was hardened under):
 // - Model output is UNTRUSTED input: FLAG{...} can never leave this module —
@@ -10,22 +10,22 @@
 // - The assistant has NO tools: no DB, no exec, no browsing. It can only talk.
 // - Replies render client-side through sanitizeRichHtml, never raw innerHTML.
 // - Authenticated only, per-minute limiter + per-user daily request cap so one
-//   user can't monopolize the box (CPU inference is slow and serial).
+//   user can't burn the shared free-tier budget (NVIDIA rate-limits the key).
 
 const LAB_FLAGS = require('./labs');
 const fs = require('fs');
 const path = require('path');
 
-const OLLAMA_URL = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
-const OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'qwen2.5:1.5b-instruct-q4_K_M';
-const OLLAMA_NUM_CTX = Number(process.env.OLLAMA_NUM_CTX || 2048);
-const OLLAMA_NUM_PREDICT = Number(process.env.OLLAMA_NUM_PREDICT || 150);
+const NVIDIA_API_URL = (process.env.NVIDIA_API_URL || 'https://integrate.api.nvidia.com/v1').replace(/\/$/, '');
+const NVIDIA_API_KEY = process.env.NVIDIA_API_KEY || '';
+const NVIDIA_MODEL = process.env.NVIDIA_MODEL || 'qwen/qwen2.5-7b-instruct';
+const NVIDIA_MAX_TOKENS = Number(process.env.NVIDIA_MAX_TOKENS || 300);
 const DAILY_REQUEST_CAP = Number(process.env.ASSISTANT_DAILY_REQUESTS || 30);
 const MAX_HISTORY_MESSAGES = 12; // 6 turns max from the client
 const MAX_MESSAGE_CHARS = 1000;
-const MAX_HISTORY_CHARS = 4000; // combined history budget — keeps small ctx windows safe
-const WRITEUP_CHARS = 4000; // SOLUTION.md context budget for the hint prompt
-const LLM_TIMEOUT_MS = 120000; // cold model load on CPU can take tens of seconds
+const MAX_HISTORY_CHARS = 4000; // combined history budget
+const WRITEUP_CHARS = 6000; // SOLUTION.md context budget for the hint prompt
+const LLM_TIMEOUT_MS = 60000; // hosted API: generous, not CPU-load sized
 
 function decodeEntities(s) {
   return String(s ?? '')
@@ -124,33 +124,39 @@ function buildChatSystem() {
   ].join('\n');
 }
 
-// One Ollama chat round. fetchImpl is injectable for tests (defaults to global fetch).
+// One NVIDIA chat round (OpenAI-compatible /chat/completions). fetchImpl is
+// injectable for tests (defaults to global fetch).
 async function chatComplete({ system, messages, fetchImpl = fetch, timeoutMs = LLM_TIMEOUT_MS }) {
+  if (!NVIDIA_API_KEY) throw Object.assign(new Error('tutor not configured — set NVIDIA_API_KEY'), { status: 503 });
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const r = await fetchImpl(`${OLLAMA_URL}/api/chat`, {
+    const r = await fetchImpl(`${NVIDIA_API_URL}/chat/completions`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', Authorization: `Bearer ${NVIDIA_API_KEY}` },
       body: JSON.stringify({
-        model: OLLAMA_MODEL,
+        model: NVIDIA_MODEL,
         messages: [{ role: 'system', content: system }, ...messages],
+        temperature: 0.7,
+        max_tokens: NVIDIA_MAX_TOKENS,
         stream: false,
-        // num_predict caps reply length: on throttled CPUs generation is the
-        // slow part, so this bounds worst-case latency per call. Replies stay
-        // useful because prompts demand <150 words.
-        options: { num_ctx: OLLAMA_NUM_CTX, num_predict: OLLAMA_NUM_PREDICT },
       }),
       signal: ctrl.signal,
     });
+    if (r.status === 401 || r.status === 403) {
+      throw Object.assign(new Error('tutor auth rejected — check NVIDIA_API_KEY'), { status: 502 });
+    }
+    if (r.status === 429) {
+      throw Object.assign(new Error('tutor rate-limited by upstream'), { status: 502 });
+    }
     if (!r.ok) throw Object.assign(new Error(`tutor upstream ${r.status}`), { status: 502 });
     const body = await r.json();
-    const text = body?.message?.content;
+    const text = body?.choices?.[0]?.message?.content;
     if (typeof text !== 'string' || !text.trim()) throw Object.assign(new Error('tutor empty reply'), { status: 502 });
     return {
       text,
-      promptTokens: Number(body?.prompt_eval_count || 0),
-      evalTokens: Number(body?.eval_count || 0),
+      promptTokens: Number(body?.usage?.prompt_tokens || 0),
+      evalTokens: Number(body?.usage?.completion_tokens || 0),
     };
   } catch (e) {
     if (e.name === 'AbortError') throw Object.assign(new Error('tutor timed out'), { status: 504 });
@@ -214,5 +220,5 @@ function makeAssistantUsage({ SUPABASE_URL, SERVICE_KEY }) {
 module.exports = {
   redactFlags, sanitizeHistory, labContext, scrubStaticFlags, buildHintSystem, buildChatSystem,
   chatComplete, makeAssistantUsage, decodeEntities,
-  OLLAMA_MODEL, OLLAMA_NUM_CTX, OLLAMA_NUM_PREDICT, DAILY_REQUEST_CAP, MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS,
+  NVIDIA_MODEL, NVIDIA_MAX_TOKENS, DAILY_REQUEST_CAP, MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS,
 };
