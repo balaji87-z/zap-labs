@@ -108,3 +108,40 @@ test('getState returns balance + owned unlocks', async () => {
   assert.equal(state.coins, STARTING_COINS - 100);
   assert.deepEqual(state.unlocks.sort(), [1, 2]);
 });
+
+test('concurrent awards never lose an update', async () => {
+  installFakeSupabase();
+  const w = wallet();
+  await w.ensureWallet('u4');
+  const results = await Promise.all([w.award('u4', 10), w.award('u4', 10)]);
+  assert.deepEqual([...results].sort((a, b) => a - b), [STARTING_COINS + 10, STARTING_COINS + 20]);
+  assert.equal(await w.ensureWallet('u4'), STARTING_COINS + 20);
+});
+
+test('concurrent unlocks of different labs cannot double-spend the same funds', async () => {
+  installFakeSupabase();
+  const w = wallet();
+  await w.ensureWallet('u5');
+  await w.award('u5', -(STARTING_COINS - 60)); // leave exactly 60 (covers ONE 50-coin unlock)
+  const [a, b] = await Promise.all([
+    w.purchaseUnlock('u5', 11, 50),
+    w.purchaseUnlock('u5', 12, 50),
+  ]);
+  const oks = [a, b].filter((r) => r.ok);
+  const refused = [a, b].filter((r) => !r.ok);
+  assert.equal(oks.length, 1, 'exactly one unlock succeeds');
+  assert.equal(refused.length, 1);
+  assert.equal(refused[0].insufficient, true);
+  assert.equal(await w.ensureWallet('u5'), 10, 'balance never goes negative');
+  const owned = await w.getState('u5');
+  assert.equal(owned.unlocks.length, 1, 'exactly one walkthrough granted');
+});
+
+test('per-request wallet instances share the same per-user serialization', async () => {
+  installFakeSupabase();
+  const w1 = wallet();
+  const w2 = wallet(); // e.g. the quiz route's old per-request mint — must not bypass
+  await w1.ensureWallet('u6');
+  await Promise.all([w1.award('u6', 10), w2.award('u6', 10)]);
+  assert.equal(await w1.ensureWallet('u6'), STARTING_COINS + 20);
+});

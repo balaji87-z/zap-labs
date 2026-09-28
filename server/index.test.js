@@ -20,6 +20,26 @@ function makeDelegatingFetch(realFetch) {
   const wallets = new Map();
   const roles = { 'user-1': 'student', 'admin-1': 'admin' };
   const tokenToUser = { 'good-token': 'user-1', 'admin-token': 'admin-1' };
+  // Clan forum fixture: user-1 leads clan-B; m1 belongs to clan-A (owner user-2),
+  // m2 belongs to clan-A (owner user-1). Reset by the clan-scope test.
+  const clanState = {
+    members: new Map([['B:user-1', 'leader']]),
+    messages: new Map([
+      ['m1', { user_id: 'user-2', clan_id: 'A', content: 'a-secret', pinned: false }],
+      ['m2', { user_id: 'user-1', clan_id: 'A', content: 'mine', pinned: false }],
+    ]),
+  };
+  global.__clanState = clanState; // resettable fixture for the clan-scope test
+  // Comments fixture: c1 (lab 1, user-2), c2 (lab 2, user-2), c3 (lab 1, user-1).
+  const commentState = {
+    comments: new Map([
+      ['c1', { user_id: 'user-2', lab_id: 1 }],
+      ['c2', { user_id: 'user-2', lab_id: 2 }],
+      ['c3', { user_id: 'user-1', lab_id: 1 }],
+    ]),
+    upvotes: new Set(),
+  };
+  global.__commentState = commentState;
   const resp = (status, obj) => ({
     ok: status >= 200 && status < 300, status,
     async json() { return obj; }, async text() { return JSON.stringify(obj); },
@@ -30,22 +50,78 @@ function makeDelegatingFetch(realFetch) {
     const u = new URL(url);
     const method = (opts.method || 'GET').toUpperCase();
     const auth = String(opts.headers?.Authorization || opts.headers?.authorization || '');
+    const eq = (k) => (u.searchParams.get(k) || '').replace('eq.', '');
 
     if (u.pathname === '/auth/v1/user') {
       const uid = tokenToUser[auth.replace('Bearer ', '')];
       return uid ? resp(200, { id: uid }) : resp(401, {});
     }
     const table = u.pathname.split('/').pop();
-    const uid = (u.searchParams.get('user_id') || '').replace('eq.', '');
-    const idParam = (u.searchParams.get('id') || '').replace('eq.', '');
+    const uid = eq('user_id');
+    const idParam = eq('id');
     if (table === 'users') return resp(200, [{ role: roles[idParam] || 'student' }]);
     if (table === 'user_progress') return method === 'GET' ? resp(200, []) : resp(204, null);
+    // Clan forum state, honoring PostgREST eq filters (incl. clan_id scope).
+    if (table === 'clan_members') {
+      const rows = [...clanState.members]
+        .filter(([k]) => (!eq('clan_id') || k.startsWith(`${eq('clan_id')}:`)) && (!uid || k.endsWith(`:${uid}`)))
+        .map(([, role]) => ({ role }));
+      return resp(200, rows);
+    }
+    if (table === 'clan_messages') {
+      const byId = eq('id'), byClan = eq('clan_id');
+      const match = ([id, m]) => (!byId || id === byId) && (!byClan || m.clan_id === byClan);
+      if (method === 'GET') {
+        return resp(200, [...clanState.messages].filter(match).map(([id, m]) => ({ id, ...m })));
+      }
+      if (method === 'PATCH') {
+        const b = JSON.parse(opts.body);
+        for (const [id, m] of [...clanState.messages].filter(match)) clanState.messages.set(id, { ...m, ...b });
+        return resp(200, []);
+      }
+      if (method === 'DELETE') {
+        for (const [id] of [...clanState.messages].filter(match)) clanState.messages.delete(id);
+        return resp(204, null);
+      }
+    }
     if (table === 'user_wallet') {
       if (method === 'GET') return wallets.has(uid) ? resp(200, [{ coins: wallets.get(uid) }]) : resp(200, []);
       if (method === 'POST') { const b = JSON.parse(opts.body); wallets.set(b.user_id, b.coins); return resp(201, null); }
       if (method === 'PATCH') { const b = JSON.parse(opts.body); wallets.set(uid, b.coins); return resp(204, null); }
     }
     if (table === 'user_unlocks') return method === 'GET' ? resp(200, []) : resp(201, null);
+    if (table === 'lab_notes') {
+      if (method === 'GET') return resp(200, []);
+      return resp(201, null);
+    }
+    // Lab comments + upvotes, honoring eq filters.
+    if (table === 'lab_comments') {
+      const rows = [...commentState.comments]
+        .filter(([id, c]) => (!eq('id') || id === eq('id')) && (!eq('lab_id') || String(c.lab_id) === eq('lab_id')))
+        .map(([id, c]) => ({ id, ...c }));
+      return resp(200, rows);
+    }
+    if (table === 'lab_comment_upvotes') {
+      if (method === 'GET') {
+        const rows = [...commentState.upvotes]
+          .filter((k) => (!eq('comment_id') || k.endsWith(`:${eq('comment_id')}`)) && (!uid || k.startsWith(`${uid}:`)))
+          .map((k) => { const [u, c] = k.split(':'); return { user_id: u, comment_id: c }; });
+        return resp(200, rows);
+      }
+      if (method === 'POST') {
+        const b = JSON.parse(opts.body);
+        commentState.upvotes.add(`${b.user_id}:${b.comment_id}`);
+        return resp(201, null);
+      }
+      if (method === 'DELETE') {
+        for (const k of [...commentState.upvotes]) {
+          if ((!eq('comment_id') || k.endsWith(`:${eq('comment_id')}`)) && (!uid || k.startsWith(`${uid}:`))) {
+            commentState.upvotes.delete(k);
+          }
+        }
+        return resp(204, null);
+      }
+    }
     return resp(404, {});
   };
 }
@@ -54,12 +130,17 @@ let server, base, realFetch, manager;
 const http = (path, opts) => realFetch(`${base}${path}`, opts);
 const bearer = (t) => ({ Authorization: `Bearer ${t}` });
 const jsonPost = (t, body) => ({ method: 'POST', headers: { 'content-type': 'application/json', ...(t ? bearer(t) : {}) }, body: JSON.stringify(body) });
+const jsonPut = (t, body) => ({ method: 'PUT', headers: { 'content-type': 'application/json', ...(t ? bearer(t) : {}) }, body: JSON.stringify(body) });
 
 before(async () => {
   realFetch = global.fetch;
   global.fetch = makeDelegatingFetch(realFetch);
   manager = require('./lab-manager/manager');
-  manager.instanceMeta = async () => null; // no live instance → static-flag fallback
+  // Live instance holding each lab's static flag (simulates launched containers;
+  // per the fail-closed submit rule, container labs REQUIRE a live instance —
+  // static flags alone must NOT score). Individual tests override this to null
+  // to assert the rejection path.
+  manager.instanceMeta = async (_userId, labId) => ({ flag: LAB_FLAGS[labId]?.flag, level: 'low' });
   manager.terminate = async () => true;
   manager.listInstances = async () => [{ labId: 1, userId: 'user-1', level: 'low', status: 'running', expiresAt: Date.now() + 60000 }];
   const app = require('./index');
@@ -103,6 +184,20 @@ test('POST /submit with a wrong flag returns ok:false', async () => {
   assert.match(b.error, /incorrect/i);
 });
 
+test('daily bonus doubles coins but leaves points base everywhere', async () => {
+  const { getDailyChallenge, todayStr } = require('./daily');
+  const { coinsForLevels } = require('./coins');
+  const dailyLab = getDailyChallenge(todayStr());
+  assert.ok(dailyLab, 'there is a daily lab today');
+  const r = await http(`/api/labs/${dailyLab}/submit`, jsonPost('good-token', { flag: LAB_FLAGS[dailyLab].flag }));
+  const b = await r.json();
+  assert.equal(b.ok, true);
+  assert.equal(b.dailyBonus, true);
+  // One low level solved: base award is the lab's low-level points — NOT doubled.
+  assert.equal(b.awarded, 3, 'points stay base (leaderboard/season/clan agree)');
+  assert.equal(b.coinsAwarded, coinsForLevels(['low']) * 2, 'coins carry the 2x bonus');
+});
+
 test('POST /submit with the correct flag scores points and awards coins', async () => {
   const r = await http('/api/labs/1/submit', jsonPost('good-token', { flag: LAB_FLAGS[1].flag }));
   const b = await r.json();
@@ -110,6 +205,29 @@ test('POST /submit with the correct flag scores points and awards coins', async 
   assert.ok(b.awarded > 0, 'awards points');
   assert.equal(typeof b.coins, 'number');
   assert.equal(b.title, LAB_FLAGS[1].title);
+});
+
+test('POST /submit with no live instance rejects even the static flag', async () => {
+  const live = manager.instanceMeta;
+  manager.instanceMeta = async () => null; // never launched → no instance
+  try {
+    const r = await http('/api/labs/1/submit', jsonPost('good-token', { flag: LAB_FLAGS[1].flag }));
+    assert.equal(r.status, 400);
+    const b = await r.json();
+    assert.equal(b.ok, false);
+    assert.match(b.error, /launch/i);
+  } finally {
+    manager.instanceMeta = live;
+  }
+});
+
+test('allowDev routes are fail-closed when configured: bad token is 401', async () => {
+  // POST /api/labs/:id/comments uses allowDev:true for local dev, but with
+  // SUPABASE_SERVICE_KEY set (CONFIGURED=true, as in this suite) an invalid
+  // token must NOT yield a dev identity — otherwise every allowDev route is
+  // effectively anonymous. Pre-fix this returned 400/201 (dev user); now 401.
+  const r = await http('/api/labs/1/comments', jsonPost('bad-token', { content: 'hi' }));
+  assert.equal(r.status, 401);
 });
 
 test('GET /api/admin/overview: 401 unauth, 403 non-admin, 200 admin', async () => {
@@ -127,6 +245,231 @@ test('GET /api/wallet returns the balance for an authed user', async () => {
   const b = await r.json();
   assert.equal(b.ok, true);
   assert.equal(typeof b.coins, 'number');
+});
+
+test('GET /no-such-page serves the branded 404 page', async () => {
+  const r = await http('/no-such-page');
+  assert.equal(r.status, 404);
+  assert.match(r.headers.get('content-type') || '', /text\/html/);
+  const body = await r.text();
+  assert.match(body, /data-404="zap-labs"/);
+  assert.match(body, /ENTER ZAP-LABS/);
+});
+
+test('GET /api/no-such-route is a JSON 404', async () => {
+  const r = await http('/api/no-such-route');
+  assert.equal(r.status, 404);
+  assert.deepEqual(await r.json(), { ok: false, error: 'Not found' });
+});
+
+test('sensitive repo paths are not served statically (indistinguishable 404s)', async () => {
+  const denied = [
+    '/server/labs.js',
+    '/server/index.js',
+    '/labs/01-credential-stuffing/SOLUTION.md',
+    '/supabase_setup.sql',
+    '/package.json',
+    '/package-lock.json',
+    '/docker-compose.yml',
+    '/start.sh',
+    '/README.md',
+    '/node_modules/express/package.json',
+  ];
+  for (const p of denied) {
+    const r = await http(p);
+    assert.equal(r.status, 404, `expected 404 for ${p}`);
+    assert.doesNotMatch(await r.text(), /FLAG\{/, `no flag leak via ${p}`);
+  }
+});
+
+test('public web surface is still served', async () => {
+  for (const p of ['/index.html', '/app.html', '/css/tokens.css', '/js/app-spa.js', '/favicon.svg']) {
+    const r = await http(p);
+    assert.equal(r.status, 200, `expected 200 for ${p}`);
+  }
+});
+
+test('platform responses carry baseline security headers', async () => {
+  const r = await http('/index.html');
+  assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(r.headers.get('x-frame-options'), 'SAMEORIGIN');
+  assert.match(r.headers.get('content-security-policy') || '', /frame-ancestors 'self'/);
+  assert.match(r.headers.get('content-security-policy') || '', /object-src 'none'/);
+  assert.equal(r.headers.get('x-powered-by'), null);
+  const api = await http('/api/no-such-route');
+  assert.equal(api.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(api.headers.get('x-powered-by'), null);
+});
+
+test('lab proxy strips caller credentials and enforces ownership', async () => {
+  // Stub http.request (the proxy's upstream call) to capture what would reach
+  // the lab container — no sockets needed, deterministic in any environment.
+  const httpMod = require('http');
+  const { Readable } = require('stream');
+  const realRequest = httpMod.request;
+  let captured = null;
+  httpMod.request = (opts, cb) => {
+    captured = opts;
+    const res = new Readable({ read() {} });
+    res.statusCode = 200;
+    // Hostile lab: tries to plant a cookie on the platform origin and rewrite framing.
+    res.headers = {
+      'content-type': 'text/plain',
+      'set-cookie': ['evil=1; Path=/'],
+      'x-frame-options': 'ALLOWALL',
+      'access-control-allow-origin': '*',
+    };
+    process.nextTick(() => { cb(res); res.push('lab-ok'); res.push(null); });
+    return { on() {}, setHeader() {}, end() {} };
+  };
+  const realFind = manager.findByToken;
+  manager.findByToken = async () => ({ userId: 'user-1', labId: 1, ip: '10.9.9.9' });
+  try {
+    // Owner's session: proxied, but Authorization + Cookie never reach the lab.
+    captured = null;
+    let r = await realFetch(`${base}/api/labs/proxy/TOK123/`, {
+      headers: { Authorization: 'Bearer good-token', Cookie: 'sess=abc' },
+    });
+    assert.equal(r.status, 200);
+    assert.equal(await r.text(), 'lab-ok');
+    assert.ok(captured, 'upstream request must be issued');
+    assert.ok(!('authorization' in captured.headers), 'Authorization must not reach the lab');
+    assert.ok(!('cookie' in captured.headers), 'Cookie must not reach the lab');
+    // …and the lab's hostile response headers never land on the platform origin.
+    assert.equal(r.headers.get('set-cookie'), null, 'lab must not plant platform cookies');
+    assert.ok(!(r.headers.get('access-control-allow-origin') || '').includes('*'));
+    assert.equal(r.headers.get('x-frame-options'), 'SAMEORIGIN', 'platform framing policy wins');
+
+    // Capability path (plain link navigation, no session): still proxied.
+    captured = null;
+    r = await realFetch(`${base}/api/labs/proxy/TOK123/`);
+    assert.equal(r.status, 200);
+    assert.ok(captured, 'capability path must still proxy');
+
+    // A DIFFERENT authenticated user: denied without touching the lab.
+    captured = null;
+    r = await realFetch(`${base}/api/labs/proxy/TOK123/`, {
+      headers: { Authorization: 'Bearer admin-token' },
+    });
+    assert.equal(r.status, 403);
+    assert.equal(captured, null);
+
+    // Unknown token: 404.
+    manager.findByToken = async () => null;
+    r = await realFetch(`${base}/api/labs/proxy/NOPE/`);
+    assert.equal(r.status, 404);
+  } finally {
+    manager.findByToken = realFind;
+    httpMod.request = realRequest;
+  }
+});
+
+test('clan message ops are clan-scoped (no cross-clan leader reach)', async () => {
+  const reset = () => {
+    global.__clanState.members = new Map([['B:user-1', 'leader']]);
+    global.__clanState.messages = new Map([
+      ['m1', { user_id: 'user-2', clan_id: 'A', content: 'a-secret', pinned: false }],
+      ['m2', { user_id: 'user-1', clan_id: 'A', content: 'mine', pinned: false }],
+    ]);
+  };
+  // Leader of clan-B cannot DELETE clan-A's message through clan-B's URL.
+  reset();
+  let r = await http('/api/clans/B/messages/m1', { method: 'DELETE', headers: bearer('good-token') });
+  assert.equal(r.status, 404);
+  assert.ok(global.__clanState.messages.has('m1'), 'cross-clan delete must not remove the message');
+
+  // Leader of clan-B cannot PIN clan-A's message through clan-B's URL.
+  reset();
+  r = await http('/api/clans/B/messages/m1/pin', { method: 'POST', headers: bearer('good-token') });
+  assert.equal(r.status, 404);
+  assert.equal(global.__clanState.messages.get('m1').pinned, false);
+
+  // Owner cannot EDIT their message through the WRONG clan's URL…
+  reset();
+  r = await http('/api/clans/B/messages/m2', {
+    method: 'PATCH', headers: { 'content-type': 'application/json', ...bearer('good-token') },
+    body: JSON.stringify({ content: 'hijacked' }),
+  });
+  assert.equal(r.status, 404);
+  assert.equal(global.__clanState.messages.get('m2').content, 'mine');
+
+  // …but CAN through the right one.
+  r = await http('/api/clans/A/messages/m2', {
+    method: 'PATCH', headers: { 'content-type': 'application/json', ...bearer('good-token') },
+    body: JSON.stringify({ content: 'edited' }),
+  });
+  assert.equal(r.status, 200);
+  assert.equal(global.__clanState.messages.get('m2').content, 'edited');
+});
+
+test('API writes are rate-limited (429 after the window cap)', async () => {
+  const key = 'rl-write-probe'; // its own bucket → independent of the other tests
+  let first = null, sawLimit = false;
+  for (let i = 0; i < 130; i++) {
+    const r = await http('/api/clans/B/messages/read', { method: 'POST', headers: bearer(key) });
+    if (i === 0) first = r.status;
+    if (r.status === 429) { sawLimit = true; break; }
+  }
+  assert.equal(first, 401, 'pre-budget requests still reach the handler (bad token → 401)');
+  assert.equal(sawLimit, true);
+});
+
+test('title equip requires ownership (valid-but-unearned is 403)', async () => {
+  const put = (body) => http('/api/users/title', jsonPut('good-token', body));
+  // Unknown key: 400.
+  assert.equal((await put({ title: 'title_hax' })).status, 400);
+  // Valid key, nothing earned (fake progress is empty): 403.
+  let r = await put({ title: 'title_zero_day' });
+  assert.equal(r.status, 403);
+  // Unequip (null) always works.
+  r = await put({ title: null });
+  assert.equal(r.status, 200);
+});
+
+test('comment upvotes are lab-scoped and exclude self-votes', async () => {
+  global.__commentState.upvotes = new Set();
+
+  // Legit vote: another user's comment in the right lab.
+  let r = await http('/api/labs/1/comments/c1/upvote', { method: 'POST', headers: bearer('good-token') });
+  assert.equal(r.status, 200);
+  let b = await r.json();
+  assert.equal(b.upvoted, true);
+  assert.equal(b.count, 1);
+
+  // Toggling off works.
+  r = await http('/api/labs/1/comments/c1/upvote', { method: 'POST', headers: bearer('good-token') });
+  assert.equal((await r.json()).count, 0);
+
+  // Wrong lab in the URL: not found, no vote recorded.
+  r = await http('/api/labs/2/comments/c1/upvote', { method: 'POST', headers: bearer('good-token') });
+  assert.equal(r.status, 404);
+  assert.equal(global.__commentState.upvotes.size, 0);
+
+  // Own comment: refused.
+  r = await http('/api/labs/1/comments/c3/upvote', { method: 'POST', headers: bearer('good-token') });
+  assert.equal(r.status, 403);
+
+  // Nonexistent comment: not found.
+  r = await http('/api/labs/1/comments/nope/upvote', { method: 'POST', headers: bearer('good-token') });
+  assert.equal(r.status, 404);
+});
+
+test('notes are size-bounded (oversized content rejected)', async () => {
+  const big = 'x'.repeat(50001);
+  const r = await http('/api/labs/1/notes', jsonPut('good-token', { content: big }));
+  assert.equal(r.status, 400);
+  const ok = await http('/api/labs/1/notes', jsonPut('good-token', { content: '<b>hello</b>' }));
+  assert.equal(ok.status, 200);
+  assert.equal((await ok.json()).ok, true);
+});
+
+test('username oracle is rate-limited (429 after the window cap)', async () => {
+  let sawLimit = false;
+  for (let i = 0; i < 35; i++) {
+    const r = await http('/api/users/username/check?username=probeuser');
+    if (r.status === 429) { sawLimit = true; break; }
+  }
+  assert.equal(sawLimit, true);
 });
 
 test('POST /submit is rate-limited (429 after the window cap)', async () => {

@@ -65,7 +65,8 @@ module.exports = function attackerRoutes(resolveUserId) {
       }
       if (e.code === 'CAP_GLOBAL')
         return res.status(429).json({ ok: false, error: e.message });
-      return res.status(500).json({ ok: false, error: e.message || 'Launch failed' });
+      // Generic fallthrough — daemon errors can name host paths/images.
+      return res.status(500).json({ ok: false, error: 'Launch failed' });
     }
   });
 

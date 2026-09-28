@@ -1,8 +1,17 @@
 // Server-side ZAP-coin store — all coin reads/writes use the SERVICE ROLE (bypasses
 // RLS) so the client can never mint or spend coins. Mirrors the REST pattern the
-// submit control plane uses for user_progress. Balances are read-modify-write: fine
-// for a per-user balance under this platform's concurrency (no cross-user contention).
+// submit control plane uses for user_progress.
+//
+// Concurrency: every coin MUTATION is serialized per user through a process-wide
+// keyed mutex. Without it, two concurrent solves/unlocks interleave read-modify-write
+// (lost update → free coins or negative balances). Single-process control plane, so an
+// in-memory mutex is correct (same rationale as server/locks.js); it lives at module
+// scope — NOT per makeWallet instance — because some routes mint a fresh instance per
+// request, which must not bypass the serialization.
 const { STARTING_COINS } = require('./coins');
+const { makeKeyedMutex } = require('./locks');
+
+const coinMutex = makeKeyedMutex();
 
 module.exports = function makeWallet({ SUPABASE_URL, SERVICE_KEY }) {
   const base = `${SUPABASE_URL}/rest/v1`;
@@ -31,7 +40,13 @@ module.exports = function makeWallet({ SUPABASE_URL, SERVICE_KEY }) {
   }
 
   // Add (or subtract, with a negative delta) coins; returns the new balance.
+  // Serialized per user — concurrent solves/quiz awards must not lose updates.
   async function award(userId, delta) {
+    return coinMutex(userId, () => awardLocked(userId, delta));
+  }
+
+  // The unlocked inner step (caller already holds the per-user mutex).
+  async function awardLocked(userId, delta) {
     const coins = await ensureWallet(userId);
     const next = coins + delta;
     const w = await fetch(`${base}/user_wallet?user_id=eq.${userId}`, {
@@ -64,27 +79,32 @@ module.exports = function makeWallet({ SUPABASE_URL, SERVICE_KEY }) {
   }
 
   // Buy a lab's walkthrough. Idempotent (already-owned never charges again) and
-  // guarded against negative balance. The unlock row's PK makes a double-click safe:
-  // only the insert that actually creates the row charges the coins.
+  // guarded against negative balance. Serialized per user: two concurrent unlocks
+  // of DIFFERENT labs can't both pass the balance check on the same funds (the
+  // unlock row's PK only guards double-purchases of the SAME lab).
+  // The unlock row's PK makes a same-lab double-click safe: only the insert that
+  // actually creates the row charges the coins.
   async function purchaseUnlock(userId, labId, cost) {
-    if (await isUnlocked(userId, labId)) {
-      return { ok: true, alreadyUnlocked: true, coins: await ensureWallet(userId) };
-    }
-    const coins = await ensureWallet(userId);
-    if (coins < cost) return { ok: false, insufficient: true, coins };
+    return coinMutex(userId, async () => {
+      if (await isUnlocked(userId, labId)) {
+        return { ok: true, alreadyUnlocked: true, coins: await ensureWallet(userId) };
+      }
+      const coins = await ensureWallet(userId);
+      if (coins < cost) return { ok: false, insufficient: true, coins };
 
-    const ins = await fetch(`${base}/user_unlocks`, {
-      method: 'POST',
-      headers: { ...h, Prefer: 'return=minimal' },
-      body: JSON.stringify({ user_id: userId, lab_id: labId }),
+      const ins = await fetch(`${base}/user_unlocks`, {
+        method: 'POST',
+        headers: { ...h, Prefer: 'return=minimal' },
+        body: JSON.stringify({ user_id: userId, lab_id: labId }),
+      });
+      if (ins.status === 409) { // raced another purchase — already owned, don't charge
+        return { ok: true, alreadyUnlocked: true, coins };
+      }
+      if (!ins.ok) throw new Error(`unlock insert ${ins.status}: ${await ins.text()}`);
+
+      const next = await awardLocked(userId, -cost);
+      return { ok: true, alreadyUnlocked: false, coins: next };
     });
-    if (ins.status === 409) { // raced another purchase — already owned, don't charge
-      return { ok: true, alreadyUnlocked: true, coins };
-    }
-    if (!ins.ok) throw new Error(`unlock insert ${ins.status}: ${await ins.text()}`);
-
-    const next = await award(userId, -cost);
-    return { ok: true, alreadyUnlocked: false, coins: next };
   }
 
   return { ensureWallet, award, listUnlocks, isUnlocked, getState, purchaseUnlock };

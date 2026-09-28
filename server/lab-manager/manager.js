@@ -99,7 +99,9 @@ function genFlag(labId) {
   return `FLAG{${slugFor(labId)}_${crypto.randomBytes(16).toString('hex')}}`;
 }
 function genToken() {
-  return crypto.randomBytes(5).toString('hex');
+  // 128-bit proxy capability: the token is the ONLY auth on the proxy route for
+  // plain browser navigations (no Authorization header), so 40-bit was enumerable.
+  return crypto.randomBytes(16).toString('hex');
 }
 
 async function imageExists(image) {
@@ -213,7 +215,10 @@ async function buildRouting(labId, allContainers) {
     await ensureNetwork();
     const token = genToken();
     const host = `lab-${labId}-${token}.${LAB_DOMAIN}`;
-    const router = `lab-${labId}-${token}`;
+    // Router name is decoupled from the proxy token: the token must appear only
+    // in the proxy URL path + container label, never in routable names (Traefik
+    // dashboard, Host rules, and CT logs for per-host certs all leak names).
+    const router = `lab-${labId}-${crypto.randomBytes(4).toString('hex')}`;
     const _appUrl = process.env.APP_URL || `http://localhost:${process.env.PORT || 3000}`;
     const url = `/api/labs/proxy/${token}/`;
     return {
@@ -371,6 +376,14 @@ async function launchLocked(userId, labId, level) {
           'zaplabs.user': String(userId),
           'zaplabs.lab': String(labId),
           'zaplabs.level': lvl,
+          // ACCEPTED RISK (documented): the per-instance flag lives in a container
+          // label so the control plane can score without exec'ing into the box.
+          // Labels are visible to anyone with Docker API access (docker inspect,
+          // Traefik dashboard) — i.e. the HOST OPERATOR, never lab tenants: tenants
+          // have no socket mount, no API route, and (with lab-tenants-firewall.sh
+          // applied) no L2 path to another container's metadata. If the operator
+          // set is ever untrusted, move flags to per-instance files fetched over
+          // the container network instead.
           'zaplabs.flag': flag,
           'zaplabs.url': routing.url,
           'zaplabs.expires': String(expiresAt),
@@ -381,12 +394,16 @@ async function launchLocked(userId, labId, level) {
         HostConfig: {
           ...routing.hostConfig,
           Memory: rt.memoryMb * 1024 * 1024,
+          MemorySwap: rt.memoryMb * 1024 * 1024, // swap cap == memory cap: no swap.
+          // Without a swap cap a container can spill into host swap and evade the
+          // Memory limit; without a tmpfs size it can fill host RAM via /tmp (any
+          // RCE lab could DoS the host). 64m holds exploits + tooling comfortably.
           NanoCpus: 5 * 1e8, // 0.5 vCPU
           PidsLimit: rt.pidsLimit,
           CapDrop: ['ALL'],
           SecurityOpt: ['no-new-privileges'],
           ReadonlyRootfs: rt.readonlyRootfs,
-          Tmpfs: { '/tmp': '' },
+          Tmpfs: { '/tmp': 'size=64m,mode=1777' },
           RestartPolicy: { Name: 'no' },
         },
       });
@@ -574,5 +591,6 @@ module.exports = {
   noteLaunchFailure, getLaunchFailure, clearLaunchFailure,
   routingMode: ROUTING_MODE, labNetwork: LAB_NETWORK, attackerNetwork: ATTACKER_NETWORK,
   pickBest, // exported for unit testing (instance selection among duplicates)
+  genToken, // exported for unit testing (proxy token entropy)
   docker, findByToken, // exported for the proxy route
 };

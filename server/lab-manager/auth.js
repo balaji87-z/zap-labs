@@ -5,6 +5,10 @@
 // When Supabase isn't configured, `allowDev` yields a stable per-token dev id so
 // the platform still works locally. Submit passes allowDev:false — real auth is
 // required there because it awards points.
+//
+// Fail-closed rule: the dev fallback ONLY applies when unconfigured. In a
+// configured (production) server an invalid token is simply unauthenticated —
+// allowDev must never rescue it, or every allowDev:true route becomes anonymous.
 const crypto = require('crypto');
 
 module.exports = function makeAuth({ SUPABASE_URL, SERVICE_KEY, CONFIGURED }) {
@@ -22,10 +26,11 @@ module.exports = function makeAuth({ SUPABASE_URL, SERVICE_KEY, CONFIGURED }) {
           if (id) return id;
         }
       } catch { /* fall through */ }
-      // Configured but token invalid → only dev fallback may rescue it.
+      // Configured but token invalid → unauthenticated. The dev fallback below
+      // is unreachable here on purpose (see fail-closed rule above).
     }
 
-    if (allowDev) {
+    if (allowDev && !CONFIGURED) {
       const hash = token
         ? crypto.createHash('sha256').update(token).digest('hex')
         : crypto.createHash('sha256').update('local-dev').digest('hex');

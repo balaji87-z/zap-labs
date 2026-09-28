@@ -3,6 +3,7 @@
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 (function loadEnv() {
   try {
     const txt = fs.readFileSync(path.join(__dirname, '..', '.env'), 'utf8');
@@ -60,8 +61,44 @@ const consoleProxy = mountConsoleProxy(app, attackerManager);
 // abuse (memory pressure). 64kb is comfortably above any legitimate request.
 app.use(express.json({ limit: '64kb' }));
 
+// Baseline security headers from Express itself. Production also sits behind Caddy
+// (deploy/Caddyfile), which sets the SAME values — identical duplicates are harmless
+// (browsers apply both; same policy twice = same result). Express must set them too
+// because direct-to-Node exposure is real: start.sh publishes the app via ngrok
+// straight to :3000, bypassing Caddy entirely. Keep the two in sync — Caddyfile is
+// the documented twin. HSTS is deliberately Caddy-only: emitting it over
+// plain-http localhost would pin HTTPS and break local dev.
+app.disable('x-powered-by'); // don't advertise the stack
+const CSP_POLICY = "default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'";
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN'); // console is iframed same-origin; blocks cross-origin clickjacking
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+  res.setHeader('Content-Security-Policy', CSP_POLICY);
+  next();
+});
+
 // Throttle flag brute-force on /submit: 30 attempts / 60s per caller (see ./ratelimit).
 const submitLimiter = rateLimiter({ windowMs: 60_000, max: 30 });
+
+// Throttle all other API writes (comments, challenges, clan ops, notes, unlocks,
+// username changes…): 120 / 60s per caller. Spam/abuse containment, not brute-force
+// protection — /submit keeps its own stricter budget above. Tunnel paths are
+// excluded: /labs/proxy/* and /attacker/* carry live lab/console traffic (an
+// exploit attempt is many requests by design); those are contained at
+// launch-time (TTL + reaper + per-user instance caps) instead.
+const writeLimiter = rateLimiter({ windowMs: 60_000, max: 120 });
+app.use('/api', (req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+  if (req.path.startsWith('/labs/proxy/') || req.path.startsWith('/attacker/')) return next();
+  return writeLimiter(req, res, next);
+});
+
+// Throttle the unauthenticated username oracle + user search: 30 / 60s per caller
+// (keyed by IP without a session). Otherwise anyone can enumerate registered
+// usernames at wire speed.
+const oracleLimiter = rateLimiter({ windowMs: 60_000, max: 30 });
 
 // Per-(user,lab) FIFO mutex for the progress read-modify-write: two concurrent level solves
 // of the same lab both read the same row and the second PATCH would otherwise clobber the
@@ -207,8 +244,13 @@ app.post('/api/labs/:id/quiz', async (req, res) => {
     return res.status(400).json({ ok: false, error: 'Invalid answer values' });
   }
 
-  // Check if already taken
+  // Check-then-insert-then-award must be atomic per (user, lab): two concurrent
+  // submits would otherwise both pass the already-taken check, upsert-merge into
+  // one row, and BOTH award coins. Serialized on the progress mutex (same key
+  // family as /submit; quiz and solve of one lab never interleave).
   const devKey = `${userId}:${labId}`;
+  return withProgressLock(`${userId}:quiz:${labId}`, async () => {
+  // Check if already taken
   if (CONFIGURED) {
     try {
       const existing = await fetch(
@@ -267,14 +309,14 @@ app.post('/api/labs/:id/quiz', async (req, res) => {
   let newCoins = null;
   if (coinsAwarded > 0) {
     try {
-      const wallet = await makeWallet({ SUPABASE_URL, SERVICE_KEY });
-      await wallet.award(userId, coinsAwarded, 'quiz', `Quiz: ${labId}`);
+      await wallet.award(userId, coinsAwarded);
       const state = await wallet.getState(userId);
       newCoins = state.coins;
     } catch { /* ignore coin errors */ }
   }
 
   return res.json({ ok: true, score: correct, total: quizData.length, coinsAwarded, coins: newCoins });
+  }); // withProgressLock(`${userId}:quiz:${labId}`)
 });
 
 // GET /api/quiz/scores — all quiz scores for the current user (batch load)
@@ -485,16 +527,16 @@ app.delete('/api/labs/:id/comments/:commentId', async (req, res) => {
   if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
 
   try {
-    // Verify ownership
+    // Verify ownership AND lab scope.
     const vq = await fetch(
-      `${SUPABASE_URL}/rest/v1/lab_comments?id=eq.${commentId}&user_id=eq.${userId}&select=id`,
+      `${SUPABASE_URL}/rest/v1/lab_comments?id=eq.${commentId}&user_id=eq.${userId}&lab_id=eq.${labId}&select=id`,
       { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
     );
     if (!vq.ok || !(await vq.json()).length) {
       return res.status(403).json({ ok: false, error: 'Cannot delete this comment.' });
     }
     // Delete (cascades to replies and upvotes via FK)
-    const dq = await fetch(`${SUPABASE_URL}/rest/v1/lab_comments?id=eq.${commentId}`, {
+    const dq = await fetch(`${SUPABASE_URL}/rest/v1/lab_comments?id=eq.${commentId}&lab_id=eq.${labId}`, {
       method: 'DELETE',
       headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` },
     });
@@ -517,6 +559,18 @@ app.post('/api/labs/:id/comments/:commentId/upvote', async (req, res) => {
   if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
 
   try {
+    // Scope the vote: the comment must exist AND belong to the lab in the URL
+    // (otherwise votes leak across labs), and nobody votes for themselves.
+    const vq = await fetch(
+      `${SUPABASE_URL}/rest/v1/lab_comments?id=eq.${commentId}&select=id,user_id,lab_id`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+    );
+    if (!vq.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
+    const target = await vq.json();
+    if (!target.length) return res.status(404).json({ ok: false, error: 'Comment not found' });
+    if (Number(target[0].lab_id) !== labId) return res.status(404).json({ ok: false, error: 'Comment not found' });
+    if (target[0].user_id === userId) return res.status(403).json({ ok: false, error: 'Cannot upvote your own comment' });
+
     // Check if already upvoted
     const cq = await fetch(
       `${SUPABASE_URL}/rest/v1/lab_comment_upvotes?user_id=eq.${userId}&comment_id=eq.${commentId}&select=user_id`,
@@ -1238,8 +1292,10 @@ app.post('/api/clans/:id/messages', async (req, res) => {
       body: JSON.stringify({ clan_id: clanId, user_id: userId, content: content.trim() }),
     });
     if (!iq.ok) {
-      const err = await iq.json().catch(() => ({}));
-      return res.status(500).json({ ok: false, error: err.message || 'Failed to post' });
+      // Generic to the client — PostgREST error text names tables/constraints
+      // (schema disclosure + oracle). Details go to the server log only.
+      try { console.error('[clans] message insert failed:', iq.status, JSON.stringify(await iq.json()).slice(0, 200)); } catch { /* ignore */ }
+      return res.status(500).json({ ok: false, error: 'Failed to post' });
     }
     const [inserted] = await iq.json();
 
@@ -1262,15 +1318,17 @@ app.patch('/api/clans/:id/messages/:msgId', async (req, res) => {
   const userId = await resolveUserId(req, { allowDev: false });
   if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
   const { msgId } = req.params;
+  const clanId = req.params.id;
   const { content } = req.body || {};
   if (!content || !content.trim()) return res.status(400).json({ ok: false, error: 'Message required' });
   if (content.length > 2000) return res.status(400).json({ ok: false, error: 'Max 2000 characters' });
   try {
     const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json', Prefer: 'return=representation' };
 
-    // Verify ownership
+    // Verify ownership AND clan scope: the message must live in the clan in the
+    // URL, or a leader of clan B could edit/pin/delete clan A's messages.
     const mq = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&select=user_id`,
+      `${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&clan_id=eq.${clanId}&select=user_id`,
       { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
     );
     if (!mq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
@@ -1278,7 +1336,7 @@ app.patch('/api/clans/:id/messages/:msgId', async (req, res) => {
     if (!rows.length) return res.status(404).json({ ok: false, error: 'Message not found' });
     if (rows[0].user_id !== userId) return res.status(403).json({ ok: false, error: 'Cannot edit others\' messages' });
 
-    const uq = await fetch(`${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}`, {
+    const uq = await fetch(`${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&clan_id=eq.${clanId}`, {
       method: 'PATCH',
       headers: h,
       body: JSON.stringify({ content: content.trim(), edited_at: new Date().toISOString() }),
@@ -1309,6 +1367,8 @@ app.delete('/api/clans/:id/messages/:msgId', async (req, res) => {
     if (!mr.ok || !ur.ok) return res.status(500).json({ ok: false, error: 'Server error' });
     const msgRows = await mr.json();
     if (!msgRows.length) return res.status(404).json({ ok: false, error: 'Message not found' });
+    // Clan scope: a leader of THIS clan must not reach into ANOTHER clan's messages.
+    if (msgRows[0].clan_id !== clanId) return res.status(404).json({ ok: false, error: 'Message not found' });
     const roleRows = await ur.json();
     if (!roleRows.length) return res.status(403).json({ ok: false, error: 'Not a member' });
 
@@ -1317,7 +1377,7 @@ app.delete('/api/clans/:id/messages/:msgId', async (req, res) => {
     if (!isOwner && !isLeader) return res.status(403).json({ ok: false, error: 'Not authorized' });
 
     const dq = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}`,
+      `${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&clan_id=eq.${clanId}`,
       { method: 'DELETE', headers: { ...h, 'Content-Type': 'application/json', Prefer: 'return=minimal' } },
     );
     if (!dq.ok) return res.status(500).json({ ok: false, error: 'Failed to delete' });
@@ -1347,9 +1407,9 @@ app.post('/api/clans/:id/messages/:msgId/pin', async (req, res) => {
     const roleRows = await ur.json();
     if (!roleRows.length || roleRows[0].role !== 'leader') return res.status(403).json({ ok: false, error: 'Leader only' });
 
-    // Get current pinned state
+    // Get current pinned state (clan-scoped: a leader here must not pin another clan's messages)
     const mq = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&select=pinned`,
+      `${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&clan_id=eq.${clanId}&select=pinned`,
       { headers: h },
     );
     if (!mq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
@@ -1357,7 +1417,7 @@ app.post('/api/clans/:id/messages/:msgId/pin', async (req, res) => {
     if (!msgRows.length) return res.status(404).json({ ok: false, error: 'Message not found' });
 
     const newPinned = !msgRows[0].pinned;
-    const uq = await fetch(`${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}`, {
+    const uq = await fetch(`${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&clan_id=eq.${clanId}`, {
       method: 'PATCH',
       headers: { ...h, 'Content-Type': 'application/json' },
       body: JSON.stringify({ pinned: newPinned }),
@@ -1489,34 +1549,38 @@ app.post('/api/labs/:id/unlock', async (req, res) => {
 });
 
 // The signed-in user's achievement wall: earned + the full catalog (with earned flags).
+// Earned title keys for a user, computed from progress context (single source of
+// truth for both the achievements panel AND the equip endpoint — equipping must
+// require ownership, not just key validity).
+async function earnedTitleKeys(userId) {
+  const { evaluateTitles } = require('./achievements');
+  const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
+  const progressQ = await fetch(
+    `${SUPABASE_URL}/rest/v1/user_progress?user_id=eq.${userId}&select=levels,score,status,lab_id`,
+    { headers: h },
+  );
+  if (!progressQ.ok) return [];
+  const rows = await progressQ.json();
+  const solvedLevels = rows.reduce((s, r) => s + (r.levels?.length || 0), 0);
+  const completedLabs = rows.filter((r) => r.status === 'completed').length;
+  const totalPoints = rows.reduce((s, r) => s + (r.score || 0), 0);
+  const TOTAL_LABS = Object.values(require('./labs')).filter((l) => l.container).length;
+  const fbQ = await fetch(
+    `${SUPABASE_URL}/rest/v1/first_bloods?user_id=eq.${userId}&select=lab_id`,
+    { headers: h },
+  );
+  const firstBloods = fbQ.ok ? (await fbQ.json()).length : 0;
+  return evaluateTitles({ solvedLevels, completedLabs, totalLabs: TOTAL_LABS, firstBloods, totalPoints });
+}
+
 app.get('/api/achievements', async (req, res) => {
   if (!CONFIGURED) return res.json({ ok: true, earned: [], catalog: [], titles: [], configured: false });
   const userId = await resolveUserId(req, { allowDev: false });
   if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
   try {
     const achData = await achievements.getUserAchievements(userId);
-    // Compute earned titles from progress context
-    const { evaluateTitles } = require('./achievements');
-    const progressQ = await fetch(
-      `${SUPABASE_URL}/rest/v1/user_progress?user_id=eq.${userId}&select=levels,score,status,lab_id`,
-      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
-    );
-    let titles = [];
-    if (progressQ.ok) {
-      const rows = await progressQ.json();
-      const solvedLevels = rows.reduce((s, r) => s + (r.levels?.length || 0), 0);
-      const completedLabs = rows.filter((r) => r.status === 'completed').length;
-      const totalPoints = rows.reduce((s, r) => s + (r.score || 0), 0);
-      const TOTAL_LABS = Object.values(require('./labs')).filter((l) => l.container).length;
-      // Count first bloods
-      const fbQ = await fetch(
-        `${SUPABASE_URL}/rest/v1/first_bloods?user_id=eq.${userId}&select=lab_id`,
-        { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
-      );
-      const firstBloods = fbQ.ok ? (await fbQ.json()).length : 0;
-      const titleKeys = evaluateTitles({ solvedLevels, completedLabs, totalLabs: TOTAL_LABS, firstBloods, totalPoints });
-      titles = titleKeys.map((k) => { const m = require('./achievements').titleMeta(k); return m ? { key: k, title: m.title, desc: m.desc } : null; }).filter(Boolean);
-    }
+    const titleKeys = await earnedTitleKeys(userId);
+    const titles = titleKeys.map((k) => { const m = require('./achievements').titleMeta(k); return m ? { key: k, title: m.title, desc: m.desc } : null; }).filter(Boolean);
     return res.json({ ok: true, ...achData, titles, configured: true });
   } catch (e) {
     console.error('[achievements] load failed:', e.message);
@@ -1549,11 +1613,18 @@ app.get('/api/labs/:id/notes', async (req, res) => {
 });
 
 app.put('/api/labs/:id/notes', async (req, res) => {
-  // Parse body manually if express.json() didn't (e.g. duplicate Content-Type headers)
+  // Parse body manually if express.json() didn't (e.g. duplicate Content-Type headers).
+  // Capped at the same 64kb as express.json() — an unbounded Buffer.concat here would
+  // be a trivial OOM DoS.
   if (!req.body) {
     try {
       const chunks = [];
-      for await (const chunk of req) chunks.push(chunk);
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 65536) { try { req.destroy(); } catch { /* ignore */ } return res.status(413).json({ ok: false, error: 'Note too large' }); }
+        chunks.push(chunk);
+      }
       const raw = Buffer.concat(chunks).toString();
       req.body = JSON.parse(raw || '{}');
     } catch { req.body = {}; }
@@ -1563,6 +1634,8 @@ app.put('/api/labs/:id/notes', async (req, res) => {
   if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
   const labId = parseInt(req.params.id, 10);
   const content = String((req.body && req.body.content) || '');
+  // Bound stored notes (rich-text HTML with tags — 50k chars is generous for notes).
+  if (content.length > 50000) return res.status(400).json({ ok: false, error: 'Note too large (max 50000 characters).' });
   try {
     // Upsert: try update first, insert if no row exists
     const existing = await fetch(
@@ -1638,7 +1711,7 @@ app.put('/api/users/me/onboarded', async (req, res) => {
 });
 
 // Check username availability (public, no auth needed — used during registration).
-app.get('/api/users/username/check', async (req, res) => {
+app.get('/api/users/username/check', oracleLimiter, async (req, res) => {
   const username = String(req.query.username || '').trim();
   if (!username || username.length < 3 || username.length > 24)
     return res.json({ ok: true, available: false });
@@ -1656,7 +1729,7 @@ app.get('/api/users/username/check', async (req, res) => {
 });
 
 // Search users by username prefix (for challenge opponent picker).
-app.get('/api/users/search', async (req, res) => {
+app.get('/api/users/search', oracleLimiter, async (req, res) => {
   const q = String(req.query.q || '').trim();
   if (!q || q.length < 2) return res.json({ ok: true, users: [] });
   if (!CONFIGURED) return res.json({ ok: true, users: [] });
@@ -1709,7 +1782,7 @@ app.put('/api/users/username', async (req, res) => {
   }
 });
 
-// Update own title (server-authoritative — validates the title is unlocked).
+// Update own title (server-authoritative — key must be valid AND earned; null unequips).
 const VALID_TITLES = new Set([
   'title_script_kiddie', 'title_grey_hat', 'title_bug_hunter',
   'title_zero_day', 'title_blood_donor', 'title_season_king',
@@ -1722,6 +1795,13 @@ app.put('/api/users/title', async (req, res) => {
   if (title !== null && !VALID_TITLES.has(title))
     return res.status(400).json({ ok: false, error: 'Invalid title.' });
   try {
+    if (title !== null) {
+      // Ownership: a valid-but-unearned key is a 403, not a 400. Upstream failures
+      // throw into the 500 handler below (fail closed, never equip on error).
+      const earned = await earnedTitleKeys(userId);
+      if (!earned.includes(title))
+        return res.status(403).json({ ok: false, error: 'Title not earned yet.' });
+    }
     const patch = await fetch(`${SUPABASE_URL}/rest/v1/users?id=eq.${userId}`, {
       method: 'PATCH',
       headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
@@ -1940,16 +2020,56 @@ app.use('/api/labs', labManagerRoutes(resolveUserId, { SUPABASE_URL, SERVICE_KEY
 // This makes labs accessible behind CGNAT/tunnels — the browser hits the tunnel,
 // the platform proxies to the container's internal Docker IP.
 const http = require('http');
+// Constant-time string compare for flag checks (see /submit).
+function flagsEqual(a, b) {
+  const ba = Buffer.from(String(a ?? ''), 'utf8');
+  const bb = Buffer.from(String(b ?? ''), 'utf8');
+  if (ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
+// A lab container is attacker-controlled ground (RCE is the curriculum): never let
+// it set security-sensitive response headers on the PLATFORM origin. Set-Cookie
+// would plant cookies on our domain (session fixation); a lab-supplied
+// frame/CSP/CORS policy could undo the platform's own headers. Applied to both
+// proxy branches (rewritten HTML and passthrough) before writeHead.
+function stripLabResponseHeaders(headers) {  if (!headers) return;
+  for (const h of Object.keys(headers)) {
+    const k = h.toLowerCase();
+    if (k === 'set-cookie' || k === 'x-frame-options' ||
+        k === 'content-security-policy' || k.startsWith('access-control-')) {
+      delete headers[h];
+    }
+  }
+}
+
 app.all('/api/labs/proxy/:token/{*path}', async (req, res) => {
   try {
     const lab = await manager.findByToken(req.params.token);
     if (!lab) return res.status(404).json({ ok: false, error: 'Lab not found' });
+    // Ownership check when a session is presented: the proxy token is a bearer
+    // capability (plain link navigation carries no Authorization header), but if
+    // the caller DOES identify as a different user than the instance owner, deny —
+    // a popped tenant must not pivot through neighbors' proxy URLs with their own
+    // session attached. No/invalid token → capability-only path (unchanged).
+    try {
+      const callerId = await resolveUserId(req, { allowDev: false });
+      if (callerId && lab.userId && callerId !== lab.userId) {
+        return res.status(403).json({ ok: false, error: 'Not your instance' });
+      }
+    } catch { /* auth check failed — fall through to capability-only path */ }
     const ip = lab.ip;
     if (!ip) return res.status(502).json({ ok: false, error: 'Lab IP unavailable' });
     const rawPath = Array.isArray(req.params.path) ? req.params.path.join('/') : (req.params.path || '');
     const targetPath = '/' + rawPath.replace(/^\.\//, '');
     const proxyHeaders = { ...req.headers };
     delete proxyHeaders.host;
+    // Never forward caller credentials into the (deliberately vulnerable) lab
+    // container: a stored/reflected XSS or access-log read in the lab must not
+    // yield the victim's platform JWT or session cookie.
+    delete proxyHeaders.authorization;
+    delete proxyHeaders.cookie;
+    delete proxyHeaders['proxy-authorization'];
     proxyHeaders.host = `${ip}:3000`;
     proxyHeaders['x-forwarded-host'] = req.headers.host;
     proxyHeaders.connection = 'close';
@@ -1976,10 +2096,12 @@ app.all('/api/labs/proxy/:token/{*path}', async (req, res) => {
           }
           delete proxyRes.headers['content-length'];
           proxyRes.headers['content-type'] = 'text/html; charset=utf-8';
+          stripLabResponseHeaders(proxyRes.headers);
           res.writeHead(proxyRes.statusCode, proxyRes.headers);
           res.end(html);
         });
       } else {
+        stripLabResponseHeaders(proxyRes.headers);
         res.writeHead(proxyRes.statusCode, proxyRes.headers);
         proxyRes.pipe(res);
       }
@@ -2035,17 +2157,29 @@ app.post('/api/labs/:id/submit', submitLimiter, async (req, res) => {
     return res.status(502).json({ ok: false, error: 'Auth check failed' });
   }
 
-  // 2) Server-authoritative flag check AND which difficulty was solved. The level
-  //    comes from the caller's live instance label (not the client) so a player
-  //    can't claim a level they didn't launch. Labs with no container fall back to
-  //    the static single flag and are treated as a full (all-levels) completion.
-  let expectedFlag = lab.flag;
+  // 2) Server-authoritative flag check AND which difficulty was solved. The flag
+  //    and level come from the caller's LIVE instance label (not the client, and
+  //    never the repo-shipped static flag) so a player can't complete a lab they
+  //    didn't launch and exploit. Container-less labs (container: null) accept
+  //    the static flag as a full (all-levels) completion.
+  let expectedFlag;
   let solvedLevel = null;
-  try {
-    const meta = await manager.instanceMeta(userId, labId);
-    if (meta && meta.flag) { expectedFlag = meta.flag; solvedLevel = meta.level; }
-  } catch { /* docker unavailable — fall back to static single-flag lab */ }
-  if (submitted !== expectedFlag) return res.json({ ok: false, error: 'Incorrect flag' });
+  if (lab.container != null) {
+    let meta = null;
+    try { meta = await manager.instanceMeta(userId, labId); } catch { /* docker unavailable — no instance to check */ }
+    if (!meta || !meta.flag) {
+      return res.status(400).json({ ok: false, error: 'No active instance — launch the lab first' });
+    }
+    expectedFlag = meta.flag;
+    solvedLevel = meta.level;
+  } else {
+    expectedFlag = lab.flag;
+  }
+  // Constant-time compare: a plain !== leaks prefix-match timing, letting a
+  // caller brute-force the flag byte-by-byte against the rate limiter's budget.
+  // (Length is NOT secret — flags are fixed-format FLAG{slug_32hex} — so the
+  // early length reject in flagsEqual is fine.)
+  if (!flagsEqual(submitted, expectedFlag)) return res.json({ ok: false, error: 'Incorrect flag' });
 
   // 3) Per-level scoring. Read the existing row, add the solved level, then
   //    recompute score + completion. A lab is fully "completed" only once all
@@ -2115,12 +2249,14 @@ app.post('/api/labs/:id/submit', submitLimiter, async (req, res) => {
     });
   }
 
-  // 3b) Daily Challenge 2x multiplier: if this lab is today's daily, double coins + points.
+  // 3b) Daily Challenge bonus: 2x COINS when solving today's lab. Points stay base
+  // EVERYWHERE (persisted score, season, clan, response): doubling points
+  // response-only made every board disagree with the leaderboard and with the
+  // client's running total, since applySolve always re-derives the stored score
+  // from base level points. Coins carry the whole bonus — no board diverges.
   const dailyLabId = getDailyChallenge(todayStr());
   if (dailyLabId === labId && !payload.already) {
     payload.coinsAwarded = payload.coinsAwarded * 2;
-    payload.awarded = payload.awarded * 2;
-    payload.points = payload.points * 2;
     payload.dailyBonus = true;
   }
 
@@ -2271,6 +2407,35 @@ app.get('/metrics', async (req, res) => {
   res.type('text/plain; version=0.0.4').send(await metrics.render());
 });
 
+// Static-surface guard. express.static below is rooted at the repo root, so without
+// this it serves server source (incl. static flags), SOLUTION.md walkthroughs
+// (defeating the coin gate), schema, Dockerfiles, and node_modules. Only the public
+// web surface (pages, css/, js/, vendor/, models/, videos/, root assets) is
+// reachable; anything sensitive falls through to the 404 handlers below, so a
+// denied path is indistinguishable from a missing one.
+const STATIC_DENY_DIRS = new Set(
+  ['server', 'labs', 'attacker', 'deploy', 'supabase', 'docs', 'plans', 'node_modules'],
+);
+const STATIC_DENY_EXTS = new Set(['.md', '.sql', '.sh', '.test.js']);
+const STATIC_DENY_FILES = new Set(
+  ['docker-compose.yml', 'dockerfile', 'package.json', 'package-lock.json',
+   'eslint.config.js', 'opencode.json', 'skills-lock.json'],
+);
+app.use((req, res, next) => {
+  const urlPath = String(req.path || '');
+  const segs = urlPath.split('/').filter(Boolean);
+  const first = (segs[0] || '').toLowerCase();
+  const base = (segs[segs.length - 1] || '').toLowerCase();
+  const denied = STATIC_DENY_DIRS.has(first)
+    || STATIC_DENY_FILES.has(base)
+    || STATIC_DENY_FILES.has(first) // repo-root files, e.g. /package.json (segs len 1)
+    || [...STATIC_DENY_EXTS].some((ext) => base.endsWith(ext))
+    || /dockerfile/i.test(base);
+  if (!denied) return next();
+  if (req.method !== 'GET') return res.status(404).end();
+  res.status(404).sendFile('404.html', { root: path.join(__dirname, '..') });
+});
+
 // Static SPA (after the API so /api routes aren't shadowed).
 // Short cache for immutable assets (CSS/JS/images) to avoid re-fetching on every nav.
 app.use(express.static(path.join(__dirname, '..'), {
@@ -2291,13 +2456,34 @@ app.use(express.static(path.join(__dirname, '..'), {
   },
 }));
 
+// Unknown API routes: JSON 404, consistent with the defined-route errors.
+app.use('/api', (_req, res) => res.status(404).json({ ok: false, error: 'Not found' }));
+
+// Unknown pages: the branded 404 — HTTP 404, never the app shell.
+app.use((req, res) => {
+  if (req.method !== 'GET') return res.status(404).end();
+  res.status(404).sendFile('404.html', { root: path.join(__dirname, '..') });
+});
+
 // Only start listening when run directly (`node server/index.js`) — importing the module
 // (e.g. from an integration test) yields the configured app without binding a port.
 if (require.main === module) {
+  // Tripwire: ALLOW_DEV_LAUNCH (no-auth dev identities) must never boot under an
+  // explicit public-exposure marker. Checked before listening — fail fast.
+  if (process.env.ALLOW_DEV_LAUNCH === 'true' && process.env.PUBLIC_EXPOSE === 'true') {
+    console.error('FATAL: refusing to boot — ALLOW_DEV_LAUNCH=true (no-auth dev mode) with PUBLIC_EXPOSE=true.');
+    process.exit(1);
+  }
   const PORT = process.env.PORT || 3000;
   const server = app.listen(PORT, async () => {
     console.log(`ZAP-LABS server on http://localhost:${PORT}`);
     console.log(`  labs API: ${CONFIGURED ? 'ready' : 'NOT configured — set SUPABASE_SERVICE_KEY in .env'}`);
+    if (process.env.ALLOW_DEV_LAUNCH === 'true' && CONFIGURED) {
+      console.log('  WARNING: ALLOW_DEV_LAUNCH=true is a no-op on a configured server (the dev fallback is fail-closed) — unset it to avoid confusion.');
+    }
+    if (!CONFIGURED) {
+      console.log('  WARNING: server has NO authentication (unconfigured). NEVER expose publicly — no tunnels, no port-forwarding.');
+    }
 
     // Weekly-season rollover: settle any ended-but-unsettled seasons now, then hourly.
     // Independent of Docker (only needs Supabase). Best-effort — logged, retried next tick.

@@ -7,7 +7,7 @@ import { DashboardDeck } from './deck.js';
 import { moduleIcon, badgeIcon, icon } from './icons.js';
 import { initMotion, initChromeMotion, teardownMotion } from './deck-motion.js';
 import { bindFlipCards } from './flipcard.js';
-import { escHtml, mdToHtml } from './markdown.js';
+import { escHtml, mdToHtml, sanitizeRichHtml } from './markdown.js';
 import { renderLineChart, weeklyPoints, renderRadarChart } from './charts.js';
 
 // Coin cost to unlock a lab's full walkthrough. Display-only default — the server
@@ -203,7 +203,11 @@ class SPA {
     // ALWAYS render the page — this must never be skipped.
     const hashPage = this.pageFromHash();
     if (!this.userProfile?.onboarded && hashPage !== 'onboarding') {
-      this.navigate('onboarding');
+      // Initial redirect only: replace (don't push) so the browser gains no
+      // history item the user never asked for — otherwise back/forward skips
+      // entries and Chrome flags the phantom navigation.
+      history.replaceState(null, '', '#/onboarding');
+      this.loadPage('onboarding');
     } else {
       this.loadPage(hashPage);
     }
@@ -762,7 +766,7 @@ class SPA {
       items.push({
         type: 'daily',
         title: 'Daily Challenge',
-        desc: `${escHtml(this.daily.title)} — ${escHtml(this.daily.module.toUpperCase())} / ${this.daily.difficulty.toUpperCase()} / ${this.daily.points} PTS`,
+        desc: `${escHtml(this.daily.title)} — ${escHtml(this.daily.module.toUpperCase())} / ${this.daily.difficulty.toUpperCase()} / ${this.daily.points} PTS · 2X coins today`,
         show2x: true,
         action: { label: 'ACCEPT', labId: this.daily.labId },
         countdown: true,
@@ -2462,8 +2466,8 @@ class SPA {
 
       return `<div class="challenge-card">
         <div class="challenge-card-header">
-          <span class="challenge-vs">${isChallenger ? 'You' : (opponent || '???')} vs ${isChallenger ? (opponent || '???') : 'You'}</span>
-          <span class="challenge-lab">${labTitle}</span>
+          <span class="challenge-vs">${isChallenger ? 'You' : escHtml(opponent || '???')} vs ${isChallenger ? escHtml(opponent || '???') : 'You'}</span>
+          <span class="challenge-lab">${escHtml(String(labTitle))}</span>
         </div>
         <div class="challenge-card-body">
           ${status !== 'pending' ? `<span class="challenge-time">${myTime != null ? myTime + 's' : '--'}</span> vs <span class="challenge-time">${oppTime != null ? oppTime + 's' : '--'}</span>` : ''}
@@ -4005,8 +4009,10 @@ class SPA {
         this.loadNote(this._foLabId).then(note => {
           if (userTouched) return;
           if (note && note.content) {
-            notesEl.innerHTML = note.content;
-            lastValue = note.content;
+            // Sanitize stored HTML before it touches innerHTML: notes persist across
+            // sessions, so a planted onerror/onload would be a persistent self-XSS.
+            notesEl.innerHTML = sanitizeRichHtml(note.content);
+            lastValue = notesEl.innerHTML;
             if (note.updated_at) notesStatus.textContent = `Last saved: ${this._timeAgo(new Date(note.updated_at))}`;
           }
         });
@@ -4129,7 +4135,7 @@ class SPA {
           <div class="note-card-preview">${escHtml(preview) || '<i>empty</i>'}</div>
           <div class="note-card-editor" hidden>
             ${toolbarHtml}
-            <div class="notes-editor" contenteditable="false" spellcheck="false" aria-label="Lab notes editor for ${escHtml(lab.title)}">${raw}</div>
+            <div class="notes-editor" contenteditable="false" spellcheck="false" aria-label="Lab notes editor for ${escHtml(lab.title)}">${sanitizeRichHtml(raw)}</div>
             <div class="notes-status" aria-live="polite"></div>
           </div>
         </div>`;

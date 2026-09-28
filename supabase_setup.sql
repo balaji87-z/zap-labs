@@ -63,9 +63,17 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  uname text := new.raw_user_meta_data->>'username';
 begin
+  -- Enforce the username invariant server-side: direct/auth signups bypass the
+  -- /api/users/username validator, and a hostile username lands in innerHTML
+  -- sinks (stored XSS). Coerce anything invalid to a safe generated fallback.
+  if uname is null or uname !~ '^[A-Za-z0-9_.-]{3,24}$' then
+    uname := 'user_' || substr(new.id::text, 1, 8);
+  end if;
   insert into public.users (id, username, email)
-  values (new.id, new.raw_user_meta_data->>'username', new.email)
+  values (new.id, uname, new.email)
   on conflict (id) do nothing;
   return new;
 end;
@@ -170,9 +178,27 @@ drop policy if exists "audit_logs select own" on public.audit_logs;
 
 create policy "audit_logs insert" on public.audit_logs
   for insert to anon, authenticated
-  with check (user_id is null or user_id = auth.uid());
+  with check (
+    -- Pre-session events (no JWT yet): narrow allowlist, nothing else.
+    (user_id is null and action in ('failed_login', 'password_reset_request', 'register'))
+    -- Authenticated: own rows, machine-shaped action names only.
+    or (user_id = auth.uid() and action ~ '^[a-z0-9_]{1,64}$')
+  );
 create policy "audit_logs select own" on public.audit_logs
   for select to authenticated using (user_id = auth.uid());
+
+-- Bound row sizes: the table is anon-writable by design, so cap what one row can
+-- hold (disk-fill / noise containment). NOT VALID: enforced for new rows without
+-- failing on legacy data.
+alter table public.audit_logs drop constraint if exists audit_logs_action_shape;
+alter table public.audit_logs add constraint audit_logs_action_shape
+  check (action ~ '^[a-z0-9_]{1,64}$') not valid;
+alter table public.audit_logs drop constraint if exists audit_logs_ua_cap;
+alter table public.audit_logs add constraint audit_logs_ua_cap
+  check (user_agent is null or char_length(user_agent) <= 512) not valid;
+alter table public.audit_logs drop constraint if exists audit_logs_meta_cap;
+alter table public.audit_logs add constraint audit_logs_meta_cap
+  check (pg_column_size(metadata) <= 4096) not valid;
 
 grant insert on public.audit_logs to anon, authenticated;
 grant select on public.audit_logs to authenticated;
@@ -185,9 +211,13 @@ grant usage, select on all sequences in schema public to service_role;
 -- =============================================================================
 -- 6) Back-fill (idempotent — never double-credits, thanks to ON CONFLICT).
 -- =============================================================================
--- 6a) Ensure every existing auth user has a profile row.
+-- 6a) Ensure every existing auth user has a profile row (same username invariant
+--     as handle_new_user: coerce anything outside ^[A-Za-z0-9_.-]{3,24}$).
 insert into public.users (id, email, username)
-select id, email, raw_user_meta_data->>'username'
+select id, email,
+  case when raw_user_meta_data->>'username' ~ '^[A-Za-z0-9_.-]{3,24}$'
+    then raw_user_meta_data->>'username'
+    else 'user_' || substr(id::text, 1, 8) end
 from auth.users
 on conflict (id) do nothing;
 
@@ -296,6 +326,9 @@ create table if not exists public.lab_notes (
 create index if not exists lab_notes_user_idx on public.lab_notes(user_id);
 
 alter table public.lab_notes enable row level security;
+drop policy if exists "lab_notes select own" on public.lab_notes;
+drop policy if exists "lab_notes insert own" on public.lab_notes;
+drop policy if exists "lab_notes update own" on public.lab_notes;
 create policy "lab_notes select own" on public.lab_notes
   for select to authenticated using (auth.uid() = user_id);
 create policy "lab_notes insert own" on public.lab_notes
@@ -345,6 +378,7 @@ create table if not exists public.lab_quiz_scores (
 );
 
 alter table public.lab_quiz_scores enable row level security;
+drop policy if exists "Users read own quiz scores" on public.lab_quiz_scores;
 create policy "Users read own quiz scores" on public.lab_quiz_scores
   for select to authenticated using (auth.uid() = user_id);
 
@@ -366,6 +400,8 @@ create index if not exists lab_comments_lab_idx on public.lab_comments(lab_id);
 create index if not exists lab_comments_parent_idx on public.lab_comments(parent_id);
 
 alter table public.lab_comments enable row level security;
+drop policy if exists "lab_comments select own" on public.lab_comments;
+drop policy if exists "lab_comments insert own" on public.lab_comments;
 create policy "lab_comments select own" on public.lab_comments
   for select to authenticated using (auth.uid() = user_id);
 create policy "lab_comments insert own" on public.lab_comments
@@ -384,6 +420,9 @@ create table if not exists public.lab_comment_upvotes (
 );
 
 alter table public.lab_comment_upvotes enable row level security;
+drop policy if exists "lab_comment_upvotes select own" on public.lab_comment_upvotes;
+drop policy if exists "lab_comment_upvotes insert own" on public.lab_comment_upvotes;
+drop policy if exists "lab_comment_upvotes delete own" on public.lab_comment_upvotes;
 create policy "lab_comment_upvotes select own" on public.lab_comment_upvotes
   for select to authenticated using (auth.uid() = user_id);
 create policy "lab_comment_upvotes insert own" on public.lab_comment_upvotes
@@ -413,6 +452,8 @@ create index if not exists challenges_opponent_idx on public.challenges(opponent
 create index if not exists challenges_status_idx on public.challenges(status);
 
 alter table public.challenges enable row level security;
+drop policy if exists "challenges select own" on public.challenges;
+drop policy if exists "challenges insert own" on public.challenges;
 create policy "challenges select own" on public.challenges
   for select to authenticated using (auth.uid() = challenger_id or auth.uid() = opponent_id);
 create policy "challenges insert own" on public.challenges
@@ -451,15 +492,23 @@ alter table public.clans           enable row level security;
 alter table public.clan_members   enable row level security;
 alter table public.clan_scores    enable row level security;
 
+drop policy if exists "clans read all"   on public.clans;
+drop policy if exists "clans insert own" on public.clans;
+drop policy if exists "clans update own" on public.clans;
+drop policy if exists "clans delete own" on public.clans;
 create policy "clans read all"    on public.clans         for select using (true);
 create policy "clans insert own"  on public.clans         for insert with check (auth.uid() = creator_id);
 create policy "clans update own"  on public.clans         for update using (auth.uid() = creator_id);
 create policy "clans delete own"  on public.clans         for delete using (auth.uid() = creator_id);
 
+drop policy if exists "clan_members read all" on public.clan_members;
+drop policy if exists "clan_members insert"   on public.clan_members;
+drop policy if exists "clan_members delete"   on public.clan_members;
 create policy "clan_members read all" on public.clan_members for select using (true);
 create policy "clan_members insert"   on public.clan_members for insert with check (auth.uid() = user_id);
 create policy "clan_members delete"   on public.clan_members for delete using (auth.uid() = user_id);
 
+drop policy if exists "clan_scores read all" on public.clan_scores;
 create policy "clan_scores read all"  on public.clan_scores  for select using (true);
 
 create table if not exists public.clan_messages (
@@ -490,17 +539,54 @@ alter table public.clan_messages       enable row level security;
 alter table public.clan_message_reads  enable row level security;
 alter table public.clan_message_typing enable row level security;
 
-create policy "clan_messages read all"   on public.clan_messages       for select using (true);
-create policy "clan_messages insert"     on public.clan_messages       for insert with check (auth.uid() = user_id);
-create policy "clan_messages update own" on public.clan_messages       for update using (auth.uid() = user_id);
-create policy "clan_messages delete own" on public.clan_messages       for delete using (auth.uid() = user_id);
+drop policy if exists "clan_messages read all"    on public.clan_messages;
+drop policy if exists "clan_messages read member"  on public.clan_messages;
+drop policy if exists "clan_messages insert"       on public.clan_messages;
+drop policy if exists "clan_messages update own"   on public.clan_messages;
+drop policy if exists "clan_messages delete own"   on public.clan_messages;
+-- Clan chats are membership-scoped: without this any authenticated client (anon
+-- key is public) could read/post in clans they never joined. The platform reads
+-- via service role (bypasses RLS); these policies bind DIRECT client access.
+create policy "clan_messages read member" on public.clan_messages for select using (
+  exists (select 1 from public.clan_members m
+          where m.clan_id = clan_messages.clan_id and m.user_id = auth.uid())
+);
+create policy "clan_messages insert" on public.clan_messages for insert with check (
+  auth.uid() = user_id and
+  exists (select 1 from public.clan_members m
+          where m.clan_id = clan_messages.clan_id and m.user_id = auth.uid())
+);
+create policy "clan_messages update own" on public.clan_messages for update using (
+  auth.uid() = user_id and
+  exists (select 1 from public.clan_members m
+          where m.clan_id = clan_messages.clan_id and m.user_id = auth.uid())
+);
+create policy "clan_messages delete own" on public.clan_messages for delete using (
+  auth.uid() = user_id and
+  exists (select 1 from public.clan_members m
+          where m.clan_id = clan_messages.clan_id and m.user_id = auth.uid())
+);
 
+drop policy if exists "clan_message_reads read own"   on public.clan_message_reads;
+drop policy if exists "clan_message_reads upsert"     on public.clan_message_reads;
+drop policy if exists "clan_message_reads update own" on public.clan_message_reads;
 create policy "clan_message_reads read own"  on public.clan_message_reads  for select using (auth.uid() = user_id);
 create policy "clan_message_reads upsert"    on public.clan_message_reads  for insert with check (auth.uid() = user_id);
 create policy "clan_message_reads update own" on public.clan_message_reads  for update using (auth.uid() = user_id);
 
-create policy "clan_message_typing read all"   on public.clan_message_typing for select using (true);
-create policy "clan_message_typing upsert"     on public.clan_message_typing for insert with check (auth.uid() = user_id);
+drop policy if exists "clan_message_typing read all"    on public.clan_message_typing;
+drop policy if exists "clan_message_typing read member"  on public.clan_message_typing;
+drop policy if exists "clan_message_typing upsert"       on public.clan_message_typing;
+drop policy if exists "clan_message_typing delete own"   on public.clan_message_typing;
+create policy "clan_message_typing read member" on public.clan_message_typing for select using (
+  exists (select 1 from public.clan_members m
+          where m.clan_id = clan_message_typing.clan_id and m.user_id = auth.uid())
+);
+create policy "clan_message_typing upsert" on public.clan_message_typing for insert with check (
+  auth.uid() = user_id and
+  exists (select 1 from public.clan_members m
+          where m.clan_id = clan_message_typing.clan_id and m.user_id = auth.uid())
+);
 create policy "clan_message_typing delete own" on public.clan_message_typing for delete using (auth.uid() = user_id);
 
 grant select, insert, update, delete on public.clan_messages       to service_role;

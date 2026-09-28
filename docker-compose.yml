@@ -8,7 +8,8 @@
 #
 # Lab URLs become  http://lab-<id>-<token>.labs.localhost  (\*.localhost -> 127.0.0.1
 # in Chromium/Firefox, so no hosts-file edits needed for local dev).
-# Traefik dashboard (dev only): http://localhost:8080/dashboard/
+# Traefik dashboard: OFF by default (see docker-compose.yml). If you enabled it
+# locally, it is at http://localhost:8080/dashboard/ — never publish it in prod.
 name: zaplabs-infra
 services:
   traefik:
@@ -38,12 +39,15 @@ services:
       - --providers.docker.exposedbydefault=false
       - --providers.docker.network=zaplabs_net
       - --entrypoints.web.address=:80
-      - --api.dashboard=true
-      - --api.insecure=true       # dev only — exposes the dashboard on :8080
+      # Dashboard is OFF by default: --api.insecure exposes per-lab router names
+      # (which embed routing tokens) to anyone who can reach the port. To enable
+      # locally, uncomment the two lines below — never publish 8080 in production.
+      # - --api.dashboard=true
+      # - --api.insecure=true
       - --log.level=INFO
     ports:
       - "80:80"
-      - "8080:8080"               # dashboard (dev); drop in production
+      # - "8080:8080"               # dashboard (local dev only — see above)
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:

@@ -31,7 +31,9 @@ module.exports = function labManagerRoutes(resolveUserId, { SUPABASE_URL, SERVIC
 
   // Launching/terminating a lab requires a real authenticated user so instances
   // are owned by (and scoped to) that user. Set ALLOW_DEV_LAUNCH=true ONLY for
-  // local testing without Supabase — never in a shared/hosted deployment.
+  // local testing without Supabase — never in a shared/hosted deployment. Note it
+  // is a no-op on a CONFIGURED server (auth.js dev fallback is fail-closed there);
+  // the live tripwire is the boot guard in index.js (ALLOW_DEV_LAUNCH + PUBLIC_EXPOSE).
   const allowDev = process.env.ALLOW_DEV_LAUNCH === 'true';
   const auth = async (req, res) => {
     const userId = await resolveUserId(req, { allowDev });
@@ -57,7 +59,10 @@ module.exports = function labManagerRoutes(resolveUserId, { SUPABASE_URL, SERVIC
         return res.status(503).json({ ok: false, error: `${e.message} — run: docker build -t zaplabs/lab-${String(labId).padStart(2, '0')} .` });
       if (e.code === 'CAP_GLOBAL' || e.code === 'CAP_USER')
         return res.status(429).json({ ok: false, error: e.message });
-      return res.status(500).json({ ok: false, error: e.message || 'Launch failed' });
+      // Generic fallthrough — Docker daemon errors name host paths/drivers.
+      // Coded cases above keep their actionable messages; details go to the log.
+      log.error('lab.precheck_failed', { labId, error: e.message, code: e.code || null });
+      return res.status(500).json({ ok: false, error: 'Launch failed' });
     }
     // Already running → reuse it now (no new container).
     if (pre.reuse) return res.json({ ok: true, instance: publicView(pre.reuse) });
