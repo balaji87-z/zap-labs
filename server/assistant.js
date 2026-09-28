@@ -152,7 +152,14 @@ async function chatComplete({ system, messages, fetchImpl = fetch, timeoutMs = L
     if (!r.ok) throw Object.assign(new Error(`tutor upstream ${r.status}`), { status: 502 });
     const body = await r.json();
     const text = body?.choices?.[0]?.message?.content;
-    if (typeof text !== 'string' || !text.trim()) throw Object.assign(new Error('tutor empty reply'), { status: 502 });
+    // Name the failure mode in the server log (finish_reason distinguishes a
+    // filtered/empty answer from a truncated one); the client stays generic.
+    if (typeof text !== 'string' || !text.trim()) {
+      throw Object.assign(
+        new Error(`tutor empty reply (finish=${body?.choices?.[0]?.finish_reason ?? '?'}, usage=${JSON.stringify(body?.usage ?? null)})`),
+        { status: 502 },
+      );
+    }
     return {
       text,
       promptTokens: Number(body?.usage?.prompt_tokens || 0),
