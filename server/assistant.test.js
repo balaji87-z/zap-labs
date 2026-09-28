@@ -111,6 +111,9 @@ test('usage reserve enforces the daily cap, then records tokens', async () => {
     const u = new URL(url);
     const method = (opts.method || 'GET').toUpperCase();
     const resp = (status, obj) => ({ ok: status >= 200 && status < 300, status, async json() { return obj; } });
+    // Mirror the Supabase gateway: no apikey header → 401, so tests catch
+    // missing service-role credentials instead of silently passing.
+    if (!opts.headers?.apikey) return resp(401, { message: 'No API key found in request' });
     if (u.pathname.endsWith('/assistant_usage') && method === 'GET') {
       return state.requests ? resp(200, [{ requests: state.requests, tokens: state.tokens }]) : resp(200, []);
     }

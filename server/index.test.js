@@ -96,8 +96,10 @@ function makeDelegatingFetch(realFetch) {
       if (method === 'GET') return resp(200, []);
       return resp(201, null);
     }
-    // AI tutor daily budget, honoring eq filters.
+    // AI tutor daily budget, honoring eq filters. Mirrors the Supabase gateway:
+    // no apikey header → 401 (catches missing service-role credentials in tests).
     if (table === 'assistant_usage') {
+      if (!opts.headers?.apikey) return resp(401, { message: 'No API key found in request' });
       const day = eq('day');
       const key = `${uid}:${day}`;
       if (method === 'GET') {

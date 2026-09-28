@@ -160,13 +160,7 @@ function makeAssistantUsage({ SUPABASE_URL, SERVICE_KEY }) {
 
   async function reserve(userId) {
     const day = today();
-    const q = await fetch(`${base}/assistant_usage?user_id=eq.${userId}&day=eq.${day}&select=requests`);
-    if (process.env.ASSISTANT_DEBUG === 'true') {
-      const kk = String(SERVICE_KEY || '');
-      let dbgBody = '';
-      try { dbgBody = (await q.clone().text()).slice(0, 200); } catch { /* ignore */ }
-      console.error(`[assistant-debug] usage GET status=${q.status} keyTail=${kk.slice(-8)} urlHost=${(() => { try { return new URL(base).host; } catch { return '?'; } })()} body=${dbgBody}`);
-    }
+    const q = await fetch(`${base}/assistant_usage?user_id=eq.${userId}&day=eq.${day}&select=requests`, { headers: h });
     if (!q.ok) throw Object.assign(new Error(`usage lookup ${q.status}`), { status: 502 });
     const rows = await q.json();
     const used = Array.isArray(rows) && rows.length ? rows[0].requests : 0;
@@ -193,7 +187,7 @@ function makeAssistantUsage({ SUPABASE_URL, SERVICE_KEY }) {
     try {
       // Read-modify-write is fine here: exact token counts are observability, and
       // the REQUEST cap (the binding constraint) is reserved strictly above.
-      const q = await fetch(`${base}/assistant_usage?user_id=eq.${userId}&day=eq.${day}&select=tokens`);
+      const q = await fetch(`${base}/assistant_usage?user_id=eq.${userId}&day=eq.${day}&select=tokens`, { headers: h });
       if (!q.ok) return;
       const rows = await q.json();
       const cur = Array.isArray(rows) && rows.length ? rows[0].tokens : 0;
