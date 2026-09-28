@@ -163,7 +163,9 @@ function makeAssistantUsage({ SUPABASE_URL, SERVICE_KEY }) {
     const q = await fetch(`${base}/assistant_usage?user_id=eq.${userId}&day=eq.${day}&select=requests`);
     if (process.env.ASSISTANT_DEBUG === 'true') {
       const kk = String(SERVICE_KEY || '');
-      console.error(`[assistant-debug] usage GET status=${q.status} keyTail=${kk.slice(-8)} urlHost=${(() => { try { return new URL(base).host; } catch { return '?'; } })()}`);
+      let dbgBody = '';
+      try { dbgBody = (await q.clone().text()).slice(0, 200); } catch { /* ignore */ }
+      console.error(`[assistant-debug] usage GET status=${q.status} keyTail=${kk.slice(-8)} urlHost=${(() => { try { return new URL(base).host; } catch { return '?'; } })()} body=${dbgBody}`);
     }
     if (!q.ok) throw Object.assign(new Error(`usage lookup ${q.status}`), { status: 502 });
     const rows = await q.json();
