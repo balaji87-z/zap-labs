@@ -316,6 +316,7 @@ test('platform responses carry baseline security headers', async () => {
   assert.match(r.headers.get('content-security-policy') || '', /frame-ancestors 'self'/);
   assert.match(r.headers.get('content-security-policy') || '', /object-src 'none'/);
   assert.match(r.headers.get('content-security-policy') || '', /worker-src 'self' blob:/);
+  assert.match(r.headers.get('content-security-policy') || '', /wasm-unsafe-eval/);
   assert.equal(r.headers.get('x-powered-by'), null);
   const api = await http('/api/no-such-route');
   assert.equal(api.headers.get('x-content-type-options'), 'nosniff');
