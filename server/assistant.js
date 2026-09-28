@@ -161,6 +161,10 @@ function makeAssistantUsage({ SUPABASE_URL, SERVICE_KEY }) {
   async function reserve(userId) {
     const day = today();
     const q = await fetch(`${base}/assistant_usage?user_id=eq.${userId}&day=eq.${day}&select=requests`);
+    if (process.env.ASSISTANT_DEBUG === 'true') {
+      const kk = String(SERVICE_KEY || '');
+      console.error(`[assistant-debug] usage GET status=${q.status} keyTail=${kk.slice(-8)} urlHost=${(() => { try { return new URL(base).host; } catch { return '?'; } })()}`);
+    }
     if (!q.ok) throw Object.assign(new Error(`usage lookup ${q.status}`), { status: 502 });
     const rows = await q.json();
     const used = Array.isArray(rows) && rows.length ? rows[0].requests : 0;
