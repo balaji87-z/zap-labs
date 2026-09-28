@@ -18,7 +18,8 @@ const path = require('path');
 
 const OLLAMA_URL = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
 const OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'qwen2.5:1.5b-instruct-q4_K_M';
-const OLLAMA_NUM_CTX = Number(process.env.OLLAMA_NUM_CTX || 4096);
+const OLLAMA_NUM_CTX = Number(process.env.OLLAMA_NUM_CTX || 2048);
+const OLLAMA_NUM_PREDICT = Number(process.env.OLLAMA_NUM_PREDICT || 150);
 const DAILY_REQUEST_CAP = Number(process.env.ASSISTANT_DAILY_REQUESTS || 30);
 const MAX_HISTORY_MESSAGES = 12; // 6 turns max from the client
 const MAX_MESSAGE_CHARS = 1000;
@@ -135,7 +136,10 @@ async function chatComplete({ system, messages, fetchImpl = fetch, timeoutMs = L
         model: OLLAMA_MODEL,
         messages: [{ role: 'system', content: system }, ...messages],
         stream: false,
-        options: { num_ctx: OLLAMA_NUM_CTX },
+        // num_predict caps reply length: on throttled CPUs generation is the
+        // slow part, so this bounds worst-case latency per call. Replies stay
+        // useful because prompts demand <150 words.
+        options: { num_ctx: OLLAMA_NUM_CTX, num_predict: OLLAMA_NUM_PREDICT },
       }),
       signal: ctrl.signal,
     });
@@ -210,5 +214,5 @@ function makeAssistantUsage({ SUPABASE_URL, SERVICE_KEY }) {
 module.exports = {
   redactFlags, sanitizeHistory, labContext, scrubStaticFlags, buildHintSystem, buildChatSystem,
   chatComplete, makeAssistantUsage, decodeEntities,
-  OLLAMA_MODEL, OLLAMA_NUM_CTX, DAILY_REQUEST_CAP, MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS,
+  OLLAMA_MODEL, OLLAMA_NUM_CTX, OLLAMA_NUM_PREDICT, DAILY_REQUEST_CAP, MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS,
 };

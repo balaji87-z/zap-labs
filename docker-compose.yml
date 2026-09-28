@@ -66,8 +66,10 @@ services:
     volumes:
       - ollama-models:/root/.ollama
     environment:
-      - OLLAMA_NUM_CTX=4096
+      - OLLAMA_NUM_CTX=2048
       - OLLAMA_KEEP_ALIVE=10m    # unload after 10 idle min — don't pin RAM 24/7
+    # NOTE: OLLAMA_NUM_PREDICT lives in the platform .env (the platform sends it
+    # per request); setting it here would do nothing.
     ports:
       - "127.0.0.1:11434:11434"
     networks:

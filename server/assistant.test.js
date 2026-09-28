@@ -61,9 +61,22 @@ test('sanitizeHistory enforces a combined budget, keeping the tail', () => {
 });
 
 test('default model is the light 1.5B tutor', async () => {
-  const { OLLAMA_MODEL, OLLAMA_NUM_CTX } = require('./assistant');
+  const { OLLAMA_MODEL, OLLAMA_NUM_CTX, OLLAMA_NUM_PREDICT } = require('./assistant');
   assert.equal(OLLAMA_MODEL, 'qwen2.5:1.5b-instruct-q4_K_M');
-  assert.equal(OLLAMA_NUM_CTX, 4096);
+  assert.equal(OLLAMA_NUM_CTX, 2048);
+  assert.equal(OLLAMA_NUM_PREDICT, 150);
+});
+
+test('chatComplete sends the latency-bounding options', async () => {
+  let seen = null;
+  const fake = async (_url, opts) => {
+    seen = JSON.parse(opts.body);
+    return { ok: true, async json() { return { message: { content: 'hi' } }; } };
+  };
+  await chatComplete({ system: 's', messages: [], fetchImpl: fake });
+  assert.equal(seen.options.num_predict, 150);
+  assert.equal(seen.options.num_ctx, 2048);
+  assert.equal(seen.stream, false);
 });
 
 test('labContext exposes scrubbed metadata and no flaggable values', () => {
