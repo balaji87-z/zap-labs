@@ -52,6 +52,20 @@ test('sanitizeHistory clamps length, count, and roles', () => {
   assert.throws(() => sanitizeHistory([{ role: 'user', content: '   ' }]), (e) => /non-empty/.test(e.error));
 });
 
+test('sanitizeHistory enforces a combined budget, keeping the tail', () => {
+  const msgs = Array.from({ length: 8 }, (_, i) => ({ role: 'user', content: `m${i}-` + 'x'.repeat(900) }));
+  const out = sanitizeHistory(msgs);
+  const total = out.reduce((s, m) => s + m.content.length, 0);
+  assert.ok(total <= 4000, `combined ${total} chars must fit budget`);
+  assert.ok(out[out.length - 1].content.startsWith('m7-'), 'newest turn survives');
+});
+
+test('default model is the light 1.5B tutor', async () => {
+  const { OLLAMA_MODEL, OLLAMA_NUM_CTX } = require('./assistant');
+  assert.equal(OLLAMA_MODEL, 'qwen2.5:1.5b-instruct-q4_K_M');
+  assert.equal(OLLAMA_NUM_CTX, 4096);
+});
+
 test('labContext exposes scrubbed metadata and no flaggable values', () => {
   const ctx = labContext(1);
   assert.ok(ctx && ctx.lab.title);

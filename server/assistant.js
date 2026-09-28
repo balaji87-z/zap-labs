@@ -17,12 +17,13 @@ const fs = require('fs');
 const path = require('path');
 
 const OLLAMA_URL = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
-const OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'qwen2.5:3b-instruct-q4_K_M';
-const OLLAMA_NUM_CTX = Number(process.env.OLLAMA_NUM_CTX || 8192);
+const OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'qwen2.5:1.5b-instruct-q4_K_M';
+const OLLAMA_NUM_CTX = Number(process.env.OLLAMA_NUM_CTX || 4096);
 const DAILY_REQUEST_CAP = Number(process.env.ASSISTANT_DAILY_REQUESTS || 30);
 const MAX_HISTORY_MESSAGES = 12; // 6 turns max from the client
 const MAX_MESSAGE_CHARS = 1000;
-const WRITEUP_CHARS = 6000; // SOLUTION.md context budget for the hint prompt
+const MAX_HISTORY_CHARS = 4000; // combined history budget — keeps small ctx windows safe
+const WRITEUP_CHARS = 4000; // SOLUTION.md context budget for the hint prompt
 const LLM_TIMEOUT_MS = 120000; // cold model load on CPU can take tens of seconds
 
 function decodeEntities(s) {
@@ -52,13 +53,18 @@ function redactFlags(text) {
 function sanitizeHistory(history) {
   if (history === undefined) return [];
   if (!Array.isArray(history)) throw { status: 400, error: 'history must be an array' };
-  const msgs = history.slice(-MAX_HISTORY_MESSAGES);
-  return msgs.map((m) => {
+  let msgs = history.slice(-MAX_HISTORY_MESSAGES).map((m) => {
     if (!m || (m.role !== 'user' && m.role !== 'assistant')) throw { status: 400, error: 'history roles must be user|assistant' };
     const content = String(m.content ?? '').slice(0, MAX_MESSAGE_CHARS);
     if (!content.trim()) throw { status: 400, error: 'history messages must be non-empty' };
     return { role: m.role, content };
   });
+  // Combined budget: drop oldest turns until the tail fits (small ctx windows).
+  let total = msgs.reduce((s, m) => s + m.content.length, 0);
+  while (msgs.length > 1 && total > MAX_HISTORY_CHARS) {
+    total -= msgs.shift().content.length;
+  }
+  return msgs;
 }
 
 function labContext(labId) {
@@ -204,5 +210,5 @@ function makeAssistantUsage({ SUPABASE_URL, SERVICE_KEY }) {
 module.exports = {
   redactFlags, sanitizeHistory, labContext, scrubStaticFlags, buildHintSystem, buildChatSystem,
   chatComplete, makeAssistantUsage, decodeEntities,
-  OLLAMA_MODEL, DAILY_REQUEST_CAP, MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS,
+  OLLAMA_MODEL, OLLAMA_NUM_CTX, DAILY_REQUEST_CAP, MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS,
 };
