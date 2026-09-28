@@ -18,7 +18,7 @@ const path = require('path');
 
 const NVIDIA_API_URL = (process.env.NVIDIA_API_URL || 'https://integrate.api.nvidia.com/v1').replace(/\/$/, '');
 const NVIDIA_API_KEY = process.env.NVIDIA_API_KEY || '';
-const NVIDIA_MODEL = process.env.NVIDIA_MODEL || 'mistralai/mistral-7b-instruct-v0.3';
+const NVIDIA_MODEL = process.env.NVIDIA_MODEL || 'z-ai/glm-5.3-flash';
 const NVIDIA_MAX_TOKENS = Number(process.env.NVIDIA_MAX_TOKENS || 300);
 const DAILY_REQUEST_CAP = Number(process.env.ASSISTANT_DAILY_REQUESTS || 30);
 const MAX_HISTORY_MESSAGES = 12; // 6 turns max from the client
