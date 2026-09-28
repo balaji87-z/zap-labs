@@ -18,7 +18,7 @@ const path = require('path');
 
 const OPENROUTER_API_URL = (process.env.OPENROUTER_API_URL || 'https://openrouter.ai/v1').replace(/\/$/, '');
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || '';
-const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || 'cohere/north-mini-code:free';
+const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || 'google/gemma-4-26b-a4b-it:free';
 const ASSISTANT_MAX_TOKENS = Number(process.env.ASSISTANT_MAX_TOKENS || 1000);
 const DAILY_REQUEST_CAP = Number(process.env.ASSISTANT_DAILY_REQUESTS || 30);
 const MAX_HISTORY_MESSAGES = 12; // 6 turns max from the client

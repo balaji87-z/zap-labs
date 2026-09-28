@@ -64,7 +64,7 @@ test('sanitizeHistory enforces a combined budget, keeping the tail', () => {
 
 test('default model is the free OpenRouter tutor', async () => {
   const { OPENROUTER_MODEL, ASSISTANT_MAX_TOKENS } = require('./assistant');
-  assert.equal(OPENROUTER_MODEL, 'cohere/north-mini-code:free');
+  assert.equal(OPENROUTER_MODEL, 'google/gemma-4-26b-a4b-it:free');
   assert.equal(ASSISTANT_MAX_TOKENS, 1000);
 });
 
@@ -85,7 +85,7 @@ test('chatComplete sends the bounded OpenAI-compatible request', async () => {
   assert.match(seenUrl, /\/chat\/completions$/);
   assert.equal(seen.stream, false);
   assert.equal(seen.max_tokens, 1000);
-  assert.equal(seen.model, 'cohere/north-mini-code:free');
+  assert.equal(seen.model, 'google/gemma-4-26b-a4b-it:free');
   assert.equal(out.text, 'hi');
   assert.equal(out.promptTokens, 9);
   assert.equal(out.evalTokens, 2);
