@@ -1,0 +1,208 @@
+// AI tutor backend (self-hosted). The platform calls a local Ollama daemon
+// (see docker-compose.yml — loopback-bound, never exposed) hosting a small
+// instruction model. Two modes share one pipeline: per-lab hints and a general
+// companion chat. History lives client-side; the server is stateless per request.
+//
+// Security posture (mirrors the review findings this repo was hardened under):
+// - Model output is UNTRUSTED input: FLAG{...} can never leave this module —
+//   redactFlags() is a code filter, not a prompt wish. If anything flag-shaped
+//   survives redaction, the whole reply is replaced, never trimmed.
+// - The assistant has NO tools: no DB, no exec, no browsing. It can only talk.
+// - Replies render client-side through sanitizeRichHtml, never raw innerHTML.
+// - Authenticated only, per-minute limiter + per-user daily request cap so one
+//   user can't monopolize the box (CPU inference is slow and serial).
+
+const LAB_FLAGS = require('./labs');
+const fs = require('fs');
+const path = require('path');
+
+const OLLAMA_URL = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
+const OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'qwen2.5:3b-instruct-q4_K_M';
+const OLLAMA_NUM_CTX = Number(process.env.OLLAMA_NUM_CTX || 8192);
+const DAILY_REQUEST_CAP = Number(process.env.ASSISTANT_DAILY_REQUESTS || 30);
+const MAX_HISTORY_MESSAGES = 12; // 6 turns max from the client
+const MAX_MESSAGE_CHARS = 1000;
+const WRITEUP_CHARS = 6000; // SOLUTION.md context budget for the hint prompt
+const LLM_TIMEOUT_MS = 120000; // cold model load on CPU can take tens of seconds
+
+function decodeEntities(s) {
+  return String(s ?? '')
+    .replace(/&#(\d+);?/g, (_, n) => { const c = Number(n); return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : _; })
+    .replace(/&#x([\da-f]+);?/gi, (_, n) => { const c = parseInt(n, 16); return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : _; })
+    .replace(/&(colon|lbrace|rbrace|newline|tab);/gi, (m, n) => (
+      { colon: ':', lbrace: '{', rbrace: '}', newline: '\n', tab: '\t' }[n.toLowerCase()] || m
+    ));
+}
+
+// Server-side flag filter. Detects direct AND entity/whitespace-smuggled shapes
+// (the browser decodes entities before acting, so `java&#58;`-style tricks that
+// beat naive prefix tests are caught here). Fail-closed: anything surviving the
+// first pass replaces the ENTIRE reply with a safe nudge.
+function redactFlags(text) {
+  const norm = (s) => decodeEntities(s).replace(/\s+/g, '');
+  let s = String(text ?? '');
+  s = s.replace(/flag\s*\{[^}\r\n]{0,300}\}/gi, '[flag redacted]');
+  if (/flag\{[^}\r\n]{0,300}\}/i.test(norm(s))) {
+    return 'I can\u2019t share flags — but I can keep hinting. What have you tried so far?';
+  }
+  return s;
+}
+
+// Validate + clamp client-supplied history. Throws {status, error} for the route.
+function sanitizeHistory(history) {
+  if (history === undefined) return [];
+  if (!Array.isArray(history)) throw { status: 400, error: 'history must be an array' };
+  const msgs = history.slice(-MAX_HISTORY_MESSAGES);
+  return msgs.map((m) => {
+    if (!m || (m.role !== 'user' && m.role !== 'assistant')) throw { status: 400, error: 'history roles must be user|assistant' };
+    const content = String(m.content ?? '').slice(0, MAX_MESSAGE_CHARS);
+    if (!content.trim()) throw { status: 400, error: 'history messages must be non-empty' };
+    return { role: m.role, content };
+  });
+}
+
+function labContext(labId) {
+  const lab = LAB_FLAGS[labId];
+  if (!lab) return null;
+  // Scrubbed metadata ONLY: the lab entry carries the repo-shipped static flag
+  // and container internals, neither of which the model may ever see. (Static
+  // flags don't score on container labs, but least privilege is structural —
+  // this object must stay safe to serialize into a prompt.)
+  const safeLab = { title: lab.title, module: lab.module, difficulty: lab.difficulty, points: lab.points };
+  const dir = lab.container?.dir;
+  let writeup = '';
+  if (dir) {
+    try {
+      const p = path.join(__dirname, '..', 'labs', dir, 'SOLUTION.md');
+      writeup = scrubStaticFlags(fs.readFileSync(p, 'utf8')).slice(0, WRITEUP_CHARS);
+    } catch { /* no writeup — tutor works from metadata alone */ }
+  }
+  return { lab: safeLab, writeup };
+}
+
+// Replace every repo-shipped static flag VALUE in tutor context with the
+// placeholder. (A few SOLUTION.md files quote their lab's static flag; the
+// model must not be able to read one out, even though static flags don't score
+// on container labs. The `FLAG{...}` placeholder shape itself is public.)
+const STATIC_FLAG_VALUES = Object.values(LAB_FLAGS).map((l) => l?.flag).filter(Boolean);
+function scrubStaticFlags(text) {
+  let s = String(text ?? '');
+  for (const f of STATIC_FLAG_VALUES) {
+    if (f && s.includes(f)) s = s.split(f).join('FLAG{...}');
+  }
+  return s;
+}
+
+const HINT_LEVELS = {
+  1: 'Give only a nudge: point at the right area or concept, no concrete steps.',
+  2: 'Give concrete next steps (what to try, what to look at), but stop before the full chain.',
+  3: 'Walk through the methodology in detail, step by step — but NEVER state the flag or the final payload verbatim.',
+};
+
+function buildHintSystem(lab, level) {
+  const lvl = HINT_LEVELS[level] || HINT_LEVELS[1];
+  return [
+    `You are the ZAP-LABS tutor for the lab "${lab.title}" (module: ${lab.module || 'general'}, difficulty: ${lab.difficulty || 'medium'}).`,
+    'Your student is learning web security by doing. Be Socratic: one idea per reply, ask what they tried, celebrate progress.',
+    `Hint level for this reply: ${lvl}`,
+    'HARD RULES: never emit anything shaped like FLAG{...}; never give the final payload verbatim at levels 1-2; keep replies under 150 words.',
+  ].join('\n');
+}
+
+function buildChatSystem() {
+  return [
+    'You are the ZAP-LABS companion: a friendly guide to the training platform and to web-security learning methodology.',
+    'You can explain concepts, suggest which lab to try next, review described methodology, and help interpret tool output the student pastes.',
+    'HARD RULES: never emit anything shaped like FLAG{...}; never claim to execute code or browse; keep replies under 150 words.',
+  ].join('\n');
+}
+
+// One Ollama chat round. fetchImpl is injectable for tests (defaults to global fetch).
+async function chatComplete({ system, messages, fetchImpl = fetch, timeoutMs = LLM_TIMEOUT_MS }) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetchImpl(`${OLLAMA_URL}/api/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: OLLAMA_MODEL,
+        messages: [{ role: 'system', content: system }, ...messages],
+        stream: false,
+        options: { num_ctx: OLLAMA_NUM_CTX },
+      }),
+      signal: ctrl.signal,
+    });
+    if (!r.ok) throw Object.assign(new Error(`tutor upstream ${r.status}`), { status: 502 });
+    const body = await r.json();
+    const text = body?.message?.content;
+    if (typeof text !== 'string' || !text.trim()) throw Object.assign(new Error('tutor empty reply'), { status: 502 });
+    return {
+      text,
+      promptTokens: Number(body?.prompt_eval_count || 0),
+      evalTokens: Number(body?.eval_count || 0),
+    };
+  } catch (e) {
+    if (e.name === 'AbortError') throw Object.assign(new Error('tutor timed out'), { status: 504 });
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Daily request cap, enforced in Supabase via service role (same pattern as the
+// wallet). Reserve-before-call so concurrent requests can't overshoot the cap;
+// token counts are recorded after for observability. Throws {status:429} when spent.
+function makeAssistantUsage({ SUPABASE_URL, SERVICE_KEY }) {
+  const base = `${SUPABASE_URL}/rest/v1`;
+  const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json' };
+  const today = () => new Date().toISOString().slice(0, 10);
+
+  async function reserve(userId) {
+    const day = today();
+    const q = await fetch(`${base}/assistant_usage?user_id=eq.${userId}&day=eq.${day}&select=requests`);
+    if (!q.ok) throw Object.assign(new Error(`usage lookup ${q.status}`), { status: 502 });
+    const rows = await q.json();
+    const used = Array.isArray(rows) && rows.length ? rows[0].requests : 0;
+    if (used >= DAILY_REQUEST_CAP) {
+      throw Object.assign(new Error('Daily tutor budget spent — back tomorrow'), { status: 429 });
+    }
+    if (!rows.length) {
+      await fetch(`${base}/assistant_usage`, {
+        method: 'POST', headers: { ...h, Prefer: 'resolution=merge-duplicates' },
+        body: JSON.stringify({ user_id: userId, day, requests: 1, tokens: 0 }),
+      });
+    } else {
+      await fetch(`${base}/assistant_usage?user_id=eq.${userId}&day=eq.${day}`, {
+        method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' },
+        body: JSON.stringify({ requests: used + 1 }),
+      });
+    }
+    return { used, left: DAILY_REQUEST_CAP - used - 1 };
+  }
+
+  async function recordTokens(userId, tokens) {
+    if (!tokens) return;
+    const day = today();
+    try {
+      // Read-modify-write is fine here: exact token counts are observability, and
+      // the REQUEST cap (the binding constraint) is reserved strictly above.
+      const q = await fetch(`${base}/assistant_usage?user_id=eq.${userId}&day=eq.${day}&select=tokens`);
+      if (!q.ok) return;
+      const rows = await q.json();
+      const cur = Array.isArray(rows) && rows.length ? rows[0].tokens : 0;
+      await fetch(`${base}/assistant_usage?user_id=eq.${userId}&day=eq.${day}`, {
+        method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' },
+        body: JSON.stringify({ tokens: cur + tokens }),
+      });
+    } catch { /* observability only — never fail a reply over it */ }
+  }
+
+  return { reserve, recordTokens, DAILY_REQUEST_CAP };
+}
+
+module.exports = {
+  redactFlags, sanitizeHistory, labContext, scrubStaticFlags, buildHintSystem, buildChatSystem,
+  chatComplete, makeAssistantUsage, decodeEntities,
+  OLLAMA_MODEL, DAILY_REQUEST_CAP, MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS,
+};

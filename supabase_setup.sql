@@ -603,3 +603,19 @@ grant  select, insert, update, delete on public.clan_members to service_role;
 grant  select, insert, update, delete on public.clan_scores to service_role;
 grant  select, insert              on public.clans to authenticated;
 grant  select, insert              on public.clan_members to authenticated;
+
+-- ── AI Tutor usage ──────────────────────────────────────────────────────────
+-- Per-(user, day) request/token counters backing the daily tutor budget.
+-- SERVER-WRITE ONLY (service role). RLS on, zero client grants: no policy is
+-- needed because neither anon nor authenticated has any grant on the table.
+create table if not exists public.assistant_usage (
+  user_id  uuid not null references auth.users(id) on delete cascade,
+  day      date not null,
+  requests integer not null default 0,
+  tokens   integer not null default 0,
+  primary key (user_id, day)
+);
+
+alter table public.assistant_usage enable row level security;
+revoke select, insert, update, delete on public.assistant_usage from authenticated, anon;
+grant  select, insert, update, delete on public.assistant_usage to service_role;

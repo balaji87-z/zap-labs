@@ -25,6 +25,8 @@ const { applySolve } = require('./scoring');
 const { WALKTHROUGH_COST, coinsForLevels } = require('./coins');
 const makeWallet = require('./wallet');
 const makeAchievements = require('./achievements-store');
+const { redactFlags, sanitizeHistory, labContext, buildHintSystem, buildChatSystem,
+  chatComplete, makeAssistantUsage } = require('./assistant');
 const { computeMastery } = require('./mastery');
 const { getDailyChallenge, todayStr, msUntilMidnight, isDailySolved } = require('./daily');
 const QUIZZES = require('./quiz-data');
@@ -114,6 +116,9 @@ const wallet = makeWallet({ SUPABASE_URL, SERVICE_KEY });
 
 // Achievements / first-blood / seasons store (service role, same pattern as the wallet).
 const achievements = makeAchievements({ SUPABASE_URL, SERVICE_KEY });
+
+// AI tutor usage caps (service role). Stateless per request; history is client-side.
+const assistantUsage = makeAssistantUsage({ SUPABASE_URL, SERVICE_KEY });
 
 // Weekly-season rollover: settles ended seasons (pays the champion). Runs on boot + hourly.
 const seasonRollover = makeSeasonRollover({ SUPABASE_URL, SERVICE_KEY, wallet });
@@ -1668,6 +1673,62 @@ app.put('/api/labs/:id/notes', async (req, res) => {
     console.error('[notes] save failed:', e.message);
     return res.status(502).json({ ok: false, error: 'Could not save notes.' });
   }
+});
+
+// Throttle the AI tutor hard: CPU inference is slow and serial — one user must
+// not monopolize the box. Per-minute limiter here, per-user daily request cap
+// inside the route (assistant_usage table). Unknown/user errors still consume
+// budget only AFTER validation (reserve happens post-validation).
+const assistantLimiter = rateLimiter({ windowMs: 60_000, max: 10 });
+
+// ── AI Tutor (self-hosted Ollama) ───────────────────────────────────────────
+// Two modes, one pipeline: per-lab hints (lab context from disk, never the live
+// flag) and a general companion chat. Model output is filtered server-side
+// (redactFlags) before it ever reaches the client — prompt instructions alone
+// are not a boundary. History is client-supplied AND server-clamped.
+// Authenticated only (anonymous GPU-burn is not a feature), minute-limited and
+// daily-capped per user.
+async function handleAssistant(req, res, system) {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Server not configured.' });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  let history;
+  try {
+    history = sanitizeHistory(req.body?.history);
+  } catch (e) {
+    return res.status(e.status || 400).json({ ok: false, error: e.error || 'Bad history' });
+  }
+  let budget;
+  try {
+    budget = await assistantUsage.reserve(userId);
+  } catch (e) {
+    return res.status(e.status || 502).json({ ok: false, error: e.message || 'Budget check failed' });
+  }
+  try {
+    const out = await chatComplete({ system, messages: history });
+    await assistantUsage.recordTokens(userId, out.promptTokens + out.evalTokens);
+    return res.json({ ok: true, reply: redactFlags(out.text), requestsLeft: budget.left });
+  } catch (e) {
+    // Upstream detail (model name, dial errors) stays in the server log.
+    console.error('[assistant] tutor call failed:', e.message);
+    return res.status(e.status || 502).json({ ok: false, error: 'Tutor unavailable — try again shortly' });
+  }
+}
+
+// POST /api/assistant/hint — Socratic hint for one lab. Body: { labId, level 1-3, history[] }
+app.post('/api/assistant/hint', assistantLimiter, async (req, res) => {
+  const labId = parseInt(req.body?.labId, 10);
+  const ctx = labContext(labId);
+  if (!ctx) return res.status(404).json({ ok: false, error: 'Unknown lab' });
+  const level = [1, 2, 3].includes(Number(req.body?.level)) ? Number(req.body.level) : 1;
+  const system = buildHintSystem(ctx.lab, level)
+    + (ctx.writeup ? `\n\nLab reference (tutor context only — never quote exploits verbatim at levels 1-2):\n${ctx.writeup}` : '');
+  return handleAssistant(req, res, system);
+});
+
+// POST /api/assistant/chat — general companion. Body: { history[] }
+app.post('/api/assistant/chat', assistantLimiter, async (req, res) => {
+  return handleAssistant(req, res, buildChatSystem());
 });
 
 // ── User Profile ────────────────────────────────────────────────────────────

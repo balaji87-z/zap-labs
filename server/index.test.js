@@ -40,6 +40,8 @@ function makeDelegatingFetch(realFetch) {
     upvotes: new Set(),
   };
   global.__commentState = commentState;
+  const usageState = new Map(); // `${userId}:${day}` -> { requests, tokens }
+  global.__usageState = usageState;
   const resp = (status, obj) => ({
     ok: status >= 200 && status < 300, status,
     async json() { return obj; }, async text() { return JSON.stringify(obj); },
@@ -93,6 +95,24 @@ function makeDelegatingFetch(realFetch) {
     if (table === 'lab_notes') {
       if (method === 'GET') return resp(200, []);
       return resp(201, null);
+    }
+    // AI tutor daily budget, honoring eq filters.
+    if (table === 'assistant_usage') {
+      const day = eq('day');
+      const key = `${uid}:${day}`;
+      if (method === 'GET') {
+        return usageState.has(key) ? resp(200, [usageState.get(key)]) : resp(200, []);
+      }
+      if (method === 'POST') {
+        const b = JSON.parse(opts.body);
+        usageState.set(`${b.user_id}:${b.day}`, { requests: b.requests, tokens: b.tokens });
+        return resp(201, null);
+      }
+      if (method === 'PATCH') {
+        const cur = usageState.get(key) || { requests: 0, tokens: 0 };
+        usageState.set(key, { ...cur, ...JSON.parse(opts.body) });
+        return resp(204, null);
+      }
     }
     // Lab comments + upvotes, honoring eq filters.
     if (table === 'lab_comments') {
@@ -452,6 +472,78 @@ test('comment upvotes are lab-scoped and exclude self-votes', async () => {
   // Nonexistent comment: not found.
   r = await http('/api/labs/1/comments/nope/upvote', { method: 'POST', headers: bearer('good-token') });
   assert.equal(r.status, 404);
+});
+
+test('AI tutor hint: auth, validation, redaction, and daily cap', async () => {
+  const OLLAMA = 'http://127.0.0.1:11434';
+  const today = new Date().toISOString().slice(0, 10);
+  const ollamaCalls = [];
+  let ollamaReply = 'Look at how the input is reflected.';
+  const prevFetch = global.fetch;
+  global.fetch = async (url, opts = {}) => {
+    if (String(url).startsWith(OLLAMA)) {
+      ollamaCalls.push(JSON.parse(opts.body));
+      return {
+        ok: true, status: 200,
+        async json() { return { message: { content: ollamaReply }, prompt_eval_count: 5, eval_count: 7 }; },
+      };
+    }
+    return prevFetch(url, opts);
+  };
+  try {
+    global.__usageState.clear();
+
+    // Unauthenticated: 401, tutor never called.
+    let r = await http('/api/assistant/hint', jsonPost(null, { labId: 1 }));
+    assert.equal(r.status, 401);
+    assert.equal(ollamaCalls.length, 0);
+
+    // Unknown lab: 404.
+    r = await http('/api/assistant/hint', jsonPost('good-token', { labId: 9999 }));
+    assert.equal(r.status, 404);
+
+    // Bad history: 400, budget untouched.
+    r = await http('/api/assistant/hint', jsonPost('good-token', { labId: 1, history: 'nope' }));
+    assert.equal(r.status, 400);
+
+    // Happy path: reply + budget accounting; system prompt names the lab and
+    // carries no flaggable value.
+    ollamaCalls.length = 0;
+    r = await http('/api/assistant/hint', jsonPost('good-token', {
+      labId: 1, level: 2, history: [{ role: 'user', content: 'stuck on low' }],
+    }));
+    assert.equal(r.status, 200);
+    const b = await r.json();
+    assert.equal(b.ok, true);
+    assert.equal(b.reply, 'Look at how the input is reflected.');
+    assert.equal(typeof b.requestsLeft, 'number');
+    const sys = ollamaCalls[0].messages[0];
+    assert.equal(sys.role, 'system');
+    assert.match(sys.content, /Credential Stuffing/);
+    assert.doesNotMatch(sys.content, /FLAG\{[A-Za-z0-9_]+\}/);
+
+    // Model blurts a flag: response is redacted, never passed through.
+    ollamaReply = 'just use FLAG{cred_stuffing_pwned} lol';
+    r = await http('/api/assistant/hint', jsonPost('good-token', { labId: 1 }));
+    assert.equal(r.status, 200);
+    assert.doesNotMatch((await r.json()).reply, /FLAG\{cred_stuffing_pwned\}/);
+
+    // Daily cap spent: 429 without calling the tutor.
+    ollamaCalls.length = 0;
+    global.__usageState.set(`user-1:${today}`, { requests: 30, tokens: 0 });
+    r = await http('/api/assistant/hint', jsonPost('good-token', { labId: 1 }));
+    assert.equal(r.status, 429);
+    assert.equal(ollamaCalls.length, 0);
+
+    // Companion chat shares the pipeline.
+    global.__usageState.clear();
+    ollamaReply = 'Try the XSS labs next.';
+    r = await http('/api/assistant/chat', jsonPost('good-token', { history: [] }));
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).reply, 'Try the XSS labs next.');
+  } finally {
+    global.fetch = prevFetch;
+  }
 });
 
 test('notes are size-bounded (oversized content rejected)', async () => {
