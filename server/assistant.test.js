@@ -65,7 +65,7 @@ test('sanitizeHistory enforces a combined budget, keeping the tail', () => {
 test('tutor chain puts the env pin first, then defaults, no dupes', async () => {
   const { tutorChain } = require('./assistant');
   const chain = tutorChain();
-  assert.equal(chain[0], 'meta/muse-glimmer-30b');
+  assert.equal(chain[0], 'google/diffusiongemma-26b-a4b-it');
   assert.deepEqual(chain, [...new Set(chain)]);
   assert.ok(chain.length >= 2);
 });
@@ -87,7 +87,7 @@ test('chatComplete sends the bounded OpenAI-compatible request', async () => {
   assert.match(seenUrl, /\/chat\/completions$/);
   assert.equal(seen.stream, false);
   assert.equal(seen.max_tokens, 1000);
-  assert.equal(seen.model, 'meta/muse-glimmer-30b');
+  assert.equal(seen.model, 'google/diffusiongemma-26b-a4b-it');
   assert.equal(out.text, 'hi');
   assert.equal(out.promptTokens, 9);
   assert.equal(out.evalTokens, 2);
