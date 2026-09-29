@@ -18,7 +18,6 @@ const path = require('path');
 
 const OPENROUTER_API_URL = (process.env.OPENROUTER_API_URL || 'https://openrouter.ai/v1').replace(/\/$/, '');
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || '';
-const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || 'cohere/north-mini-code:free';
 const ASSISTANT_MAX_TOKENS = Number(process.env.ASSISTANT_MAX_TOKENS || 1000);
 const DAILY_REQUEST_CAP = Number(process.env.ASSISTANT_DAILY_REQUESTS || 30);
 const MAX_HISTORY_MESSAGES = 12; // 6 turns max from the client
@@ -124,6 +123,23 @@ function buildChatSystem() {
   ].join('\n');
 }
 
+// Model fallback chain. Free-tier serving capacity flaps per model (the same
+// id 200s one minute and 404s the next — verified live), so a single pin is
+// fragile. Try each in order; a 404 falls through to the next model.
+// OPENROUTER_MODEL (explicit pin) always goes first; the rest are defaults.
+// 429/401/empty-content are terminal for the whole chain: quotas and auth are
+// account-level, and burning every model's budget on one burst would defeat
+// the daily cap. Timeouts abort the whole chain (one shared deadline).
+const DEFAULT_CHAIN = [
+  'cohere/north-mini-code:free',
+  'mistralai/mistral-7b-instruct-v0.3',
+  'google/gemma-4-26b-a4b-it:free',
+];
+function tutorChain() {
+  const first = (process.env.OPENROUTER_MODEL || '').trim() || DEFAULT_CHAIN[0];
+  return [first, ...DEFAULT_CHAIN.filter((m) => m !== first)];
+}
+
 // One OpenRouter chat round (OpenAI-compatible /chat/completions). fetchImpl is
 // injectable for tests (defaults to global fetch).
 //
@@ -138,73 +154,83 @@ async function chatComplete({ system, messages, fetchImpl = fetch, timeoutMs = L
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const payload = JSON.stringify({
-      model: OPENROUTER_MODEL,
-      messages: [{ role: 'system', content: system }, ...messages],
-      temperature: 0.7,
-      max_tokens: ASSISTANT_MAX_TOKENS,
-      stream: false,
-    });
-    let r;
-    let attempts = 0;
-    for (;;) {
-      attempts += 1;
-      try {
-        r = await fetchImpl(`${OPENROUTER_API_URL}/chat/completions`, {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            Authorization: `Bearer ${OPENROUTER_API_KEY}`,
-            'X-Title': 'ZAP-LABS tutor',
-          },
-          body: payload,
-          signal: ctrl.signal,
-        });
-      } catch (e) {
-        if (e.name === 'AbortError') throw e; // real timeout — never blind-retry
-        if (attempts === 1) { await sleep(1500); continue; } // transient dial failure
-        throw Object.assign(new Error(`tutor unreachable: ${e.message || e}`), { status: 502 });
+    const basePrompt = [
+      { role: 'system', content: system },
+      ...messages,
+    ];
+    let lastErr = null;
+    for (const model of tutorChain()) {
+      const payload = JSON.stringify({
+        model,
+        messages: basePrompt,
+        temperature: 0.7,
+        max_tokens: ASSISTANT_MAX_TOKENS,
+        stream: false,
+      });
+      let r;
+      let attempts = 0;
+      for (;;) {
+        attempts += 1;
+        try {
+          r = await fetchImpl(`${OPENROUTER_API_URL}/chat/completions`, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              Authorization: `Bearer ${OPENROUTER_API_KEY}`,
+              'X-Title': 'ZAP-LABS tutor',
+            },
+            body: payload,
+            signal: ctrl.signal,
+          });
+        } catch (e) {
+          if (e.name === 'AbortError') throw e; // real timeout — never blind-retry
+          if (attempts === 1) { await sleep(1500); continue; } // transient dial failure
+          throw Object.assign(new Error(`tutor unreachable: ${e.message || e}`), { status: 502 });
+        }
+        if (r.ok) break;
+        const ct = (typeof r.headers?.get === 'function' ? r.headers.get('content-type') : '') || '';
+        const transientBlock = !ct.includes('json');
+        if (attempts === 1 && transientBlock && r.status !== 401 && r.status !== 403 && r.status !== 429) {
+          await sleep(1500);
+          continue;
+        }
+        break;
       }
-      if (r.ok) break;
-      const ct = (typeof r.headers?.get === 'function' ? r.headers.get('content-type') : '') || '';
-      const transientBlock = !ct.includes('json');
-      if (attempts === 1 && transientBlock && r.status !== 401 && r.status !== 403 && r.status !== 429) {
-        await sleep(1500);
-        continue;
+      if (r.status === 401 || r.status === 403) {
+        throw Object.assign(new Error('tutor auth rejected — check OPENROUTER_API_KEY'), { status: 502 });
       }
-      break;
+      if (r.status === 429) {
+        throw Object.assign(new Error('tutor rate-limited by upstream'), { status: 502 });
+      }
+      if (r.status === 404) {
+        let detail = '';
+        try { detail = `: ${(await r.clone().text()).slice(0, 120)}`; } catch { /* ignore */ }
+        lastErr = Object.assign(new Error(`tutor model not served: ${model}${detail}`), { status: 502 });
+        continue; // next model in the chain
+      }
+      if (!r.ok) {
+        let detail = '';
+        try { detail = `: ${(await r.clone().text()).slice(0, 120)}`; } catch { /* ignore */ }
+        throw Object.assign(new Error(`tutor upstream ${r.status}${detail}`), { status: 502 });
+      }
+      const body = await r.json();
+      const text = body?.choices?.[0]?.message?.content;
+      // Name the failure mode in the server log (finish_reason distinguishes a
+      // filtered/empty answer from a truncated one); the client stays generic.
+      if (typeof text !== 'string' || !text.trim()) {
+        throw Object.assign(
+          new Error(`tutor empty reply from ${model} (finish=${body?.choices?.[0]?.finish_reason ?? '?'}, usage=${JSON.stringify(body?.usage ?? null)})`),
+          { status: 502 },
+        );
+      }
+      return {
+        text,
+        model,
+        promptTokens: Number(body?.usage?.prompt_tokens || 0),
+        evalTokens: Number(body?.usage?.completion_tokens || 0),
+      };
     }
-    if (r.status === 401 || r.status === 403) {
-      throw Object.assign(new Error('tutor auth rejected — check OPENROUTER_API_KEY'), { status: 502 });
-    }
-    if (r.status === 429) {
-      throw Object.assign(new Error('tutor rate-limited by upstream'), { status: 502 });
-    }
-    if (r.status === 404) {
-      let detail = '';
-      try { detail = `: ${(await r.clone().text()).slice(0, 200)}`; } catch { /* ignore */ }
-      throw Object.assign(new Error(`tutor model not served: ${OPENROUTER_MODEL}${detail}`), { status: 502 });
-    }
-    if (!r.ok) {
-      let detail = '';
-      try { detail = `: ${(await r.clone().text()).slice(0, 200)}`; } catch { /* ignore */ }
-      throw Object.assign(new Error(`tutor upstream ${r.status}${detail}`), { status: 502 });
-    }
-    const body = await r.json();
-    const text = body?.choices?.[0]?.message?.content;
-    // Name the failure mode in the server log (finish_reason distinguishes a
-    // filtered/empty answer from a truncated one); the client stays generic.
-    if (typeof text !== 'string' || !text.trim()) {
-      throw Object.assign(
-        new Error(`tutor empty reply (finish=${body?.choices?.[0]?.finish_reason ?? '?'}, usage=${JSON.stringify(body?.usage ?? null)})`),
-        { status: 502 },
-      );
-    }
-    return {
-      text,
-      promptTokens: Number(body?.usage?.prompt_tokens || 0),
-      evalTokens: Number(body?.usage?.completion_tokens || 0),
-    };
+    throw lastErr || Object.assign(new Error('tutor has no serving model right now'), { status: 502 });
   } catch (e) {
     if (e.name === 'AbortError') throw Object.assign(new Error('tutor timed out'), { status: 504 });
     throw e;
@@ -267,5 +293,5 @@ function makeAssistantUsage({ SUPABASE_URL, SERVICE_KEY }) {
 module.exports = {
   redactFlags, sanitizeHistory, labContext, scrubStaticFlags, buildHintSystem, buildChatSystem,
   chatComplete, makeAssistantUsage, decodeEntities,
-  OPENROUTER_MODEL, ASSISTANT_MAX_TOKENS, DAILY_REQUEST_CAP, MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS,
+  tutorChain, ASSISTANT_MAX_TOKENS, DAILY_REQUEST_CAP, MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS,
 };

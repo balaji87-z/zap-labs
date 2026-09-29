@@ -62,10 +62,12 @@ test('sanitizeHistory enforces a combined budget, keeping the tail', () => {
   assert.ok(out[out.length - 1].content.startsWith('m7-'), 'newest turn survives');
 });
 
-test('default model is the free OpenRouter tutor', async () => {
-  const { OPENROUTER_MODEL, ASSISTANT_MAX_TOKENS } = require('./assistant');
-  assert.equal(OPENROUTER_MODEL, 'cohere/north-mini-code:free');
-  assert.equal(ASSISTANT_MAX_TOKENS, 1000);
+test('tutor chain puts the env pin first, then defaults, no dupes', async () => {
+  const { tutorChain } = require('./assistant');
+  const chain = tutorChain();
+  assert.equal(chain[0], 'cohere/north-mini-code:free');
+  assert.deepEqual(chain, [...new Set(chain)]);
+  assert.ok(chain.length >= 2);
 });
 
 test('chatComplete sends the bounded OpenAI-compatible request', async () => {
@@ -108,6 +110,31 @@ test('chatComplete retries a transient HTML block page once, then succeeds', asy
   assert.equal(calls, 2);
 });
 
+test('chatComplete falls through to the next model on 404', async () => {
+  const seen = [];
+  const fake = async (_url, opts) => {
+    const m = JSON.parse(opts.body).model;
+    seen.push(m);
+    if (seen.length === 1) {
+      return { ok: false, status: 404, headers: { get: () => 'application/json' }, async json() { return { error: 'no endpoints' }; } };
+    }
+    return {
+      ok: true, status: 200, headers: { get: () => 'application/json' },
+      async json() { return { choices: [{ message: { content: 'fallback answer' } }], usage: {} }; },
+    };
+  };
+  const out = await chatComplete({ system: 's', messages: [], fetchImpl: fake });
+  assert.equal(out.text, 'fallback answer');
+  assert.equal(seen.length, 2);
+  assert.notEqual(seen[0], seen[1]);
+  assert.equal(out.model, seen[1]);
+});
+
+test('chatComplete exhausts the chain when every model 404s', async () => {
+  const fake = async () => ({ ok: false, status: 404, headers: { get: () => 'application/json' } });
+  await assert.rejects(chatComplete({ system: 's', messages: [], fetchImpl: fake }), /not served/);
+});
+
 test('chatComplete never retries auth, rate-limit, or JSON errors', async () => {
   let calls = 0;
   const fake429 = async () => { calls += 1; return { ok: false, status: 429 }; };
@@ -116,7 +143,7 @@ test('chatComplete never retries auth, rate-limit, or JSON errors', async () => 
 });
 
 test('chatComplete maps auth/rate-limit/empty upstreams distinctly', async () => {
-  const mk = (status) => async () => ({ ok: false, status });
+  const mk = (status) => async () => ({ ok: false, status, headers: { get: () => 'application/json' } });
   await assert.rejects(chatComplete({ system: 's', messages: [], fetchImpl: mk(401) }), /auth rejected/);
   await assert.rejects(chatComplete({ system: 's', messages: [], fetchImpl: mk(404) }), /not served/);
   await assert.rejects(chatComplete({ system: 's', messages: [], fetchImpl: mk(429) }), /rate-limited/);

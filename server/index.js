@@ -1707,7 +1707,7 @@ async function handleAssistant(req, res, system) {
   try {
     const out = await chatComplete({ system, messages: history });
     await assistantUsage.recordTokens(userId, out.promptTokens + out.evalTokens);
-    return res.json({ ok: true, reply: redactFlags(out.text), requestsLeft: budget.left });
+    return res.json({ ok: true, reply: redactFlags(out.text), model: out.model, requestsLeft: budget.left });
   } catch (e) {
     // Upstream detail (model name, dial errors) stays in the server log.
     console.error('[assistant] tutor call failed:', e.message);
