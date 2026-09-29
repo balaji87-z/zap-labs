@@ -1,7 +1,7 @@
 const { test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 // Must precede requiring ./assistant (it reads env at load).
-process.env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || 'test-key';
+process.env.NVIDIA_API_KEY = process.env.NVIDIA_API_KEY || 'test-key';
 const {
   redactFlags, sanitizeHistory, labContext, scrubStaticFlags, buildHintSystem, buildChatSystem,
   chatComplete, makeAssistantUsage, decodeEntities,
@@ -65,7 +65,7 @@ test('sanitizeHistory enforces a combined budget, keeping the tail', () => {
 test('tutor chain puts the env pin first, then defaults, no dupes', async () => {
   const { tutorChain } = require('./assistant');
   const chain = tutorChain();
-  assert.equal(chain[0], 'cohere/north-mini-code:free');
+  assert.equal(chain[0], 'google/gemma-4-31b-it');
   assert.deepEqual(chain, [...new Set(chain)]);
   assert.ok(chain.length >= 2);
 });
@@ -87,7 +87,7 @@ test('chatComplete sends the bounded OpenAI-compatible request', async () => {
   assert.match(seenUrl, /\/chat\/completions$/);
   assert.equal(seen.stream, false);
   assert.equal(seen.max_tokens, 1000);
-  assert.equal(seen.model, 'cohere/north-mini-code:free');
+  assert.equal(seen.model, 'google/gemma-4-31b-it');
   assert.equal(out.text, 'hi');
   assert.equal(out.promptTokens, 9);
   assert.equal(out.evalTokens, 2);
@@ -128,6 +128,38 @@ test('chatComplete falls through to the next model on 404', async () => {
   assert.equal(seen.length, 2);
   assert.notEqual(seen[0], seen[1]);
   assert.equal(out.model, seen[1]);
+});
+
+test('chatComplete falls through on 410 Gone as well as 404', async () => {
+  const seen = [];
+  const fake = async (_url, opts) => {
+    seen.push(JSON.parse(opts.body).model);
+    if (seen.length === 1) {
+      return { ok: false, status: 410, headers: { get: () => 'application/json' }, async json() { return { title: 'Gone' }; } };
+    }
+    return {
+      ok: true, status: 200, headers: { get: () => 'application/json' },
+      async json() { return { choices: [{ message: { content: 'second try' } }], usage: {} }; },
+    };
+  };
+  const out = await chatComplete({ system: 's', messages: [], fetchImpl: fake });
+  assert.equal(out.text, 'second try');
+  assert.equal(seen.length, 2);
+});
+
+test('chatComplete falls through the chain on dial failure too', async () => {
+  let calls = 0;
+  const fake = async () => {
+    calls += 1;
+    if (calls <= 2) throw Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } });
+    return {
+      ok: true, status: 200, headers: { get: () => 'application/json' },
+      async json() { return { choices: [{ message: { content: 'after flap' } }], usage: {} }; },
+    };
+  };
+  const out = await chatComplete({ system: 's', messages: [], fetchImpl: fake });
+  assert.equal(out.text, 'after flap');
+  assert.equal(calls, 3); // 1 retry on model 1, then model 2 succeeds
 });
 
 test('chatComplete exhausts the chain when every model 404s', async () => {

@@ -133,7 +133,7 @@ function buildChatSystem() {
 // account-level, and burning every model's budget on one burst would defeat
 // the daily cap. Timeouts abort the whole chain (one shared deadline).
 const DEFAULT_CHAIN = [
-  'meta/muse-glimmer-30b',
+  'google/gemma-4-31b-it',
   'mistralai/mistral-7b-instruct-v0.3',
   'google/gemma-3-12b-it',
 ];
@@ -161,6 +161,7 @@ async function chatComplete({ system, messages, fetchImpl = fetch, timeoutMs = L
       ...messages,
     ];
     let lastErr = null;
+    modelLoop:
     for (const model of tutorChain()) {
       if (process.env.ASSISTANT_DEBUG === 'true') {
         console.error(`[assistant-debug] POST ${NVIDIA_API_URL}/chat/completions model=${model} keyTail=${String(NVIDIA_API_KEY || '').slice(-8)}`);
@@ -197,7 +198,11 @@ async function chatComplete({ system, messages, fetchImpl = fetch, timeoutMs = L
         } catch (e) {
           if (e.name === 'AbortError') throw e; // real timeout — never blind-retry
           if (attempts === 1) { await sleep(1500); continue; } // transient dial failure
-          throw Object.assign(new Error(`tutor unreachable: ${e.message || e}`), { status: 502 });
+          // Dial/egress failure on a flapping sandbox link: fall through to the
+          // next model (fresh DNS + fresh connection = another dice roll) rather
+          // than failing terminally. The shared deadline still bounds everything.
+          lastErr = Object.assign(new Error(`tutor unreachable via ${model}: ${e.message || e}`), { status: 502 });
+          continue modelLoop;
         }
         if (r.ok) break;
         const ct = (typeof r.headers?.get === 'function' ? r.headers.get('content-type') : '') || '';
