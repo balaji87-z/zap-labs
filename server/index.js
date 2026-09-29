@@ -1778,6 +1778,15 @@ app.post('/api/assistant/stream', assistantLimiter, async (req, res) => {
     connection: 'keep-alive',
     'x-accel-buffering': 'no',
   });
+  // Flush headers NOW so the client/proxies see an established stream, then
+  // heartbeat every 15s: upstream time-to-first-token can exceed a minute on
+  // throttled links, and silent streams die to idle timeouts (observed: 57s
+  // of silence, empty 200). Comment frames are ignored by SSE parsers.
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+  const heartbeat = setInterval(() => {
+    try { res.write(': ping\n\n'); } catch { /* client gone */ }
+  }, 15000);
+  req.on('close', () => clearInterval(heartbeat));
   const send = (obj) => {
     try { res.write(`data: ${JSON.stringify(obj)}\n\n`); return true; }
     catch { return false; }
@@ -1791,9 +1800,11 @@ app.post('/api/assistant/stream', assistantLimiter, async (req, res) => {
     await assistantUsage.recordTokens(userId, out.promptTokens + out.evalTokens);
     await assistantUsage.recordStat({ labId: statLab, level: statLevel });
     send({ done: true, reply: out.text, model: out.model, requestsLeft: budget.left });
+    clearInterval(heartbeat);
     res.end();
   } catch (e) {
     console.error('[assistant] tutor stream failed:', e.message);
+    clearInterval(heartbeat);
     if (e.status === 429) send({ error: 'Daily tutor budget spent — back tomorrow.' });
     else send({ error: 'Tutor unavailable — try again shortly' });
     res.end();
