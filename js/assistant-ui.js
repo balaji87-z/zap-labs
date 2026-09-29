@@ -395,6 +395,12 @@ export class AssistantPanel {
         if (!payload || payload === '[DONE]') continue;
         let msg;
         try { msg = JSON.parse(payload); } catch { continue; }
+        // A server error frame carries the specific cause (upstream failure
+        // after streaming started). Surface it directly: status -1 skips the
+        // retry loop (retrying a dead stream rarely helps) and fail() shows it.
+        if (msg && typeof msg.error === 'string' && msg.error) {
+          throw { status: -1, error: msg.error };
+        }
         if (typeof msg.delta === 'string' && msg.delta) {
           shown += msg.delta;
           renderLive();

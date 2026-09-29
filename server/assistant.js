@@ -15,6 +15,15 @@
 const LAB_FLAGS = require('./labs');
 const fs = require('fs');
 const path = require('path');
+const { makeKeyedMutex } = require('./locks');
+
+// Process-wide per-user serialization for budget reserve. Without it, two
+// concurrent reserves interleave read-then-write and both pass on the same
+// remaining budget (same lost-update class as the wallet — see wallet.js).
+// Single-process control plane, so an in-memory mutex is correct; it lives at
+// module scope (NOT per makeAssistantUsage instance) because routes mint fresh
+// instances that must not bypass the serialization.
+const usageMutex = makeKeyedMutex();
 
 const NVIDIA_API_URL = (process.env.NVIDIA_API_URL || 'https://integrate.api.nvidia.com/v1').replace(/\/$/, '');
 const NVIDIA_API_KEY = process.env.NVIDIA_API_KEY || '';
@@ -420,27 +429,30 @@ function makeAssistantUsage({ SUPABASE_URL, SERVICE_KEY }) {
   const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json' };
   const today = () => new Date().toISOString().slice(0, 10);
 
+  // Serialized per user (see usageMutex): check-then-increment must be atomic.
   async function reserve(userId) {
-    const day = today();
-    const q = await fetch(`${base}/assistant_usage?user_id=eq.${userId}&day=eq.${day}&select=requests`, { headers: h });
-    if (!q.ok) throw Object.assign(new Error(`usage lookup ${q.status}`), { status: 502 });
-    const rows = await q.json();
-    const used = Array.isArray(rows) && rows.length ? rows[0].requests : 0;
-    if (used >= DAILY_REQUEST_CAP) {
-      throw Object.assign(new Error('Daily tutor budget spent — back tomorrow'), { status: 429 });
-    }
-    if (!rows.length) {
-      await fetch(`${base}/assistant_usage`, {
-        method: 'POST', headers: { ...h, Prefer: 'resolution=merge-duplicates' },
-        body: JSON.stringify({ user_id: userId, day, requests: 1, tokens: 0 }),
-      });
-    } else {
-      await fetch(`${base}/assistant_usage?user_id=eq.${userId}&day=eq.${day}`, {
-        method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' },
-        body: JSON.stringify({ requests: used + 1 }),
-      });
-    }
-    return { used, left: DAILY_REQUEST_CAP - used - 1 };
+    return usageMutex(userId, async () => {
+      const day = today();
+      const q = await fetch(`${base}/assistant_usage?user_id=eq.${userId}&day=eq.${day}&select=requests`, { headers: h });
+      if (!q.ok) throw Object.assign(new Error(`usage lookup ${q.status}`), { status: 502 });
+      const rows = await q.json();
+      const used = Array.isArray(rows) && rows.length ? rows[0].requests : 0;
+      if (used >= DAILY_REQUEST_CAP) {
+        throw Object.assign(new Error('Daily tutor budget spent — back tomorrow'), { status: 429 });
+      }
+      if (!rows.length) {
+        await fetch(`${base}/assistant_usage`, {
+          method: 'POST', headers: { ...h, Prefer: 'resolution=merge-duplicates' },
+          body: JSON.stringify({ user_id: userId, day, requests: 1, tokens: 0 }),
+        });
+      } else {
+        await fetch(`${base}/assistant_usage?user_id=eq.${userId}&day=eq.${day}`, {
+          method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' },
+          body: JSON.stringify({ requests: used + 1 }),
+        });
+      }
+      return { used, left: DAILY_REQUEST_CAP - used - 1 };
+    });
   }
 
   async function recordTokens(userId, tokens) {

@@ -613,6 +613,28 @@ test('AI tutor stream: SSE deltas, done frame, and validation', async () => {
   }
 });
 
+test('AI tutor stream sends an error frame when upstream fails mid-stream', async () => {
+  const TUTOR_HOST = 'integrate.api.nvidia.com';
+  const prevFetch = global.fetch;
+  global.fetch = async (url, opts = {}) => {
+    if (String(url).includes(TUTOR_HOST)) {
+      return { ok: false, status: 500, headers: { get: () => 'application/json' } };
+    }
+    return prevFetch(url, opts);
+  };
+  try {
+    global.__usageState.clear();
+    const r = await http('/api/assistant/stream', jsonPost('good-token', { mode: 'chat', history: [{ role: 'user', content: 'hi' }] }));
+    assert.equal(r.status, 200);
+    const text = await r.text();
+    const errLine = text.split('\n').find((l) => l.includes('"error"'));
+    assert.ok(errLine, 'error frame present');
+    assert.match(JSON.parse(errLine.slice(5)).error, /unavailable/i);
+  } finally {
+    global.fetch = prevFetch;
+  }
+});
+
 test('notes are size-bounded (oversized content rejected)', async () => {
   const big = 'x'.repeat(50001);
   const r = await http('/api/labs/1/notes', jsonPut('good-token', { content: big }));

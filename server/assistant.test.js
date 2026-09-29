@@ -332,6 +332,33 @@ test('streamChat falls through the chain on 404 like chatComplete', async () => 
   assert.equal(calls, 2);
 });
 
+test('concurrent reserves at cap-1 admit exactly one', async () => {
+  const state = { requests: 0, tokens: 0 };
+  global.fetch = async (url, opts = {}) => {
+    const u = new URL(url);
+    const method = (opts.method || 'GET').toUpperCase();
+    const resp = (status, obj) => ({ ok: status >= 200 && status < 300, status, async json() { return obj; } });
+    if (!opts.headers?.apikey) return resp(401, {});
+    if (u.pathname.endsWith('/assistant_usage') && method === 'GET') {
+      return resp(200, [{ requests: state.requests, tokens: state.tokens }]);
+    }
+    if (u.pathname.endsWith('/assistant_usage') && method === 'PATCH') {
+      state.requests = JSON.parse(opts.body).requests;
+      return resp(204, null);
+    }
+    return resp(404, {});
+  };
+  const usage = makeAssistantUsage({ SUPABASE_URL: 'http://x', SERVICE_KEY: 'k' });
+  state.requests = usage.DAILY_REQUEST_CAP - 1; // one slot left
+  const results = await Promise.allSettled([usage.reserve('u9'), usage.reserve('u9')]);
+  const oks = results.filter((r) => r.status === 'fulfilled');
+  const denied = results.filter((r) => r.status === 'rejected');
+  assert.equal(oks.length, 1, 'exactly one reserve succeeds');
+  assert.equal(denied.length, 1);
+  assert.equal(denied[0].reason.status, 429);
+  assert.equal(state.requests, usage.DAILY_REQUEST_CAP, 'no overshoot');
+});
+
 test('usage reserve enforces the daily cap, then records tokens', async () => {
   const state = { requests: 0, tokens: 0 };
   global.fetch = async (url, opts = {}) => {
