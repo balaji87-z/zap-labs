@@ -154,9 +154,15 @@ async function chatComplete({ system, messages, fetchImpl = fetch, timeoutMs = L
       throw Object.assign(new Error('tutor rate-limited by upstream'), { status: 502 });
     }
     if (r.status === 404) {
-      throw Object.assign(new Error(`tutor model not served: ${OPENROUTER_MODEL}`), { status: 502 });
+      let detail = '';
+      try { detail = `: ${(await r.clone().text()).slice(0, 200)}`; } catch { /* ignore */ }
+      throw Object.assign(new Error(`tutor model not served: ${OPENROUTER_MODEL}${detail}`), { status: 502 });
     }
-    if (!r.ok) throw Object.assign(new Error(`tutor upstream ${r.status}`), { status: 502 });
+    if (!r.ok) {
+      let detail = '';
+      try { detail = `: ${(await r.clone().text()).slice(0, 200)}`; } catch { /* ignore */ }
+      throw Object.assign(new Error(`tutor upstream ${r.status}${detail}`), { status: 502 });
+    }
     const body = await r.json();
     const text = body?.choices?.[0]?.message?.content;
     // Name the failure mode in the server log (finish_reason distinguishes a
