@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildAssistantPayload, shouldRetryAssist, assistBackoffMs,
-  ASSIST_MAX_SEND_HISTORY, ASSIST_RETRIES, ASSIST_TIMEOUT_MS,
+  buildAssistantPayload, shouldRetryAssist, assistBackoffMs, effortToLevel,
+  ASSIST_MAX_SEND_HISTORY, ASSIST_RETRIES, ASSIST_TIMEOUT_MS, EFFORT_LEVELS,
 } from './assistant-ui.js';
 
 test('hint payload requires a valid lab id and clamps level', () => {
   const p = buildAssistantPayload('hint', { labId: 3, level: 2, history: [{ role: 'user', content: 'hi' }] });
   assert.equal(p.url, '/api/assistant/hint');
-  assert.deepEqual(p.body, { labId: 3, level: 2, history: [{ role: 'user', content: 'hi' }] });
+  assert.deepEqual(p.body, { mode: 'hint', labId: 3, level: 2, history: [{ role: 'user', content: 'hi' }] });
   assert.equal(buildAssistantPayload('hint', { labId: '7', level: 99, history: [] }).body.level, 1);
   assert.throws(() => buildAssistantPayload('hint', { labId: null, history: [] }), (e) => e.status === 400);
   assert.throws(() => buildAssistantPayload('hint', { labId: 1, history: [{ role: 'system', content: 'x' }] }), (e) => /history/i.test(e.error));
@@ -40,4 +40,13 @@ test('backoff grows then caps', () => {
 test('client timeout exceeds the server deadline', () => {
   assert.ok(ASSIST_TIMEOUT_MS > 150000, 'must outlast the 150s server budget');
   assert.equal(ASSIST_RETRIES, 3);
+});
+
+test('effort labels map to hint levels', () => {
+  assert.deepEqual(EFFORT_LEVELS, ['Nudge', 'Guided', 'Deep dive']);
+  assert.equal(effortToLevel('Nudge'), 1);
+  assert.equal(effortToLevel('Guided'), 2);
+  assert.equal(effortToLevel('Deep dive'), 3);
+  assert.equal(effortToLevel('nonsense'), 1);
+  assert.equal(effortToLevel(undefined), 1);
 });

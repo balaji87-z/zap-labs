@@ -4067,17 +4067,13 @@ class SPA {
   }
 
   // ── AI Tutor ──────────────────────────────────────────────────────────────
-  // Floating hint/chat panel: dock toggle (progressively enhanced — the button
-  // starts hidden until JS is ready) plus lab-attached entry from the lab overlay.
+  // Round floating launcher (progressively enhanced — hidden until JS binds it)
+  // plus lab-attached entry from the lab overlay.
   setupAssistant() {
     this.assistant = new AssistantPanel();
-    document.getElementById('assistantToggle')?.removeAttribute('hidden');
-    document.getElementById('assistantToggle')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      // Default to the open lab's hints when a lab session overlay is live.
-      const labId = this._foLabId || null;
-      this.assistant.toggle(labId);
-    });
+    // Default to the open lab's hints when a lab session overlay is live.
+    this.assistant.bindLauncher(document.getElementById('assistantLauncher'), () => this._foLabId || null);
+    document.getElementById('assistantLauncher')?.removeAttribute('hidden');
   }
 
   // Open the tutor in hint mode for a lab (called from the lab overlay).

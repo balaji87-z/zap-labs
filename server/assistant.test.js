@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 process.env.NVIDIA_API_KEY = process.env.NVIDIA_API_KEY || 'test-key';
 const {
   redactFlags, sanitizeHistory, labContext, scrubStaticFlags, buildHintSystem, buildChatSystem,
-  chatComplete, makeAssistantUsage, decodeEntities,
+  chatComplete, streamChat, splitStreamSafe, makeAssistantUsage, decodeEntities,
 } = require('./assistant');
 
 let realFetch;
@@ -237,6 +237,73 @@ test('chatComplete maps upstream failure and timeout to statuses', async () => {
     chatComplete({ system: 's', messages: [], fetchImpl: slow, timeoutMs: 20 }),
     (e) => e.status === 504,
   );
+});
+
+test('splitStreamSafe never cuts inside a flag shape', () => {
+  const pad = 'lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. ';
+  const s = pad + 'FLAG{sec';
+  const [emit, rest] = splitStreamSafe(s);
+  // Holdback keeps the last 120 chars; emit is the head minus any partial flag.
+  assert.equal(emit + rest, s, 'lossless split');
+  assert.ok(rest.length <= 120);
+  assert.ok(rest.endsWith('FLAG{sec'));
+  assert.doesNotMatch(emit, /f(l(a(g(\{[^}\n]*)?)?)?)?$/i, 'no partial flag at the cut');
+  const [e3, r3] = splitStreamSafe('short');
+  assert.equal(e3, '');
+  assert.equal(r3, 'short');
+});
+
+function sseStream(chunks) {
+  const enc = new TextEncoder();
+  return new ReadableStream({
+    start(c) {
+      for (const ch of chunks) c.enqueue(enc.encode(ch));
+      c.close();
+    },
+  });
+}
+
+test('streamChat reassembles SSE deltas and redacts the whole', async () => {
+  const seen = [];
+  const fake = async () => ({
+    ok: true, status: 200, headers: { get: () => 'text/event-stream' },
+    body: {
+      getReader() {
+        const s = sseStream([
+          'data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"lo FLAG{"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"abc}, bye"}}]}\n\n',
+          'data: [DONE]\n\n',
+        ]);
+        return s.getReader();
+      },
+    },
+  });
+  const out = await streamChat({ system: 's', messages: [], fetchImpl: fake, onDelta: (d) => seen.push(d) });
+  assert.equal(out.text, 'Hello [flag redacted], bye');
+  assert.ok(seen.join('').length <= out.text.length);
+  // No emitted delta ever contained a flaggable shape.
+  assert.doesNotMatch(seen.join(''), /FLAG\{[A-Za-z0-9_]+\}/);
+});
+
+test('streamChat falls through the chain on 404 like chatComplete', async () => {
+  let calls = 0;
+  const fake = async () => {
+    calls += 1;
+    if (calls === 1) return { ok: false, status: 404, headers: { get: () => 'application/json' } };
+    return {
+      ok: true, status: 200, headers: { get: () => 'text/event-stream' },
+      body: {
+        getReader() {
+          const s = sseStream(['data: {"choices":[{"delta":{"content":"second model"}}]}\n\n', 'data: [DONE]\n\n']);
+          return s.getReader();
+        },
+      },
+    };
+  };
+  const out = await streamChat({ system: 's', messages: [], fetchImpl: fake, onDelta: () => {} });
+  assert.equal(out.text, 'second model');
+  assert.equal(calls, 2);
 });
 
 test('usage reserve enforces the daily cap, then records tokens', async () => {

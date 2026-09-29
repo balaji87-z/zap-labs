@@ -258,6 +258,143 @@ async function chatComplete({ system, messages, fetchImpl = fetch, timeoutMs = L
   }
 }
 
+// Split outbound text so a FLAG{...} shape can never straddle an emit boundary:
+// everything from a potential flag-start stays in the held-back tail. The tail
+// (<= HOLDBACK) is small enough that the final full-text redactFlags() pass is
+// authoritative. Pure — unit-tested.
+const STREAM_HOLDBACK = 120;
+function splitStreamSafe(buf) {
+  const cut = buf.length - STREAM_HOLDBACK;
+  if (cut <= 0) return ['', buf];
+  const m = /f(l(a(g(\{[^}\n]*)?)?)?)?$/i.exec(buf.slice(0, cut));
+  const safe = m ? cut - m[0].length : cut;
+  return [buf.slice(0, safe), buf.slice(safe)];
+}
+
+// Streaming chat round: forwards upstream SSE deltas to onDelta as they arrive,
+// holding back the tail so a flag split across chunks can never leak, then
+// returns the fully-redacted text. Same model chain, retry, and timeout rules
+// as chatComplete. fetchImpl injectable for tests.
+async function streamChat({ system, messages, onDelta, fetchImpl = fetch, timeoutMs = LLM_TIMEOUT_MS }) {
+  if (!NVIDIA_API_KEY) throw Object.assign(new Error('tutor not configured — set NVIDIA_API_KEY'), { status: 503 });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const basePrompt = [
+      { role: 'system', content: system },
+      ...messages,
+    ];
+    let lastErr = null;
+    modelLoop:
+    for (const model of tutorChain()) {
+      if (process.env.ASSISTANT_DEBUG === 'true') {
+        console.error(`[assistant-debug] STREAM ${NVIDIA_API_URL}/chat/completions model=${model}`);
+      }
+      const payload = JSON.stringify({
+        model,
+        messages: basePrompt,
+        temperature: 0.7,
+        max_tokens: ASSISTANT_MAX_TOKENS,
+        stream: true,
+      });
+      let r;
+      let attempts = 0;
+      for (;;) {
+        attempts += 1;
+        try {
+          r = await fetchImpl(`${NVIDIA_API_URL}/chat/completions`, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              Authorization: `Bearer ${NVIDIA_API_KEY}`,
+              'X-Title': 'ZAP-LABS tutor',
+              connection: 'close',
+            },
+            body: payload,
+            signal: ctrl.signal,
+          });
+        } catch (e) {
+          if (e.name === 'AbortError') throw e;
+          if (attempts === 1) { await sleep(1500); continue; }
+          lastErr = Object.assign(new Error(`tutor unreachable via ${model}: ${e.message || e}`), { status: 502 });
+          continue modelLoop;
+        }
+        if (r.ok) break;
+        const ct = (typeof r.headers?.get === 'function' ? r.headers.get('content-type') : '') || '';
+        const transientBlock = !ct.includes('json') && !ct.includes('event-stream');
+        if (attempts === 1 && transientBlock && r.status !== 401 && r.status !== 403 && r.status !== 429) {
+          await sleep(1500);
+          continue;
+        }
+        break;
+      }
+      if (r.status === 401 || r.status === 403) {
+        throw Object.assign(new Error('tutor auth rejected — check NVIDIA_API_KEY'), { status: 502 });
+      }
+      if (r.status === 429) {
+        throw Object.assign(new Error('tutor rate-limited by upstream'), { status: 502 });
+      }
+      if (r.status === 404 || r.status === 410) {
+        let detail = '';
+        try { detail = `: ${(await r.clone().text()).slice(0, 120)}`; } catch { /* ignore */ }
+        lastErr = Object.assign(new Error(`tutor model not served: ${model}${detail}`), { status: 502 });
+        continue;
+      }
+      if (!r.ok) {
+        let detail = '';
+        try { detail = `: ${(await r.clone().text()).slice(0, 120)}`; } catch { /* ignore */ }
+        throw Object.assign(new Error(`tutor upstream ${r.status}${detail}`), { status: 502 });
+      }
+      // Consume the upstream SSE stream, emitting redacted-safe prefixes.
+      const reader = r.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      let full = '';
+      let emitted = 0;
+      let promptTokens = 0;
+      let evalTokens = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const parts = buf.split('\n\n');
+        buf = parts.pop();
+        for (const part of parts) {
+          const line = part.trim().split('\n').find((l) => l.startsWith('data:'));
+          if (!line) continue;
+          const payloadText = line.slice(5).trim();
+          if (!payloadText || payloadText === '[DONE]') continue;
+          let msg;
+          try { msg = JSON.parse(payloadText); } catch { continue; }
+          const delta = msg?.choices?.[0]?.delta?.content;
+          if (typeof delta === 'string' && delta) {
+            full += delta;
+            const [emit] = splitStreamSafe(full.slice(emitted));
+            if (emit) {
+              emitted += emit.length;
+              try { await onDelta(redactFlags(emit)); } catch { /* client gone */ }
+            }
+          }
+          if (msg?.usage) {
+            promptTokens = Number(msg.usage.prompt_tokens || promptTokens);
+            evalTokens = Number(msg.usage.completion_tokens || evalTokens);
+          }
+        }
+      }
+      const text = redactFlags(full);
+      if (!text.trim()) {
+        throw Object.assign(new Error(`tutor empty reply from ${model}`), { status: 502 });
+      }
+      return { text, model, promptTokens, evalTokens };
+    }
+    throw lastErr || Object.assign(new Error('tutor has no serving model right now'), { status: 502 });
+  } catch (e) {
+    if (e.name === 'AbortError') throw Object.assign(new Error('tutor timed out'), { status: 504 });
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 // Daily request cap, enforced in Supabase via service role (same pattern as the
 // wallet). Reserve-before-call so concurrent requests can't overshoot the cap;
 // token counts are recorded after for observability. Throws {status:429} when spent.
@@ -306,11 +443,35 @@ function makeAssistantUsage({ SUPABASE_URL, SERVICE_KEY }) {
     } catch { /* observability only — never fail a reply over it */ }
   }
 
-  return { reserve, recordTokens, DAILY_REQUEST_CAP };
+  // Per-day usage analytics: how often each lab/level (or bare chat) gets a
+  // successful reply. Approximate under concurrency (read-modify-write), which
+  // is fine for content analytics. labId 0 / level 0 = free chat. Best-effort:
+  // never fail a reply over observability.
+  async function recordStat({ labId = 0, level = 0 } = {}) {
+    const day = today();
+    try {
+      const q = await fetch(`${base}/assistant_stats?day=eq.${day}&lab_id=eq.${labId}&level=eq.${level}&select=count`, { headers: h });
+      if (!q.ok) return;
+      const rows = await q.json();
+      if (Array.isArray(rows) && rows.length) {
+        await fetch(`${base}/assistant_stats?day=eq.${day}&lab_id=eq.${labId}&level=eq.${level}`, {
+          method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' },
+          body: JSON.stringify({ count: rows[0].count + 1 }),
+        });
+      } else {
+        await fetch(`${base}/assistant_stats`, {
+          method: 'POST', headers: { ...h, Prefer: 'resolution=merge-duplicates' },
+          body: JSON.stringify({ day, lab_id: labId, level, count: 1 }),
+        });
+      }
+    } catch { /* observability only */ }
+  }
+
+  return { reserve, recordTokens, recordStat, DAILY_REQUEST_CAP };
 }
 
 module.exports = {
   redactFlags, sanitizeHistory, labContext, scrubStaticFlags, buildHintSystem, buildChatSystem,
-  chatComplete, makeAssistantUsage, decodeEntities,
+  chatComplete, streamChat, splitStreamSafe, makeAssistantUsage, decodeEntities,
   tutorChain, ASSISTANT_MAX_TOKENS, DAILY_REQUEST_CAP, MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS,
 };

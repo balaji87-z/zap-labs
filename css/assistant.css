@@ -122,26 +122,7 @@
   background: rgba(0, 0, 0, 0.4);
 }
 .as-msg.assistant code { font-size: 12px; }
-.as-msg.thinking { color: var(--text-dim); font-style: italic; }
-.as-dots::after {
-  content: '';
-  animation: as-dots 1.2s steps(4) infinite;
-}
-@keyframes as-dots {
-  0% { content: ''; }
-  25% { content: '.'; }
-  50% { content: '..'; }
-  75% { content: '...'; }
-}
-.as-retry { color: var(--accent); font-style: normal; }
-
-.as-input-row {
-  display: flex;
-  gap: 8px;
-  padding: 10px;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
-}
-.as-input-row .hud-input { flex: 1; min-width: 0; }
+.as-prompt { padding: 6px 6px 10px; }
 
 @media (max-width: 760px) {
   .assistant-panel {
@@ -150,6 +131,73 @@
     width: auto;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .as-dots::after { animation: none; content: '...'; }
+/* Round FAQ-type floating launcher for the AI tutor. Bottom-right corner,
+   clear of the lab-session overlay (right:92px) and the panel (right:424px). */
+.assistant-launcher {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1150;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 1px solid var(--accent-border);
+  background: rgba(10, 14, 20, 0.95);
+  color: var(--accent);
+  font-size: 24px;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 0 22px rgba(var(--accent-rgb), 0.25);
+  backdrop-filter: blur(12px);
+  transition: transform 160ms ease, box-shadow 200ms ease;
 }
+.assistant-launcher[hidden] { display: none; }
+.assistant-launcher:hover {
+  transform: scale(1.06);
+  box-shadow: 0 0 32px rgba(var(--accent-rgb), 0.4);
+}
+.assistant-launcher:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.assistant-launcher:active { transform: scale(0.96); }
+.assistant-launcher-dot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.assistant-launcher-dot[hidden] { display: none; }
+@media (max-width: 760px) {
+  .assistant-launcher { right: 12px; bottom: 84px; width: 46px; height: 46px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .assistant-launcher { transition: none; }
+  .assistant-launcher:hover { transform: none; }
+}
+
+.as-model {
+  font-size: 10.5px;
+  color: var(--text-dim);
+  max-width: 110px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.as-starters { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 4px 6px; }
+.as-starter {
+  font: inherit;
+  font-size: 12px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-border);
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+}
+.as-starter:hover { background: rgba(var(--accent-rgb), 0.1); }
+.as-live { opacity: 0.92; }

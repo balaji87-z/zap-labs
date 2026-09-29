@@ -619,3 +619,19 @@ create table if not exists public.assistant_usage (
 alter table public.assistant_usage enable row level security;
 revoke select, insert, update, delete on public.assistant_usage from authenticated, anon;
 grant  select, insert, update, delete on public.assistant_usage to service_role;
+
+-- ── AI Tutor analytics ─────────────────────────────────────────────────────
+-- Per-(day, lab, level) successful-reply counters: which labs/levels draw the
+-- most hints (lab_id 0 / level 0 = free chat). Aggregate counts only, no PII.
+-- SERVER-WRITE ONLY, same posture as assistant_usage.
+create table if not exists public.assistant_stats (
+  day      date not null,
+  lab_id   integer not null default 0,
+  level    integer not null default 0,
+  count    integer not null default 0,
+  primary key (day, lab_id, level)
+);
+
+alter table public.assistant_stats enable row level security;
+revoke select, insert, update, delete on public.assistant_stats from authenticated, anon;
+grant  select, insert, update, delete on public.assistant_stats to service_role;

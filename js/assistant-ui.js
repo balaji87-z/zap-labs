@@ -1,25 +1,35 @@
-// Floating AI tutor panel (hint companion + general chat). Framework-free DOM,
-// matching the floating-overlay conventions in deck.js. All server safety lives
-// in server/assistant.js + the routes; this file owns UX only:
-//   - lab-attached hint mode (levels 1-3) and free chat mode, history kept in
-//     memory per mode+lab (server re-clamps every request anyway)
-//   - thinking state with elapsed timer, exponential-backoff retry across
-//     flaky egress (502/504/network, 3 attempts), budget display + 429 copy
-//   - replies rendered through mdToHtml (escapes first — model output is
-//     untrusted input, same rule as notes)
+// Floating AI tutor panel (hint companion + general chat). Framework-free DOM.
+// Input is the vanilla PromptBar port; the thinking state is the vanilla
+// LatticeLoader port. All server safety lives in server/assistant.js + routes.
 //
-// Pure helpers (buildAssistantPayload, shouldRetryAssist, assistBackoffMs) are
-// exported for node:test; DOM wiring is browser-only.
+//   - lab-attached hint mode (effort slider Nudge/Guided/Deep dive = levels
+//     1-3) and free chat mode; history in memory + localStorage per mode+lab
+//     (server re-clamps every request anyway)
+//   - streaming replies (SSE) with elapsed timer + retry-with-backoff on
+//     transient failures; replies render through mdToHtml (escape-first)
+//   - budget display from responses; 429 copy; stop button wired to cancel
+//
+// Pure helpers (effortToLevel, buildAssistantPayload, shouldRetryAssist,
+// assistBackoffMs) are exported for node:test; DOM wiring is browser-only.
 
 import { icon } from './icons.js';
 import { mdToHtml } from './markdown.js';
+import { createPromptBar } from './prompt-bar.js';
+import { createLatticeLoader } from './lattice-loader.js';
 // NOTE: supabase.js touches `window` at import time, so it is imported lazily
-// inside send() — keeping this module (and its pure helpers) unit-testable in
-// Node. Same reason markdown.js guards its DOM use.
+// inside send() — keeping this module unit-testable in Node.
 
 export const ASSIST_MAX_SEND_HISTORY = 10;
 export const ASSIST_RETRIES = 3; // initial try + 2 retries
 export const ASSIST_TIMEOUT_MS = 165000; // above the server's 150s deadline
+export const ASSIST_STORE_CAP = 20; // persisted messages per thread
+export const EFFORT_LEVELS = ['Nudge', 'Guided', 'Deep dive'];
+
+// Effort slider labels -> server hint levels. Pure — unit-tested.
+export function effortToLevel(label) {
+  const i = EFFORT_LEVELS.indexOf(label);
+  return i >= 0 ? i + 1 : 1;
+}
 
 // Backoff between attempts (throttled links need real gaps, not hammering).
 export function assistBackoffMs(attempt) {
@@ -45,33 +55,56 @@ export function buildAssistantPayload(mode, { labId, level, history }) {
     const id = Number(labId);
     if (!Number.isInteger(id) || id <= 0) throw { status: 400, error: 'Pick a lab first' };
     const lv = [1, 2, 3].includes(Number(level)) ? Number(level) : 1;
-    return { url: '/api/assistant/hint', body: { labId: id, level: lv, history: hist } };
+    return { url: '/api/assistant/hint', streamUrl: '/api/assistant/stream', body: { mode: 'hint', labId: id, level: lv, history: hist } };
   }
-  return { url: '/api/assistant/chat', body: { history: hist } };
+  return { url: '/api/assistant/chat', streamUrl: '/api/assistant/stream', body: { mode: 'chat', history: hist } };
 }
 
-const THINKING_TEXT = ['thinking', 'consulting the writeup', 'drafting a nudge'];
+const HINT_STARTERS = ['Where do I start?', 'Explain the last step', 'What tool should I use?'];
+const CHAT_STARTERS = ['What should I learn next?', 'Explain a concept', 'Review my approach'];
 
 export class AssistantPanel {
   constructor() {
     this.el = null;
+    this.bar = null;
+    this.loader = null;
     this.mode = 'hint';
     this.labId = null;
     this.level = 1;
     this.histories = new Map(); // key `${mode}:${labId||''}` -> [{role, content}]
     this.budgetLeft = null;
+    this.lastModel = '';
     this.busy = false;
     this._abort = null;
-    this._thinkTimer = null;
-    this._thinkStart = 0;
+    this._launcher = null;
   }
 
   key() { return `${this.mode}:${this.mode === 'hint' ? (this.labId || '') : ''}`; }
+  storeKey() { return `as-hist:v1:${this.key()}`; } // single-browser assumption, noted
   history() { return this.histories.get(this.key()) || []; }
+
+  loadPersisted() {
+    try {
+      const raw = localStorage.getItem(this.storeKey());
+      if (!raw) return;
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        this.histories.set(this.key(), arr
+          .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+          .slice(-ASSIST_STORE_CAP));
+      }
+    } catch { /* corrupt or unavailable storage — start fresh */ }
+  }
+  persist() {
+    try {
+      localStorage.setItem(this.storeKey(), JSON.stringify(this.history().slice(-ASSIST_STORE_CAP)));
+    } catch { /* quota/private mode — memory still works */ }
+  }
   pushHistory(role, content) {
     const k = this.key();
     const arr = [...(this.histories.get(k) || []), { role, content }];
     this.histories.set(k, arr.slice(-ASSIST_MAX_SEND_HISTORY));
+    this.persist();
   }
 
   mount() {
@@ -85,6 +118,7 @@ export class AssistantPanel {
         <span class="fo-title">${icon('zap')} TUTOR</span>
         <span class="fo-lab-name" id="asLabName"></span>
         <span class="fo-spacer"></span>
+        <span class="as-model" id="asModel" title="Serving model chain"></span>
         <button class="fo-btn" id="asMinimize" type="button" aria-label="Minimize">—</button>
         <button class="fo-btn" id="asClose" type="button" aria-label="Close">✕</button>
       </div>
@@ -95,31 +129,45 @@ export class AssistantPanel {
           <span class="fo-spacer"></span>
           <span class="as-budget" id="asBudget" title="Hints left today"></span>
         </div>
-        <div class="as-levels" id="asLevels">
-          <span class="as-levels-label">Nudge level</span>
-          <button type="button" class="as-level active" data-level="1">1</button>
-          <button type="button" class="as-level" data-level="2">2</button>
-          <button type="button" class="as-level" data-level="3">3</button>
-        </div>
         <div class="as-messages" id="asMessages" aria-live="polite"></div>
-        <form class="as-input-row" id="asForm">
-          <input id="asInput" class="hud-input" type="text" placeholder="Ask for a nudge…" autocomplete="off" maxlength="1000" aria-label="Message the tutor">
-          <button class="hud-btn accent" id="asSend" type="submit">Send</button>
-        </form>
+        <div class="as-prompt" id="asPrompt"></div>
       </div>`;
     document.body.appendChild(el);
     this.el = el;
 
+    this.bar = createPromptBar(el.querySelector('#asPrompt'), {
+      placeholder: 'Ask for a nudge…',
+      sources: [],
+      commands: [],
+      models: [],
+      efforts: EFFORT_LEVELS,
+      defaultEffort: EFFORT_LEVELS[this.level - 1],
+      onEffortChange: (label) => { this.level = effortToLevel(label); },
+      onSend: (text) => this.send(text),
+      onStop: () => this.cancel(),
+      theme: { background: 'rgba(255,255,255,0.04)', color: 'var(--text)', menuBackground: 'rgba(20,26,34,1)', sparkColor: '#39ff88' },
+      width: 400,
+      radius: 14,
+      maxRows: 5,
+    });
+
     el.querySelector('#asMinimize').addEventListener('click', () => {
-      const body = el.querySelector('#asBody');
-      body.hidden = !body.hidden;
+      el.querySelector('#asBody').hidden = !el.querySelector('#asBody').hidden;
     });
     el.querySelector('#asClose').addEventListener('click', () => this.hide());
     el.querySelectorAll('.as-mode').forEach((b) => b.addEventListener('click', () => this.setMode(b.dataset.mode)));
-    el.querySelectorAll('.as-level').forEach((b) => b.addEventListener('click', () => this.setLevel(Number(b.dataset.level))));
-    el.querySelector('#asForm').addEventListener('submit', (e) => { e.preventDefault(); this.send(); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !el.hidden) this.hide(); });
     this.render();
+  }
+
+  bindLauncher(btn, getLabId) {
+    this._launcher = btn || null;
+    if (!btn) return;
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      const labId = typeof getLabId === 'function' ? getLabId() : null;
+      this.toggle(labId);
+    });
   }
 
   toggle(labId) {
@@ -128,24 +176,36 @@ export class AssistantPanel {
     if (labId != null) { this.mode = 'hint'; this.labId = Number(labId); }
     this.show();
   }
-  show() { this.mount(); this.el.hidden = false; this.render(); this.el.querySelector('#asInput')?.focus({ preventScroll: true }); }
-  hide() { if (this.el) this.el.hidden = true; this.cancel(); }
+  show() {
+    this.mount();
+    this.el.hidden = false;
+    if (this._launcher) this._launcher.setAttribute('aria-expanded', 'true');
+    this.loadPersisted();
+    this.render();
+    this.bar?.focus();
+  }
+  hide() {
+    if (this.el) this.el.hidden = true;
+    if (this._launcher) {
+      this._launcher.setAttribute('aria-expanded', 'false');
+      this._launcher.focus({ preventScroll: true });
+    }
+    this.cancel();
+  }
 
   setMode(mode) {
     if (mode !== 'hint' && mode !== 'chat') return;
     this.mode = mode;
-    this.render();
-  }
-  setLevel(level) {
-    if (![1, 2, 3].includes(level)) return;
-    this.level = level;
+    this.loadPersisted();
     this.render();
   }
   cancel() {
     try { this._abort?.abort(); } catch { /* ignore */ }
     this.busy = false;
-    clearInterval(this._thinkTimer);
-    this._thinkTimer = null;
+    this.bar?.setBusy(false);
+    this.loader?.destroy();
+    this.loader = null;
+    this.el?.querySelector('#asThinking')?.remove();
   }
 
   setBudget(n) {
@@ -153,7 +213,15 @@ export class AssistantPanel {
       this.budgetLeft = n;
       const b = this.el?.querySelector('#asBudget');
       if (b) b.textContent = `${n} left`;
+      const dot = document.getElementById('assistantLauncherDot');
+      if (dot) dot.hidden = n > 5;
     }
+  }
+  setModel(name) {
+    if (!name) return;
+    this.lastModel = name;
+    const m = this.el?.querySelector('#asModel');
+    if (m) { m.textContent = String(name).split('/').pop(); m.title = `Serving model: ${name}`; }
   }
 
   render() {
@@ -163,57 +231,55 @@ export class AssistantPanel {
       b.classList.toggle('active', on);
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
-    this.el.querySelectorAll('.as-level').forEach((b) => {
-      b.classList.toggle('active', Number(b.dataset.level) === this.level);
-    });
-    this.el.querySelector('#asLevels').hidden = this.mode !== 'hint';
     const name = this.el.querySelector('#asLabName');
     name.textContent = this.mode === 'hint' && this.labId ? `LAB ${this.labId}` : '';
-    const input = this.el.querySelector('#asInput');
-    input.placeholder = this.mode === 'hint'
-      ? (this.labId ? `Ask for a nudge on lab ${this.labId}…` : 'Open from a lab for hints…')
-      : 'Ask anything…';
+    this.bar?.setEffortLabel?.(EFFORT_LEVELS[this.level - 1]);
     this.renderMessages();
   }
+
+  starters() { return this.mode === 'hint' ? HINT_STARTERS : CHAT_STARTERS; }
 
   renderMessages() {
     const box = this.el?.querySelector('#asMessages');
     if (!box) return;
     const hist = this.history();
-    box.innerHTML = hist.length
-      ? hist.map((m) => `<div class="as-msg ${m.role}">${mdToHtml(m.content)}</div>`).join('')
-      : `<div class="as-empty">Stuck? Ask for a level-1 nudge — never the answer, always the next step.</div>`;
+    if (!hist.length) {
+      box.innerHTML = `
+        <div class="as-empty">Stuck? Ask for a nudge — never the answer, always the next step.</div>
+        <div class="as-starters">${this.starters().map((s) => `<button type="button" class="as-starter" data-q="${escapeAttr(s)}">${escapeHtml(s)}</button>`).join('')}</div>`;
+      box.querySelectorAll('.as-starter').forEach((b) => {
+        b.addEventListener('click', () => this.send(b.dataset.q));
+      });
+    } else {
+      box.innerHTML = hist.map((m) => `<div class="as-msg ${m.role}">${mdToHtml(m.content)}</div>`).join('');
+    }
     box.scrollTop = box.scrollHeight;
   }
 
   thinkingRow() {
     const box = this.el.querySelector('#asMessages');
+    box.querySelector('#asThinking')?.remove();
     const row = document.createElement('div');
-    row.className = 'as-msg assistant thinking';
+    row.className = 'as-msg assistant';
     row.id = 'asThinking';
     box.appendChild(row);
     box.scrollTop = box.scrollHeight;
-    this._thinkStart = Date.now();
-    const tick = () => {
-      const s = Math.floor((Date.now() - this._thinkStart) / 1000);
-      const label = THINKING_TEXT[Math.min(Math.floor(s / 12), THINKING_TEXT.length - 1)];
-      row.innerHTML = `<span class="as-dots" aria-hidden="true"></span> ${label}… ${s}s`;
-    };
-    tick();
-    clearInterval(this._thinkTimer);
-    this._thinkTimer = setInterval(tick, 1000);
+    this.loader?.destroy();
+    this.loader = createLatticeLoader(row, { label: 'Thinking', glow: true, glowColor: '#39ff88', color: '#39ff88' });
   }
-  clearThinking() {
-    clearInterval(this._thinkTimer);
-    this._thinkTimer = null;
-    this.el?.querySelector('#asThinking')?.remove();
+  clearThinking(status) {
+    try { this.loader?.setStatus(status || 'done'); } catch { /* ignore */ }
+    const row = this.el?.querySelector('#asThinking');
+    if (row && status && status !== 'working') {
+      setTimeout(() => row.remove(), status === 'done' ? 450 : 900);
+    } else row?.remove();
+    if (!status || status === 'working') { this.loader?.destroy(); this.loader = null; }
+    else this.loader = null;
   }
 
-  async send() {
-    if (this.busy) return;
-    const input = this.el.querySelector('#asInput');
-    const text = input.value.trim();
-    if (!text) return;
+  async send(text) {
+    const draft = String(text ?? '').trim();
+    if (this.busy || !draft) return;
     let route;
     try {
       route = buildAssistantPayload(this.mode, { labId: this.labId, level: this.level, history: this.history() });
@@ -222,58 +288,107 @@ export class AssistantPanel {
       this.renderMessages();
       return;
     }
-    this.pushHistory('user', text);
-    input.value = '';
+    this.pushHistory('user', draft);
     this.renderMessages();
     this.busy = true;
+    this.bar?.setBusy(true);
     this.thinkingRow();
     this._abort = new AbortController();
 
     let attempt = 0;
     let lastError = '';
-    const { supabase } = await import('./supabase.js');
     while (attempt < ASSIST_RETRIES) {
       try {
+        const { supabase } = await import('./supabase.js');
         const { data: { session } } = await supabase.auth.getSession();
-        const res = await fetch(route.url, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}` },
-          body: JSON.stringify({ ...route.body, history: [...route.body.history, { role: 'user', content: text }] }),
-          signal: this._abort.signal,
-        });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && data.ok) {
-          this.clearThinking();
-          this.pushHistory('assistant', String(data.reply || '…'));
-          this.setBudget(data.requestsLeft);
-          this.renderMessages();
-          this.busy = false;
-          return;
-        }
-        if (res.status === 401) return this.fail('Session expired — sign in again and retry.');
-        if (res.status === 429) return this.fail('Daily tutor budget spent — back tomorrow.');
-        if (!shouldRetryAssist(res.status, attempt)) return this.fail(friendlyAssistError(res.status, data));
-        lastError = friendlyAssistError(res.status, data);
+        const reply = await this.streamReply(route, session?.access_token || '', draft);
+        this.clearThinking('done');
+        this.pushHistory('assistant', reply.text);
+        this.setBudget(reply.requestsLeft);
+        this.setModel(reply.model);
+        this.renderMessages();
+        this.busy = false;
+        this.bar?.setBusy(false);
+        return;
       } catch (e) {
         if (e?.name === 'AbortError') return; // cancelled/closed — stay silent
-        if (!shouldRetryAssist(0, attempt)) return this.fail('Tutor unreachable — check your connection.');
-        lastError = 'Tutor unreachable — check your connection.';
+        const status = typeof e?.status === 'number' ? e.status : 0;
+        if (status === 401) return this.fail('Session expired — sign in again and retry.');
+        if (status === 429) return this.fail('Daily tutor budget spent — back tomorrow.');
+        if (!shouldRetryAssist(status, attempt)) {
+          return this.fail(e?.error || friendlyAssistError(status, e?.data));
+        }
+        lastError = e?.error || 'Tutor is busy.';
       }
       attempt += 1;
       if (attempt < ASSIST_RETRIES) {
-        const row = this.el?.querySelector('#asThinking');
-        if (row) row.innerHTML += ` <span class="as-retry">retrying…</span>`;
         await new Promise((r) => setTimeout(r, assistBackoffMs(attempt)));
       }
     }
     return this.fail(`${lastError} Still stuck? Try again in a minute.`);
   }
 
+  // Streaming POST: renders deltas live, final authoritative text on done.
+  // Throws {status} like the server contract (401/429/400) or Error('...') .
+  async streamReply(route, token, text) {
+    const res = await fetch(route.streamUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ ...route.body, history: [...route.body.history, { role: 'user', content: text }] }),
+      signal: AbortSignal.timeout(ASSIST_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) throw { status: 401 };
+      if (res.status === 429) throw { status: 429 };
+      throw { status: res.status, error: friendlyAssistError(res.status, data), data };
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    let shown = '';
+    const box = this.el.querySelector('#asMessages');
+    const live = document.createElement('div');
+    live.className = 'as-msg assistant as-live';
+    const think = this.el.querySelector('#asThinking');
+    think?.after(live);
+    const renderLive = () => {
+      live.innerHTML = mdToHtml(shown || '…');
+      box.scrollTop = box.scrollHeight;
+    };
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const parts = buf.split('\n\n');
+      buf = parts.pop();
+      for (const part of parts) {
+        const line = part.trim().split('\n').find((l) => l.startsWith('data:'));
+        if (!line) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        let msg;
+        try { msg = JSON.parse(payload); } catch { continue; }
+        if (typeof msg.delta === 'string' && msg.delta) {
+          shown += msg.delta;
+          renderLive();
+        }
+        if (msg.done) {
+          live.remove();
+          return { text: String(msg.reply || shown), model: msg.model || '', requestsLeft: msg.requestsLeft };
+        }
+      }
+    }
+    live.remove();
+    throw { status: 0, error: 'Tutor unreachable — check your connection.' };
+  }
+
   fail(msg) {
-    this.clearThinking();
+    this.clearThinking('error');
     this.pushHistory('assistant', msg);
     this.renderMessages();
     this.busy = false;
+    this.bar?.setBusy(false);
   }
 }
 
@@ -283,3 +398,10 @@ function friendlyAssistError(status, data) {
   if (data?.error && typeof data.error === 'string' && data.error.length < 120) return data.error;
   return 'Tutor is busy.';
 }
+
+function escapeHtml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function escapeAttr(s) { return escapeHtml(s); }

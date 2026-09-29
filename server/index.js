@@ -26,7 +26,7 @@ const { WALKTHROUGH_COST, coinsForLevels } = require('./coins');
 const makeWallet = require('./wallet');
 const makeAchievements = require('./achievements-store');
 const { redactFlags, sanitizeHistory, labContext, buildHintSystem, buildChatSystem,
-  chatComplete, makeAssistantUsage } = require('./assistant');
+  chatComplete, streamChat, makeAssistantUsage } = require('./assistant');
 const { computeMastery } = require('./mastery');
 const { getDailyChallenge, todayStr, msUntilMidnight, isDailySolved } = require('./daily');
 const QUIZZES = require('./quiz-data');
@@ -1688,7 +1688,7 @@ const assistantLimiter = rateLimiter({ windowMs: 60_000, max: 10 });
 // are not a boundary. History is client-supplied AND server-clamped.
 // Authenticated only (anonymous GPU-burn is not a feature), minute-limited and
 // daily-capped per user.
-async function handleAssistant(req, res, system) {
+async function handleAssistant(req, res, system, stat = {}) {
   if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Server not configured.' });
   const userId = await resolveUserId(req, { allowDev: false });
   if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
@@ -1704,9 +1704,13 @@ async function handleAssistant(req, res, system) {
   } catch (e) {
     return res.status(e.status || 502).json({ ok: false, error: e.message || 'Budget check failed' });
   }
+  const statLab = Number(stat.labId) || 0;
+  const statLevel = Number(stat.level) || 0;
   try {
     const out = await chatComplete({ system, messages: history });
     await assistantUsage.recordTokens(userId, out.promptTokens + out.evalTokens);
+    await assistantUsage.recordStat({ labId: statLab, level: statLevel });
+    await assistantUsage.recordStat({ labId: statLab, level: statLevel });
     return res.json({ ok: true, reply: redactFlags(out.text), model: out.model, requestsLeft: budget.left });
   } catch (e) {
     // Upstream detail (model name, dial errors) stays in the server log.
@@ -1723,12 +1727,77 @@ app.post('/api/assistant/hint', assistantLimiter, async (req, res) => {
   const level = [1, 2, 3].includes(Number(req.body?.level)) ? Number(req.body.level) : 1;
   const system = buildHintSystem(ctx.lab, level)
     + (ctx.writeup ? `\n\nLab reference (tutor context only — never quote exploits verbatim at levels 1-2):\n${ctx.writeup}` : '');
-  return handleAssistant(req, res, system);
+  return handleAssistant(req, res, system, { labId, level });
 });
 
 // POST /api/assistant/chat — general companion. Body: { history[] }
 app.post('/api/assistant/chat', assistantLimiter, async (req, res) => {
   return handleAssistant(req, res, buildChatSystem());
+});
+
+// POST /api/assistant/stream — same as hint/chat but streams SSE deltas.
+// Body: { mode: 'hint'|'chat', labId?, level?, history[] }. Validation, auth,
+// and budget are identical; only delivery differs. Deltas are holdback-safe
+// (see splitStreamSafe); the done frame carries the authoritative redacted
+// text, model, and budget. Mid-stream failures arrive as data: {"error"}.
+app.post('/api/assistant/stream', assistantLimiter, async (req, res) => {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Server not configured.' });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  const mode = req.body?.mode === 'chat' ? 'chat' : 'hint';
+  let system;
+  let statLab = 0;
+  let statLevel = 0;
+  if (mode === 'hint') {
+    const labId = parseInt(req.body?.labId, 10);
+    const ctx = labContext(labId);
+    if (!ctx) return res.status(404).json({ ok: false, error: 'Unknown lab' });
+    const level = [1, 2, 3].includes(Number(req.body?.level)) ? Number(req.body.level) : 1;
+    statLab = labId;
+    statLevel = level;
+    system = buildHintSystem(ctx.lab, level)
+      + (ctx.writeup ? `\n\nLab reference (tutor context only — never quote exploits verbatim at levels 1-2):\n${ctx.writeup}` : '');
+  } else {
+    system = buildChatSystem();
+  }
+  let history;
+  try {
+    history = sanitizeHistory(req.body?.history);
+  } catch (e) {
+    return res.status(e.status || 400).json({ ok: false, error: e.error || 'Bad history' });
+  }
+  let budget;
+  try {
+    budget = await assistantUsage.reserve(userId);
+  } catch (e) {
+    return res.status(e.status || 502).json({ ok: false, error: e.message || 'Budget check failed' });
+  }
+  res.writeHead(200, {
+    'content-type': 'text/event-stream',
+    'cache-control': 'no-cache',
+    connection: 'keep-alive',
+    'x-accel-buffering': 'no',
+  });
+  const send = (obj) => {
+    try { res.write(`data: ${JSON.stringify(obj)}\n\n`); return true; }
+    catch { return false; }
+  };
+  try {
+    const out = await streamChat({
+      system,
+      messages: history,
+      onDelta: (delta) => send({ delta }),
+    });
+    await assistantUsage.recordTokens(userId, out.promptTokens + out.evalTokens);
+    await assistantUsage.recordStat({ labId: statLab, level: statLevel });
+    send({ done: true, reply: out.text, model: out.model, requestsLeft: budget.left });
+    res.end();
+  } catch (e) {
+    console.error('[assistant] tutor stream failed:', e.message);
+    if (e.status === 429) send({ error: 'Daily tutor budget spent — back tomorrow.' });
+    else send({ error: 'Tutor unavailable — try again shortly' });
+    res.end();
+  }
 });
 
 // ── User Profile ────────────────────────────────────────────────────────────
