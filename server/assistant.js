@@ -1,7 +1,7 @@
-// AI tutor backend (OpenRouter free-tier models, OpenAI-compatible chat).
+// AI tutor backend (NVIDIA Build API, OpenAI-compatible chat).
 // Two modes share one pipeline: per-lab hints and a general companion chat.
 // History lives client-side; the server is stateless per request. The API key
-// lives in server env only (OPENROUTER_API_KEY) and never reaches the client.
+// lives in server env only (NVIDIA_API_KEY) and never reaches the client.
 //
 // Security posture (mirrors the review findings this repo was hardened under):
 // - Model output is UNTRUSTED input: FLAG{...} can never leave this module —
@@ -10,21 +10,23 @@
 // - The assistant has NO tools: no DB, no exec, no browsing. It can only talk.
 // - Replies render client-side through sanitizeRichHtml, never raw innerHTML.
 // - Authenticated only, per-minute limiter + per-user daily request cap so one
-//   user can't burn the shared free-tier budget (OpenRouter rate-limits :free models).
+//   user can't burn the shared free-tier budget (per-request serving varies by model).
 
 const LAB_FLAGS = require('./labs');
 const fs = require('fs');
 const path = require('path');
 
-const OPENROUTER_API_URL = (process.env.OPENROUTER_API_URL || 'https://openrouter.ai/v1').replace(/\/$/, '');
-const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || '';
+const NVIDIA_API_URL = (process.env.NVIDIA_API_URL || 'https://integrate.api.nvidia.com/v1').replace(/\/$/, '');
+const NVIDIA_API_KEY = process.env.NVIDIA_API_KEY || '';
 const ASSISTANT_MAX_TOKENS = Number(process.env.ASSISTANT_MAX_TOKENS || 1000);
 const DAILY_REQUEST_CAP = Number(process.env.ASSISTANT_DAILY_REQUESTS || 30);
 const MAX_HISTORY_MESSAGES = 12; // 6 turns max from the client
 const MAX_MESSAGE_CHARS = 1000;
 const MAX_HISTORY_CHARS = 4000; // combined history budget
 const WRITEUP_CHARS = 6000; // SOLUTION.md context budget for the hint prompt
-const LLM_TIMEOUT_MS = 60000; // hosted API: generous, not CPU-load sized
+const LLM_TIMEOUT_MS = 150000; // throttled egress: single attempts take 8-30s, and a
+// 3-model chain must fit inside one deadline. The UI (next slice) will show
+// progress + retry instead of blocking silently this long.
 
 function decodeEntities(s) {
   return String(s ?? '')
@@ -126,21 +128,21 @@ function buildChatSystem() {
 // Model fallback chain. Free-tier serving capacity flaps per model (the same
 // id 200s one minute and 404s the next — verified live), so a single pin is
 // fragile. Try each in order; a 404 falls through to the next model.
-// OPENROUTER_MODEL (explicit pin) always goes first; the rest are defaults.
+// NVIDIA_MODEL (explicit pin) always goes first; the rest are defaults.
 // 429/401/empty-content are terminal for the whole chain: quotas and auth are
 // account-level, and burning every model's budget on one burst would defeat
 // the daily cap. Timeouts abort the whole chain (one shared deadline).
 const DEFAULT_CHAIN = [
-  'cohere/north-mini-code:free',
+  'meta/muse-glimmer-30b',
   'mistralai/mistral-7b-instruct-v0.3',
-  'google/gemma-4-26b-a4b-it:free',
+  'google/gemma-3-12b-it',
 ];
 function tutorChain() {
-  const first = (process.env.OPENROUTER_MODEL || '').trim() || DEFAULT_CHAIN[0];
+  const first = (process.env.NVIDIA_MODEL || '').trim() || DEFAULT_CHAIN[0];
   return [first, ...DEFAULT_CHAIN.filter((m) => m !== first)];
 }
 
-// One OpenRouter chat round (OpenAI-compatible /chat/completions). fetchImpl is
+// One NVIDIA chat round (OpenAI-compatible /chat/completions). fetchImpl is
 // injectable for tests (defaults to global fetch).
 //
 // Retry policy: throttled/sandboxed egress intermittently returns non-JSON
@@ -150,7 +152,7 @@ function tutorChain() {
 // rate limits (429), and JSON error bodies are authoritative: never retried.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function chatComplete({ system, messages, fetchImpl = fetch, timeoutMs = LLM_TIMEOUT_MS }) {
-  if (!OPENROUTER_API_KEY) throw Object.assign(new Error('tutor not configured — set OPENROUTER_API_KEY'), { status: 503 });
+  if (!NVIDIA_API_KEY) throw Object.assign(new Error('tutor not configured — set NVIDIA_API_KEY'), { status: 503 });
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -161,7 +163,7 @@ async function chatComplete({ system, messages, fetchImpl = fetch, timeoutMs = L
     let lastErr = null;
     for (const model of tutorChain()) {
       if (process.env.ASSISTANT_DEBUG === 'true') {
-        console.error(`[assistant-debug] POST ${OPENROUTER_API_URL}/chat/completions model=${model} keyTail=${String(OPENROUTER_API_KEY || '').slice(-8)}`);
+        console.error(`[assistant-debug] POST ${NVIDIA_API_URL}/chat/completions model=${model} keyTail=${String(NVIDIA_API_KEY || '').slice(-8)}`);
       }
       const payload = JSON.stringify({
         model,
@@ -175,11 +177,11 @@ async function chatComplete({ system, messages, fetchImpl = fetch, timeoutMs = L
       for (;;) {
         attempts += 1;
         try {
-          r = await fetchImpl(`${OPENROUTER_API_URL}/chat/completions`, {
+          r = await fetchImpl(`${NVIDIA_API_URL}/chat/completions`, {
             method: 'POST',
             headers: {
               'content-type': 'application/json',
-              Authorization: `Bearer ${OPENROUTER_API_KEY}`,
+              Authorization: `Bearer ${NVIDIA_API_KEY}`,
               'X-Title': 'ZAP-LABS tutor',
               // 'connection: close' defeats keep-alive pool-pinning: sandbox DNS
               // flaps between the true answer and a hijacked block-page IP, and
@@ -207,12 +209,14 @@ async function chatComplete({ system, messages, fetchImpl = fetch, timeoutMs = L
         break;
       }
       if (r.status === 401 || r.status === 403) {
-        throw Object.assign(new Error('tutor auth rejected — check OPENROUTER_API_KEY'), { status: 502 });
+        throw Object.assign(new Error('tutor auth rejected — check NVIDIA_API_KEY'), { status: 502 });
       }
       if (r.status === 429) {
         throw Object.assign(new Error('tutor rate-limited by upstream'), { status: 502 });
       }
-      if (r.status === 404) {
+      if (r.status === 404 || r.status === 410) {
+        // 404 = not served/entitled for this key; 410 = end-of-life model.
+        // Both fall through to the next model in the chain (see loop below).
         let detail = '';
         try { detail = `: ${(await r.clone().text()).slice(0, 120)}`; } catch { /* ignore */ }
         lastErr = Object.assign(new Error(`tutor model not served: ${model}${detail}`), { status: 502 });
