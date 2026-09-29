@@ -160,6 +160,9 @@ async function chatComplete({ system, messages, fetchImpl = fetch, timeoutMs = L
     ];
     let lastErr = null;
     for (const model of tutorChain()) {
+      if (process.env.ASSISTANT_DEBUG === 'true') {
+        console.error(`[assistant-debug] POST ${OPENROUTER_API_URL}/chat/completions model=${model} keyTail=${String(OPENROUTER_API_KEY || '').slice(-8)}`);
+      }
       const payload = JSON.stringify({
         model,
         messages: basePrompt,
@@ -178,6 +181,13 @@ async function chatComplete({ system, messages, fetchImpl = fetch, timeoutMs = L
               'content-type': 'application/json',
               Authorization: `Bearer ${OPENROUTER_API_KEY}`,
               'X-Title': 'ZAP-LABS tutor',
+              // 'connection: close' defeats keep-alive pool-pinning: sandbox DNS
+              // flaps between the true answer and a hijacked block-page IP, and
+              // a pooled connection reuses whichever was resolved first —
+              // pinning a bad route for the life of the process. A fresh
+              // connection per attempt means fresh DNS per attempt, so the
+              // chain+retry below roll independent dice, not one bad draw.
+              connection: 'close',
             },
             body: payload,
             signal: ctrl.signal,
