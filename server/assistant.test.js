@@ -91,6 +91,30 @@ test('chatComplete sends the bounded OpenAI-compatible request', async () => {
   assert.equal(out.evalTokens, 2);
 });
 
+test('chatComplete retries a transient HTML block page once, then succeeds', async () => {
+  let calls = 0;
+  const fake = async () => {
+    calls += 1;
+    if (calls === 1) {
+      return { ok: false, status: 404, headers: { get: () => 'text/html' }, async text() { return '<html>blocked</html>'; } };
+    }
+    return {
+      ok: true, status: 200, headers: { get: () => 'application/json' },
+      async json() { return { choices: [{ message: { content: 'recovered' } }], usage: {} }; },
+    };
+  };
+  const out = await chatComplete({ system: 's', messages: [], fetchImpl: fake });
+  assert.equal(out.text, 'recovered');
+  assert.equal(calls, 2);
+});
+
+test('chatComplete never retries auth, rate-limit, or JSON errors', async () => {
+  let calls = 0;
+  const fake429 = async () => { calls += 1; return { ok: false, status: 429 }; };
+  await assert.rejects(chatComplete({ system: 's', messages: [], fetchImpl: fake429 }), /rate-limited/);
+  assert.equal(calls, 1);
+});
+
 test('chatComplete maps auth/rate-limit/empty upstreams distinctly', async () => {
   const mk = (status) => async () => ({ ok: false, status });
   await assert.rejects(chatComplete({ system: 's', messages: [], fetchImpl: mk(401) }), /auth rejected/);

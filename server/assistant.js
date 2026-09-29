@@ -126,27 +126,54 @@ function buildChatSystem() {
 
 // One OpenRouter chat round (OpenAI-compatible /chat/completions). fetchImpl is
 // injectable for tests (defaults to global fetch).
+//
+// Retry policy: throttled/sandboxed egress intermittently returns non-JSON
+// block pages (HTML with 4xx/5xx) INSTEAD of the API response. OpenRouter
+// itself always answers JSON, so a non-JSON error body is by definition
+// transient middlebox noise — retry once after a short wait. Auth (401/403),
+// rate limits (429), and JSON error bodies are authoritative: never retried.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function chatComplete({ system, messages, fetchImpl = fetch, timeoutMs = LLM_TIMEOUT_MS }) {
   if (!OPENROUTER_API_KEY) throw Object.assign(new Error('tutor not configured — set OPENROUTER_API_KEY'), { status: 503 });
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const r = await fetchImpl(`${OPENROUTER_API_URL}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        Authorization: `Bearer ${OPENROUTER_API_KEY}`,
-        'X-Title': 'ZAP-LABS tutor',
-      },
-      body: JSON.stringify({
-        model: OPENROUTER_MODEL,
-        messages: [{ role: 'system', content: system }, ...messages],
-        temperature: 0.7,
-        max_tokens: ASSISTANT_MAX_TOKENS,
-        stream: false,
-      }),
-      signal: ctrl.signal,
+    const payload = JSON.stringify({
+      model: OPENROUTER_MODEL,
+      messages: [{ role: 'system', content: system }, ...messages],
+      temperature: 0.7,
+      max_tokens: ASSISTANT_MAX_TOKENS,
+      stream: false,
     });
+    let r;
+    let attempts = 0;
+    for (;;) {
+      attempts += 1;
+      try {
+        r = await fetchImpl(`${OPENROUTER_API_URL}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            Authorization: `Bearer ${OPENROUTER_API_KEY}`,
+            'X-Title': 'ZAP-LABS tutor',
+          },
+          body: payload,
+          signal: ctrl.signal,
+        });
+      } catch (e) {
+        if (e.name === 'AbortError') throw e; // real timeout — never blind-retry
+        if (attempts === 1) { await sleep(1500); continue; } // transient dial failure
+        throw Object.assign(new Error(`tutor unreachable: ${e.message || e}`), { status: 502 });
+      }
+      if (r.ok) break;
+      const ct = (typeof r.headers?.get === 'function' ? r.headers.get('content-type') : '') || '';
+      const transientBlock = !ct.includes('json');
+      if (attempts === 1 && transientBlock && r.status !== 401 && r.status !== 403 && r.status !== 429) {
+        await sleep(1500);
+        continue;
+      }
+      break;
+    }
     if (r.status === 401 || r.status === 403) {
       throw Object.assign(new Error('tutor auth rejected — check OPENROUTER_API_KEY'), { status: 502 });
     }
