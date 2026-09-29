@@ -4071,8 +4071,8 @@ class SPA {
   // plus lab-attached entry from the lab overlay.
   setupAssistant() {
     this.assistant = new AssistantPanel();
-    // Default to the open lab's hints when a lab session overlay is live.
-    this.assistant.bindLauncher(document.getElementById('assistantLauncher'), () => this._foLabId || null);
+    // FAQ launcher is free chat only; hints open solely from inside a lab.
+    this.assistant.bindLauncher(document.getElementById('assistantLauncher'), () => null);
     document.getElementById('assistantLauncher')?.removeAttribute('hidden');
   }
 

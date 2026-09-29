@@ -125,9 +125,8 @@ export class AssistantPanel {
         <button class="fo-btn" id="asClose" type="button" aria-label="Close">✕</button>
       </div>
       <div class="fo-body" id="asBody">
-        <div class="as-modes" role="tablist" aria-label="Tutor mode">
-          <button type="button" class="as-mode active" data-mode="hint" role="tab" aria-selected="true">Hint</button>
-          <button type="button" class="as-mode" data-mode="chat" role="tab" aria-selected="false">Chat</button>
+        <div class="as-modes">
+          <span class="as-mode-label" id="asModeLabel">Chat</span>
           <span class="fo-spacer"></span>
           <span class="as-budget" id="asBudget" title="Hints left today"></span>
         </div>
@@ -155,7 +154,6 @@ export class AssistantPanel {
 
     el.querySelector('#asClear').addEventListener('click', () => this.clearCurrent());
     el.querySelector('#asClose').addEventListener('click', () => this.hide());
-    el.querySelectorAll('.as-mode').forEach((b) => b.addEventListener('click', () => this.setMode(b.dataset.mode)));
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !el.hidden) this.hide(); });
     this.render();
   }
@@ -170,11 +168,13 @@ export class AssistantPanel {
     });
   }
 
+  // Entry points decide the mode: the FAQ launcher is always free chat;
+  // hints open only from inside a lab (lab modal Tutor button).
   toggle(labId) {
     this.mount();
-    // The launcher is the toggle: open panel + same-or-no lab context closes it.
     if (!this.el.hidden && (labId == null || Number(labId) === this.labId)) { this.hide(); return; }
     if (labId != null) { this.mode = 'hint'; this.labId = Number(labId); }
+    else this.mode = 'chat';
     this.show();
   }
   show() {
@@ -192,13 +192,6 @@ export class AssistantPanel {
       this._launcher.focus({ preventScroll: true });
     }
     this.cancel();
-  }
-
-  setMode(mode) {
-    if (mode !== 'hint' && mode !== 'chat') return;
-    this.mode = mode;
-    this.loadPersisted();
-    this.render();
   }
   // Drop the current thread (memory + storage) and show starters again.
   // No confirm: thread history is ephemeral working context, and the server
@@ -236,11 +229,8 @@ export class AssistantPanel {
 
   render() {
     if (!this.el) return;
-    this.el.querySelectorAll('.as-mode').forEach((b) => {
-      const on = b.dataset.mode === this.mode;
-      b.classList.toggle('active', on);
-      b.setAttribute('aria-selected', on ? 'true' : 'false');
-    });
+    const modeLabel = this.el.querySelector('#asModeLabel');
+    if (modeLabel) modeLabel.textContent = this.mode === 'hint' ? 'Hint' : 'Chat';
     const name = this.el.querySelector('#asLabName');
     name.textContent = this.mode === 'hint' && this.labId ? `LAB ${this.labId}` : '';
     this.bar?.setEffortLabel?.(EFFORT_LEVELS[this.level - 1]);

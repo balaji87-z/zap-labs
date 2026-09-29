@@ -26,22 +26,12 @@
   gap: 6px;
   padding: 8px 10px 0;
 }
-.as-mode {
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--text-dim);
-  font: inherit;
+.as-mode-label {
+  color: var(--accent);
   font-size: 12px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  padding: 4px 10px;
-  border-radius: 8px;
-  cursor: pointer;
-}
-.as-mode.active {
-  color: var(--accent);
-  border-color: var(--accent-border);
-  background: rgba(var(--accent-rgb), 0.08);
+  padding: 4px 2px;
 }
 .as-budget {
   font-size: 11px;
