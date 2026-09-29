@@ -85,6 +85,7 @@ export class AssistantPanel {
 
   loadPersisted() {
     try {
+      if (typeof localStorage === 'undefined') return;
       const raw = localStorage.getItem(this.storeKey());
       if (!raw) return;
       const arr = JSON.parse(raw);
@@ -96,6 +97,7 @@ export class AssistantPanel {
     } catch { /* corrupt or unavailable storage — start fresh */ }
   }
   persist() {
+    if (typeof localStorage === 'undefined') return;
     try {
       localStorage.setItem(this.storeKey(), JSON.stringify(this.history().slice(-ASSIST_STORE_CAP)));
     } catch { /* quota/private mode — memory still works */ }
@@ -119,6 +121,7 @@ export class AssistantPanel {
         <span class="fo-lab-name" id="asLabName"></span>
         <span class="fo-spacer"></span>
         <span class="as-model" id="asModel" title="Serving model chain"></span>
+        <button class="fo-btn" id="asClear" type="button" title="Clear conversation" aria-label="Clear conversation">⌫</button>
         <button class="fo-btn" id="asMinimize" type="button" aria-label="Minimize">—</button>
         <button class="fo-btn" id="asClose" type="button" aria-label="Close">✕</button>
       </div>
@@ -154,6 +157,7 @@ export class AssistantPanel {
     el.querySelector('#asMinimize').addEventListener('click', () => {
       el.querySelector('#asBody').hidden = !el.querySelector('#asBody').hidden;
     });
+    el.querySelector('#asClear').addEventListener('click', () => this.clearCurrent());
     el.querySelector('#asClose').addEventListener('click', () => this.hide());
     el.querySelectorAll('.as-mode').forEach((b) => b.addEventListener('click', () => this.setMode(b.dataset.mode)));
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !el.hidden) this.hide(); });
@@ -198,6 +202,15 @@ export class AssistantPanel {
     this.mode = mode;
     this.loadPersisted();
     this.render();
+  }
+  // Drop the current thread (memory + storage) and show starters again.
+  // No confirm: thread history is ephemeral working context, and the server
+  // never stores it.
+  clearCurrent() {
+    this.cancel();
+    this.histories.delete(this.key());
+    this.persist();
+    this.renderMessages();
   }
   cancel() {
     try { this._abort?.abort(); } catch { /* ignore */ }

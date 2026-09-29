@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildAssistantPayload, shouldRetryAssist, assistBackoffMs, effortToLevel,
   ASSIST_MAX_SEND_HISTORY, ASSIST_RETRIES, ASSIST_TIMEOUT_MS, EFFORT_LEVELS,
+  AssistantPanel,
 } from './assistant-ui.js';
 
 test('hint payload requires a valid lab id and clamps level', () => {
@@ -49,4 +50,19 @@ test('effort labels map to hint levels', () => {
   assert.equal(effortToLevel('Deep dive'), 3);
   assert.equal(effortToLevel('nonsense'), 1);
   assert.equal(effortToLevel(undefined), 1);
+});
+
+test('clearCurrent drops only the active thread', () => {
+  const p = new AssistantPanel();
+  p.mode = 'hint';
+  p.labId = 1;
+  p.pushHistory('user', 'q1');
+  p.labId = 2;
+  p.pushHistory('user', 'q2');
+  assert.equal(p.history().length, 1);
+  p.clearCurrent();
+  assert.deepEqual(p.history(), []);
+  p.labId = 1;
+  assert.equal(p.history().length, 1, 'other threads survive');
+  assert.equal(p.history()[0].content, 'q1');
 });
