@@ -350,6 +350,7 @@ export function createPromptBar(mount, opts = {}) {
     const head = t ? st.draft.slice(0, t.start) : st.draft;
     if (row.attach) {
       st.draft = head;
+      inputEl.value = head;
       Promise.resolve(opts.onAttach?.()).then((files) => {
         if (!files) return;
         st.attachments.push(...(Array.isArray(files) ? files : [files]));
@@ -357,6 +358,7 @@ export function createPromptBar(mount, opts = {}) {
       });
     } else {
       st.draft = `${head}${open === 'at' ? `@${row.name}` : row.name} `;
+      inputEl.value = st.draft;
     }
     st.plusOpen = false;
     st.dismissed = false;
@@ -368,6 +370,7 @@ export function createPromptBar(mount, opts = {}) {
     if ((!st.draft.trim() && !st.attachments.length) || st.busy) return;
     opts.onSend?.(st.draft.trim(), { attachments: [...st.attachments], model: model(), effort: level() });
     st.draft = '';
+    inputEl.value = ''; // state reset alone doesn't clear the element — do it explicitly
     st.attachments = [];
     st.dismissed = false;
     render();

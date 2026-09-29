@@ -122,7 +122,6 @@ export class AssistantPanel {
         <span class="fo-spacer"></span>
         <span class="as-model" id="asModel" title="Serving model chain"></span>
         <button class="fo-btn" id="asClear" type="button" title="Clear conversation" aria-label="Clear conversation">⌫</button>
-        <button class="fo-btn" id="asMinimize" type="button" aria-label="Minimize">—</button>
         <button class="fo-btn" id="asClose" type="button" aria-label="Close">✕</button>
       </div>
       <div class="fo-body" id="asBody">
@@ -154,9 +153,6 @@ export class AssistantPanel {
       maxRows: 5,
     });
 
-    el.querySelector('#asMinimize').addEventListener('click', () => {
-      el.querySelector('#asBody').hidden = !el.querySelector('#asBody').hidden;
-    });
     el.querySelector('#asClear').addEventListener('click', () => this.clearCurrent());
     el.querySelector('#asClose').addEventListener('click', () => this.hide());
     el.querySelectorAll('.as-mode').forEach((b) => b.addEventListener('click', () => this.setMode(b.dataset.mode)));

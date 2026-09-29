@@ -3,8 +3,8 @@
    for tutor-specific parts. */
 .assistant-panel {
   position: fixed;
-  bottom: 20px;
-  right: 424px; /* sits left of the lab-session overlay */
+  bottom: 88px; /* directly above the round FAQ launcher */
+  right: 24px;
   z-index: 1100;
   width: 340px;
   max-height: min(560px, calc(100vh - 120px));
