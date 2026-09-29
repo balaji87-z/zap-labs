@@ -133,6 +133,7 @@ function buildChatSystem() {
 // account-level, and burning every model's budget on one burst would defeat
 // the daily cap. Timeouts abort the whole chain (one shared deadline).
 const DEFAULT_CHAIN = [
+  'nvidia/nemotron-3-ultra-550b-a55b',
   'google/diffusiongemma-26b-a4b-it',
   'meta/muse-glimmer-30b',
 ];
