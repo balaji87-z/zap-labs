@@ -162,6 +162,32 @@ test('chatComplete falls through the chain on dial failure too', async () => {
   assert.equal(calls, 3); // 1 retry on model 1, then model 2 succeeds
 });
 
+test('streamChat falls through on in-stream capacity errors', async () => {
+  const seen = [];
+  const sse = (frames) => {
+    const enc = new TextEncoder();
+    return new ReadableStream({
+      start(c) { for (const f of frames) c.enqueue(enc.encode(f)); c.close(); },
+    });
+  };
+  const fake = async (_url, opts) => {
+    seen.push(JSON.parse(opts.body).model);
+    if (seen.length === 1) {
+      return {
+        ok: true, status: 200, headers: { get: () => 'text/event-stream' },
+        body: { getReader: () => sse(['data: {"error":{"message":"Service temporarily overloaded","code":503}}\n\n', 'data: [DONE]\n\n']).getReader() },
+      };
+    }
+    return {
+      ok: true, status: 200, headers: { get: () => 'text/event-stream' },
+      body: { getReader: () => sse(['data: {"choices":[{"delta":{"content":"recovered"}}]}\n\n', 'data: [DONE]\n\n']).getReader() },
+    };
+  };
+  const out = await streamChat({ system: 's', messages: [], fetchImpl: fake, onDelta: () => {} });
+  assert.equal(out.text, 'recovered');
+  assert.equal(seen.length, 2);
+});
+
 test('chatComplete exhausts the chain when every model 404s', async () => {
   const fake = async () => ({ ok: false, status: 404, headers: { get: () => 'application/json' } });
   await assert.rejects(chatComplete({ system: 's', messages: [], fetchImpl: fake }), /not served/);

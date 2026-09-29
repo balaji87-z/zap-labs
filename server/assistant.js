@@ -353,7 +353,9 @@ async function streamChat({ system, messages, onDelta, fetchImpl = fetch, timeou
       let emitted = 0;
       let promptTokens = 0;
       let evalTokens = 0;
+      let streamFailed = false;
       for (;;) {
+        if (streamFailed) break; // error frame seen — stop consuming this stream
         const { done, value } = await reader.read();
         if (done) break;
         buf += decoder.decode(value, { stream: true });
@@ -366,6 +368,16 @@ async function streamChat({ system, messages, onDelta, fetchImpl = fetch, timeou
           if (!payloadText || payloadText === '[DONE]') continue;
           let msg;
           try { msg = JSON.parse(payloadText); } catch { continue; }
+          // Upstream error INSIDE a 200 stream (e.g. capacity 503): capacity
+          // problems are often model-specific, so fall through to the next
+          // model; anything else is terminal.
+          if (msg?.error) {
+            const code = msg.error.code;
+            const text = String(msg.error.message || code || 'unknown');
+            lastErr = Object.assign(new Error(`tutor upstream error: ${text.slice(0, 120)}`), { status: 502 });
+            streamFailed = /overload|capacity|temporarily|busy|unavailable/i.test(text) || code === 503 ? 'fallthrough' : 'terminal';
+            break;
+          }
           const delta = msg?.choices?.[0]?.delta?.content;
           if (typeof delta === 'string' && delta) {
             full += delta;
@@ -382,6 +394,11 @@ async function streamChat({ system, messages, onDelta, fetchImpl = fetch, timeou
         }
       }
       const text = redactFlags(full);
+      if (streamFailed === 'fallthrough') {
+        try { await reader.cancel(); } catch { /* ignore */ }
+        continue; // next model in the chain
+      }
+      if (streamFailed) throw lastErr;
       if (!text.trim()) {
         throw Object.assign(new Error(`tutor empty reply from ${model}`), { status: 502 });
       }
