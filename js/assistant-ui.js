@@ -325,6 +325,32 @@ export class AssistantPanel {
         await new Promise((r) => setTimeout(r, assistBackoffMs(attempt)));
       }
     }
+    // SSE never yielded data (proxies may buffer event streams despite
+    // no-transform): fall back to the plain JSON endpoint once. Costs a second
+    // budget reserve — acceptable for a rare path, and still rate-limited.
+    if (route.url) {
+      try {
+        const { supabase } = await import('./supabase.js');
+        const { data: { session } } = await supabase.auth.getSession();
+        const res = await fetch(route.url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}` },
+          body: JSON.stringify({ ...route.body, history: [...route.body.history, { role: 'user', content: text }] }),
+          signal: AbortSignal.timeout(ASSIST_TIMEOUT_MS),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          this.clearThinking('done');
+          this.pushHistory('assistant', String(data.reply || '…'));
+          this.setBudget(data.requestsLeft);
+          this.setModel(data.model);
+          this.renderMessages();
+          this.busy = false;
+          this.bar?.setBusy(false);
+          return;
+        }
+      } catch { /* fall through to the failure message */ }
+    }
     return this.fail(`${lastError} Still stuck? Try again in a minute.`);
   }
 

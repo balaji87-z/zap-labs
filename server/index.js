@@ -51,8 +51,13 @@ const app = express();
 const devQuizScores = new Map(); // `${userId}:${labId}` → { score, total, completed_at }
 
 // ── Gzip compression (streaming, cached) ──
+// Excludes the SSE tutor stream: compressing an event stream buffers chunks
+// (fatal with Brotli — Chrome advertises `br`, curl doesn't, which is exactly
+// why the stream worked over curl and arrived empty in the browser).
 const compression = require('compression');
-app.use(compression());
+app.use(compression({
+  filter: (req, res) => req.path !== '/api/assistant/stream' && compression.filter(req, res),
+}));
 
 // Same-origin console proxy: /console/<token>/* → the box's localhost port. Mounted FIRST (before
 // the JSON body parser and every other route) so console traffic streams straight through untouched.
@@ -1774,7 +1779,7 @@ app.post('/api/assistant/stream', assistantLimiter, async (req, res) => {
   }
   res.writeHead(200, {
     'content-type': 'text/event-stream',
-    'cache-control': 'no-cache',
+    'cache-control': 'no-cache, no-transform', // no-transform: proxies must not recompress
     connection: 'keep-alive',
     'x-accel-buffering': 'no',
   });

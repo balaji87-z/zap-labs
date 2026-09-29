@@ -586,9 +586,17 @@ test('AI tutor stream: SSE deltas, done frame, and validation', async () => {
     let r = await http('/api/assistant/stream', jsonPost(null, { mode: 'chat', history: [] }));
     assert.equal(r.status, 401);
     // Happy path: SSE deltas then a done frame with reply + budget.
-    r = await http('/api/assistant/stream', jsonPost('good-token', { mode: 'chat', history: [{ role: 'user', content: 'hi' }] }));
+    // accept-encoding: br — the stream must NEVER be compressed (compression
+    // buffers SSE into an empty body in browsers; curl without br masked this).
+    r = await http('/api/assistant/stream', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...bearer('good-token'), 'accept-encoding': 'br, gzip' },
+      body: JSON.stringify({ mode: 'chat', history: [{ role: 'user', content: 'hi' }] }),
+    });
     assert.equal(r.status, 200);
     assert.match(r.headers.get('content-type') || '', /text\/event-stream/);
+    assert.equal(r.headers.get('content-encoding'), null);
+    assert.match(r.headers.get('cache-control') || '', /no-transform/);
     const text = await r.text();
     assert.match(text, /"delta":/);
     const doneLine = text.split('\n').find((l) => l.includes('"done":true'));
