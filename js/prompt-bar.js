@@ -402,7 +402,14 @@ export function createPromptBar(mount, opts = {}) {
     st.active = 0;
     render();
   });
-  inputEl.addEventListener('focus', () => { st.plusOpen = st.modelOpen = st.effortOpen = false; render(); });
+  inputEl.addEventListener('focus', () => {
+    // Button handlers focus back after opening a menu; that programmatic focus
+    // must not instantly close what was just opened (notably keyboard Enter on
+    // a menu button, where focus genuinely moves). Mouse clicks keep focus put
+    // via the mousedown guards below, so this only fires for real moves.
+    if (st.justOpened) { st.justOpened = false; return; }
+    closeMenus();
+  });
   inputEl.addEventListener('keydown', (e) => {
     const open = openKind();
     const list = menuList();
@@ -432,23 +439,29 @@ export function createPromptBar(mount, opts = {}) {
     if (e.target === fieldEl || e.target === inputEl) { st.plusOpen = st.modelOpen = st.effortOpen = false; render(); }
   });
   fieldEl.addEventListener('click', (e) => { if (e.target === fieldEl) focusInput(); });
+  plusBtn.addEventListener('mousedown', (e) => e.preventDefault());
   plusBtn.addEventListener('click', () => {
     st.modelOpen = st.effortOpen = false;
     st.active = 0;
     st.plusOpen = !st.plusOpen;
+    st.justOpened = true;
     render();
     focusInput();
   });
+  modelBtn.addEventListener('mousedown', (e) => e.preventDefault());
   modelBtn.addEventListener('click', () => {
     st.plusOpen = st.effortOpen = false;
     st.active = Math.max(0, models.indexOf(model()));
     st.modelOpen = !st.modelOpen;
+    st.justOpened = true;
     render();
     focusInput();
   });
+  effortBtn.addEventListener('mousedown', (e) => e.preventDefault());
   effortBtn.addEventListener('click', () => {
     st.plusOpen = st.modelOpen = false;
     st.effortOpen = !st.effortOpen;
+    st.justOpened = true;
     render();
     focusInput();
   });
@@ -472,6 +485,7 @@ export function createPromptBar(mount, opts = {}) {
     else if (e.key === 'End') { e.preventDefault(); setEffort(efforts.length - 1); }
     else if (e.key === 'Escape') { st.effortOpen = false; render(); focusInput(); }
   });
+  micBtn.addEventListener('mousedown', (e) => e.preventDefault());
   micBtn.addEventListener('click', () => { if (onDictate) toggleListen(); });
   sendBtn.addEventListener('pointerdown', (e) => { if (e.button === 0 && (st.busy || st.draft.trim() || st.attachments.length)) sendBtn.toggleAttribute('data-pressed', true); });
   ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => sendBtn.addEventListener(ev, () => sendBtn.toggleAttribute('data-pressed', false)));
