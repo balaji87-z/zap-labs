@@ -8,6 +8,7 @@ import { moduleIcon, badgeIcon, icon } from './icons.js';
 import { initMotion, initChromeMotion, teardownMotion } from './deck-motion.js';
 import { bindFlipCards } from './flipcard.js';
 import { escHtml, mdToHtml, sanitizeRichHtml } from './markdown.js';
+import { AssistantPanel } from './assistant-ui.js';
 import { renderLineChart, weeklyPoints, renderRadarChart } from './charts.js';
 
 // Coin cost to unlock a lab's full walkthrough. Display-only default — the server
@@ -199,6 +200,7 @@ class SPA {
     }
     try { this.setupChartTooltips(); } catch(e) { console.warn('[spa] setupChartTooltips:', e); }
     try { this._setupDrag(); } catch(e) { console.warn('[spa] _setupDrag:', e); }
+    try { this.setupAssistant(); } catch(e) { console.warn('[spa] setupAssistant:', e); }
     try { initChromeMotion(); } catch(e) { console.warn('[spa] initChromeMotion:', e); }
     // ALWAYS render the page — this must never be skipped.
     const hashPage = this.pageFromHash();
@@ -1485,6 +1487,7 @@ class SPA {
                 <div class="inst-actions">
                   <button class="hud-btn accent" id="instConsole" type="button" title="Open an in-browser terminal (curl, sqlmap, nmap…) pointed at this target" aria-label="Open terminal">${icon('terminal')} Terminal</button>
                   <button class="hud-btn accent" id="instConsoleDesktop" type="button" title="Open a full Linux desktop GUI (Burp CE · ZAP · Firefox) pointed at this target" aria-label="Open desktop GUI">${icon('crown')} Desktop GUI</button>
+                  <button class="hud-btn" id="instTutor" type="button" title="Ask the AI tutor for a hint on this lab" aria-label="Ask tutor">✦ Tutor</button>
                   <button class="hud-btn" id="instExtend" type="button">+15 min</button>
                   <button class="hud-btn danger" id="instTerminate" type="button">Terminate</button>
                 </div>
@@ -2130,6 +2133,7 @@ class SPA {
     });
     overlay.querySelector('#instConsole').addEventListener('click', () => this.openAttackConsole(liveUrl, lab, 'terminal'));
     overlay.querySelector('#instConsoleDesktop').addEventListener('click', () => this.openAttackConsole(liveUrl, lab, 'desktop'));
+    overlay.querySelector('#instTutor').addEventListener('click', () => this.askTutor(lab.id));
 
     // Labs with no container yet: disable launch, explain, and skip the resume
     // check (there can be no instance). Prevents a dead-end 404 on launch.
@@ -4060,6 +4064,26 @@ class SPA {
         dragEl = null;
       }
     });
+  }
+
+  // ── AI Tutor ──────────────────────────────────────────────────────────────
+  // Floating hint/chat panel: dock toggle (progressively enhanced — the button
+  // starts hidden until JS is ready) plus lab-attached entry from the lab overlay.
+  setupAssistant() {
+    this.assistant = new AssistantPanel();
+    document.getElementById('assistantToggle')?.removeAttribute('hidden');
+    document.getElementById('assistantToggle')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      // Default to the open lab's hints when a lab session overlay is live.
+      const labId = this._foLabId || null;
+      this.assistant.toggle(labId);
+    });
+  }
+
+  // Open the tutor in hint mode for a lab (called from the lab overlay).
+  askTutor(labId) {
+    if (!this.assistant) this.setupAssistant();
+    this.assistant.toggle(Number(labId));
   }
 
   // ── Lab Notes Page ────────────────────────────────────────────────────────

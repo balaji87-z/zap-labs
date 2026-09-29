@@ -42,10 +42,11 @@
     .skip-link:focus{top:0}
   </style>
   <link rel="stylesheet" href="css/tokens.css">
-  <link rel="modulepreload" href="./vendor/three/three.module.js">
+  <link rel="modulepreload" href="./vendor/three/three.module.min.js">
   <link rel="stylesheet" href="css/dashboard.css" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/deck.css" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="css/dock.css" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/assistant.css" media="print" onload="this.media='all'">
   <noscript>
     <link rel="stylesheet" href="css/dashboard.css">
     <link rel="stylesheet" href="css/deck.css">
@@ -58,7 +59,7 @@
   <script type="importmap">
     {
       "imports": {
-        "three": "./vendor/three/three.module.js",
+        "three": "./vendor/three/three.module.min.js",
         "three/addons/": "./vendor/three/examples/jsm/"
       }
     }
@@ -113,6 +114,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
       <span class="dock-tooltip">Profile</span>
     </a>
+    <button type="button" class="dock-item" id="assistantToggle" aria-label="AI tutor" hidden>
+      <svg class="icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="9" width="14" height="11" rx="2"/><path d="M12 9V5"/><circle cx="12" cy="3.5" r="1"/><circle cx="9.5" cy="14" r="0.5"/><circle cx="14.5" cy="14" r="0.5"/><path d="M9.5 17h5"/></svg>
+      <span class="dock-tooltip">AI tutor</span>
+    </button>
   </nav>
 
   <!-- Camera rig: scene-level 3D transform target. Dock stays outside so it never moves. -->
