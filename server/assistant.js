@@ -133,9 +133,9 @@ function buildChatSystem() {
 // account-level, and burning every model's budget on one burst would defeat
 // the daily cap. Timeouts abort the whole chain (one shared deadline).
 const DEFAULT_CHAIN = [
+  'meta/muse-glimmer-30b',
   'google/gemma-4-31b-it',
   'mistralai/mistral-7b-instruct-v0.3',
-  'google/gemma-3-12b-it',
 ];
 function tutorChain() {
   const first = (process.env.NVIDIA_MODEL || '').trim() || DEFAULT_CHAIN[0];
