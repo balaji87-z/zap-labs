@@ -135,7 +135,6 @@ function buildChatSystem() {
 const DEFAULT_CHAIN = [
   'google/diffusiongemma-26b-a4b-it',
   'meta/muse-glimmer-30b',
-  'mistralai/mistral-7b-instruct-v0.3',
 ];
 function tutorChain() {
   const first = (process.env.NVIDIA_MODEL || '').trim() || DEFAULT_CHAIN[0];
