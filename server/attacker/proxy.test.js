@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { matchConsoleUpgrade, consoleTargetPath } = require('./proxy');
+const { matchConsoleUpgrade, consoleTargetPath, stripConsoleResponseHeaders,
+  stripConsoleRequestHeaders, filterHandshakeHead } = require('./proxy');
 
 test('matchConsoleUpgrade parses /console/<token>/… paths', () => {
   assert.deepStrictEqual(matchConsoleUpgrade('/console/abc123/ws'), { token: 'abc123', rest: '/ws' });
@@ -32,4 +33,41 @@ test('consoleTargetPath: desktop STRIPS the prefix, terminal passes the full pat
 test('consoleTargetPath tolerates empty sub-paths', () => {
   assert.strictEqual(consoleTargetPath('desktop', '/console/tok', ''), '/');
   assert.strictEqual(consoleTargetPath('terminal', '', ''), '/');
+});
+
+test('stripConsoleRequestHeaders drops credentials, keeps the rest', () => {
+  const out = stripConsoleRequestHeaders({
+    authorization: 'Bearer x', cookie: 's=1', 'proxy-authorization': 'Basic y',
+    host: 'h', 'user-agent': 'u', 'sec-websocket-key': 'k',
+  });
+  assert.deepStrictEqual(out, { host: 'h', 'user-agent': 'u', 'sec-websocket-key': 'k' });
+});
+
+test('stripConsoleResponseHeaders drops platform-dangerous headers', () => {
+  const h = {
+    'content-type': 'text/html', 'set-cookie': ['a=1'], 'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': "default-src 'none'", 'access-control-allow-origin': '*',
+    'x-custom': 'kept',
+  };
+  stripConsoleResponseHeaders(h);
+  assert.deepStrictEqual(h, { 'content-type': 'text/html', 'x-custom': 'kept' });
+});
+
+test('filterHandshakeHead strips dangerous headers, preserves body bytes', () => {
+  const raw = Buffer.from(
+    'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nSet-Cookie: evil=1\r\nX-Frame-Options: DENY\r\n\r\nBINARY-DATA',
+    'latin1',
+  );
+  const out = filterHandshakeHead(raw);
+  assert.ok(out);
+  const s = out.toString('latin1');
+  assert.match(s, /101 Switching Protocols/);
+  assert.match(s, /Upgrade: websocket/);
+  assert.doesNotMatch(s, /evil/);
+  assert.doesNotMatch(s, /DENY/);
+  assert.ok(s.endsWith('BINARY-DATA'), 'post-head bytes preserved');
+});
+
+test('filterHandshakeHead waits for a complete head', () => {
+  assert.strictEqual(filterHandshakeHead(Buffer.from('HTTP/1.1 101\r\nUpgrade: x\r\n')), null);
 });
