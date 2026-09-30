@@ -5,6 +5,15 @@ import { logAuditEvent } from './audit.js';
 import { logger } from './logger.js';
 import { ParticleSystem } from './particles.js';
 
+// Auto-include cookies for all same-origin fetch calls (cookie-based auth)
+const _originalFetch = window.fetch;
+window.fetch = async (url, options = {}) => {
+  if (typeof url === 'string' && url.startsWith('/')) {
+    options.credentials = 'include';
+  }
+  return _originalFetch(url, options);
+};
+
 const TOAST_ICONS = {
   success: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l6 6L20 6"/></svg>',
   error: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',

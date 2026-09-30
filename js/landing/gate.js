@@ -4,6 +4,15 @@
 // Auth check is the httpOnly cookie session (GET /api/auth/me) — no Supabase
 // lib, no tokens in JS. Perf: a single tiny same-origin fetch after first
 // paint; anonymous visitors pay nothing extra.
+// Auto-include cookies for same-origin fetch (cookie-based auth)
+const _originalFetch = window.fetch;
+window.fetch = async (url, options = {}) => {
+  if (typeof url === 'string' && url.startsWith('/')) {
+    options.credentials = 'include';
+  }
+  return _originalFetch(url, options);
+};
+
 const APP_HOME = '/app.html#/dashboard';
 
 function idle() {
