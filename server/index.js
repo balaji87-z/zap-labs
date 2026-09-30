@@ -252,7 +252,7 @@ app.get('/api/labs/:id/quiz', async (req, res) => {
     return res.json({ ok: true, score: devScore || null });
   }
   const userId = await resolveUserId(req, { allowDev: true });
-  if (!userId) return res.json({ ok: true, score: null });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
   try {
     const q = await fetch(
       `${SUPABASE_URL}/rest/v1/lab_quiz_scores?user_id=eq.${userId}&lab_id=eq.${labId}&select=score,total,completed_at`,
@@ -260,7 +260,10 @@ app.get('/api/labs/:id/quiz', async (req, res) => {
     );
     if (q.ok) {
       const rows = await q.json();
-      if (rows.length > 0) return res.json({ ok: true, score: rows[0] });
+      if (rows.length > 0) {
+        const r0 = rows[0];
+        return res.json({ ok: true, score: { score: r0.score, total: r0.total, completedAt: r0.completed_at } });
+      }
     }
   } catch { /* fall through to dev store */ }
   // Fallback: in-memory dev store (FK prevents Supabase writes for dev users)
@@ -378,7 +381,7 @@ app.get('/api/quiz/scores', async (req, res) => {
     return res.json({ ok: true, scores });
   }
   const userId = await resolveUserId(req, { allowDev: true });
-  if (!userId) return res.json({ ok: true, scores: {} });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
   try {
     const q = await fetch(
       `${SUPABASE_URL}/rest/v1/lab_quiz_scores?user_id=eq.${userId}&select=lab_id,score,total`,
@@ -461,7 +464,7 @@ app.get('/api/labs/:id/comments', async (req, res) => {
       `${SUPABASE_URL}/rest/v1/lab_comments?lab_id=eq.${labId}&select=id,user_id,parent_id,content,created_at&order=created_at.asc&limit=${limit}&offset=${offset}`,
       { headers: { ...h, Prefer: 'count=exact' } },
     );
-    if (!cq.ok) return res.json({ ok: true, comments: [] }); // table may not exist yet
+    if (!cq.ok) return res.status(502).json({ ok: false, error: 'Upstream error' }); // configured: outage, not empty
     const total = totalFrom(cq);
     const comments = await cq.json();
     if (!comments.length) return res.json({ ok: true, comments: [], total: total ?? 0, limit, offset });
@@ -518,7 +521,7 @@ app.post('/api/labs/:id/comments', async (req, res) => {
   if (!content || content.length > 2000) {
     return res.status(400).json({ ok: false, error: 'Comment must be 1–2000 characters.' });
   }
-  const parentId = req.body?.parent_id || null;
+  const parentId = req.body?.parentId ?? req.body?.parent_id ?? null;
   if (parentId && !safeIdParam(parentId)) {
     return res.status(400).json({ ok: false, error: 'Invalid parent comment.' });
   }
@@ -540,9 +543,8 @@ app.post('/api/labs/:id/comments', async (req, res) => {
       body: JSON.stringify({ user_id: userId, lab_id: labId, parent_id: parentId, content }),
     });
     if (!iq.ok) {
-      const err = await iq.text();
-      console.error('[comments] POST failed:', iq.status, err);
-      return res.status(502).json({ ok: false, error: 'Failed to save comment. Is the lab_comments table set up?' });
+      console.error('[comments] POST failed:', iq.status, await iq.text().catch(() => ''));
+      return res.status(502).json({ ok: false, error: 'Failed to save comment.' });
     }
     const rows = await iq.json();
     const comment = rows[0];
@@ -578,14 +580,16 @@ app.delete('/api/labs/:id/comments/:commentId', async (req, res) => {
   if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
 
   try {
-    // Verify ownership AND lab scope.
+    // Verify ownership AND lab scope: 404 when the comment isn't here at all,
+    // 403 when it exists but isn't yours (message-endpoint convention).
     const vq = await fetch(
-      `${SUPABASE_URL}/rest/v1/lab_comments?id=eq.${commentId}&user_id=eq.${userId}&lab_id=eq.${labId}&select=id`,
+      `${SUPABASE_URL}/rest/v1/lab_comments?id=eq.${commentId}&lab_id=eq.${labId}&select=user_id`,
       { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
     );
-    if (!vq.ok || !(await vq.json()).length) {
-      return res.status(403).json({ ok: false, error: 'Cannot delete this comment.' });
-    }
+    if (!vq.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
+    const vRows = await vq.json();
+    if (!vRows.length) return res.status(404).json({ ok: false, error: 'Comment not found' });
+    if (vRows[0].user_id !== userId) return res.status(403).json({ ok: false, error: 'Cannot delete this comment.' });
     // Delete (cascades to replies and upvotes via FK)
     const dq = await fetch(`${SUPABASE_URL}/rest/v1/lab_comments?id=eq.${commentId}&lab_id=eq.${labId}`, {
       method: 'DELETE',
@@ -666,7 +670,7 @@ app.post('/api/labs/:id/comments/:commentId/upvote', async (req, res) => {
     );
     const all = aq.ok ? await aq.json() : [];
     const userUpvoted = all.some(u => u.user_id === userId);
-    return res.json({ ok: true, upvoted: userUpvoted, count: all.length });
+    return res.json({ ok: true, upvotes: all.length, userUpvoted });
   } catch (e) {
     console.error('[comments] upvote error:', e.message);
     return res.status(500).json({ ok: false, error: 'Server error' });
@@ -686,7 +690,7 @@ app.get('/api/challenges', async (req, res) => {
       `${SUPABASE_URL}/rest/v1/challenges?or=(challenger_id.eq.${userId},opponent_id.eq.${userId})&select=*&order=created_at.desc&limit=50`,
       { headers: h },
     );
-    if (!cq.ok) return res.json({ ok: true, challenges: [] });
+    if (!cq.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
     const rows = await cq.json();
     // Resolve usernames
     const ids = [...new Set(rows.flatMap(r => [r.challenger_id, r.opponent_id, r.winner_id].filter(Boolean)))];
@@ -720,8 +724,8 @@ app.post('/api/challenges', async (req, res) => {
   const userId = await resolveUserId(req, { allowDev: true });
   if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
 
-  const opponentUsername = String(req.body?.opponent_username || '').trim();
-  const labId = parseInt(req.body?.lab_id, 10);
+  const opponentUsername = String(req.body?.opponentUsername ?? req.body?.opponent_username ?? '').trim();
+  const labId = parseInt(req.body?.labId ?? req.body?.lab_id, 10);
   if (!opponentUsername) return res.status(400).json({ ok: false, error: 'Missing opponent username.' });
   if (opponentUsername.length > 24) return res.status(400).json({ ok: false, error: 'Username too long.' });
   if (!labId || !LAB_FLAGS[labId]) return res.status(400).json({ ok: false, error: 'Invalid lab.' });
@@ -793,12 +797,15 @@ app.post('/api/challenges/:id/accept', async (req, res) => {
   if (!challengeId) return res.status(403).json({ ok: false, error: 'Cannot action this challenge.' });
   try {
     const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
-    // Verify this user is the opponent and challenge is pending
+    // 404 unknown id, 403 known-but-not-yours-or-not-pending.
     const vq = await fetch(
-      `${SUPABASE_URL}/rest/v1/challenges?id=eq.${challengeId}&opponent_id=eq.${userId}&status=eq.pending&select=id`,
+      `${SUPABASE_URL}/rest/v1/challenges?id=eq.${challengeId}&select=opponent_id,status`,
       { headers: h },
     );
-    if (!vq.ok || !(await vq.json()).length) {
+    if (!vq.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
+    const vRows = await vq.json();
+    if (!vRows.length) return res.status(404).json({ ok: false, error: 'Challenge not found.' });
+    if (vRows[0].opponent_id !== userId || vRows[0].status !== 'pending') {
       return res.status(403).json({ ok: false, error: 'Cannot accept this challenge.' });
     }
     // Set active
@@ -824,11 +831,15 @@ app.post('/api/challenges/:id/decline', async (req, res) => {
   if (!challengeId) return res.status(403).json({ ok: false, error: 'Cannot action this challenge.' });
   try {
     const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
+    // 404 unknown id, 403 known-but-not-yours-or-not-pending (mirrors accept).
     const vq = await fetch(
-      `${SUPABASE_URL}/rest/v1/challenges?id=eq.${challengeId}&opponent_id=eq.${userId}&status=eq.pending&select=id`,
+      `${SUPABASE_URL}/rest/v1/challenges?id=eq.${challengeId}&select=opponent_id,status`,
       { headers: h },
     );
-    if (!vq.ok || !(await vq.json()).length) {
+    if (!vq.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
+    const vRows = await vq.json();
+    if (!vRows.length) return res.status(404).json({ ok: false, error: 'Challenge not found.' });
+    if (vRows[0].opponent_id !== userId || vRows[0].status !== 'pending') {
       return res.status(403).json({ ok: false, error: 'Cannot decline this challenge.' });
     }
     await fetch(`${SUPABASE_URL}/rest/v1/challenges?id=eq.${challengeId}`, {
@@ -855,7 +866,7 @@ app.get('/api/clans', async (req, res) => {
       `${SUPABASE_URL}/rest/v1/clans?select=*,clan_scores(score,labs),clan_members(count)&order=name.asc&limit=${limit}&offset=${offset}`,
       { headers: { ...h, Prefer: 'count=exact' } },
     );
-    if (!cq.ok) return res.json({ ok: true, clans: [] });
+    if (!cq.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
     const clansTotal = totalFrom(cq);
     const clans = await cq.json();
     // Fetch member counts and leader IDs separately
@@ -1070,9 +1081,9 @@ app.post('/api/clans/:id/join', async (req, res) => {
         if (rows.length) return res.status(409).json({ ok: false, error: 'Already in a clan' });
       }
 
-      // Check clan exists
+      // Check clan exists (upstream failure is 502, not "not found").
       const cq = await fetch(`${SUPABASE_URL}/rest/v1/clans?id=eq.${clanId}&select=id`, { headers: h });
-      if (!cq.ok) return res.status(404).json({ ok: false, error: 'Clan not found' });
+      if (!cq.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
       const crows = await cq.json();
       if (!crows.length) return res.status(404).json({ ok: false, error: 'Clan not found' });
 
@@ -1131,7 +1142,7 @@ app.post('/api/clans/:id/transfer-leader', async (req, res) => {
   const userId = await resolveUserId(req, { allowDev: false });
   if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
   const clanId = req.params.id;
-  const { new_leader_id } = req.body || {};
+  const new_leader_id = req.body?.newLeaderId ?? req.body?.new_leader_id;
   if (!new_leader_id) return res.status(400).json({ ok: false, error: 'new_leader_id is required' });
   if (new_leader_id === userId) return res.status(400).json({ ok: false, error: 'Cannot transfer leadership to yourself' });
   try {
@@ -1218,7 +1229,7 @@ app.post('/api/clans/:id/leave', async (req, res) => {
       );
       if (!mq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
       const rows = await mq.json();
-      if (!rows.length) return res.status(400).json({ ok: false, error: 'Not a member of this clan' });
+      if (!rows.length) return res.status(403).json({ ok: false, error: 'Not a member of this clan' });
 
       if (rows[0].role === 'leader') {
         const cq = await fetch(
@@ -1331,7 +1342,7 @@ app.get('/api/clans/:id/messages', async (req, res) => {
       `${SUPABASE_URL}/rest/v1/clan_messages?clan_id=eq.${encodeURIComponent(clanId)}&select=id,user_id,content,pinned,edited_at,created_at&order=pinned.desc,created_at.asc&limit=${limit}&offset=${offset}`,
       { headers: { ...h, Prefer: 'count=exact' } },
     );
-    if (!mq.ok) return res.json({ ok: true, messages: [], isLeader });
+    if (!mq.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
     const total = totalFrom(mq);
     const msgs = await mq.json();
 
@@ -1379,8 +1390,8 @@ app.post('/api/clans/:id/messages', async (req, res) => {
   const userId = await resolveUserId(req, { allowDev: false });
   if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
   const clanId = req.params.id;
-  const { content } = req.body || {};
-  if (!content || !content.trim()) return res.status(400).json({ ok: false, error: 'Message required' });
+  const content = String(req.body?.content ?? '');
+  if (!content.trim()) return res.status(400).json({ ok: false, error: 'Message required' });
   if (content.length > 2000) return res.status(400).json({ ok: false, error: 'Max 2000 characters' });
   try {
     const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json', Prefer: 'return=representation' };
@@ -1429,8 +1440,8 @@ app.patch('/api/clans/:id/messages/:msgId', async (req, res) => {
   const msgId = safeIdParam(req.params.msgId);
   if (!msgId) return res.status(404).json({ ok: false, error: 'Message not found' });
   const clanId = req.params.id;
-  const { content } = req.body || {};
-  if (!content || !content.trim()) return res.status(400).json({ ok: false, error: 'Message required' });
+  const content = String(req.body?.content ?? '');
+  if (!content.trim()) return res.status(400).json({ ok: false, error: 'Message required' });
   if (content.length > 2000) return res.status(400).json({ ok: false, error: 'Max 2000 characters' });
   try {
     const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json', Prefer: 'return=representation' };
@@ -1637,7 +1648,7 @@ app.get('/api/clans/:id/messages/typing', async (req, res) => {
       `${SUPABASE_URL}/rest/v1/clan_message_typing?clan_id=eq.${encodeURIComponent(clanId)}&user_id=neq.${userId}&expires_at=gt.${new Date().toISOString()}&select=user_id`,
       { headers: h },
     );
-    if (!tq.ok) return res.json({ ok: true, typing: [] });
+    if (!tq.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
     const rows = await tq.json();
     const ids = rows.map(r => r.user_id);
     if (!ids.length) return res.json({ ok: true, typing: [] });
@@ -1743,10 +1754,12 @@ app.get('/api/labs/:id/notes', async (req, res) => {
     if (!q.ok) {
       const err = await q.text().catch(() => '');
       console.error('[notes] GET Supabase error:', q.status, err.slice(0, 200));
-      return res.json({ ok: true, note: null });
+      return res.status(502).json({ ok: false, error: 'Upstream error' });
     }
     const rows = await q.json();
-    return res.json({ ok: true, note: rows.length ? rows[0] : null });
+    if (!rows.length) return res.json({ ok: true, note: null });
+    const n0 = rows[0];
+    return res.json({ ok: true, note: { content: n0.content, updatedAt: n0.updated_at } });
   } catch (e) {
     console.error('[notes] load failed:', e.message);
     return res.status(502).json({ ok: false, error: 'Could not load notes.' });
@@ -1809,7 +1822,7 @@ app.put('/api/labs/:id/notes', async (req, res) => {
       console.error('[notes] Supabase save failed:', saveRes.status, errBody.slice(0, 200));
       return res.status(502).json({ ok: false, error: 'Could not save notes to database.' });
     }
-    return res.json({ ok: true, note: { content, updated_at: now } });
+    return res.json({ ok: true, note: { content, updatedAt: now } });
   } catch (e) {
     console.error('[notes] save failed:', e.message);
     return res.status(502).json({ ok: false, error: 'Could not save notes.' });
@@ -1857,7 +1870,7 @@ async function handleAssistant(req, res, system, stat = {}) {
       }
       claimedKey = key;
     } catch (e) {
-      return res.status(e.status || 502).json({ ok: false, error: e.message || 'Request claim failed' });
+      return res.status(e.status || 502).json({ ok: false, error: e.status === 502 ? 'Tutor unavailable — try again shortly' : (e.message || 'Request claim failed') });
     }
   }
   let budget;
@@ -1865,7 +1878,7 @@ async function handleAssistant(req, res, system, stat = {}) {
     budget = await assistantUsage.reserve(userId);
   } catch (e) {
     await assistantUsage.failRequest({ key: claimedKey });
-    return res.status(e.status || 502).json({ ok: false, error: e.message || 'Budget check failed' });
+    return res.status(e.status || 502).json({ ok: false, error: e.status === 502 ? 'Tutor unavailable — try again shortly' : (e.message || 'Budget check failed') });
   }
   try {
     const out = await chatComplete({ system, messages: history });
@@ -1943,7 +1956,7 @@ app.post('/api/assistant/stream', assistantLimiter, async (req, res) => {
       }
       claimedKey = key;
     } catch (e) {
-      return res.status(e.status || 502).json({ ok: false, error: e.message || 'Request claim failed' });
+      return res.status(e.status || 502).json({ ok: false, error: e.status === 502 ? 'Tutor unavailable — try again shortly' : (e.message || 'Request claim failed') });
     }
   }
   let budget;
@@ -1951,7 +1964,7 @@ app.post('/api/assistant/stream', assistantLimiter, async (req, res) => {
     budget = await assistantUsage.reserve(userId);
   } catch (e) {
     await assistantUsage.failRequest({ key: claimedKey });
-    return res.status(e.status || 502).json({ ok: false, error: e.message || 'Budget check failed' });
+    return res.status(e.status || 502).json({ ok: false, error: e.status === 502 ? 'Tutor unavailable — try again shortly' : (e.message || 'Budget check failed') });
   }
   res.writeHead(200, {
     'content-type': 'text/event-stream',
@@ -2006,7 +2019,7 @@ app.get('/api/users/me', async (req, res) => {
       `${SUPABASE_URL}/rest/v1/users?id=eq.${userId}&select=username,onboarded,title&limit=1`,
       { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
     );
-    if (!q.ok) return res.json({ ok: true, user: { onboarded: true, username: null, title: null } });
+    if (!q.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
     const rows = await q.json();
     if (!rows.length) return res.json({ ok: true, user: { onboarded: true, username: null, title: null } });
     return res.json({ ok: true, user: rows[0] });
@@ -2038,10 +2051,11 @@ app.put('/api/users/me/onboarded', async (req, res) => {
 // Check username availability (public, no auth needed — used during registration).
 app.get('/api/users/username/check', oracleLimiter, async (req, res) => {
   const username = String(req.query.username || '').trim();
+  // Invalid shape is a client fault (400), distinct from "taken" (available:false).
   if (!username || username.length < 3 || username.length > 24)
-    return res.json({ ok: true, available: false });
+    return res.status(400).json({ ok: false, error: 'Username must be 3–24 characters.' });
   if (!/^[A-Za-z0-9_.-]+$/.test(username))
-    return res.json({ ok: true, available: false });
+    return res.status(400).json({ ok: false, error: 'Username: letters/numbers/_.- only.' });
   try {
     const q = await fetch(
       `${SUPABASE_URL}/rest/v1/users?username=eq.${encodeURIComponent(username)}&select=id`,
@@ -2055,7 +2069,7 @@ app.get('/api/users/username/check', oracleLimiter, async (req, res) => {
 
 // Search users by username prefix (for challenge opponent picker).
 app.get('/api/users/search', oracleLimiter, async (req, res) => {
-  const q = String(req.query.q || '').trim();
+  const q = String(req.query.q ?? req.query.username ?? '').trim();
   if (!q || q.length < 2) return res.json({ ok: true, users: [] });
   if (!CONFIGURED) return res.json({ ok: true, users: [] });
   const userId = await resolveUserId(req, { allowDev: true });
@@ -2153,7 +2167,7 @@ app.put('/api/users/title', async (req, res) => {
 app.get('/api/users/:username', oracleLimiter, async (req, res) => {
   const username = String(req.params.username || '').trim();
   if (!username) return res.status(400).json({ ok: false, error: 'Missing username' });
-  if (!CONFIGURED) return res.status(404).json({ ok: false, error: 'Not configured' });
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
   try {
     const q = await fetch(
       `${SUPABASE_URL}/rest/v1/users?username=eq.${encodeURIComponent(username)}&select=username,title,created_at&limit=1`,
@@ -2162,7 +2176,8 @@ app.get('/api/users/:username', oracleLimiter, async (req, res) => {
     if (!q.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
     const rows = await q.json();
     if (!rows.length) return res.status(404).json({ ok: false, error: 'User not found' });
-    return res.json({ ok: true, user: rows[0] });
+    const u0 = rows[0];
+    return res.json({ ok: true, user: { username: u0.username, title: u0.title, createdAt: u0.created_at } });
   } catch (e) {
     console.error('[users/public] error:', e.message);
     return res.status(500).json({ ok: false, error: 'Server error' });
@@ -2174,7 +2189,7 @@ app.get('/api/users/:username', oracleLimiter, async (req, res) => {
 app.get('/api/users/:username/progress', oracleLimiter, async (req, res) => {
   const username = String(req.params.username || '').trim();
   if (!username) return res.status(400).json({ ok: false, error: 'Missing username' });
-  if (!CONFIGURED) return res.status(404).json({ ok: false, error: 'Not configured' });
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
   try {
     // Resolve username → user_id
     const uq = await fetch(
@@ -2408,7 +2423,21 @@ app.all('/api/labs/proxy/:token/{*path}', async (req, res) => {
     const ip = lab.ip;
     if (!ip) return res.status(502).json({ ok: false, error: 'Lab IP unavailable' });
     const rawPath = Array.isArray(req.params.path) ? req.params.path.join('/') : (req.params.path || '');
-    const targetPath = '/' + rawPath.replace(/^\.\//, '');
+    // Normalize dot segments (.. can only resolve inside the lab's own web
+    // root — the proxy speaks HTTP to a fixed container IP, never the
+    // platform filesystem — but a canonical path keeps logs sane and closes
+    // the segment-smuggling class outright).
+    const segs = [];
+    for (const part of rawPath.split('/')) {
+      if (!part || part === '.') continue;
+      if (part === '..') { segs.pop(); continue; }
+      segs.push(part);
+    }
+    const targetPath = `/${segs.join('/')}`;
+    // Cap proxied bodies (8MB): a compromised lab must not turn the platform
+    // into an unbounded-download oracle. HTML goes through the rewrite buffer
+    // below; passthrough streams are cut at the cap.
+    const PROXY_BODY_CAP = 8 * 1024 * 1024;
     const proxyHeaders = { ...req.headers };
     delete proxyHeaders.host;
     // Never forward caller credentials into the (deliberately vulnerable) lab
@@ -2430,8 +2459,18 @@ app.all('/api/labs/proxy/:token/{*path}', async (req, res) => {
       const ct = proxyRes.headers['content-type'] || '';
       if (ct.includes('text/html')) {
         const chunks = [];
-        proxyRes.on('data', (c) => chunks.push(c));
+        let buffered = 0;
+        let overCap = false;
+        proxyRes.on('data', (c) => {
+          buffered += c.length;
+          if (buffered > PROXY_BODY_CAP) { overCap = true; proxyRes.destroy(); return; }
+          chunks.push(c);
+        });
         proxyRes.on('end', () => {
+          if (overCap) {
+            if (!res.headersSent) res.status(502).json({ ok: false, error: 'Lab response too large' });
+            return;
+          }
           let html = Buffer.concat(chunks).toString('utf8');
           const baseHref = `/api/labs/proxy/${req.params.token}/`;
           if (!html.includes('<base')) {
@@ -2450,6 +2489,14 @@ app.all('/api/labs/proxy/:token/{*path}', async (req, res) => {
       } else {
         stripLabResponseHeaders(proxyRes.headers);
         res.writeHead(proxyRes.statusCode, proxyRes.headers);
+        let piped = 0;
+        proxyRes.on('data', (c) => {
+          piped += c.length;
+          if (piped > PROXY_BODY_CAP) {
+            proxyRes.destroy();
+            try { res.destroy(); } catch { /* ignore */ }
+          }
+        });
         proxyRes.pipe(res);
       }
     });
@@ -2577,9 +2624,8 @@ app.post('/api/labs/:id/submit', submitLimiter, async (req, res) => {
         ok: true,
         level: r.level,
         awarded: r.awarded,
-        points: r.awarded,
         already: r.already,
-        levelsDone: r.levels,
+        levels: r.levels,
         remaining: r.remaining,
         labCompleted: r.labCompleted,
         score: r.score,
@@ -2592,7 +2638,7 @@ app.post('/api/labs/:id/submit', submitLimiter, async (req, res) => {
     console.error('[submit] progress save FAILED:', e.message);
     return res.status(502).json({
       ok: false,
-      error: 'Flag correct, but the server could not save your progress (database permissions). Run supabase_setup.sql in the Supabase SQL editor, then retry.',
+      error: 'Flag correct, but progress could not be saved — try again shortly.',
     });
   }
 
@@ -2780,7 +2826,11 @@ app.use((req, res, next) => {
     || STATIC_DENY_FILES.has(base)
     || STATIC_DENY_FILES.has(first) // repo-root files, e.g. /package.json (segs len 1)
     || [...STATIC_DENY_EXTS].some((ext) => base.endsWith(ext))
-    || /dockerfile/i.test(base);
+    || /dockerfile/i.test(base)
+    // Dotfiles are denied EXPLICITLY (not via serve-static's dotfiles default):
+    // a future `dotfiles:'allow'` refactor must never start serving /.env
+    // (live SUPABASE_SERVICE_KEY) from the repo root.
+    || base.startsWith('.') || first.startsWith('.');
   if (!denied) return next();
   if (req.method !== 'GET') return res.status(404).end();
   res.status(404).sendFile('404.html', { root: path.join(__dirname, '..') });
@@ -2792,6 +2842,7 @@ app.use(express.static(path.join(__dirname, '..'), {
   maxAge: '1h',
   etag: true,
   lastModified: true,
+  dotfiles: 'deny', // belt-and-suspenders with the guard above: never serve dotfiles
   setHeaders(res, filePath) {
     // Never cache HTML — it's the entry point and may change
     if (filePath.endsWith('.html')) {

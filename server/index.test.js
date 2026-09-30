@@ -115,6 +115,14 @@ function makeDelegatingFetch(realFetch) {
       return r;
     };
     // Clan forum state, honoring PostgREST eq filters (incl. clan_id scope).
+    if (table === 'clan_message_typing') {
+      if (method === 'DELETE') return resp(204, null);
+      return resp(200, []);
+    }
+    if (table === 'clan_message_reads') {
+      if (method === 'POST') return resp(201, null);
+      return resp(200, []);
+    }
     if (table === 'clan_members') {
       // __clanRaceDelay forces true I/O overlap between concurrent requests
       // (without it, this harness serializes requests fully and races never
@@ -187,10 +195,12 @@ function makeDelegatingFetch(realFetch) {
     if (table === 'challenges') {
       if (method === 'GET') {
         const orParam = u.searchParams.get('or') || '';
+        const byId = eq('id');
         const labF = eq('lab_id');
         const stRaw = u.searchParams.get('status') || '';
         const stF = stRaw.replace(/^in\./, '').replace(/[()]/g, '').split(',');
         const rows = [...challengeState].filter((c) => {
+          if (byId && c.id !== byId) return false;
           if (labF && String(c.lab_id) !== labF) return false;
           if (stRaw && !stF.includes(c.status)) return false;
           if (orParam) {
@@ -217,6 +227,13 @@ function makeDelegatingFetch(realFetch) {
         const row = { id: `ch${challengeState.length + 1}`, ...b };
         challengeState.push(row);
         return resp(201, [row]);
+      }
+      if (method === 'PATCH') {
+        const id = eq('id');
+        const b = JSON.parse(opts.body);
+        const row = challengeState.find((c) => !id || c.id === id);
+        if (row) Object.assign(row, b);
+        return resp(204, null);
       }
       return resp(404, {});
     }
@@ -278,6 +295,15 @@ function makeDelegatingFetch(realFetch) {
     }
     // Lab comments + upvotes, honoring eq filters.
     if (table === 'lab_comments') {
+      if (global.__commentsFail) return resp(500, {});
+      if (method === 'DELETE') {
+        const id = eq('id');
+        const existed = commentState.comments.delete(id);
+        for (const [cid, c] of [...commentState.comments]) {
+          if (c.parent_id === id) commentState.comments.delete(cid);
+        }
+        return existed ? resp(204, null) : resp(204, null);
+      }
       const rows = [...commentState.comments]
         .filter(([id, c]) => (!eq('id') || id === eq('id')) && (!eq('lab_id') || String(c.lab_id) === eq('lab_id')))
         .map(([id, c]) => ({ id, ...c }));
@@ -466,6 +492,10 @@ test('sensitive repo paths are not served statically (indistinguishable 404s)', 
     assert.equal(r.status, 404, `expected 404 for ${p}`);
     assert.doesNotMatch(await r.text(), /FLAG\{/, `no flag leak via ${p}`);
   }
+  // Dotfiles are denied explicitly (never the static default alone).
+  const env = await http('/.env');
+  assert.equal(env.status, 404);
+  assert.doesNotMatch(await env.text(), /SUPABASE_SERVICE_KEY/);
 });
 
 test('public web surface is still served', async () => {
@@ -736,7 +766,7 @@ test('double leave subtracts the score only once', async () => {
     const leave = () => http('/api/clans/B/leave', { method: 'POST', headers: bearer('admin-token') });
     const [a, b] = await Promise.all([leave(), leave()]);
     const codes = [a.status, b.status].sort();
-    assert.deepEqual(codes, [200, 400], 'second leave finds no membership');
+    assert.deepEqual(codes, [200, 403], 'second leave finds no membership');
     assert.deepEqual(global.__clanScores.get('B'), { score: 20, labs: 2 }, 'single subtract, no double debit');
     assert.equal(global.__clanState.members.has('B:admin-1'), false);
   } finally {
@@ -803,11 +833,56 @@ test('upvote insert-409 converges to toggle-off instead of 500', async () => {
     const r = await http('/api/labs/1/comments/c1/upvote', { method: 'POST', headers: bearer('good-token') });
     assert.equal(r.status, 200);
     const b = await r.json();
-    assert.equal(b.upvoted, false, 'lost race resolves to no vote');
+    assert.equal(b.userUpvoted, false, 'lost race resolves to no vote');
     assert.equal(global.__upvoteDeletes, 1, '409 falls through to the toggle-off DELETE');
   } finally {
     global.__upvoteForce409 = false;
   }
+});
+
+test('challenge accept splits 404 unknown from 403 forbidden', async () => {
+  global.__challengeState.length = 0;
+  const post = (id, t) => http(`/api/challenges/${id}/accept`, { method: 'POST', headers: bearer(t) });
+  // Unknown id → 404.
+  assert.equal((await post('nope', 'good-token')).status, 404);
+  // Exists but belongs to others → 403.
+  global.__challengeState.push({ id: 'chf', challenger_id: 'user-2', opponent_id: 'admin-1', lab_id: 1, status: 'pending' });
+  assert.equal((await post('chf', 'good-token')).status, 403);
+  // Own pending challenge → 200 and activated.
+  global.__challengeState.push({ id: 'chm', challenger_id: 'user-2', opponent_id: 'user-1', lab_id: 1, status: 'pending' });
+  assert.equal((await post('chm', 'good-token')).status, 200);
+  assert.equal(global.__challengeState.find((c) => c.id === 'chm').status, 'active');
+  global.__challengeState.length = 0;
+});
+
+test('quiz GET requires auth; username check rejects invalid input', async () => {
+  const r = await http('/api/labs/1/quiz');
+  assert.equal(r.status, 401);
+  const bad = await http('/api/users/username/check?username=%3Cscript%3E');
+  assert.equal(bad.status, 400);
+});
+
+test('configured upstream failure surfaces as 502, not empty success', async () => {
+  global.__commentsFail = true;
+  try {
+    const r = await http('/api/labs/1/comments', { headers: bearer('good-token') });
+    assert.equal(r.status, 502);
+  } finally {
+    global.__commentsFail = false;
+  }
+});
+
+test('comment delete splits 404 unknown from 403 forbidden', async () => {
+  // c1 belongs to user-2 in lab 1: another user's delete is 403, not 404.
+  let r = await http('/api/labs/1/comments/c1', { method: 'DELETE', headers: bearer('good-token') });
+  assert.equal(r.status, 403);
+  r = await http('/api/labs/1/comments/nope', { method: 'DELETE', headers: bearer('good-token') });
+  assert.equal(r.status, 404);
+  // Own comment deletes cleanly (dedicated fixture so later tests keep c3).
+  global.__commentState.comments.set('c9', { user_id: 'user-1', lab_id: 1 });
+  r = await http('/api/labs/1/comments/c9', { method: 'DELETE', headers: bearer('good-token') });
+  assert.equal(r.status, 200);
+  assert.equal(global.__commentState.comments.has('c9'), false);
 });
 
 test('comment upvotes are lab-scoped and exclude self-votes', async () => {
@@ -817,12 +892,12 @@ test('comment upvotes are lab-scoped and exclude self-votes', async () => {
   let r = await http('/api/labs/1/comments/c1/upvote', { method: 'POST', headers: bearer('good-token') });
   assert.equal(r.status, 200);
   let b = await r.json();
-  assert.equal(b.upvoted, true);
-  assert.equal(b.count, 1);
+  assert.equal(b.userUpvoted, true);
+  assert.equal(b.upvotes, 1);
 
   // Toggling off works.
   r = await http('/api/labs/1/comments/c1/upvote', { method: 'POST', headers: bearer('good-token') });
-  assert.equal((await r.json()).count, 0);
+  assert.equal((await r.json()).upvotes, 0);
 
   // Wrong lab in the URL: not found, no vote recorded.
   r = await http('/api/labs/2/comments/c1/upvote', { method: 'POST', headers: bearer('good-token') });

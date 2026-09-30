@@ -1808,7 +1808,7 @@ class SPA {
             const data = await res.json();
             if (data.ok) {
               const c = commentsData.find(x => x.id === cid);
-              if (c) { c.userUpvoted = data.upvoted; c.upvotes = data.count; }
+              if (c) { c.userUpvoted = data.userUpvoted; c.upvotes = data.upvotes; }
               renderComments();
             }
           } catch {}
@@ -3041,7 +3041,7 @@ class SPA {
     }
 
     const name = pubUser.username || 'Unknown';
-    const joined = pubUser.created_at ? new Date(pubUser.created_at).toLocaleDateString() : '—';
+    const joined = pubUser.createdAt ? new Date(pubUser.createdAt).toLocaleDateString() : '—';
     const s = pubStats || {};
     const lvl = getLevel(s.totalPoints || 0);
     const rank = getRank(s.totalPoints || 0);
@@ -3139,7 +3139,7 @@ class SPA {
     const lvl = getLevel(points);
     const rank = getRank(points);
     const badges = this.getEarnedBadges(completed).length;
-    const joined = u.created_at ? new Date(u.created_at).toLocaleDateString() : '—';
+    const joined = u.createdAt ? new Date(u.createdAt).toLocaleDateString() : '—';
     const earnedTitles = this.achievements?.titles || [];
     const activeTitle = this.userProfile?.title || null;
 
@@ -4025,7 +4025,7 @@ class SPA {
             // sessions, so a planted onerror/onload would be a persistent self-XSS.
             notesEl.innerHTML = sanitizeRichHtml(note.content);
             lastValue = notesEl.innerHTML;
-            if (note.updated_at) notesStatus.textContent = `Last saved: ${this._timeAgo(new Date(note.updated_at))}`;
+            if (note.updatedAt) notesStatus.textContent = `Last saved: ${this._timeAgo(new Date(note.updatedAt))}`;
           }
         });
       }
@@ -4152,7 +4152,7 @@ class SPA {
       const mod = MODULES.find(m => m.id === lab.module);
       const raw = note.content || '';
       const preview = raw.replace(/<[^>]+>/g, '').split('\n')[0].slice(0, 120);
-      const ago = this._timeAgo(new Date(note.updated_at));
+      const ago = this._timeAgo(new Date(note.updatedAt));
       return `
         <div class="holo note-card" data-lab-id="${lab.id}">
           <div class="note-card-header">
