@@ -650,6 +650,29 @@ alter table public.assistant_requests enable row level security;
 revoke select, insert, update, delete on public.assistant_requests from authenticated, anon;
 grant  select, insert, update, delete on public.assistant_requests to service_role;
 
+-- ── Admin progress stats (RPC) ─────────────────────────────────────────────
+-- Aggregates user_progress server-side so the admin overview never pulls the
+-- whole table into Node. SECURITY DEFINER + service_role only.
+create or replace function public.admin_progress_stats()
+returns jsonb
+language sql
+security definer
+set search_path = public
+as $$
+  select jsonb_build_object(
+    'totalUsers', (select count(distinct user_id) from public.user_progress where user_id is not null),
+    'totalCompletions', (select count(*) from public.user_progress where status = 'completed'),
+    'perLab', coalesce((select jsonb_object_agg(lab_id, labs) from (
+      select lab_id, jsonb_build_object(
+        'completed', count(*) filter (where status = 'completed'),
+        'inProgress', count(*) filter (where status <> 'completed')) as labs
+      from public.user_progress group by lab_id) t), '{}'::jsonb)
+  );
+$$;
+
+revoke all on function public.admin_progress_stats() from authenticated, anon;
+grant execute on function public.admin_progress_stats() to service_role;
+
 -- ── AI Tutor analytics ─────────────────────────────────────────────────────
 -- Per-(day, lab, level) successful-reply counters: which labs/levels draw the
 -- most hints (lab_id 0 / level 0 = free chat). Aggregate counts only, no PII.

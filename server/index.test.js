@@ -66,6 +66,18 @@ function makeDelegatingFetch(realFetch) {
     const idParam = eq('id');
     if (table === 'users') return resp(200, [{ role: roles[idParam] || 'student' }]);
     if (table === 'user_progress') return method === 'GET' ? resp(200, []) : resp(204, null);
+    if (u.pathname.endsWith('/rpc/admin_progress_stats')) {
+      return resp(200, { totalUsers: 3, totalCompletions: 5, perLab: { 1: { completed: 2, inProgress: 1 } } });
+    }
+    // PostgREST-style paging: limit/offset slice + content-range total.
+    const paged = (rows) => {
+      const lim = parseInt(u.searchParams.get('limit'), 10);
+      const off = parseInt(u.searchParams.get('offset'), 10) || 0;
+      const out = Number.isInteger(lim) ? rows.slice(off, off + lim) : rows.slice(off);
+      const r = resp(200, out);
+      r.headers = { get: (k) => (String(k).toLowerCase() === 'content-range' ? `*/${rows.length}` : null) };
+      return r;
+    };
     // Clan forum state, honoring PostgREST eq filters (incl. clan_id scope).
     if (table === 'clan_members') {
       if (method === 'PATCH') {
@@ -93,7 +105,7 @@ function makeDelegatingFetch(realFetch) {
       const byId = eq('id'), byClan = eq('clan_id');
       const match = ([id, m]) => (!byId || id === byId) && (!byClan || m.clan_id === byClan);
       if (method === 'GET') {
-        return resp(200, [...clanState.messages].filter(match).map(([id, m]) => ({ id, ...m })));
+        return paged([...clanState.messages].filter(match).map(([id, m]) => ({ id, ...m })));
       }
       if (method === 'PATCH') {
         const b = JSON.parse(opts.body);
@@ -169,7 +181,9 @@ function makeDelegatingFetch(realFetch) {
       const rows = [...commentState.comments]
         .filter(([id, c]) => (!eq('id') || id === eq('id')) && (!eq('lab_id') || String(c.lab_id) === eq('lab_id')))
         .map(([id, c]) => ({ id, ...c }));
-      return resp(200, rows);
+      return method === 'GET' && (u.searchParams.has('limit') || u.searchParams.has('offset'))
+        ? paged(rows)
+        : resp(200, rows);
     }
     if (table === 'lab_comment_upvotes') {
       if (method === 'GET') {
@@ -529,6 +543,49 @@ test('clan leadership transfer swaps roles atomically, rolls back on failure', a
   global.__clanState.members.set('B:user-1', 'member');
   r = await put({ new_leader_id: 'user-2' });
   assert.equal(r.status, 403);
+});
+
+test('list reads are paged with totals, not unbounded', async () => {
+  // Seed threads bigger than one page.
+  for (let i = 0; i < 8; i++) {
+    global.__commentState.comments.set(`cx${i}`, { user_id: 'user-2', lab_id: 1 });
+    global.__clanState.messages.set(`mx${i}`, { user_id: 'user-2', clan_id: 'A', content: `m${i}`, pinned: false });
+  }
+  global.__clanState.members.set('A:user-1', 'member'); // reader must belong to clan A
+  // Comments default page carries limit/offset/total.
+  let r = await http('/api/labs/1/comments', { headers: bearer('good-token') });
+  let b = await r.json();
+  assert.ok(b.comments.length <= 100);
+  assert.equal(typeof b.total, 'number');
+  assert.ok(b.total >= b.comments.length);
+
+  // Explicit small page slices deterministically.
+  r = await http('/api/labs/1/comments?limit=3&offset=1', { headers: bearer('good-token') });
+  b = await r.json();
+  assert.equal(b.comments.length, 3);
+  assert.equal(b.limit, 3);
+  assert.equal(b.offset, 1);
+
+  // Absurd limit is clamped server-side (never unbounded).
+  r = await http('/api/labs/1/comments?limit=999999', { headers: bearer('good-token') });
+  b = await r.json();
+  assert.ok(b.comments.length <= 500);
+
+  // Clan messages page the same way.
+  r = await http('/api/clans/A/messages?limit=4', { headers: bearer('good-token') });
+  b = await r.json();
+  assert.equal(b.messages.length, 4);
+  assert.ok(b.total >= 4);
+});
+
+test('admin overview aggregates via RPC instead of a full pull', async () => {
+  const r = await http('/api/admin/overview', { headers: bearer('admin-token') });
+  assert.equal(r.status, 200);
+  const b = await r.json();
+  assert.equal(b.stats.totalUsers, 3);
+  assert.equal(b.stats.totalCompletions, 5);
+  assert.deepEqual(b.stats.perLab, { 1: { completed: 2, inProgress: 1 } });
+  assert.equal(b.stats.capped, undefined, 'RPC path carries no capped flag');
 });
 
 test('comment upvotes are lab-scoped and exclude self-votes', async () => {

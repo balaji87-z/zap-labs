@@ -107,6 +107,26 @@ app.use('/api', (req, res, next) => {
 // usernames at wire speed.
 const oracleLimiter = rateLimiter({ windowMs: 60_000, max: 30 });
 
+// Bounded pagination for list endpoints. Every list read takes optional
+// ?limit=&offset=; defaults keep normal UX intact while the hard max kills the
+// unbounded-read vector (a thread/directory that grows forever must not let one
+// request materialize the whole table). Responses include total/limit/offset
+// (additive keys) so clients can note truncation honestly.
+function pageParams(req, def = 100, max = 500) {
+  let limit = parseInt(req.query?.limit, 10);
+  let offset = parseInt(req.query?.offset, 10);
+  if (!Number.isInteger(limit) || limit <= 0) limit = def;
+  if (!Number.isInteger(offset) || offset < 0) offset = 0;
+  return { limit: Math.min(limit, max), offset };
+}
+
+// Total row count from a PostgREST count=exact response (Content-Range: */N).
+function totalFrom(res) {
+  const cr = res.headers?.get?.('content-range') || '';
+  const m = /\/(\d+)\s*$/.exec(cr);
+  return m ? Number(m[1]) : null;
+}
+
 // Per-(user,lab) FIFO mutex for the progress read-modify-write: two concurrent level solves
 // of the same lab both read the same row and the second PATCH would otherwise clobber the
 // first (lost update). Serialized per key; keys self-GC when idle (see ./locks).
@@ -425,14 +445,16 @@ app.get('/api/labs/:id/comments', async (req, res) => {
   const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
 
   try {
-    // Fetch all comments for this lab
+    const { limit, offset } = pageParams(req, 100, 500);
+    // Fetch one page of comments for this lab
     const cq = await fetch(
-      `${SUPABASE_URL}/rest/v1/lab_comments?lab_id=eq.${labId}&select=id,user_id,parent_id,content,created_at&order=created_at.asc`,
-      { headers: h },
+      `${SUPABASE_URL}/rest/v1/lab_comments?lab_id=eq.${labId}&select=id,user_id,parent_id,content,created_at&order=created_at.asc&limit=${limit}&offset=${offset}`,
+      { headers: { ...h, Prefer: 'count=exact' } },
     );
     if (!cq.ok) return res.json({ ok: true, comments: [] }); // table may not exist yet
+    const total = totalFrom(cq);
     const comments = await cq.json();
-    if (!comments.length) return res.json({ ok: true, comments: [] });
+    if (!comments.length) return res.json({ ok: true, comments: [], total: total ?? 0, limit, offset });
 
     // Fetch upvote counts for all comments
     const ids = comments.map(c => c.id);
@@ -466,7 +488,7 @@ app.get('/api/labs/:id/comments', async (req, res) => {
       userUpvoted: upvoteMap[c.id]?.userUpvoted || false,
     }));
 
-    return res.json({ ok: true, comments: result });
+    return res.json({ ok: true, comments: result, total: total ?? result.length, limit, offset });
   } catch (e) {
     console.error('[comments] GET error:', e.message);
     return res.status(500).json({ ok: false, error: 'Server error' });
@@ -795,11 +817,13 @@ app.get('/api/clans', async (req, res) => {
   if (!CONFIGURED) return res.json({ ok: true, clans: [] });
   try {
     const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
+    const { limit, offset } = pageParams(req, 50, 200);
     const cq = await fetch(
-      `${SUPABASE_URL}/rest/v1/clans?select=*,clan_scores(score,labs),clan_members(count)&order=name.asc`,
-      { headers: h },
+      `${SUPABASE_URL}/rest/v1/clans?select=*,clan_scores(score,labs),clan_members(count)&order=name.asc&limit=${limit}&offset=${offset}`,
+      { headers: { ...h, Prefer: 'count=exact' } },
     );
     if (!cq.ok) return res.json({ ok: true, clans: [] });
+    const clansTotal = totalFrom(cq);
     const clans = await cq.json();
     // Fetch member counts and leader IDs separately
     const ids = clans.map(c => c.id);
@@ -833,7 +857,7 @@ app.get('/api/clans', async (req, res) => {
       createdAt: c.created_at,
     }));
 
-    return res.json({ ok: true, clans: result });
+    return res.json({ ok: true, clans: result, total: clansTotal ?? result.length, limit, offset });
   } catch (e) {
     console.error('[clans] GET error:', e.message);
     return res.json({ ok: true, clans: [] });
@@ -1257,12 +1281,14 @@ app.get('/api/clans/:id/messages', async (req, res) => {
     if (!memRows.length) return res.status(403).json({ ok: false, error: 'Not a member of this clan' });
     const isLeader = memRows[0].role === 'leader';
 
-    // Fetch messages
+    // Fetch one page of messages
+    const { limit, offset } = pageParams(req, 100, 500);
     const mq = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_messages?clan_id=eq.${clanId}&select=id,user_id,content,pinned,edited_at,created_at&order=pinned.desc,created_at.asc`,
-      { headers: h },
+      `${SUPABASE_URL}/rest/v1/clan_messages?clan_id=eq.${clanId}&select=id,user_id,content,pinned,edited_at,created_at&order=pinned.desc,created_at.asc&limit=${limit}&offset=${offset}`,
+      { headers: { ...h, Prefer: 'count=exact' } },
     );
     if (!mq.ok) return res.json({ ok: true, messages: [], isLeader });
+    const total = totalFrom(mq);
     const msgs = await mq.json();
 
     // Resolve usernames
@@ -1296,7 +1322,7 @@ app.get('/api/clans/:id/messages', async (req, res) => {
       }
     }
 
-    return res.json({ ok: true, messages, isLeader, unreadCount });
+    return res.json({ ok: true, messages, isLeader, unreadCount, total: total ?? messages.length, limit, offset });
   } catch (e) {
     console.error('[clans] messages GET error:', e.message);
     return res.json({ ok: true, messages: [], isLeader: false, unreadCount: 0 });
@@ -2174,18 +2200,31 @@ app.get('/api/admin/overview', async (req, res) => {
   let instances = [];
   try { instances = await manager.listInstances(); } catch { /* Docker down — empty */ }
 
-  let progressRows = [];
+  // Aggregate server-side via RPC: pulling the whole user_progress table into
+  // Node is an unbounded read (DoS + bulk ID disclosure on large installs).
+  // Legacy fallback (pre-RPC databases) caps the pull and says so.
+  let stats = { totalUsers: 0, totalCompletions: 0, perLab: {}, capped: true };
   try {
-    const q = await fetch(`${SUPABASE_URL}/rest/v1/user_progress?select=user_id,lab_id,status`, {
-      headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` },
+    const rq = await fetch(`${SUPABASE_URL}/rest/v1/rpc/admin_progress_stats`, {
+      method: 'POST',
+      headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json' },
+      body: '{}',
     });
-    if (q.ok) progressRows = await q.json();
+    if (rq.ok) {
+      stats = await rq.json();
+    } else {
+      const fq = await fetch(
+        `${SUPABASE_URL}/rest/v1/user_progress?select=user_id,lab_id,status&limit=5000`,
+        { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` } },
+      );
+      if (fq.ok) stats = { ...aggregateProgress(await fq.json()), capped: true };
+    }
   } catch { /* best-effort */ }
 
   return res.json({
     ok: true,
     instances: summarizeInstances(instances),
-    stats: aggregateProgress(progressRows),
+    stats,
     generatedAt: new Date().toISOString(),
   });
 });

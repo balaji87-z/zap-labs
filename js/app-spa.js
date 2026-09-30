@@ -1846,13 +1846,16 @@ class SPA {
       if (discLoaded) return;
       discLoaded = true;
       discList.innerHTML = '<div class="comment-loading">Loading…</div>';
+      let serverTotal = null;
       try {
         const res = await fetch(`/api/labs/${lab.id}/comments`, { headers: await authHeaders() });
         const data = await res.json();
         if (data.ok) commentsData = data.comments || [];
+        if (typeof data?.total === 'number') serverTotal = data.total;
       } catch { commentsData = []; }
       renderComments();
-      discTotal = commentsData.length;
+      // Server total (paged reads): the title counts the thread, not just the page.
+      discTotal = serverTotal ?? commentsData.length;
       paintDiscTitle();
     }
 
@@ -2789,6 +2792,7 @@ class SPA {
       const data = await r.json();
       if (!data.ok) return;
       this._forumMessages = data.messages || [];
+      this._forumTotal = typeof data.total === 'number' ? data.total : this._forumMessages.length;
       this._clanIsLeader = data.isLeader;
       this._renderForumMessages();
       // Update unread badge
@@ -2816,6 +2820,10 @@ class SPA {
       container.innerHTML = '<div class="clan-forum-empty">No messages yet. Start the conversation!</div>';
       return;
     }
+    // Paged reads: say so honestly when the thread exceeds the page.
+    const truncatedNote = (typeof this._forumTotal === 'number' && this._forumTotal > this._forumMessages.length)
+      ? `<div class="clan-forum-truncated">Showing ${this._forumMessages.length} of ${this._forumTotal} messages</div>`
+      : '';
     const timeAgo = (dateStr) => {
       const s = Math.floor((Date.now() - new Date(dateStr).getTime()) / 1000);
       if (s < 60) return 'just now';
@@ -2823,7 +2831,7 @@ class SPA {
       if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
       return `${Math.floor(s / 86400)}d ago`;
     };
-    container.innerHTML = this._forumMessages.map(m => {
+    container.innerHTML = truncatedNote + this._forumMessages.map(m => {
       const isOwn = m.userId === myId;
       const isPinned = m.pinned;
       const isEditing = this._forumEditing === m.id;
