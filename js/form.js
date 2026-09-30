@@ -316,6 +316,19 @@ export class FormHandler {
       await logAuditEvent('login');
       logger.info('Login successful');
 
+      // Establish the cookie session BEFORE celebrating: a failure here must
+      // not redirect into the app unauthenticated.
+      try {
+        const remember = document.getElementById('rememberMe')?.checked || false;
+        await this.establishServerSession(data.session, remember);
+      } catch (err) {
+        logger.error('Session establish failed', { error: err.message });
+        this.loginBtn.classList.remove('loading');
+        this.loginBtn.disabled = false;
+        this.showToast('Sign-in succeeded but the session could not start. Try again.', 'error');
+        return;
+      }
+
       this.loginBtn.classList.remove('loading');
       this.loginBtn.classList.add('success');
       this.loginBtn.querySelector('.btn-text').textContent = 'LINK ESTABLISHED';
