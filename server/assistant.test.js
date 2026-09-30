@@ -332,6 +332,65 @@ test('streamChat falls through the chain on 404 like chatComplete', async () => 
   assert.equal(calls, 2);
 });
 
+test('claim/replay/422/in-flight/failRequest semantics', async () => {
+  const rows = new Map(); // key -> row
+  global.fetch = async (url, opts = {}) => {
+    const u = new URL(url);
+    const method = (opts.method || 'GET').toUpperCase();
+    const resp = (status, obj) => ({ ok: status >= 200 && status < 300, status, async json() { return obj; } });
+    if (!opts.headers?.apikey) return resp(401, {});
+    if (!u.pathname.endsWith('/assistant_requests')) return resp(404, {});
+    if (method === 'POST') {
+      const b = JSON.parse(opts.body);
+      if (rows.has(b.key)) return resp(409, { message: 'duplicate' });
+      rows.set(b.key, { ...b });
+      return resp(201, [{ ...b }]);
+    }
+    if (method === 'GET') {
+      const key = (u.searchParams.get('key') || '').replace('eq.', '');
+      return resp(200, rows.has(key) ? [{ ...rows.get(key) }] : []);
+    }
+    if (method === 'PATCH') {
+      const key = (u.searchParams.get('key') || '').replace('eq.', '');
+      if (rows.has(key)) rows.set(key, { ...rows.get(key), ...JSON.parse(opts.body) });
+      return resp(204, null);
+    }
+    if (method === 'DELETE') {
+      const key = (u.searchParams.get('key') || '').replace('eq.', '');
+      if (key) rows.delete(key);
+      return resp(204, null);
+    }
+  };
+  const usage = makeAssistantUsage({ SUPABASE_URL: 'http://x', SERVICE_KEY: 'k' });
+  const payload = { mode: 'chat', labId: 0, level: 0, history: [{ role: 'user', content: 'hi' }] };
+
+  // Fresh claim.
+  const c1 = await usage.claimRequest({ key: 'k1', userId: 'u1', payload });
+  assert.equal(c1.fresh, true);
+
+  // Same key + same payload while in_progress → 409, retry shortly.
+  await assert.rejects(usage.claimRequest({ key: 'k1', userId: 'u1', payload }), (e) => e.status === 409);
+
+  // Same key + DIFFERENT payload → 422, loudly.
+  await assert.rejects(
+    usage.claimRequest({ key: 'k1', userId: 'u1', payload: { ...payload, history: [] } }),
+    (e) => e.status === 422,
+  );
+
+  // Complete, then replay returns the stored response without re-running.
+  await usage.completeRequest({ key: 'k1', response: { reply: 'hello', model: 'm', requestsLeft: 7 } });
+  const c2 = await usage.claimRequest({ key: 'k1', userId: 'u1', payload });
+  assert.equal(c2.fresh, false);
+  assert.deepEqual(c2.replay, { reply: 'hello', model: 'm', requestsLeft: 7 });
+
+  // failRequest releases the claim so the same key retries cleanly.
+  const kk = 'k3';
+  await usage.claimRequest({ key: kk, userId: 'u1', payload });
+  await usage.failRequest({ key: kk });
+  const c3 = await usage.claimRequest({ key: kk, userId: 'u1', payload });
+  assert.equal(c3.fresh, true);
+});
+
 test('concurrent reserves at cap-1 admit exactly one', async () => {
   const state = { requests: 0, tokens: 0 };
   global.fetch = async (url, opts = {}) => {

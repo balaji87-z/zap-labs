@@ -20,7 +20,7 @@ const LAB_FLAGS = require('./labs');
 function makeDelegatingFetch(realFetch) {
   const wallets = new Map();
   const roles = { 'user-1': 'student', 'admin-1': 'admin' };
-  const tokenToUser = { 'good-token': 'user-1', 'admin-token': 'admin-1' };
+  const tokenToUser = { 'good-token': 'user-1', 'admin-token': 'admin-1', 'idem-token': 'user-9' };
   // Clan forum fixture: user-1 leads clan-B; m1 belongs to clan-A (owner user-2),
   // m2 belongs to clan-A (owner user-1). Reset by the clan-scope test.
   const clanState = {
@@ -43,6 +43,8 @@ function makeDelegatingFetch(realFetch) {
   global.__commentState = commentState;
   const usageState = new Map(); // `${userId}:${day}` -> { requests, tokens }
   global.__usageState = usageState;
+  const idempotencyState = new Map(); // key -> claim row
+  global.__idempotencyState = idempotencyState;
   const resp = (status, obj) => ({
     ok: status >= 200 && status < 300, status,
     async json() { return obj; }, async text() { return JSON.stringify(obj); },
@@ -121,6 +123,30 @@ function makeDelegatingFetch(realFetch) {
       if (!opts.headers?.apikey) return resp(401, { message: 'No API key found in request' });
       if (method === 'GET') return resp(200, []);
       return resp(201, null);
+    }
+    // AI tutor idempotency claims: PK insert wins, 409 on duplicates.
+    if (table === 'assistant_requests') {
+      if (!opts.headers?.apikey) return resp(401, { message: 'No API key found in request' });
+      if (method === 'POST') {
+        const b = JSON.parse(opts.body);
+        if (idempotencyState.has(b.key)) return resp(409, { message: 'duplicate key value' });
+        idempotencyState.set(b.key, { ...b });
+        return resp(201, null);
+      }
+      if (method === 'GET') {
+        const key = eq('key');
+        return resp(200, idempotencyState.has(key) ? [{ ...idempotencyState.get(key) }] : []);
+      }
+      if (method === 'PATCH') {
+        const key = eq('key');
+        if (idempotencyState.has(key)) idempotencyState.set(key, { ...idempotencyState.get(key), ...JSON.parse(opts.body) });
+        return resp(204, null);
+      }
+      if (method === 'DELETE') {
+        const key = eq('key');
+        if (key) idempotencyState.delete(key);
+        return resp(204, null);
+      }
     }
     // Lab comments + upvotes, honoring eq filters.
     if (table === 'lab_comments') {
@@ -630,6 +656,69 @@ test('AI tutor stream sends an error frame when upstream fails mid-stream', asyn
     const errLine = text.split('\n').find((l) => l.includes('"error"'));
     assert.ok(errLine, 'error frame present');
     assert.match(JSON.parse(errLine.slice(5)).error, /unavailable/i);
+  } finally {
+    global.fetch = prevFetch;
+  }
+});
+
+test('AI tutor idempotency: duplicate key replays without re-spending', async () => {
+  const TUTOR_HOST = 'integrate.api.nvidia.com';
+  let tutorCalls = 0;
+  const prevFetch = global.fetch;
+  global.fetch = async (url, opts = {}) => {
+    if (String(url).includes(TUTOR_HOST)) {
+      tutorCalls += 1;
+      return { ok: true, status: 200, async json() { return { choices: [{ message: { content: 'fresh answer' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }; } };
+    }
+    return prevFetch(url, opts);
+  };
+  const withKey = (body) => ({
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...bearer('idem-token'), 'idempotency-key': 'idem-1' },
+    body: JSON.stringify(body),
+  });
+  try {
+    global.__usageState.clear();
+    global.__idempotencyState.clear();
+
+    // First send: runs the tutor, spends one budget unit.
+    let r = await http('/api/assistant/chat', withKey({ history: [{ role: 'user', content: 'hi' }] }));
+    assert.equal(r.status, 200);
+    let b = await r.json();
+    assert.equal(b.ok, true);
+    assert.equal(b.replayed, undefined);
+    assert.equal(tutorCalls, 1);
+    assert.equal(global.__usageState.get(`user-9:${new Date().toISOString().slice(0, 10)}`).requests, 1);
+
+    // Identical retry with the same key: replayed, tutor untouched, budget untouched.
+    r = await http('/api/assistant/chat', withKey({ history: [{ role: 'user', content: 'hi' }] }));
+    assert.equal(r.status, 200);
+    b = await r.json();
+    assert.equal(b.ok, true);
+    assert.equal(b.replayed, true);
+    assert.equal(b.reply, 'fresh answer');
+    assert.equal(tutorCalls, 1, 'no second model call');
+    assert.equal(global.__usageState.get(`user-9:${new Date().toISOString().slice(0, 10)}`).requests, 1, 'no second reserve');
+
+    // Same key, different body: loud 422.
+    r = await http('/api/assistant/chat', withKey({ history: [{ role: 'user', content: 'different' }] }));
+    assert.equal(r.status, 422);
+
+    // In-flight duplicate: same key + same payload, still processing → 409.
+    // Seed the row with the true server-computed hash for this exact body.
+    const crypto = require('crypto');
+    const inflightBody = { history: [{ role: 'user', content: 'hi' }] };
+    const inflightHash = crypto.createHash('sha256')
+      .update(JSON.stringify({ mode: 'chat', labId: 0, level: 0, history: inflightBody.history }))
+      .digest('hex');
+    global.__idempotencyState.set('idem-2', { key: 'idem-2', user_id: 'user-9', req_hash: inflightHash, status: 'in_progress', response: {} });
+    const withKey2 = (body) => ({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...bearer('idem-token'), 'idempotency-key': 'idem-2' },
+      body: JSON.stringify(body),
+    });
+    r = await http('/api/assistant/chat', withKey2(inflightBody));
+    assert.equal(r.status, 409);
   } finally {
     global.fetch = prevFetch;
   }

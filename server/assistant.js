@@ -15,6 +15,7 @@
 const LAB_FLAGS = require('./labs');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { makeKeyedMutex } = require('./locks');
 
 // Process-wide per-user serialization for budget reserve. Without it, two
@@ -430,6 +431,13 @@ function makeAssistantUsage({ SUPABASE_URL, SERVICE_KEY }) {
   const today = () => new Date().toISOString().slice(0, 10);
 
   // Serialized per user (see usageMutex): check-then-increment must be atomic.
+  //
+  // BUDGET SEMANTICS (explicit): the daily budget is per-ATTEMPT, not
+  // per-intent. Every HTTP request that passes validation reserves one unit —
+  // including retries of the same send, which is exactly why clients send
+  // Idempotency-Keys: same key + same payload replays WITHOUT reserving
+  // again (see claimRequest). 30/day absorbs stray duplicates; the key
+  // mechanism absorbs systematic ones (retry storms, double SUBMITs).
   async function reserve(userId) {
     return usageMutex(userId, async () => {
       const day = today();
@@ -496,7 +504,74 @@ function makeAssistantUsage({ SUPABASE_URL, SERVICE_KEY }) {
     } catch { /* observability only */ }
   }
 
-  return { reserve, recordTokens, recordStat, DAILY_REQUEST_CAP };
+  // Idempotency keys (per-send UUIDs from the client, `Idempotency-Key` header).
+  // Claimed ATOMICALLY via the PK: INSERT wins, 409-conflict reads the winner.
+  // Never check-then-insert — the unique constraint IS the mechanism. Outcomes:
+  //   - insert ok      → fresh intent; caller proceeds (reserve, call, complete)
+  //   - 409 + same hash + complete → replay stored response (free: no re-reserve)
+  //   - 409 + same hash + in_progress → 409 'already processing' (client waits)
+  //   - 409 + different hash → 422 (client bug: key reused for another intent)
+  // The request hash is computed SERVER-side from the validated payload — never
+  // trusted from the client. Retention: rows older than 7 days are swept
+  // opportunistically (retry chains last seconds; 7d comfortably outlives them).
+  function reqHash(payload) {
+    return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+  }
+  async function claimRequest({ key, userId, payload }) {
+    const day = today();
+    if (Math.random() < 0.05) {
+      try {
+        const old = new Date(Date.now() - 7 * 86400000).toISOString();
+        await fetch(`${base}/assistant_requests?created_at=lt.${encodeURIComponent(old)}`, {
+          method: 'DELETE', headers: { ...h, Prefer: 'return=minimal' },
+        });
+        // Crash orphans (in_progress far beyond any real request lifetime):
+        // active requests finish inside the 150s server deadline.
+        const stale = new Date(Date.now() - 15 * 60000).toISOString();
+        await fetch(`${base}/assistant_requests?status=eq.in_progress&created_at=lt.${encodeURIComponent(stale)}`, {
+          method: 'DELETE', headers: { ...h, Prefer: 'return=minimal' },
+        });
+      } catch { /* best-effort janitor */ }
+    }
+    const hash = reqHash(payload);
+    const ins = await fetch(`${base}/assistant_requests`, {
+      method: 'POST', headers: { ...h, Prefer: 'return=representation' },
+      body: JSON.stringify({ key, user_id: userId, day, req_hash: hash, status: 'in_progress', response: {} }),
+    });
+    if (ins.ok) return { fresh: true };
+    if (ins.status !== 409) throw Object.assign(new Error(`claim ${ins.status}`), { status: 502 });
+    const g = await fetch(`${base}/assistant_requests?key=eq.${encodeURIComponent(key)}&select=req_hash,status,response`, { headers: h });
+    if (!g.ok) throw Object.assign(new Error(`claim lookup ${g.status}`), { status: 502 });
+    const rows = await g.json();
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row) throw Object.assign(new Error('claim lost'), { status: 502 });
+    if (row.req_hash !== hash) {
+      throw Object.assign(new Error('Idempotency key reused with a different payload'), { status: 422 });
+    }
+    if (row.status === 'complete') return { fresh: false, replay: row.response || {} };
+    throw Object.assign(new Error('Request already processing — retry shortly'), { status: 409 });
+  }
+  async function completeRequest({ key, response }) {
+    if (!key) return; // no idempotency key on this request — nothing to finalize
+    try {
+      await fetch(`${base}/assistant_requests?key=eq.${encodeURIComponent(key)}`, {
+        method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' },
+        body: JSON.stringify({ status: 'complete', response }),
+      });
+    } catch { /* replay degrades to re-execution, never a failure */ }
+  }
+  // Release a claim so the same key may retry cleanly after any failure.
+  // (Budget stays spent — budget is per-attempt by design, see reserve.)
+  async function failRequest({ key }) {
+    if (!key) return;
+    try {
+      await fetch(`${base}/assistant_requests?key=eq.${encodeURIComponent(key)}`, {
+        method: 'DELETE', headers: { ...h, Prefer: 'return=minimal' },
+      });
+    } catch { /* best-effort */ }
+  }
+
+  return { reserve, recordTokens, recordStat, claimRequest, completeRequest, failRequest, DAILY_REQUEST_CAP };
 }
 
 module.exports = {

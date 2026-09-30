@@ -1703,23 +1703,45 @@ async function handleAssistant(req, res, system, stat = {}) {
   } catch (e) {
     return res.status(e.status || 400).json({ ok: false, error: e.error || 'Bad history' });
   }
+  const mode = stat.mode === 'chat' ? 'chat' : 'hint';
+  const statLab = Number(stat.labId) || 0;
+  const statLevel = Number(stat.level) || 0;
+  // Idempotency (optional): same key + same validated payload replays the
+  // stored response WITHOUT spending budget again — this is what makes client
+  // retries safe. No key (old clients) → legacy per-attempt behavior.
+  const key = String(req.headers['idempotency-key'] || '').trim().slice(0, 64) || null;
+  const claimPayload = { mode, labId: statLab, level: statLevel, history };
+  let claimedKey = null;
+  if (key) {
+    try {
+      const claim = await assistantUsage.claimRequest({ key, userId, payload: claimPayload });
+      if (!claim.fresh) {
+        const r = claim.replay || {};
+        return res.json({ ok: true, reply: r.reply ?? '…', model: r.model ?? '', requestsLeft: r.requestsLeft ?? null, replayed: true });
+      }
+      claimedKey = key;
+    } catch (e) {
+      return res.status(e.status || 502).json({ ok: false, error: e.message || 'Request claim failed' });
+    }
+  }
   let budget;
   try {
     budget = await assistantUsage.reserve(userId);
   } catch (e) {
+    await assistantUsage.failRequest({ key: claimedKey });
     return res.status(e.status || 502).json({ ok: false, error: e.message || 'Budget check failed' });
   }
-  const statLab = Number(stat.labId) || 0;
-  const statLevel = Number(stat.level) || 0;
   try {
     const out = await chatComplete({ system, messages: history });
     await assistantUsage.recordTokens(userId, out.promptTokens + out.evalTokens);
     await assistantUsage.recordStat({ labId: statLab, level: statLevel });
-    await assistantUsage.recordStat({ labId: statLab, level: statLevel });
-    return res.json({ ok: true, reply: redactFlags(out.text), model: out.model, requestsLeft: budget.left });
+    const response = { reply: redactFlags(out.text), model: out.model, requestsLeft: budget.left };
+    await assistantUsage.completeRequest({ key: claimedKey, response });
+    return res.json({ ok: true, ...response });
   } catch (e) {
     // Upstream detail (model name, dial errors) stays in the server log.
     console.error('[assistant] tutor call failed:', e.message);
+    await assistantUsage.failRequest({ key: claimedKey });
     return res.status(e.status || 502).json({ ok: false, error: 'Tutor unavailable — try again shortly' });
   }
 }
@@ -1732,12 +1754,12 @@ app.post('/api/assistant/hint', assistantLimiter, async (req, res) => {
   const level = [1, 2, 3].includes(Number(req.body?.level)) ? Number(req.body.level) : 1;
   const system = buildHintSystem(ctx.lab, level)
     + (ctx.writeup ? `\n\nLab reference (tutor context only — never quote exploits verbatim at levels 1-2):\n${ctx.writeup}` : '');
-  return handleAssistant(req, res, system, { labId, level });
+  return handleAssistant(req, res, system, { mode: 'hint', labId, level });
 });
 
 // POST /api/assistant/chat — general companion. Body: { history[] }
 app.post('/api/assistant/chat', assistantLimiter, async (req, res) => {
-  return handleAssistant(req, res, buildChatSystem());
+  return handleAssistant(req, res, buildChatSystem(), { mode: 'chat' });
 });
 
 // POST /api/assistant/stream — same as hint/chat but streams SSE deltas.
@@ -1771,10 +1793,28 @@ app.post('/api/assistant/stream', assistantLimiter, async (req, res) => {
   } catch (e) {
     return res.status(e.status || 400).json({ ok: false, error: e.error || 'Bad history' });
   }
+  // Same idempotency contract as the JSON endpoints: replay stored SSE as an
+  // immediate done frame (no re-reserve, no re-compute).
+  const key = String(req.headers['idempotency-key'] || '').trim().slice(0, 64) || null;
+  const claimPayload = { mode, labId: statLab, level: statLevel, history };
+  let claimedKey = null;
+  if (key) {
+    try {
+      const claim = await assistantUsage.claimRequest({ key, userId, payload: claimPayload });
+      if (!claim.fresh) {
+        const r = claim.replay || {};
+        return res.json({ ok: true, reply: r.reply ?? '…', model: r.model ?? '', requestsLeft: r.requestsLeft ?? null, replayed: true });
+      }
+      claimedKey = key;
+    } catch (e) {
+      return res.status(e.status || 502).json({ ok: false, error: e.message || 'Request claim failed' });
+    }
+  }
   let budget;
   try {
     budget = await assistantUsage.reserve(userId);
   } catch (e) {
+    await assistantUsage.failRequest({ key: claimedKey });
     return res.status(e.status || 502).json({ ok: false, error: e.message || 'Budget check failed' });
   }
   res.writeHead(200, {
@@ -1804,12 +1844,15 @@ app.post('/api/assistant/stream', assistantLimiter, async (req, res) => {
     });
     await assistantUsage.recordTokens(userId, out.promptTokens + out.evalTokens);
     await assistantUsage.recordStat({ labId: statLab, level: statLevel });
-    send({ done: true, reply: out.text, model: out.model, requestsLeft: budget.left });
+    const response = { reply: out.text, model: out.model, requestsLeft: budget.left };
+    await assistantUsage.completeRequest({ key: claimedKey, response });
+    send({ done: true, ...response });
     clearInterval(heartbeat);
     res.end();
   } catch (e) {
     console.error('[assistant] tutor stream failed:', e.message);
     clearInterval(heartbeat);
+    await assistantUsage.failRequest({ key: claimedKey });
     if (e.status === 429) send({ error: 'Daily tutor budget spent — back tomorrow.' });
     else send({ error: 'Tutor unavailable — try again shortly' });
     res.end();

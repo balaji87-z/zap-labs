@@ -280,6 +280,13 @@ export class AssistantPanel {
   async send(text) {
     const draft = String(text ?? '').trim();
     if (this.busy || !draft) return;
+    // One UUID per SEND (not per attempt): retries and the JSON fallback reuse
+    // it, so the server replays instead of double-spending. A new send (even
+    // identical text) mints a new key — distinct user intents stay distinct.
+    // Double-clicks can't double-spend anyway: busy blocks re-entry above.
+    const idemKey = (typeof crypto !== 'undefined' && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : `k-${Date.now().toString(36)}-${Math.floor(Math.random() * 2 ** 32).toString(36)}`;
     let route;
     try {
       route = buildAssistantPayload(this.mode, { labId: this.labId, level: this.level, history: this.history() });
@@ -301,7 +308,7 @@ export class AssistantPanel {
       try {
         const { supabase } = await import('./supabase.js');
         const { data: { session } } = await supabase.auth.getSession();
-        const reply = await this.streamReply(route, session?.access_token || '', draft);
+        const reply = await this.streamReply(route, session?.access_token || '', draft, idemKey);
         this.clearThinking('done');
         this.pushHistory('assistant', reply.text);
         this.setBudget(reply.requestsLeft);
@@ -334,7 +341,7 @@ export class AssistantPanel {
         const { data: { session } } = await supabase.auth.getSession();
         const res = await fetch(route.url, {
           method: 'POST',
-          headers: { 'content-type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}` },
+          headers: { 'content-type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}`, 'Idempotency-Key': idemKey },
           body: JSON.stringify({ ...route.body, history: [...route.body.history, { role: 'user', content: text }] }),
           signal: AbortSignal.timeout(ASSIST_TIMEOUT_MS),
         });
@@ -356,10 +363,11 @@ export class AssistantPanel {
 
   // Streaming POST: renders deltas live, final authoritative text on done.
   // Throws {status} like the server contract (401/429/400) or Error('...') .
-  async streamReply(route, token, text) {
+  // key is the per-send idempotency UUID, shared by retries + JSON fallback.
+  async streamReply(route, token, text, key) {
     const res = await fetch(route.streamUrl, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}`, ...(key ? { 'Idempotency-Key': key } : {}) },
       body: JSON.stringify({ ...route.body, history: [...route.body.history, { role: 'user', content: text }] }),
       signal: AbortSignal.timeout(ASSIST_TIMEOUT_MS),
     });

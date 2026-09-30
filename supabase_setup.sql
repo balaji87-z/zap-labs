@@ -620,6 +620,27 @@ alter table public.assistant_usage enable row level security;
 revoke select, insert, update, delete on public.assistant_usage from authenticated, anon;
 grant  select, insert, update, delete on public.assistant_usage to service_role;
 
+-- ── AI Tutor idempotency keys ─────────────────────────────────────────────
+-- One row per client send (UUID from `Idempotency-Key`). Claimed atomically
+-- via the PK: the insert wins, 409-conflicts read the winner. Stores the
+-- completed response for replay so retries never re-spend budget or re-run
+-- the model. SERVER-WRITE ONLY. Rows older than 7 days (and stale
+-- in_progress rows) are swept opportunistically by the claim path.
+create table if not exists public.assistant_requests (
+  key        uuid primary key,
+  user_id    uuid not null references auth.users(id) on delete cascade,
+  day        date not null,
+  req_hash   text not null,
+  status     text not null default 'in_progress',
+  response   jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+create index if not exists assistant_requests_user_idx on public.assistant_requests(user_id);
+
+alter table public.assistant_requests enable row level security;
+revoke select, insert, update, delete on public.assistant_requests from authenticated, anon;
+grant  select, insert, update, delete on public.assistant_requests to service_role;
+
 -- ── AI Tutor analytics ─────────────────────────────────────────────────────
 -- Per-(day, lab, level) successful-reply counters: which labs/levels draw the
 -- most hints (lab_id 0 / level 0 = free chat). Aggregate counts only, no PII.
