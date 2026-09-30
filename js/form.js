@@ -303,9 +303,9 @@ export class FormHandler {
   }
 
   // Hand freshly-issued Supabase tokens to the server once: it validates them
-  // and sets the httpOnly cookie session. Tokens are then purged from JS
-  // memory (local sign-out) so nothing persistable remains client-side.
-  // Remember-me only controls cookie persistence (session vs 30-day cookie).
+  // and sets the httpOnly cookie session. The Supabase client uses memoryStorage
+  // (cleared on page unload), so no manual cleanup needed — we rely on the
+  // cookie session, not the Supabase client session.
   async establishServerSession(session, remember, captchaToken = null) {
     const res = await fetch('/api/auth/session', {
       method: 'POST',
@@ -319,7 +319,6 @@ export class FormHandler {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) throw new Error(data.error || 'Could not establish session');
-    try { await supabase.auth.signOut({ scope: 'local' }); } catch { /* ignore */ }
   }
 
   async handleLogin() {
