@@ -45,6 +45,8 @@ function makeDelegatingFetch(realFetch) {
   global.__usageState = usageState;
   const idempotencyState = new Map(); // key -> claim row
   global.__idempotencyState = idempotencyState;
+  const challengeState = []; // challenge rows {id, challenger_id, opponent_id, lab_id, status}
+  global.__challengeState = challengeState;
   const clanDirectory = new Map([['B', { id: 'B', name: 'Beta', tag: 'B' }]]);
   const clanScores = new Map(); // clanId -> { score, labs }
   global.__clanScores = clanScores;
@@ -69,14 +71,22 @@ function makeDelegatingFetch(realFetch) {
     const table = u.pathname.split('/').pop();
     const uid = eq('user_id');
     const idParam = eq('id');
-    if (table === 'users') return resp(200, [{ role: roles[idParam] || 'student' }]);
+    if (table === 'users') {
+      if (method === 'PATCH' && global.__usersPatch409) return resp(409, { message: 'duplicate' });
+      // Opponent-by-username lookup resolves to user-2, except fresh-name
+      // (used by the username-race test to pass the uniqueness check).
+      if (u.searchParams.has('username')) {
+        return resp(200, eq('username') === 'fresh-name' ? [] : [{ id: 'user-2' }]);
+      }
+      return resp(200, [{ role: roles[idParam] || 'student' }]);
+    }
     if (table === 'user_progress') {
       if (method === 'GET' && eq('status') === 'completed') {
         return resp(200, (progressState.get(uid) || []).map((r) => ({ score: r.score })));
       }
       return method === 'GET' ? resp(200, []) : resp(204, null);
     }
-    if (table === 'clans') {
+    if (table === 'clans' && method === 'GET') {
       const id = eq('id');
       const rows = [...clanDirectory.values()].filter((c) => !id || c.id === id);
       return resp(200, rows);
@@ -170,7 +180,52 @@ function makeDelegatingFetch(realFetch) {
     if (table === 'user_unlocks') return method === 'GET' ? resp(200, []) : resp(201, null);
     if (table === 'lab_notes') {
       if (method === 'GET') return resp(200, []);
+      if (global.__notesForce409) { global.__notesForce409 = false; return resp(409, { message: 'duplicate' }); }
       return resp(201, null);
+    }
+    // Challenges table with bidirectional pending/active lookup.
+    if (table === 'challenges') {
+      if (method === 'GET') {
+        const orParam = u.searchParams.get('or') || '';
+        const labF = eq('lab_id');
+        const stRaw = u.searchParams.get('status') || '';
+        const stF = stRaw.replace(/^in\./, '').replace(/[()]/g, '').split(',');
+        const rows = [...challengeState].filter((c) => {
+          if (labF && String(c.lab_id) !== labF) return false;
+          if (stRaw && !stF.includes(c.status)) return false;
+          if (orParam) {
+            const terms = [...orParam.matchAll(/and\(challenger_id\.eq\.([^,]+),opponent_id\.eq\.([^)]+)\)/g)]
+              .map((m) => [m[1], m[2]]);
+            // Fall back to single-direction params when no `or` present.
+            if (!terms.length) return true;
+            return terms.some(([a, b]) => c.challenger_id === a && c.opponent_id === b);
+          }
+          // No `or`: honor the plain challenger/opponent filters (pre-fix
+          // one-directional query shape must NOT see the mirrored row).
+          const ca = u.searchParams.get('challenger_id') || '';
+          const oa = u.searchParams.get('opponent_id') || '';
+          const cId = ca.replace(/^eq\./, '');
+          const oId = oa.replace(/^eq\./, '');
+          if (ca && c.challenger_id !== cId) return false;
+          if (oa && c.opponent_id !== oId) return false;
+          return true;
+        });
+        return resp(200, rows);
+      }
+      if (method === 'POST') {
+        const b = JSON.parse(opts.body);
+        const row = { id: `ch${challengeState.length + 1}`, ...b };
+        challengeState.push(row);
+        return resp(201, [row]);
+      }
+      return resp(404, {});
+    }
+    if (table === 'clans' && method === 'POST') {
+      const b = JSON.parse(opts.body);
+      if (b.name === 'Dup' || b.tag === 'DUP') return resp(409, { message: 'duplicate key' });
+      const row = { id: 'C9', ...b };
+      clanDirectory.set('C9', row);
+      return resp(201, [row]);
     }
     // AI tutor daily budget, honoring eq filters. Mirrors the Supabase gateway:
     // no apikey header → 401 (catches missing service-role credentials in tests).
@@ -238,11 +293,13 @@ function makeDelegatingFetch(realFetch) {
         return resp(200, rows);
       }
       if (method === 'POST') {
+        if (global.__upvoteForce409) return resp(409, { message: 'duplicate' });
         const b = JSON.parse(opts.body);
         commentState.upvotes.add(`${b.user_id}:${b.comment_id}`);
         return resp(201, null);
       }
       if (method === 'DELETE') {
+        global.__upvoteDeletes = (global.__upvoteDeletes || 0) + 1;
         for (const k of [...commentState.upvotes]) {
           if ((!eq('comment_id') || k.endsWith(`:${eq('comment_id')}`)) && (!uid || k.startsWith(`${uid}:`))) {
             commentState.upvotes.delete(k);
@@ -684,6 +741,72 @@ test('double leave subtracts the score only once', async () => {
     assert.equal(global.__clanState.members.has('B:admin-1'), false);
   } finally {
     global.__clanRaceDelay = false;
+  }
+});
+
+test('username race maps constraint 409 to taken, not 500', async () => {
+  global.__usersPatch409 = true;
+  try {
+    // 'fresh-name' passes the uniqueness check, then loses the race at PATCH.
+    const r = await http('/api/users/username', jsonPut('good-token', { username: 'fresh-name' }));
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, /taken/i);
+  } finally {
+    global.__usersPatch409 = false;
+  }
+});
+
+test('notes reject unknown labs; concurrent first-write converges via 409', async () => {
+  let r = await http('/api/labs/999/notes', jsonPut('good-token', { content: 'x' }));
+  assert.equal(r.status, 404);
+  global.__notesForce409 = true;
+  r = await http('/api/labs/1/notes', jsonPut('good-token', { content: 'saved-via-retry' }));
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).ok, true);
+});
+
+test('clan create validates types and maps duplicate names by status', async () => {
+  let r = await http('/api/clans', {
+    method: 'POST', headers: { 'content-type': 'application/json', ...bearer('good-token') },
+    body: JSON.stringify({ name: 123, tag: 'AB' }),
+  });
+  assert.equal(r.status, 400);
+  r = await http('/api/clans', {
+    method: 'POST', headers: { 'content-type': 'application/json', ...bearer('good-token') },
+    body: JSON.stringify({ name: 'New Clan', tag: 'AB', description: 'x'.repeat(501) }),
+  });
+  assert.equal(r.status, 400);
+  r = await http('/api/clans', {
+    method: 'POST', headers: { 'content-type': 'application/json', ...bearer('good-token') },
+    body: JSON.stringify({ name: 'Dup', tag: 'DUP' }),
+  });
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /taken/i);
+});
+
+test('challenge creation rejects mirrored pending pairs', async () => {
+  global.__challengeState.length = 0;
+  global.__challengeState.push({ id: 'ch0', challenger_id: 'user-2', opponent_id: 'user-1', lab_id: 1, status: 'pending' });
+  // user-1 challenging user-2 for lab 1 must see the mirrored pair.
+  const r = await http('/api/challenges', {
+    method: 'POST', headers: { 'content-type': 'application/json', ...bearer('good-token') },
+    body: JSON.stringify({ opponent_username: 'someone', lab_id: 1 }),
+  });
+  assert.equal(r.status, 409);
+  global.__challengeState.length = 0;
+});
+
+test('upvote insert-409 converges to toggle-off instead of 500', async () => {
+  global.__upvoteForce409 = true;
+  global.__upvoteDeletes = 0;
+  try {
+    const r = await http('/api/labs/1/comments/c1/upvote', { method: 'POST', headers: bearer('good-token') });
+    assert.equal(r.status, 200);
+    const b = await r.json();
+    assert.equal(b.upvoted, false, 'lost race resolves to no vote');
+    assert.equal(global.__upvoteDeletes, 1, '409 falls through to the toggle-off DELETE');
+  } finally {
+    global.__upvoteForce409 = false;
   }
 });
 

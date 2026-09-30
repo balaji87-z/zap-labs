@@ -55,8 +55,12 @@ module.exports = function attackerRoutes(resolveUserId) {
   r.post('/instance', lifecycleLimiter, async (req, res) => {
     const userId = await auth(req, res);
     if (!userId) return;
+    // Bound the target label: it flows into a Docker label + env var, and a
+    // multi-KB value fails obscurely at createContainer time (generic 500).
+    const target = String((req.body && req.body.target) || '');
+    if (target.length > 512) return res.status(400).json({ ok: false, error: 'Target too long (max 512 chars).' });
     try {
-      const box = await manager.launch(userId, (req.body && req.body.target) || '', (req.body && req.body.variant) || 'terminal');
+      const box = await manager.launch(userId, target, (req.body && req.body.variant) || 'terminal');
       return res.json({ ok: true, instance: publicView(box) });
     } catch (e) {
       if (e.code === 'IMAGE_MISSING') {

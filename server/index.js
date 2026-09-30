@@ -107,6 +107,14 @@ app.use('/api', (req, res, next) => {
 // usernames at wire speed.
 const oracleLimiter = rateLimiter({ windowMs: 60_000, max: 30 });
 
+// Free-form URL IDs must be inert: alphanumerics/dash/underscore only, so
+// metacharacters (&, (, ), ,, /) can't alter PostgREST filter semantics on the
+// service-role queries. Returns the value, or null when it must be rejected.
+function safeIdParam(v) {
+  const s = String(v ?? '');
+  return /^[A-Za-z0-9_-]{1,64}$/.test(s) ? s : null;
+}
+
 // Bounded pagination for list endpoints. Every list read takes optional
 // ?limit=&offset=; defaults keep normal UX intact while the hard max kills the
 // unbounded-read vector (a thread/directory that grows forever must not let one
@@ -275,7 +283,9 @@ app.post('/api/labs/:id/quiz', async (req, res) => {
   if (!Array.isArray(answers) || answers.length !== quizData.length) {
     return res.status(400).json({ ok: false, error: `Expected ${quizData.length} answers` });
   }
-  if (!answers.every((a) => Number.isInteger(a) && a >= 0 && a < quizData[0].opts.length)) {
+  // Each answer is validated against ITS OWN question's option count (option
+  // counts may vary per question; Q1's length is not authoritative).
+  if (!answers.every((a, i) => Number.isInteger(a) && a >= 0 && a < (quizData[i]?.opts?.length || 0))) {
     return res.status(400).json({ ok: false, error: 'Invalid answer values' });
   }
 
@@ -509,6 +519,9 @@ app.post('/api/labs/:id/comments', async (req, res) => {
     return res.status(400).json({ ok: false, error: 'Comment must be 1–2000 characters.' });
   }
   const parentId = req.body?.parent_id || null;
+  if (parentId && !safeIdParam(parentId)) {
+    return res.status(400).json({ ok: false, error: 'Invalid parent comment.' });
+  }
   if (parentId) {
     // Validate parent exists and belongs to same lab
     const pq = await fetch(
@@ -556,7 +569,8 @@ app.post('/api/labs/:id/comments', async (req, res) => {
 // DELETE /api/labs/:id/comments/:commentId — delete own comment
 app.delete('/api/labs/:id/comments/:commentId', async (req, res) => {
   const labId = parseInt(req.params.id, 10);
-  const commentId = req.params.commentId;
+  const commentId = safeIdParam(req.params.commentId);
+  if (!commentId) return res.status(404).json({ ok: false, error: 'Comment not found' });
   if (!LAB_FLAGS[labId]) return res.status(404).json({ ok: false, error: 'Unknown lab' });
   if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
 
@@ -588,7 +602,8 @@ app.delete('/api/labs/:id/comments/:commentId', async (req, res) => {
 // POST /api/labs/:id/comments/:commentId/upvote — toggle upvote
 app.post('/api/labs/:id/comments/:commentId/upvote', async (req, res) => {
   const labId = parseInt(req.params.id, 10);
-  const commentId = req.params.commentId;
+  const commentId = safeIdParam(req.params.commentId);
+  if (!commentId) return res.status(404).json({ ok: false, error: 'Comment not found' });
   if (!LAB_FLAGS[labId]) return res.status(404).json({ ok: false, error: 'Unknown lab' });
   if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
 
@@ -617,18 +632,31 @@ app.post('/api/labs/:id/comments/:commentId/upvote', async (req, res) => {
     const existing = await cq.json();
 
     if (existing.length > 0) {
-      // Remove upvote
-      await fetch(`${SUPABASE_URL}/rest/v1/lab_comment_upvotes?user_id=eq.${userId}&comment_id=eq.${commentId}`, {
+      // Remove upvote (DELETE is idempotent: a concurrent double-remove still
+      // converges on "no vote").
+      const dq = await fetch(`${SUPABASE_URL}/rest/v1/lab_comment_upvotes?user_id=eq.${userId}&comment_id=eq.${commentId}`, {
         method: 'DELETE',
         headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` },
       });
+      if (!dq.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
     } else {
-      // Add upvote
-      await fetch(`${SUPABASE_URL}/rest/v1/lab_comment_upvotes`, {
+      // Add upvote. The (user_id, comment_id) PK is the race guard: a
+      // concurrent double-vote loses with 409, which means "already voted" —
+      // so fall through to removing it (toggle semantics: two rapid clicks
+      // net to no vote, exactly as if serialized).
+      const iq = await fetch(`${SUPABASE_URL}/rest/v1/lab_comment_upvotes`, {
         method: 'POST',
         headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
         body: JSON.stringify({ user_id: userId, comment_id: commentId }),
       });
+      if (iq.status === 409) {
+        await fetch(`${SUPABASE_URL}/rest/v1/lab_comment_upvotes?user_id=eq.${userId}&comment_id=eq.${commentId}`, {
+          method: 'DELETE',
+          headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` },
+        });
+      } else if (!iq.ok) {
+        return res.status(502).json({ ok: false, error: 'Upstream error' });
+      }
     }
 
     // Get new count
@@ -695,6 +723,7 @@ app.post('/api/challenges', async (req, res) => {
   const opponentUsername = String(req.body?.opponent_username || '').trim();
   const labId = parseInt(req.body?.lab_id, 10);
   if (!opponentUsername) return res.status(400).json({ ok: false, error: 'Missing opponent username.' });
+  if (opponentUsername.length > 24) return res.status(400).json({ ok: false, error: 'Username too long.' });
   if (!labId || !LAB_FLAGS[labId]) return res.status(400).json({ ok: false, error: 'Invalid lab.' });
 
   try {
@@ -710,9 +739,11 @@ app.post('/api/challenges', async (req, res) => {
     const opponentId = oRows[0].id;
     if (opponentId === userId) return res.status(400).json({ ok: false, error: 'Cannot challenge yourself.' });
 
-    // Check for existing active challenge between these users for this lab
+    // Check for existing active challenge between these users for this lab —
+    // in EITHER direction (A→B and B→A are the same race; one-directional
+    // checks let mirrored pending pairs pile up).
     const dq = await fetch(
-      `${SUPABASE_URL}/rest/v1/challenges?challenger_id=eq.${userId}&opponent_id=eq.${opponentId}&lab_id=eq.${labId}&status=in.(pending,active)&select=id`,
+      `${SUPABASE_URL}/rest/v1/challenges?or=(and(challenger_id.eq.${userId},opponent_id.eq.${opponentId}),and(challenger_id.eq.${opponentId},opponent_id.eq.${userId}))&lab_id=eq.${labId}&status=in.(pending,active)&select=id`,
       { headers: h },
     );
     if (dq.ok) {
@@ -758,7 +789,8 @@ app.post('/api/challenges/:id/accept', async (req, res) => {
   if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
   const userId = await resolveUserId(req, { allowDev: true });
   if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
-  const challengeId = req.params.id;
+  const challengeId = safeIdParam(req.params.id);
+  if (!challengeId) return res.status(403).json({ ok: false, error: 'Cannot action this challenge.' });
   try {
     const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
     // Verify this user is the opponent and challenge is pending
@@ -788,7 +820,8 @@ app.post('/api/challenges/:id/decline', async (req, res) => {
   if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
   const userId = await resolveUserId(req, { allowDev: true });
   if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
-  const challengeId = req.params.id;
+  const challengeId = safeIdParam(req.params.id);
+  if (!challengeId) return res.status(403).json({ ok: false, error: 'Cannot action this challenge.' });
   try {
     const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
     const vq = await fetch(
@@ -925,8 +958,12 @@ app.post('/api/clans', async (req, res) => {
   const userId = await resolveUserId(req, { allowDev: false });
   if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
   const { name, tag, description } = req.body || {};
-  if (!name || !tag) return res.status(400).json({ ok: false, error: 'Name and tag required' });
+  if (typeof name !== 'string' || typeof tag !== 'string' || (description != null && typeof description !== 'string')) {
+    return res.status(400).json({ ok: false, error: 'Name, tag, and description must be strings.' });
+  }
+  if (!name.trim() || !tag.trim()) return res.status(400).json({ ok: false, error: 'Name and tag required' });
   if (name.length > 30 || tag.length > 6) return res.status(400).json({ ok: false, error: 'Name max 30, tag max 6 chars' });
+  if ((description || '').length > 500) return res.status(400).json({ ok: false, error: 'Description max 500 chars' });
   try {
     const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json', Prefer: 'return=representation' };
     return withClanLock(`user:${userId}`, async () => {
@@ -948,8 +985,9 @@ app.post('/api/clans', async (req, res) => {
         body: JSON.stringify({ name, tag: tag.toUpperCase(), description: description || '', creator_id: userId }),
       });
       if (!cq.ok) {
-        const err = await cq.text();
-        if (err.includes('duplicate')) return res.status(409).json({ ok: false, error: 'Name or tag already taken' });
+        // Match on status code, not error text: 409 is the unique-name/tag
+        // constraint (PostgREST surfaces it as 409 regardless of wording).
+        if (cq.status === 409) return res.status(409).json({ ok: false, error: 'Name or tag already taken' });
         return res.status(500).json({ ok: false, error: 'Failed to create clan' });
       }
       const [clan] = await cq.json();
@@ -1040,7 +1078,7 @@ app.post('/api/clans/:id/join', async (req, res) => {
 
       // Check max members (20)
       const mc = await fetch(
-        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&select=user_id`,
+        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${encodeURIComponent(clanId)}&select=user_id`,
         { headers: h },
       );
       if (mc.ok) {
@@ -1065,12 +1103,12 @@ app.post('/api/clans/:id/join', async (req, res) => {
         const totalScore = rows.reduce((s, r) => s + (r.score || 0), 0);
         const totalLabs = rows.length;
         if (totalScore > 0 || totalLabs > 0) {
-          const cur = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}&select=score,labs`, { headers: h });
+          const cur = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${encodeURIComponent(clanId)}&select=score,labs`, { headers: h });
           if (cur.ok) {
             const [cs] = await cur.json();
             const newScore = Math.max((cs?.score || 0) + totalScore, 0);
             const newLabs = Math.max((cs?.labs || 0) + totalLabs, 0);
-            await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}`, {
+            await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${encodeURIComponent(clanId)}`, {
               method: 'PATCH',
               headers: h,
               body: JSON.stringify({ score: newScore, labs: newLabs }),
@@ -1101,7 +1139,7 @@ app.post('/api/clans/:id/transfer-leader', async (req, res) => {
 
     // Verify requester is the leader
     const mq = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`,
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${encodeURIComponent(clanId)}&user_id=eq.${userId}&select=role`,
       { headers: h },
     );
     if (!mq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
@@ -1111,7 +1149,7 @@ app.post('/api/clans/:id/transfer-leader', async (req, res) => {
 
     // Verify new leader is a member of this clan
     const nq = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${new_leader_id}&select=role`,
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${encodeURIComponent(clanId)}&user_id=eq.${new_leader_id}&select=role`,
       { headers: h },
     );
     if (!nq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
@@ -1125,7 +1163,7 @@ app.post('/api/clans/:id/transfer-leader', async (req, res) => {
     return withClanLock(`clan:${clanId}`, async () => {
       // Re-verify leadership inside the lock (a concurrent transfer may have won).
       const rq = await fetch(
-        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`,
+        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${encodeURIComponent(clanId)}&user_id=eq.${userId}&select=role`,
         { headers: h },
       );
       if (!rq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
@@ -1136,20 +1174,20 @@ app.post('/api/clans/:id/transfer-leader', async (req, res) => {
 
       // Demote old leader → member
       const d1 = await fetch(
-        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}`,
+        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${encodeURIComponent(clanId)}&user_id=eq.${userId}`,
         { method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' }, body: JSON.stringify({ role: 'member' }) },
       );
       if (!d1.ok) return res.status(500).json({ ok: false, error: 'Failed to demote leader' });
 
       // Promote new leader → leader
       const d2 = await fetch(
-        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${new_leader_id}`,
+        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${encodeURIComponent(clanId)}&user_id=eq.${new_leader_id}`,
         { method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' }, body: JSON.stringify({ role: 'leader' }) },
       );
       if (!d2.ok) {
         // Roll back: re-promote the demoter so the clan never ends leaderless.
         await fetch(
-          `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}`,
+          `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${encodeURIComponent(clanId)}&user_id=eq.${userId}`,
           { method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' }, body: JSON.stringify({ role: 'leader' }) },
         ).catch(() => {});
         return res.status(500).json({ ok: false, error: 'Failed to promote new leader' });
@@ -1175,7 +1213,7 @@ app.post('/api/clans/:id/leave', async (req, res) => {
 
       // Check if user is the leader
       const mq = await fetch(
-        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`,
+        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${encodeURIComponent(clanId)}&user_id=eq.${userId}&select=role`,
         { headers: h },
       );
       if (!mq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
@@ -1184,7 +1222,7 @@ app.post('/api/clans/:id/leave', async (req, res) => {
 
       if (rows[0].role === 'leader') {
         const cq = await fetch(
-          `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&select=user_id`,
+          `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${encodeURIComponent(clanId)}&select=user_id`,
           { headers: h },
         );
         if (!cq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
@@ -1205,12 +1243,12 @@ app.post('/api/clans/:id/leave', async (req, res) => {
         const totalScore = upRows.reduce((s, r) => s + (r.score || 0), 0);
         const totalLabs = upRows.length;
         if (totalScore > 0 || totalLabs > 0) {
-          const cur = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}&select=score,labs`, { headers: h });
+          const cur = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${encodeURIComponent(clanId)}&select=score,labs`, { headers: h });
           if (cur.ok) {
             const [cs] = await cur.json();
             const newScore = Math.max((cs?.score || 0) - totalScore, 0);
             const newLabs = Math.max((cs?.labs || 0) - totalLabs, 0);
-            await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}`, {
+            await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${encodeURIComponent(clanId)}`, {
               method: 'PATCH',
               headers: h,
               body: JSON.stringify({ score: newScore, labs: newLabs }),
@@ -1220,7 +1258,7 @@ app.post('/api/clans/:id/leave', async (req, res) => {
       }
 
       const dq = await fetch(
-        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}`,
+        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${encodeURIComponent(clanId)}&user_id=eq.${userId}`,
         { method: 'DELETE', headers: { ...h, Prefer: 'return=minimal' } },
       );
       if (!dq.ok) return res.status(500).json({ ok: false, error: 'Failed to leave' });
@@ -1243,7 +1281,7 @@ app.delete('/api/clans/:id', async (req, res) => {
 
     // Verify user is the leader of this clan
     const mq = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`,
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${encodeURIComponent(clanId)}&user_id=eq.${userId}&select=role`,
       { headers: h },
     );
     if (!mq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
@@ -1279,7 +1317,7 @@ app.get('/api/clans/:id/messages', async (req, res) => {
 
     // Verify user is a member of this clan
     const mm = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`,
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${encodeURIComponent(clanId)}&user_id=eq.${userId}&select=role`,
       { headers: h },
     );
     if (!mm.ok) return res.status(500).json({ ok: false, error: 'Server error' });
@@ -1290,7 +1328,7 @@ app.get('/api/clans/:id/messages', async (req, res) => {
     // Fetch one page of messages
     const { limit, offset } = pageParams(req, 100, 500);
     const mq = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_messages?clan_id=eq.${clanId}&select=id,user_id,content,pinned,edited_at,created_at&order=pinned.desc,created_at.asc&limit=${limit}&offset=${offset}`,
+      `${SUPABASE_URL}/rest/v1/clan_messages?clan_id=eq.${encodeURIComponent(clanId)}&select=id,user_id,content,pinned,edited_at,created_at&order=pinned.desc,created_at.asc&limit=${limit}&offset=${offset}`,
       { headers: { ...h, Prefer: 'count=exact' } },
     );
     if (!mq.ok) return res.json({ ok: true, messages: [], isLeader });
@@ -1313,7 +1351,7 @@ app.get('/api/clans/:id/messages', async (req, res) => {
 
     // Get unread count
     const rq = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_message_reads?clan_id=eq.${clanId}&user_id=eq.${userId}&select=last_read_at`,
+      `${SUPABASE_URL}/rest/v1/clan_message_reads?clan_id=eq.${encodeURIComponent(clanId)}&user_id=eq.${userId}&select=last_read_at`,
       { headers: h },
     );
     let unreadCount = 0;
@@ -1349,7 +1387,7 @@ app.post('/api/clans/:id/messages', async (req, res) => {
 
     // Verify membership
     const mm = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`,
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${encodeURIComponent(clanId)}&user_id=eq.${userId}&select=role`,
       { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
     );
     if (!mm.ok) return res.status(500).json({ ok: false, error: 'Server error' });
@@ -1388,7 +1426,8 @@ app.patch('/api/clans/:id/messages/:msgId', async (req, res) => {
   if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
   const userId = await resolveUserId(req, { allowDev: false });
   if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
-  const { msgId } = req.params;
+  const msgId = safeIdParam(req.params.msgId);
+  if (!msgId) return res.status(404).json({ ok: false, error: 'Message not found' });
   const clanId = req.params.id;
   const { content } = req.body || {};
   if (!content || !content.trim()) return res.status(400).json({ ok: false, error: 'Message required' });
@@ -1399,7 +1438,7 @@ app.patch('/api/clans/:id/messages/:msgId', async (req, res) => {
     // Verify ownership AND clan scope: the message must live in the clan in the
     // URL, or a leader of clan B could edit/pin/delete clan A's messages.
     const mq = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&clan_id=eq.${clanId}&select=user_id`,
+      `${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&clan_id=eq.${encodeURIComponent(clanId)}&select=user_id`,
       { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
     );
     if (!mq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
@@ -1407,7 +1446,7 @@ app.patch('/api/clans/:id/messages/:msgId', async (req, res) => {
     if (!rows.length) return res.status(404).json({ ok: false, error: 'Message not found' });
     if (rows[0].user_id !== userId) return res.status(403).json({ ok: false, error: 'Cannot edit others\' messages' });
 
-    const uq = await fetch(`${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&clan_id=eq.${clanId}`, {
+    const uq = await fetch(`${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&clan_id=eq.${encodeURIComponent(clanId)}`, {
       method: 'PATCH',
       headers: h,
       body: JSON.stringify({ content: content.trim(), edited_at: new Date().toISOString() }),
@@ -1425,7 +1464,8 @@ app.delete('/api/clans/:id/messages/:msgId', async (req, res) => {
   if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
   const userId = await resolveUserId(req, { allowDev: false });
   if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
-  const { msgId } = req.params;
+  const msgId = safeIdParam(req.params.msgId);
+  if (!msgId) return res.status(404).json({ ok: false, error: 'Message not found' });
   const clanId = req.params.id;
   try {
     const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
@@ -1433,7 +1473,7 @@ app.delete('/api/clans/:id/messages/:msgId', async (req, res) => {
     // Get message owner + user role
     const [mr, ur] = await Promise.all([
       fetch(`${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&select=user_id,clan_id`, { headers: h }),
-      fetch(`${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`, { headers: h }),
+      fetch(`${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${encodeURIComponent(clanId)}&user_id=eq.${userId}&select=role`, { headers: h }),
     ]);
     if (!mr.ok || !ur.ok) return res.status(500).json({ ok: false, error: 'Server error' });
     const msgRows = await mr.json();
@@ -1448,7 +1488,7 @@ app.delete('/api/clans/:id/messages/:msgId', async (req, res) => {
     if (!isOwner && !isLeader) return res.status(403).json({ ok: false, error: 'Not authorized' });
 
     const dq = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&clan_id=eq.${clanId}`,
+      `${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&clan_id=eq.${encodeURIComponent(clanId)}`,
       { method: 'DELETE', headers: { ...h, 'Content-Type': 'application/json', Prefer: 'return=minimal' } },
     );
     if (!dq.ok) return res.status(500).json({ ok: false, error: 'Failed to delete' });
@@ -1464,14 +1504,15 @@ app.post('/api/clans/:id/messages/:msgId/pin', async (req, res) => {
   if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Not configured' });
   const userId = await resolveUserId(req, { allowDev: false });
   if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
-  const { msgId } = req.params;
+  const msgId = safeIdParam(req.params.msgId);
+  if (!msgId) return res.status(404).json({ ok: false, error: 'Message not found' });
   const clanId = req.params.id;
   try {
     const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
 
     // Verify leader
     const ur = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`,
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${encodeURIComponent(clanId)}&user_id=eq.${userId}&select=role`,
       { headers: h },
     );
     if (!ur.ok) return res.status(500).json({ ok: false, error: 'Server error' });
@@ -1480,7 +1521,7 @@ app.post('/api/clans/:id/messages/:msgId/pin', async (req, res) => {
 
     // Get current pinned state (clan-scoped: a leader here must not pin another clan's messages)
     const mq = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&clan_id=eq.${clanId}&select=pinned`,
+      `${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&clan_id=eq.${encodeURIComponent(clanId)}&select=pinned`,
       { headers: h },
     );
     if (!mq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
@@ -1488,7 +1529,7 @@ app.post('/api/clans/:id/messages/:msgId/pin', async (req, res) => {
     if (!msgRows.length) return res.status(404).json({ ok: false, error: 'Message not found' });
 
     const newPinned = !msgRows[0].pinned;
-    const uq = await fetch(`${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&clan_id=eq.${clanId}`, {
+    const uq = await fetch(`${SUPABASE_URL}/rest/v1/clan_messages?id=eq.${msgId}&clan_id=eq.${encodeURIComponent(clanId)}`, {
       method: 'PATCH',
       headers: { ...h, 'Content-Type': 'application/json' },
       body: JSON.stringify({ pinned: newPinned }),
@@ -1507,7 +1548,7 @@ app.post('/api/clans/:id/messages/:msgId/pin', async (req, res) => {
 async function clanMemberRole(clanId, userId, h) {
   try {
     const mq = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`,
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${encodeURIComponent(clanId)}&user_id=eq.${userId}&select=role`,
       { headers: h },
     );
     if (!mq.ok) return null;
@@ -1593,7 +1634,7 @@ app.get('/api/clans/:id/messages/typing', async (req, res) => {
 
     // Get active typers (exclude self)
     const tq = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_message_typing?clan_id=eq.${clanId}&user_id=neq.${userId}&expires_at=gt.${new Date().toISOString()}&select=user_id`,
+      `${SUPABASE_URL}/rest/v1/clan_message_typing?clan_id=eq.${encodeURIComponent(clanId)}&user_id=neq.${userId}&expires_at=gt.${new Date().toISOString()}&select=user_id`,
       { headers: h },
     );
     if (!tq.ok) return res.json({ ok: true, typing: [] });
@@ -1733,30 +1774,35 @@ app.put('/api/labs/:id/notes', async (req, res) => {
   const userId = await resolveUserId(req, { allowDev: false });
   if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
   const labId = parseInt(req.params.id, 10);
+  if (!LAB_FLAGS[labId]) return res.status(404).json({ ok: false, error: 'Unknown lab' });
   const content = String((req.body && req.body.content) || '');
   // Bound stored notes (rich-text HTML with tags — 50k chars is generous for notes).
   if (content.length > 50000) return res.status(400).json({ ok: false, error: 'Note too large (max 50000 characters).' });
   try {
-    // Upsert: try update first, insert if no row exists
+    // Upsert: try update first, insert if no row exists. The unique
+    // (user_id, lab_id) constraint is the race guard: concurrent first-writes
+    // collide with 409, which retries as an update instead of 502ing.
     const existing = await fetch(
       `${SUPABASE_URL}/rest/v1/lab_notes?user_id=eq.${userId}&lab_id=eq.${labId}&select=id`,
       { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` } },
     );
     const rows = existing.ok ? await existing.json() : [];
     const now = new Date().toISOString();
+    const updateExisting = () => fetch(`${SUPABASE_URL}/rest/v1/lab_notes?user_id=eq.${userId}&lab_id=eq.${labId}`, {
+      method: 'PATCH',
+      headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      body: JSON.stringify({ content, updated_at: now }),
+    });
     let saveRes;
     if (rows.length) {
-      saveRes = await fetch(`${SUPABASE_URL}/rest/v1/lab_notes?user_id=eq.${userId}&lab_id=eq.${labId}`, {
-        method: 'PATCH',
-        headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-        body: JSON.stringify({ content, updated_at: now }),
-      });
+      saveRes = await updateExisting();
     } else {
       saveRes = await fetch(`${SUPABASE_URL}/rest/v1/lab_notes`, {
         method: 'POST',
         headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
         body: JSON.stringify({ user_id: userId, lab_id: labId, content, created_at: now, updated_at: now }),
       });
+      if (saveRes.status === 409) saveRes = await updateExisting(); // raced another first-write
     }
     if (!saveRes.ok) {
       const errBody = await saveRes.text().catch(() => '');
@@ -2053,6 +2099,12 @@ app.put('/api/users/username', async (req, res) => {
       headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
       body: JSON.stringify({ username }),
     });
+    // The partial unique index users_username_unique is the real guard: a
+    // concurrent claim that passed the check above loses here with 409, which
+    // maps back to 'taken' — never a 500.
+    if (patch.status === 409) {
+      return res.status(409).json({ ok: false, error: 'Username already taken.' });
+    }
     if (!patch.ok) throw new Error(`patch ${patch.status}: ${await patch.text()}`);
     return res.json({ ok: true, username });
   } catch (e) {
@@ -2597,12 +2649,12 @@ app.post('/api/labs/:id/submit', submitLimiter, async (req, res) => {
           // Serialized per clan: concurrent solves must not interleave the
           // score read-modify-write and drop one award.
           await withClanLock(`clan:${clanId}`, async () => {
-            const cur = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}&select=score,labs`, { headers: h });
+            const cur = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${encodeURIComponent(clanId)}&select=score,labs`, { headers: h });
             if (!cur.ok) return;
             const [cs] = await cur.json();
             const newScore = (cs?.score || 0) + payload.awarded;
             const newLabs = (cs?.labs || 0) + 1;
-            await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}`, {
+            await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${encodeURIComponent(clanId)}`, {
               method: 'PATCH',
               headers: h,
               body: JSON.stringify({ score: newScore, labs: newLabs, updated_at: new Date().toISOString() }),

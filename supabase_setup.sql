@@ -333,8 +333,17 @@ create policy "lab_notes select own" on public.lab_notes
   for select to authenticated using (auth.uid() = user_id);
 create policy "lab_notes insert own" on public.lab_notes
   for insert to authenticated with check (auth.uid() = user_id);
+-- WITH CHECK closes the user_id-reassignment hole: without it, an update
+-- could move a row into another user's (user_id, lab_id) unique slot.
 create policy "lab_notes update own" on public.lab_notes
-  for update to authenticated using (auth.uid() = user_id);
+  for update to authenticated using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+-- Writes stay server-side in practice (no client grants below); the policies
+-- above are the backstop, not the boundary.
+revoke insert, update, delete on public.lab_notes from authenticated, anon;
+grant  select                 on public.lab_notes to authenticated;
+grant  select, insert, update, delete on public.lab_notes to service_role;
 
 -- ── Time Tracking ──────────────────────────────────────────────────────────
 -- Tracks when a user first started a lab (set on first instance launch).
@@ -354,6 +363,11 @@ create table if not exists public.daily_challenges (
   lab_id integer not null,
   created_at timestamptz not null default now()
 );
+-- Currently unused (daily logic is pure code in server/daily.js). RLS on with
+-- zero client grants so a future GRANT can't silently expose it — fail closed.
+alter table public.daily_challenges enable row level security;
+revoke select, insert, update, delete on public.daily_challenges from authenticated, anon;
+grant  select, insert, update, delete on public.daily_challenges to service_role;
 
 -- ── Onboarding ──────────────────────────────────────────────────────────────
 -- Tracks whether a user has completed (or skipped) the first-time tutorial.
@@ -404,11 +418,16 @@ drop policy if exists "lab_comments select own" on public.lab_comments;
 drop policy if exists "lab_comments insert own" on public.lab_comments;
 create policy "lab_comments select own" on public.lab_comments
   for select to authenticated using (auth.uid() = user_id);
-create policy "lab_comments insert own" on public.lab_comments
-  for insert to authenticated with check (auth.uid() = user_id);
+-- NOTE: no insert/update policies by design — writes are service-role only
+-- (see grants below). A policy without a grant denies; keep it that way.
 
 revoke delete on public.lab_comments from authenticated;
-grant  select, insert              on public.lab_comments to authenticated;
+-- Writes are server-only (service role validates length, same-lab parent, and
+-- throttling): an authenticated client must not be able to insert unbounded
+-- rows or cross-lab threads directly, bypassing those checks.
+revoke insert, update on public.lab_comments from authenticated;
+revoke insert, update, delete on public.lab_comments from anon;
+grant  select                 on public.lab_comments to authenticated;
 grant  select, insert, update, delete on public.lab_comments to service_role;
 
 -- Upvotes on comments (toggle: insert = upvote, delete = remove)
@@ -425,12 +444,13 @@ drop policy if exists "lab_comment_upvotes insert own" on public.lab_comment_upv
 drop policy if exists "lab_comment_upvotes delete own" on public.lab_comment_upvotes;
 create policy "lab_comment_upvotes select own" on public.lab_comment_upvotes
   for select to authenticated using (auth.uid() = user_id);
-create policy "lab_comment_upvotes insert own" on public.lab_comment_upvotes
-  for insert to authenticated with check (auth.uid() = user_id);
-create policy "lab_comment_upvotes delete own" on public.lab_comment_upvotes
-  for delete to authenticated using (auth.uid() = user_id);
+-- NOTE: no insert/delete policies by design — votes are service-role only.
+-- Direct client votes would bypass the self-vote and lab-scope checks the
+-- server enforces on the toggle route.
 
-grant  select, insert, delete    on public.lab_comment_upvotes to authenticated;
+revoke insert, delete       on public.lab_comment_upvotes from authenticated;
+revoke insert, update, delete on public.lab_comment_upvotes from anon;
+grant  select                 on public.lab_comment_upvotes to authenticated;
 grant  select, insert, update, delete on public.lab_comment_upvotes to service_role;
 
 -- ── Challenges (Head-to-Head Races) ─────────────────────────────────────────
@@ -503,22 +523,23 @@ alter table public.clan_scores    enable row level security;
 
 drop policy if exists "clans read all"   on public.clans;
 drop policy if exists "clans insert own" on public.clans;
+-- Dead policies, dropped (not recreated): update/delete on clans have no
+-- client grants (see below), so these WOULD-be policies only risk re-arming
+-- on a future grant edit. No policy = deny, even if granted later.
 drop policy if exists "clans update own" on public.clans;
 drop policy if exists "clans delete own" on public.clans;
-create policy "clans read all"    on public.clans         for select using (true);
+create policy "clans read all"    on public.clans         for select to authenticated using (true);
 create policy "clans insert own"  on public.clans         for insert with check (auth.uid() = creator_id);
-create policy "clans update own"  on public.clans         for update using (auth.uid() = creator_id);
-create policy "clans delete own"  on public.clans         for delete using (auth.uid() = creator_id);
 
 drop policy if exists "clan_members read all" on public.clan_members;
 drop policy if exists "clan_members insert"   on public.clan_members;
+-- Dead policy, dropped (not recreated): member delete has no client grant.
 drop policy if exists "clan_members delete"   on public.clan_members;
-create policy "clan_members read all" on public.clan_members for select using (true);
+create policy "clan_members read all" on public.clan_members for select to authenticated using (true);
 create policy "clan_members insert"   on public.clan_members for insert with check (auth.uid() = user_id);
-create policy "clan_members delete"   on public.clan_members for delete using (auth.uid() = user_id);
 
 drop policy if exists "clan_scores read all" on public.clan_scores;
-create policy "clan_scores read all"  on public.clan_scores  for select using (true);
+create policy "clan_scores read all"  on public.clan_scores  for select to authenticated using (true);
 
 create table if not exists public.clan_messages (
   id         uuid primary key default gen_random_uuid(),
@@ -586,6 +607,7 @@ create policy "clan_message_reads update own" on public.clan_message_reads  for 
 drop policy if exists "clan_message_typing read all"    on public.clan_message_typing;
 drop policy if exists "clan_message_typing read member"  on public.clan_message_typing;
 drop policy if exists "clan_message_typing upsert"       on public.clan_message_typing;
+-- Dead policy, dropped (not recreated): typing delete has no client grant.
 drop policy if exists "clan_message_typing delete own"   on public.clan_message_typing;
 create policy "clan_message_typing read member" on public.clan_message_typing for select using (
   exists (select 1 from public.clan_members m
@@ -596,7 +618,6 @@ create policy "clan_message_typing upsert" on public.clan_message_typing for ins
   exists (select 1 from public.clan_members m
           where m.clan_id = clan_message_typing.clan_id and m.user_id = auth.uid())
 );
-create policy "clan_message_typing delete own" on public.clan_message_typing for delete using (auth.uid() = user_id);
 
 grant select, insert, update, delete on public.clan_messages       to service_role;
 grant select, insert, update, delete on public.clan_message_reads  to service_role;
