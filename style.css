@@ -14,15 +14,6 @@ body {
   font-family: 'JetBrains Mono', monospace;
 }
 
-.canvas-layer {
-  position: fixed;
-  top: 0; left: 0;
-  width: 100vw; height: 100vh;
-}
-
-#asciiCanvas { z-index: 1; transition: opacity 1.2s ease; }
-#asciiCanvas.faded { opacity: 0; pointer-events: none; }
-
 #bgCanvas {
   position: fixed;
   top: 0; left: 0;
@@ -46,9 +37,6 @@ body {
     repeating-linear-gradient(0deg, rgba(0,0,0,0.15) 0px, rgba(0,0,0,0.15) 1px, transparent 1px, transparent 3px),
     radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,0.55) 100%);
 }
-
-#sourceVideo { display: none; }
-#offscreen { display: none; }
 
 .login-wrapper {
   position: fixed;

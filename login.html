@@ -15,7 +15,7 @@
   <script type="importmap">
     {
       "imports": {
-        "three": "./vendor/three/three.module.js",
+        "three": "./vendor/three/three.module.min.js",
         "three/addons/": "./vendor/three/examples/jsm/",
         "ogl": "./vendor/ogl/index.js"
       }
@@ -29,15 +29,7 @@
 <body>
 
 <canvas id="bgCanvas" aria-hidden="true"></canvas>
-<canvas id="asciiCanvas" class="canvas-layer"></canvas>
 <div class="scanline-overlay"></div>
-
-<video id="sourceVideo"
-  src="videos/4f6f0a8c74aea9d54e5c9abd24251afa_720w.mp4"
-  crossorigin="anonymous"
-  preload="none" loop muted playsinline></video>
-
-<canvas id="offscreen"></canvas>
 
 <div class="loading-overlay" id="loadingOverlay">
   <div class="loading-text">LOADING</div>
@@ -165,90 +157,22 @@
 </div>
 
 <script>
-  const canvas = document.getElementById('asciiCanvas');
-  const ctx = canvas.getContext('2d');
-  const video = document.getElementById('sourceVideo');
-  const ASCII_RAMP = ' .,:;i1tfLCG08@';
-  const CHAR_W = 6, CHAR_H = 8;
-  const off = document.createElement('canvas');
-  const offCtx = off.getContext('2d');
-  let imgData = null; // reused across frames to avoid GC pressure
-
-  function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
-
-  function draw() {
-    if (!asciiAlive) return;
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.15)';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    if (video.readyState >= 2) {
-      const cols = Math.ceil(canvas.width / CHAR_W);
-      const rows = Math.ceil(canvas.height / CHAR_H);
-      const sampleW = Math.min(200, cols), sampleH = Math.min(150, rows);
-      if (off.width !== sampleW || off.height !== sampleH) {
-        off.width = sampleW; off.height = sampleH;
-        imgData = null; // invalidate cached ImageData on resize
-      }
-      offCtx.drawImage(video, 0, 0, sampleW, sampleH);
-      if (!imgData || imgData.width !== sampleW || imgData.height !== sampleH) {
-        imgData = offCtx.getImageData(0, 0, sampleW, sampleH);
-      } else {
-        offCtx.getImageData(0, 0, sampleW, sampleH, imgData);
-      }
-      const px = imgData.data;
-      ctx.font = `${CHAR_W}px monospace`; ctx.textBaseline = 'top';
-      for (let y = 0; y < rows; y++) {
-        for (let x = 0; x < cols; x++) {
-          const si = (Math.floor((y / rows) * sampleH) * sampleW + Math.floor((x / cols) * sampleW)) * 4;
-          const r = px[si], g = px[si+1], b = px[si+2];
-          const brightness = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
-          if (brightness < 0.15) continue;
-          const ci = Math.min(Math.floor(brightness * (ASCII_RAMP.length - 1)), ASCII_RAMP.length - 1);
-          ctx.fillStyle = `rgba(${r*.7|0},${g*.7|0},${b*.7|0},${0.4+brightness*0.5})`;
-          ctx.fillText(ASCII_RAMP[ci], x * CHAR_W, y * CHAR_H);
-        }
-      }
-    }
-    requestAnimationFrame(draw);
-  }
-  let asciiAlive = true;
-  // Handoff hook for the 3D background: stops the ASCII loop and video so
-  // only one backdrop renders at a time. ASCII stays as the fallback
-  // whenever WebGL or the 3D modules are unavailable.
-  window.__zapAsciiStop = () => {
-    asciiAlive = false;
-    try { video.pause(); } catch (e) { /* ignore */ }
-    document.getElementById('asciiCanvas')?.classList.add('faded');
-  };
   // Backdrop path, decided BEFORE any byte is spent: small coarse-pointer
-  // screens and data-saver users get a static backdrop (no video, no 3D) —
-  // the card + scanlines carry the look on their own.
+  // screens and data-saver users get a static backdrop (no 3D) — the card +
+  // scanlines carry the look on their own. Everyone else gets the 3D scene
+  // below; plain black + scanlines is the fallback if WebGL is unavailable.
   const __saveData = (navigator.connection && navigator.connection.saveData) === true;
   const __smallCoarse = window.matchMedia('(pointer: coarse)').matches
     && Math.min(window.innerWidth, window.innerHeight) < 500;
   window.__zapStaticBg = __saveData || __smallCoarse;
-  if (!window.__zapStaticBg) {
-    resize();
-    window.addEventListener('resize', resize);
-    // Video is first-paint insurance, not the plan: give 3D an 800ms head
-    // start and only download the file if the scene hasn't taken over.
-    // (Card LCP lands ~400ms regardless — this never blocks content.)
-    window.__zap3DReady = false;
-    setTimeout(() => {
-      if (!window.__zap3DReady && !window.__zapStaticBg && asciiAlive) {
-        video.play().catch(()=>{});
-        draw();
-      }
-    }, 800);
-  }
-
 </script>
 
 <script type="module">
   // Immersive 3D login backdrop: a login-only "signal core" scene (nested
   // wireframes + orbit rings + starfield) — deliberately different from the
   // dashboard rail/mech. Cursor-reactive look-around via SceneCamera.
-  // ASCII video stays as the instant first paint AND the fallback — 3D only
-  // takes over once its first frame is on screen. Skipped entirely when the
+  // Without WebGL (or under reduced motion) the page simply stays on the
+  // static black + scanlines backdrop. Skipped entirely when the
   // user prefers reduced motion (OS setting or the Profile motion toggle)
   // or when WebGL is unavailable.
   (async () => {
@@ -273,13 +197,8 @@
       await bg.setupBloom().catch(() => { /* bloom is enhancement-only */ });
       bg.start();
       mouseCamera.start();
-      // Hand over only after a real frame exists — avoids a black flash.
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        window.__zap3DReady = true;
-        window.__zapAsciiStop?.();
-      }));
     } catch (err) {
-      console.warn('[login-bg] 3D backdrop unavailable, keeping ASCII:', err?.message || err);
+      console.warn('[login-bg] 3D backdrop unavailable, static backdrop kept:', err?.message || err);
     }
   })();
 </script>
@@ -333,11 +252,6 @@
   } catch (err) {
     console.warn('[login-hero] stroke wordmark unavailable:', err?.message || err);
   }
-</script>
-    } catch (err) {
-      console.warn('[login-bg] 3D backdrop unavailable, keeping ASCII:', err?.message || err);
-    }
-  })();
 </script>
 
 </body>

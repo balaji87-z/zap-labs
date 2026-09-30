@@ -1,8 +1,7 @@
 // Login-only 3D backdrop: "breach run". A forward flight through a wireframe
 // tunnel — receding rings, tumbling shards, warp starfield — with cursor
 // steering and a click-triggered speed burst. Deliberately different from the
-// dashboard rail/mech. ASCII video remains the fallback; any failure here
-// just keeps ASCII running.
+// dashboard rail/mech. Any failure here just keeps the static backdrop.
 import * as THREE from 'three';
 
 // Race a dynamic import against a timeout so a slow CDN never blocks paint.
