@@ -5,6 +5,13 @@
 // perspective: /submit wraps recordSolve in try/catch so a hiccup never fails a solve.
 const { evaluate, newlyEarned, meta } = require('./achievements');
 const { currentSeason } = require('./seasons');
+const { makeKeyedMutex } = require('./locks');
+
+// Process-wide per-user serialization for season tallies (same pattern as
+// wallet.js coinMutex): the /submit lock is keyed per (user,lab), so solves of
+// DIFFERENT labs run concurrently and their GET-then-PATCH season updates
+// would otherwise lose each other. Must be module-scope, not per instance.
+const seasonMutex = makeKeyedMutex();
 
 module.exports = function makeAchievements({ SUPABASE_URL, SERVICE_KEY }) {
   const base = `${SUPABASE_URL}/rest/v1`;
@@ -35,9 +42,16 @@ module.exports = function makeAchievements({ SUPABASE_URL, SERVICE_KEY }) {
     return Array.isArray(rows) ? rows.length : 0;
   }
 
-  // Add `points` to the caller's tally for the current season (read-modify-write; a per-user
-  // row so there's no cross-user contention under this platform's concurrency).
+  // Add `points` to the caller's tally for the current season. Serialized per
+  // user (see seasonMutex): concurrent solves of different labs must not
+  // interleave the read-modify-write and drop one lab's points.
   async function addSeasonPoints(userId, points) {
+    return seasonMutex(userId, () => addSeasonPointsLocked(userId, points));
+  }
+
+  // The unlocked inner step (caller already holds the per-user mutex, including
+  // the 409-race retry below — never call the locked wrapper recursively).
+  async function addSeasonPointsLocked(userId, points) {
     const { id } = currentSeason();
     if (!points) return { id, points: await getSeasonPoints(id, userId) };
     const rows = await getJson(`${base}/season_scores?season_id=eq.${id}&user_id=eq.${userId}&select=points`);
@@ -51,7 +65,7 @@ module.exports = function makeAchievements({ SUPABASE_URL, SERVICE_KEY }) {
     }
     const insBody = { season_id: id, user_id: userId, points };
     const ins = await fetch(`${base}/season_scores`, { method: 'POST', headers: min, body: JSON.stringify(insBody) });
-    if (ins.status === 409) return addSeasonPoints(userId, points); // raced → retry as an update
+    if (ins.status === 409) return addSeasonPointsLocked(userId, points); // raced → retry as an update
     if (!ins.ok) throw new Error(`season insert ${ins.status}: ${await ins.text()}`);
     return { id, points };
   }
@@ -145,5 +159,6 @@ module.exports = function makeAchievements({ SUPABASE_URL, SERVICE_KEY }) {
     }));
   }
 
-  return { recordSolve, getUserAchievements, getSeasonLeaderboard, getRecentFirstBloods };
+  return { recordSolve, getUserAchievements, getSeasonLeaderboard, getRecentFirstBloods,
+    addSeasonPoints }; // exported for unit testing (concurrency)
 };

@@ -929,81 +929,83 @@ app.post('/api/clans', async (req, res) => {
   if (name.length > 30 || tag.length > 6) return res.status(400).json({ ok: false, error: 'Name max 30, tag max 6 chars' });
   try {
     const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json', Prefer: 'return=representation' };
+    return withClanLock(`user:${userId}`, async () => {
 
-    // Check if user already in a clan
-    const existing = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_members?user_id=eq.${userId}&select=clan_id`,
-      { headers: h },
-    );
-    if (existing.ok) {
-      const rows = await existing.json();
-      if (rows.length) return res.status(409).json({ ok: false, error: 'Already in a clan' });
-    }
+      // Check if user already in a clan
+      const existing = await fetch(
+        `${SUPABASE_URL}/rest/v1/clan_members?user_id=eq.${userId}&select=clan_id`,
+        { headers: h },
+      );
+      if (existing.ok) {
+        const rows = await existing.json();
+        if (rows.length) return res.status(409).json({ ok: false, error: 'Already in a clan' });
+      }
 
-    // Create clan
-    const cq = await fetch(`${SUPABASE_URL}/rest/v1/clans`, {
-      method: 'POST',
-      headers: h,
-      body: JSON.stringify({ name, tag: tag.toUpperCase(), description: description || '', creator_id: userId }),
-    });
-    if (!cq.ok) {
-      const err = await cq.text();
-      if (err.includes('duplicate')) return res.status(409).json({ ok: false, error: 'Name or tag already taken' });
-      return res.status(500).json({ ok: false, error: 'Failed to create clan' });
-    }
-    const [clan] = await cq.json();
-
-    // Add creator as leader — check response; if this fails, clean up the clan
-    const memberRes = await fetch(`${SUPABASE_URL}/rest/v1/clan_members`, {
-      method: 'POST',
-      headers: h,
-      body: JSON.stringify({ clan_id: clan.id, user_id: userId, role: 'leader' }),
-    });
-    if (!memberRes.ok) {
-      const err = await memberRes.text();
-      console.error('[clans] auto-join failed:', err);
-      // Rollback: delete the clan since we couldn't add the creator
-      await fetch(`${SUPABASE_URL}/rest/v1/clans?id=eq.${clan.id}`, {
-        method: 'DELETE', headers: { ...h, Prefer: 'return=minimal' },
+      // Create clan
+      const cq = await fetch(`${SUPABASE_URL}/rest/v1/clans`, {
+        method: 'POST',
+        headers: h,
+        body: JSON.stringify({ name, tag: tag.toUpperCase(), description: description || '', creator_id: userId }),
       });
-      return res.status(500).json({ ok: false, error: 'Failed to add you to the clan' });
-    }
+      if (!cq.ok) {
+        const err = await cq.text();
+        if (err.includes('duplicate')) return res.status(409).json({ ok: false, error: 'Name or tag already taken' });
+        return res.status(500).json({ ok: false, error: 'Failed to create clan' });
+      }
+      const [clan] = await cq.json();
 
-    // Initialize score — non-critical, log on failure
-    const scoreRes = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores`, {
-      method: 'POST',
-      headers: h,
-      body: JSON.stringify({ clan_id: clan.id, score: 0, labs: 0 }),
-    });
-    if (!scoreRes.ok) {
-      console.error('[clans] score init failed:', await scoreRes.text());
-    }
+      // Add creator as leader — check response; if this fails, clean up the clan
+      const memberRes = await fetch(`${SUPABASE_URL}/rest/v1/clan_members`, {
+        method: 'POST',
+        headers: h,
+        body: JSON.stringify({ clan_id: clan.id, user_id: userId, role: 'leader' }),
+      });
+      if (!memberRes.ok) {
+        const err = await memberRes.text();
+        console.error('[clans] auto-join failed:', err);
+        // Rollback: delete the clan since we couldn't add the creator
+        await fetch(`${SUPABASE_URL}/rest/v1/clans?id=eq.${clan.id}`, {
+          method: 'DELETE', headers: { ...h, Prefer: 'return=minimal' },
+        });
+        return res.status(500).json({ ok: false, error: 'Failed to add you to the clan' });
+      }
 
-    // Backfill: add creator's existing completed labs to clan score
-    const upQ = await fetch(
-      `${SUPABASE_URL}/rest/v1/user_progress?user_id=eq.${userId}&status=eq.completed&select=score`,
-      { headers: h },
-    );
-    if (upQ.ok) {
-      const rows = await upQ.json();
-      const totalScore = rows.reduce((s, r) => s + (r.score || 0), 0);
-      const totalLabs = rows.length;
-      if (totalScore > 0 || totalLabs > 0) {
-        const cur = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clan.id}&select=score,labs`, { headers: h });
-        if (cur.ok) {
-          const [cs] = await cur.json();
-          const newScore = Math.max((cs?.score || 0) + totalScore, 0);
-          const newLabs = Math.max((cs?.labs || 0) + totalLabs, 0);
-          await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clan.id}`, {
-            method: 'PATCH',
-            headers: h,
-            body: JSON.stringify({ score: newScore, labs: newLabs }),
-          });
+      // Initialize score — non-critical, log on failure
+      const scoreRes = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores`, {
+        method: 'POST',
+        headers: h,
+        body: JSON.stringify({ clan_id: clan.id, score: 0, labs: 0 }),
+      });
+      if (!scoreRes.ok) {
+        console.error('[clans] score init failed:', await scoreRes.text());
+      }
+
+      // Backfill: add creator's existing completed labs to clan score
+      const upQ = await fetch(
+        `${SUPABASE_URL}/rest/v1/user_progress?user_id=eq.${userId}&status=eq.completed&select=score`,
+        { headers: h },
+      );
+      if (upQ.ok) {
+        const rows = await upQ.json();
+        const totalScore = rows.reduce((s, r) => s + (r.score || 0), 0);
+        const totalLabs = rows.length;
+        if (totalScore > 0 || totalLabs > 0) {
+          const cur = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clan.id}&select=score,labs`, { headers: h });
+          if (cur.ok) {
+            const [cs] = await cur.json();
+            const newScore = Math.max((cs?.score || 0) + totalScore, 0);
+            const newLabs = Math.max((cs?.labs || 0) + totalLabs, 0);
+            await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clan.id}`, {
+              method: 'PATCH',
+              headers: h,
+              body: JSON.stringify({ score: newScore, labs: newLabs }),
+            });
+          }
         }
       }
-    }
 
-    return res.json({ ok: true, clan: { id: clan.id, name: clan.name, tag: clan.tag } });
+      return res.json({ ok: true, clan: { id: clan.id, name: clan.name, tag: clan.tag } });
+    });
   } catch (e) {
     console.error('[clans] create error:', e.message);
     return res.status(500).json({ ok: false, error: 'Server error' });
@@ -1018,65 +1020,67 @@ app.post('/api/clans/:id/join', async (req, res) => {
   const clanId = req.params.id;
   try {
     const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' };
+    return withClanLock(`clan:${clanId}`, async () => {
 
-    // Check if already in a clan
-    const existing = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_members?user_id=eq.${userId}&select=clan_id`,
-      { headers: h },
-    );
-    if (existing.ok) {
-      const rows = await existing.json();
-      if (rows.length) return res.status(409).json({ ok: false, error: 'Already in a clan' });
-    }
+      // Check if already in a clan
+      const existing = await fetch(
+        `${SUPABASE_URL}/rest/v1/clan_members?user_id=eq.${userId}&select=clan_id`,
+        { headers: h },
+      );
+      if (existing.ok) {
+        const rows = await existing.json();
+        if (rows.length) return res.status(409).json({ ok: false, error: 'Already in a clan' });
+      }
 
-    // Check clan exists
-    const cq = await fetch(`${SUPABASE_URL}/rest/v1/clans?id=eq.${clanId}&select=id`, { headers: h });
-    if (!cq.ok) return res.status(404).json({ ok: false, error: 'Clan not found' });
-    const crows = await cq.json();
-    if (!crows.length) return res.status(404).json({ ok: false, error: 'Clan not found' });
+      // Check clan exists
+      const cq = await fetch(`${SUPABASE_URL}/rest/v1/clans?id=eq.${clanId}&select=id`, { headers: h });
+      if (!cq.ok) return res.status(404).json({ ok: false, error: 'Clan not found' });
+      const crows = await cq.json();
+      if (!crows.length) return res.status(404).json({ ok: false, error: 'Clan not found' });
 
-    // Check max members (20)
-    const mc = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&select=user_id`,
-      { headers: h },
-    );
-    if (mc.ok) {
-      const members = await mc.json();
-      if (members.length >= 20) return res.status(409).json({ ok: false, error: 'Clan is full (max 20)' });
-    }
+      // Check max members (20)
+      const mc = await fetch(
+        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&select=user_id`,
+        { headers: h },
+      );
+      if (mc.ok) {
+        const members = await mc.json();
+        if (members.length >= 20) return res.status(409).json({ ok: false, error: 'Clan is full (max 20)' });
+      }
 
-    const jq = await fetch(`${SUPABASE_URL}/rest/v1/clan_members`, {
-      method: 'POST',
-      headers: h,
-      body: JSON.stringify({ clan_id: clanId, user_id: userId, role: 'member' }),
-    });
-    if (!jq.ok) return res.status(500).json({ ok: false, error: 'Failed to join' });
+      const jq = await fetch(`${SUPABASE_URL}/rest/v1/clan_members`, {
+        method: 'POST',
+        headers: h,
+        body: JSON.stringify({ clan_id: clanId, user_id: userId, role: 'member' }),
+      });
+      if (!jq.ok) return res.status(500).json({ ok: false, error: 'Failed to join' });
 
-    // Backfill: add user's existing completed labs to clan score
-    const upQ = await fetch(
-      `${SUPABASE_URL}/rest/v1/user_progress?user_id=eq.${userId}&status=eq.completed&select=score`,
-      { headers: h },
-    );
-    if (upQ.ok) {
-      const rows = await upQ.json();
-      const totalScore = rows.reduce((s, r) => s + (r.score || 0), 0);
-      const totalLabs = rows.length;
-      if (totalScore > 0 || totalLabs > 0) {
-        const cur = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}&select=score,labs`, { headers: h });
-        if (cur.ok) {
-          const [cs] = await cur.json();
-          const newScore = Math.max((cs?.score || 0) + totalScore, 0);
-          const newLabs = Math.max((cs?.labs || 0) + totalLabs, 0);
-          await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}`, {
-            method: 'PATCH',
-            headers: h,
-            body: JSON.stringify({ score: newScore, labs: newLabs }),
-          });
+      // Backfill: add user's existing completed labs to clan score
+      const upQ = await fetch(
+        `${SUPABASE_URL}/rest/v1/user_progress?user_id=eq.${userId}&status=eq.completed&select=score`,
+        { headers: h },
+      );
+      if (upQ.ok) {
+        const rows = await upQ.json();
+        const totalScore = rows.reduce((s, r) => s + (r.score || 0), 0);
+        const totalLabs = rows.length;
+        if (totalScore > 0 || totalLabs > 0) {
+          const cur = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}&select=score,labs`, { headers: h });
+          if (cur.ok) {
+            const [cs] = await cur.json();
+            const newScore = Math.max((cs?.score || 0) + totalScore, 0);
+            const newLabs = Math.max((cs?.labs || 0) + totalLabs, 0);
+            await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}`, {
+              method: 'PATCH',
+              headers: h,
+              body: JSON.stringify({ score: newScore, labs: newLabs }),
+            });
+          }
         }
       }
-    }
 
-    return res.json({ ok: true });
+      return res.json({ ok: true });
+    });
   } catch (e) {
     console.error('[clans] join error:', e.message);
     return res.status(500).json({ ok: false, error: 'Server error' });
@@ -1167,59 +1171,61 @@ app.post('/api/clans/:id/leave', async (req, res) => {
   const clanId = req.params.id;
   try {
     const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' };
+    return withClanLock(`clan:${clanId}`, async () => {
 
-    // Check if user is the leader
-    const mq = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`,
-      { headers: h },
-    );
-    if (!mq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
-    const rows = await mq.json();
-    if (!rows.length) return res.status(400).json({ ok: false, error: 'Not a member of this clan' });
-
-    if (rows[0].role === 'leader') {
-      const cq = await fetch(
-        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&select=user_id`,
+      // Check if user is the leader
+      const mq = await fetch(
+        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`,
         { headers: h },
       );
-      if (!cq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
-      const members = await cq.json();
-      if (members.length > 1) {
-        return res.status(400).json({ ok: false, error: 'Transfer leadership before leaving' });
-      }
-      return res.status(400).json({ ok: false, error: 'Leader cannot leave. Delete the clan instead.' });
-    }
+      if (!mq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
+      const rows = await mq.json();
+      if (!rows.length) return res.status(400).json({ ok: false, error: 'Not a member of this clan' });
 
-    // Rollback: subtract user's completed labs from clan score before removing
-    const upQ = await fetch(
-      `${SUPABASE_URL}/rest/v1/user_progress?user_id=eq.${userId}&status=eq.completed&select=score`,
-      { headers: h },
-    );
-    if (upQ.ok) {
-      const upRows = await upQ.json();
-      const totalScore = upRows.reduce((s, r) => s + (r.score || 0), 0);
-      const totalLabs = upRows.length;
-      if (totalScore > 0 || totalLabs > 0) {
-        const cur = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}&select=score,labs`, { headers: h });
-        if (cur.ok) {
-          const [cs] = await cur.json();
-          const newScore = Math.max((cs?.score || 0) - totalScore, 0);
-          const newLabs = Math.max((cs?.labs || 0) - totalLabs, 0);
-          await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}`, {
-            method: 'PATCH',
-            headers: h,
-            body: JSON.stringify({ score: newScore, labs: newLabs }),
-          });
+      if (rows[0].role === 'leader') {
+        const cq = await fetch(
+          `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&select=user_id`,
+          { headers: h },
+        );
+        if (!cq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
+        const members = await cq.json();
+        if (members.length > 1) {
+          return res.status(400).json({ ok: false, error: 'Transfer leadership before leaving' });
+        }
+        return res.status(400).json({ ok: false, error: 'Leader cannot leave. Delete the clan instead.' });
+      }
+
+      // Rollback: subtract user's completed labs from clan score before removing
+      const upQ = await fetch(
+        `${SUPABASE_URL}/rest/v1/user_progress?user_id=eq.${userId}&status=eq.completed&select=score`,
+        { headers: h },
+      );
+      if (upQ.ok) {
+        const upRows = await upQ.json();
+        const totalScore = upRows.reduce((s, r) => s + (r.score || 0), 0);
+        const totalLabs = upRows.length;
+        if (totalScore > 0 || totalLabs > 0) {
+          const cur = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}&select=score,labs`, { headers: h });
+          if (cur.ok) {
+            const [cs] = await cur.json();
+            const newScore = Math.max((cs?.score || 0) - totalScore, 0);
+            const newLabs = Math.max((cs?.labs || 0) - totalLabs, 0);
+            await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}`, {
+              method: 'PATCH',
+              headers: h,
+              body: JSON.stringify({ score: newScore, labs: newLabs }),
+            });
+          }
         }
       }
-    }
 
-    const dq = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}`,
-      { method: 'DELETE', headers: { ...h, Prefer: 'return=minimal' } },
-    );
-    if (!dq.ok) return res.status(500).json({ ok: false, error: 'Failed to leave' });
-    return res.json({ ok: true });
+      const dq = await fetch(
+        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}`,
+        { method: 'DELETE', headers: { ...h, Prefer: 'return=minimal' } },
+      );
+      if (!dq.ok) return res.status(500).json({ ok: false, error: 'Failed to leave' });
+      return res.json({ ok: true });
+    });
   } catch (e) {
     console.error('[clans] leave error:', e.message);
     return res.status(500).json({ ok: false, error: 'Server error' });
@@ -2588,8 +2594,11 @@ app.post('/api/labs/:id/submit', submitLimiter, async (req, res) => {
         const rows = await mq.json();
         if (rows.length) {
           const clanId = rows[0].clan_id;
-          const cur = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}&select=score,labs`, { headers: h });
-          if (cur.ok) {
+          // Serialized per clan: concurrent solves must not interleave the
+          // score read-modify-write and drop one award.
+          await withClanLock(`clan:${clanId}`, async () => {
+            const cur = await fetch(`${SUPABASE_URL}/rest/v1/clan_scores?clan_id=eq.${clanId}&select=score,labs`, { headers: h });
+            if (!cur.ok) return;
             const [cs] = await cur.json();
             const newScore = (cs?.score || 0) + payload.awarded;
             const newLabs = (cs?.labs || 0) + 1;
@@ -2598,7 +2607,7 @@ app.post('/api/labs/:id/submit', submitLimiter, async (req, res) => {
               headers: h,
               body: JSON.stringify({ score: newScore, labs: newLabs, updated_at: new Date().toISOString() }),
             });
-          }
+          });
         }
       }
     } catch (e) {

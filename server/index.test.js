@@ -45,6 +45,11 @@ function makeDelegatingFetch(realFetch) {
   global.__usageState = usageState;
   const idempotencyState = new Map(); // key -> claim row
   global.__idempotencyState = idempotencyState;
+  const clanDirectory = new Map([['B', { id: 'B', name: 'Beta', tag: 'B' }]]);
+  const clanScores = new Map(); // clanId -> { score, labs }
+  global.__clanScores = clanScores;
+  const progressState = new Map(); // userId -> [{ score }] completed rows
+  global.__progressState = progressState;
   const resp = (status, obj) => ({
     ok: status >= 200 && status < 300, status,
     async json() { return obj; }, async text() { return JSON.stringify(obj); },
@@ -65,7 +70,28 @@ function makeDelegatingFetch(realFetch) {
     const uid = eq('user_id');
     const idParam = eq('id');
     if (table === 'users') return resp(200, [{ role: roles[idParam] || 'student' }]);
-    if (table === 'user_progress') return method === 'GET' ? resp(200, []) : resp(204, null);
+    if (table === 'user_progress') {
+      if (method === 'GET' && eq('status') === 'completed') {
+        return resp(200, (progressState.get(uid) || []).map((r) => ({ score: r.score })));
+      }
+      return method === 'GET' ? resp(200, []) : resp(204, null);
+    }
+    if (table === 'clans') {
+      const id = eq('id');
+      const rows = [...clanDirectory.values()].filter((c) => !id || c.id === id);
+      return resp(200, rows);
+    }
+    if (table === 'clan_scores') {
+      if (global.__clanRaceDelay) await new Promise((r) => setTimeout(r, 10));
+      const cid = eq('clan_id');
+      if (method === 'GET') return resp(200, clanScores.has(cid) ? [{ ...clanScores.get(cid) }] : []);
+      if (method === 'PATCH') {
+        const cur = clanScores.get(cid) || { score: 0, labs: 0 };
+        clanScores.set(cid, { ...cur, ...JSON.parse(opts.body) });
+        return resp(204, null);
+      }
+      return resp(404, {});
+    }
     if (u.pathname.endsWith('/rpc/admin_progress_stats')) {
       return resp(200, { totalUsers: 3, totalCompletions: 5, perLab: { 1: { completed: 2, inProgress: 1 } } });
     }
@@ -80,6 +106,25 @@ function makeDelegatingFetch(realFetch) {
     };
     // Clan forum state, honoring PostgREST eq filters (incl. clan_id scope).
     if (table === 'clan_members') {
+      // __clanRaceDelay forces true I/O overlap between concurrent requests
+      // (without it, this harness serializes requests fully and races never
+      // manifest — verified empirically).
+      if (global.__clanRaceDelay) await new Promise((r) => setTimeout(r, 10));
+      if (method === 'POST') {
+        const b = JSON.parse(opts.body);
+        const key = `${b.clan_id}:${b.user_id}`;
+        if (clanState.members.has(key)) return resp(409, { message: 'duplicate' });
+        clanState.members.set(key, b.role || 'member');
+        return resp(201, null);
+      }
+      if (method === 'DELETE') {
+        for (const [k] of [...clanState.members]) {
+          if ((!eq('clan_id') || k.startsWith(`${eq('clan_id')}:`)) && (!uid || k.endsWith(`:${uid}`))) {
+            clanState.members.delete(k);
+          }
+        }
+        return resp(204, null);
+      }
       if (method === 'PATCH') {
         // failPatchNumber: fail exactly the Nth PATCH (demote=#1, promote=#2,
         // rollback=#3), so a test can break the promote while the demote and
@@ -604,6 +649,42 @@ test('clan read-receipts and typing require membership', async () => {
   const r = await http('/api/clans/B/messages/typing', { method: 'GET', ...as('good-token') });
   assert.equal(r.status, 200);
   assert.ok(Array.isArray((await r.json()).typing));
+});
+
+test('concurrent joins respect the 20-member cap exactly once', async () => {
+  // 19 members in clan B; two different outsiders race to join.
+  const members = new Map(global.__clanState.members);
+  for (const [k] of [...members]) global.__clanState.members.delete(k);
+  for (let i = 0; i < 19; i++) global.__clanState.members.set(`B:m${i}`, 'member');
+  global.__clanScores.set('B', { score: 0, labs: 0 });
+  global.__clanRaceDelay = true;
+  try {
+    const join = (t) => http('/api/clans/B/join', { method: 'POST', headers: bearer(t) });
+    const [a, b] = await Promise.all([join('good-token'), join('admin-token')]);
+    const codes = [a.status, b.status].sort();
+    assert.deepEqual(codes, [200, 409], 'one join succeeds, one hits the cap');
+    const count = [...global.__clanState.members].filter(([k]) => k.startsWith('B:')).length;
+    assert.equal(count, 20, 'cap never exceeded');
+  } finally {
+    global.__clanRaceDelay = false;
+  }
+});
+
+test('double leave subtracts the score only once', async () => {
+  global.__clanState.members = new Map([['B:admin-1', 'member']]);
+  global.__progressState.set('admin-1', [{ score: 10 }]);
+  global.__clanScores.set('B', { score: 30, labs: 3 });
+  global.__clanRaceDelay = true;
+  try {
+    const leave = () => http('/api/clans/B/leave', { method: 'POST', headers: bearer('admin-token') });
+    const [a, b] = await Promise.all([leave(), leave()]);
+    const codes = [a.status, b.status].sort();
+    assert.deepEqual(codes, [200, 400], 'second leave finds no membership');
+    assert.deepEqual(global.__clanScores.get('B'), { score: 20, labs: 2 }, 'single subtract, no double debit');
+    assert.equal(global.__clanState.members.has('B:admin-1'), false);
+  } finally {
+    global.__clanRaceDelay = false;
+  }
 });
 
 test('comment upvotes are lab-scoped and exclude self-votes', async () => {
