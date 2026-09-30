@@ -588,6 +588,24 @@ test('admin overview aggregates via RPC instead of a full pull', async () => {
   assert.equal(b.stats.capped, undefined, 'RPC path carries no capped flag');
 });
 
+test('clan read-receipts and typing require membership', async () => {
+  global.__clanState.members = new Map([['B:user-1', 'leader']]);
+  const as = (token) => ({ headers: bearer(token) });
+  // Non-member (admin-1 belongs to no clan): all three refuse.
+  for (const [method, path] of [
+    ['POST', '/api/clans/B/messages/read'],
+    ['POST', '/api/clans/B/messages/typing'],
+    ['GET', '/api/clans/B/messages/typing'],
+  ]) {
+    const r = await http(path, { method, ...as('admin-token') });
+    assert.equal(r.status, 403, `${method} ${path} must require membership`);
+  }
+  // Member passes (typing GET returns a list shape).
+  const r = await http('/api/clans/B/messages/typing', { method: 'GET', ...as('good-token') });
+  assert.equal(r.status, 200);
+  assert.ok(Array.isArray((await r.json()).typing));
+});
+
 test('comment upvotes are lab-scoped and exclude self-votes', async () => {
   global.__commentState.upvotes = new Set();
 

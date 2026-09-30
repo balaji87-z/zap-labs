@@ -1495,6 +1495,23 @@ app.post('/api/clans/:id/messages/:msgId/pin', async (req, res) => {
   }
 });
 
+// Clan membership gate shared by the forum auxiliary endpoints (reads receipts,
+// typing presence). Returns the member role or null. Mirrors the check the
+// message list/post/edit/delete/pin routes each perform inline.
+async function clanMemberRole(clanId, userId, h) {
+  try {
+    const mq = await fetch(
+      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`,
+      { headers: h },
+    );
+    if (!mq.ok) return null;
+    const rows = await mq.json();
+    return rows.length ? rows[0].role : null;
+  } catch {
+    return null;
+  }
+}
+
 // POST /api/clans/:id/messages/read — mark as read
 app.post('/api/clans/:id/messages/read', async (req, res) => {
   if (!CONFIGURED) return res.json({ ok: true });
@@ -1503,6 +1520,10 @@ app.post('/api/clans/:id/messages/read', async (req, res) => {
   const clanId = req.params.id;
   try {
     const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' };
+
+    if (!(await clanMemberRole(clanId, userId, h))) {
+      return res.status(403).json({ ok: false, error: 'Not a member of this clan' });
+    }
 
     // Upsert last_read_at
     const uq = await fetch(`${SUPABASE_URL}/rest/v1/clan_message_reads`, {
@@ -1527,6 +1548,10 @@ app.post('/api/clans/:id/messages/typing', async (req, res) => {
   try {
     const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' };
 
+    if (!(await clanMemberRole(clanId, userId, h))) {
+      return res.status(403).json({ ok: false, error: 'Not a member of this clan' });
+    }
+
     // Upsert with expiry
     const uq = await fetch(`${SUPABASE_URL}/rest/v1/clan_message_typing`, {
       method: 'POST',
@@ -1549,6 +1574,10 @@ app.get('/api/clans/:id/messages/typing', async (req, res) => {
   const clanId = req.params.id;
   try {
     const h = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' };
+
+    if (!(await clanMemberRole(clanId, userId, h))) {
+      return res.status(403).json({ ok: false, error: 'Not a member of this clan' });
+    }
 
     // Lazy cleanup expired rows
     await fetch(`${SUPABASE_URL}/rest/v1/clan_message_typing?expires_at=lt.${new Date().toISOString()}`, {
