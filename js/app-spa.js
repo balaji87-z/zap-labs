@@ -1,6 +1,15 @@
 import { supabase } from './supabase.js';
 import { logger } from './logger.js';
 import { LABS, MACHINES, MODULES, SECURITY_DESCRIPTIONS, QUIZZES, getTotalPoints } from './labs-data.js';
+
+// Auto-include cookies for all same-origin fetch calls (cookie-based auth)
+const _originalFetch = window.fetch;
+window.fetch = async (url, options = {}) => {
+  if (typeof url === 'string' && url.startsWith('/')) {
+    options.credentials = 'include';
+  }
+  return _originalFetch(url, options);
+};
 import { SceneCamera } from './camera.js';
 import { getRank, getNextRankInfo, getLevel, getStreak, countUp, celebrate, checkLevelUp, takeNewBadges } from './gamification.js';
 import { DashboardDeck } from './deck.js';
@@ -304,7 +313,7 @@ class SPA {
     // Cookie session (httpOnly): the memory-only Supabase client starts empty
     // every page load, so the server is the source of truth here.
     try {
-      const res = await fetch('/api/auth/me');
+      const res = await fetch('/api/auth/me', { credentials: 'include' });
       const data = await res.json().catch(() => ({}));
       if (!data || !data.ok || !data.authenticated || !data.user) {
         window.location.href = '/';
