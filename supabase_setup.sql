@@ -457,7 +457,16 @@ drop policy if exists "challenges insert own" on public.challenges;
 create policy "challenges select own" on public.challenges
   for select to authenticated using (auth.uid() = challenger_id or auth.uid() = opponent_id);
 create policy "challenges insert own" on public.challenges
-  for insert to authenticated with check (auth.uid() = challenger_id);
+  for insert to authenticated with check (
+    auth.uid() = challenger_id
+    -- New challenges are born pending and scoreless: the server sets status,
+    -- winner, and times as the race progresses. Without these guards any
+    -- authenticated client could insert a completed self-won race directly.
+    and status = 'pending'
+    and winner_id is null
+    and challenger_time is null
+    and opponent_time is null
+  );
 
 revoke update, delete on public.challenges from authenticated;
 grant  select, insert              on public.challenges to authenticated;
