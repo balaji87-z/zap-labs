@@ -10,6 +10,16 @@ const TOAST_ICONS = {
   error: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
 };
 
+// Boundary validation for auth inputs (client-side UX layer only — Supabase
+// Auth and /api/users/username/check enforce server-side; never trust these).
+const MAX_EMAIL_LEN = 254;    // RFC 5321
+const MAX_PASSWORD_LEN = 256; // well above any legit password, blocks MB pastes to the auth API
+const EMAIL_RE = /^[^\s@<>"']{1,64}@[^\s@<>"']{1,253}\.[^\s@<>"']{2,}$/;
+const isValidEmail = (v) => {
+  const s = String(v || '').trim();
+  return s.length > 0 && s.length <= MAX_EMAIL_LEN && EMAIL_RE.test(s);
+};
+
 export class FormHandler {
   constructor(particleSystem) {
     this.particleSystem = particleSystem;
@@ -183,9 +193,10 @@ export class FormHandler {
     this.emailError.textContent = '';
     this.emailInput.classList.remove('error', 'success');
 
-    if (this.emailInput.value && !this.emailInput.value.includes('@')) {
+    const v = this.emailInput.value.trim();
+    if (v && !isValidEmail(v)) {
       this.emailError.textContent = 'invalid format';
-    } else if (this.emailInput.value && this.emailInput.value.includes('@')) {
+    } else if (isValidEmail(v)) {
       this.emailInput.classList.add('success');
     }
   }
@@ -215,9 +226,9 @@ export class FormHandler {
 
   async handleForgotPassword(e) {
     e.preventDefault();
-    const email = this.forgotEmail.value;
+    const email = String(this.forgotEmail.value || '').trim();
 
-    if (!email || !email.includes('@')) {
+    if (!isValidEmail(email)) {
       this.showToast('Please enter a valid email', 'error');
       return;
     }
@@ -230,10 +241,12 @@ export class FormHandler {
       if (error) throw error;
 
       await logAuditEvent('password_reset_request', { email });
-      this.showToast('Reset link sent to your email', 'success');
+      this.showToast('If an account exists for this email, a reset link has been sent', 'success');
       this.hideForgotModal();
     } catch (err) {
-      this.showToast(err.message, 'error');
+      // Generic to the user (no account-enumeration oracle); detail stays in the log.
+      logger.warn('Password reset failed', { error: err.message });
+      this.showToast("Couldn't send reset link. Try again shortly.", 'error');
     }
   }
 
@@ -284,7 +297,13 @@ export class FormHandler {
       logger.error('Login failed', { error: err.message });
       this.loginBtn.classList.remove('loading');
       this.loginBtn.disabled = false;
-      this.showToast(err.message, 'error');
+      // Generic: Supabase messages like "Email not confirmed" would otherwise
+      // let anyone probe which emails are registered. Users who haven't
+      // verified still get a usable hint via the resend flow, not here.
+      const msg = /email not confirmed/i.test(err.message || '')
+        ? 'Please verify your email before signing in.'
+        : 'Invalid email or password.';
+      this.showToast(msg, 'error');
     }
   }
 
@@ -307,11 +326,16 @@ export class FormHandler {
       return;
     }
 
-    // Check if username is already taken.
+    // Check if username is already taken. Fail OPEN: the server enforces
+    // uniqueness (409 on race); a 400/429/error here must never block with a
+    // misleading "taken". Only an explicit available:false blocks.
     try {
       const chk = await fetch(`/api/users/username/check?username=${encodeURIComponent(username)}`);
-      const { available } = await chk.json();
-      if (!available) { this.showToast('Username already taken', 'error'); return; }
+      const data = await chk.json().catch(() => null);
+      if (chk.ok && data && data.ok === true && data.available === false) {
+        this.showToast('Username already taken', 'error');
+        return;
+      }
     } catch { /* proceed — server will reject if duplicate */ }
 
     if (!this.validateEmail() || !this.validatePassword()) {
@@ -331,15 +355,13 @@ export class FormHandler {
     this.loginBtn.disabled = true;
 
     try {
-      logger.info('Attempting signup', { email });
+      logger.info('Attempting signup');
 
       const { data, error } = await supabase.auth.signUp({
         email: email,
         password: password,
         options: { data: { username } },
       });
-
-      logger.info('Signup response', { data, error });
 
       if (error) {
         throw error;
@@ -362,9 +384,10 @@ export class FormHandler {
         this.resetForm();
       }, 2000);
     } catch (err) {
-      logger.error('Registration failed', { error: err.message, full: err });
+      // No PII in logs (email / user object stay out of console + memory store).
+      logger.error('Registration failed', { error: err.message });
 
-      let errorMsg = 'Registration failed';
+      let errorMsg = 'Registration failed. Try again.';
       if (err.message?.includes('already registered')) {
         errorMsg = 'Email already registered';
       } else if (err.message?.includes('valid email')) {
@@ -382,15 +405,17 @@ export class FormHandler {
   }
 
   validateEmail() {
-    if (!this.emailInput.value) {
+    const v = this.emailInput.value.trim();
+    if (!v) {
       this.emailInput.classList.add('error');
       this.emailError.textContent = 'required';
       return false;
-    } else if (!this.emailInput.value.includes('@')) {
+    } else if (!isValidEmail(v)) {
       this.emailInput.classList.add('error');
       this.emailError.textContent = 'invalid format';
       return false;
     }
+    this.emailInput.value = v; // store the trimmed value so auth gets clean input
     this.emailInput.classList.add('success');
     return true;
   }
@@ -403,6 +428,10 @@ export class FormHandler {
     } else if (this.passwordInput.value.length < 6) {
       this.passwordInput.classList.add('error');
       this.passwordError.textContent = 'min 6 characters';
+      return false;
+    } else if (this.passwordInput.value.length > MAX_PASSWORD_LEN) {
+      this.passwordInput.classList.add('error');
+      this.passwordError.textContent = `max ${MAX_PASSWORD_LEN} characters`;
       return false;
     }
     this.passwordInput.classList.add('success');

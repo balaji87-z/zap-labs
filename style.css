@@ -744,8 +744,6 @@ body {
 .social-btn:focus-visible,
 .cancel-btn:focus-visible,
 .toggle-password:focus-visible,
-.debug-btn:focus-visible,
-.debug-close:focus-visible,
 .signup-link:focus-visible,
 .forgot-link:focus-visible {
   outline: none;
@@ -850,95 +848,6 @@ body {
 .cancel-btn:hover {
   border-color: rgba(255, 255, 255, 0.4);
   color: rgba(255, 255, 255, 0.7);
-}
-}
-
-
-.debug-panel {
-  position: fixed;
-  bottom: 20px;
-  right: 20px;
-  width: 300px;
-  max-height: 400px;
-  background: rgba(0, 0, 0, 0.9);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 8px;
-  z-index: 1000;
-  display: none;
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 10px;
-}
-
-.debug-panel.show {
-  display: block;
-}
-
-.debug-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 8px 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  color: rgba(255, 255, 255, 0.7);
-}
-
-.debug-close {
-  background: none;
-  border: none;
-  color: rgba(255, 255, 255, 0.5);
-  cursor: pointer;
-  font-size: 16px;
-}
-
-.debug-content {
-  padding: 8px 12px;
-  max-height: 300px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  color: rgba(255, 255, 255, 0.7);
-}
-
-.debug-content::-webkit-scrollbar {
-  width: 4px;
-}
-
-.debug-content::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 2px;
-}
-
-.debug-entry {
-  margin-bottom: 4px;
-  padding: 4px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-}
-
-.debug-entry.error { color: #ff6666; }
-.debug-entry.warn { color: #ffaa00; }
-.debug-entry.info { color: #44ff44; }
-.debug-entry.debug { color: #888; }
-
-.debug-btn {
-  position: fixed;
-  bottom: 20px;
-  right: 20px;
-  padding: 8px 12px;
-  background: rgba(0, 0, 0, 0.7);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 4px;
-  color: rgba(255, 255, 255, 0.5);
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 10px;
-  cursor: pointer;
-  z-index: 999;
-  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, text-shadow 0.2s ease;
-}
-
-
-@media (hover: hover) and (pointer: fine) {
-.debug-btn:hover {
-  border-color: rgba(255, 255, 255, 0.4);
-  color: rgba(255, 255, 255, 0.8);
 }
 }
 
