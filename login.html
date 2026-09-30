@@ -23,6 +23,8 @@
   </script>
   <script defer src="vendor/gsap.min.js"></script>
   <script defer src="vendor/supabase.min.js"></script>
+  <!-- Cloudflare Turnstile (CAPTCHA) — loaded for signup form -->
+  <script defer src="https://challenges.cloudflare.com/turnstile/v0/api.js" async></script>
   <script type="module" src="js/form.js"></script>
   <script src="js/cookie-notice.js" defer></script>
 </head>
@@ -110,9 +112,12 @@
           <span>I agree to the <a href="terms.html" target="_blank" rel="noopener">Terms &amp; Acceptable Use</a> and <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a>.</span>
         </label>
         <span class="field-error" id="consentError"></span>
+            </div>
+      <div class="field captcha-field" id="captchaField" style="display:none;">
+        <div class="cf-turnstile" data-sitekey="{{TURNSTILE_SITEKEY}}" data-callback="onTurnstileSuccess" data-error-callback="onTurnstileError" data-expired-callback="onTurnstileExpired"></div>
+        <span class="field-error" id="captchaError"></span>
       </div>
-      <span class="login-btn-wrap">
-        <button type="submit" class="login-btn" id="loginBtn">
+      <span class="login-btn-wrap">   <button type="submit" class="login-btn" id="loginBtn">
           <span class="btn-text">Sign In</span>
           <span class="btn-spinner"></span>
         </button>

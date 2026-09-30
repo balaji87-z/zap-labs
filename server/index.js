@@ -51,6 +51,8 @@ const TOTAL_LABS = Object.values(LAB_FLAGS).filter((l) => l.container).length;
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
+const TURNSTILE_SECRET = process.env.TURNSTILE_SECRET || '';
+// TURNSTILE_SITEKEY is only used client-side (injected into login.html template).
 // The service key is a real project key (not the placeholder shipped in .env).
 const CONFIGURED = !!(SUPABASE_URL && SERVICE_KEY && !SERVICE_KEY.startsWith('your_'));
 
@@ -110,6 +112,10 @@ app.use('/api', (req, res, next) => {
   if (req.path.startsWith('/labs/proxy/') || req.path.startsWith('/attacker/')) return next();
   return writeLimiter(req, res, next);
 });
+
+// Stricter limiter for auth session establishment (covers login + signup):
+// 10 requests / 15 min per IP — matches Supabase guidance for auth endpoints.
+const authSessionLimiter = rateLimiter({ windowMs: 15 * 60_000, max: 10 });
 
 // Throttle the unauthenticated username oracle + user search: 30 / 60s per caller
 // (keyed by IP without a session). Otherwise anyone can enumerate registered
@@ -2116,15 +2122,37 @@ app.post('/api/assistant/stream', assistantLimiter, async (req, res) => {
 // POST /api/auth/session once, the server validates them, and all further API
 // auth rides the httpOnly SameSite=Lax cookie. Remember-me only controls
 // cookie persistence (session cookie vs 30-day Max-Age).
-app.post('/api/auth/session', async (req, res) => {
+// CAPTCHA (cf-turnstile-response) is optional — required ONLY for signup (the
+// client includes it when establishing a session after signUp()). Login skips it.
+async function verifyTurnstile(token) {
+  if (!token || !TURNSTILE_SECRET) return false;
+  try {
+    const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ secret: TURNSTILE_SECRET, response: token }),
+    });
+    const j = await r.json();
+    return j.success === true;
+  } catch {
+    return false;
+  }
+}
+
+app.post('/api/auth/session', authSessionLimiter, async (req, res) => {
   if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Server not configured.' });
-  const { access_token, refresh_token, remember } = req.body || {};
+  const { access_token, refresh_token, remember, captchaToken } = req.body || {};
   if (typeof access_token !== 'string' || !access_token ||
       typeof refresh_token !== 'string' || !refresh_token) {
     return res.status(400).json({ ok: false, error: 'Missing tokens.' });
   }
   if (access_token.length > 8192 || refresh_token.length > 4096) {
     return res.status(400).json({ ok: false, error: 'Tokens too large.' });
+  }
+  // If a captchaToken is provided (signup flow), verify it.
+  if (captchaToken) {
+    const ok = await verifyTurnstile(captchaToken);
+    if (!ok) return res.status(400).json({ ok: false, error: 'CAPTCHA verification failed.' });
   }
   try {
     // Validate before storing: only genuinely-issued tokens become a cookie.

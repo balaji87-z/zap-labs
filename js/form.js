@@ -77,6 +77,23 @@ export class FormHandler {
       });
     }
 
+    // Turnstile CAPTCHA callbacks (signup only)
+    window.onTurnstileSuccess = (token) => {
+      this.turnstileToken = token;
+      const captchaError = document.getElementById('captchaError');
+      if (captchaError) captchaError.textContent = '';
+    };
+    window.onTurnstileError = () => {
+      this.turnstileToken = null;
+      const captchaError = document.getElementById('captchaError');
+      if (captchaError) captchaError.textContent = 'CAPTCHA verification failed. Please retry.';
+    };
+    window.onTurnstileExpired = () => {
+      this.turnstileToken = null;
+      const captchaError = document.getElementById('captchaError');
+      if (captchaError) captchaError.textContent = 'CAPTCHA expired. Please retry.';
+    };
+
     const resendLink = document.getElementById('resendLink');
     if (resendLink) {
       resendLink.addEventListener('click', (e) => this.handleResendVerification(e));
@@ -113,6 +130,8 @@ export class FormHandler {
     const consentField = document.getElementById('consentField');
     const extrasRow = document.querySelector('.extras-row');
 
+    const captchaField = document.getElementById('captchaField');
+
     if (this.isRegisterMode) {
       title.textContent = 'CREATE ACCOUNT';
       subtitle.textContent = 'Create your account';
@@ -121,6 +140,7 @@ export class FormHandler {
       this.passwordInput.setAttribute('autocomplete', 'new-password');
       if (usernameField) usernameField.style.display = 'block';
       if (consentField) consentField.style.display = 'block';
+      if (captchaField) captchaField.style.display = 'block';
       // Remember-me / Forgot? belong to sign-in only.
       if (extrasRow) extrasRow.style.display = 'none';
     } else {
@@ -130,6 +150,7 @@ export class FormHandler {
       this.passwordInput.setAttribute('autocomplete', 'current-password');
       if (usernameField) usernameField.style.display = 'none';
       if (consentField) consentField.style.display = 'none';
+      if (captchaField) captchaField.style.display = 'none';
       if (extrasRow) extrasRow.style.display = '';
     }
 
@@ -276,7 +297,7 @@ export class FormHandler {
   // and sets the httpOnly cookie session. Tokens are then purged from JS
   // memory (local sign-out) so nothing persistable remains client-side.
   // Remember-me only controls cookie persistence (session vs 30-day cookie).
-  async establishServerSession(session, remember) {
+  async establishServerSession(session, remember, captchaToken = null) {
     const res = await fetch('/api/auth/session', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -284,6 +305,7 @@ export class FormHandler {
         access_token: session.access_token,
         refresh_token: session.refresh_token,
         remember: !!remember,
+        captchaToken: captchaToken || undefined,
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -412,6 +434,14 @@ export class FormHandler {
       return;
     }
 
+    // CAPTCHA required for signup
+    if (!this.turnstileToken) {
+      this.showToast('Please complete the CAPTCHA', 'error');
+      const captchaError = document.getElementById('captchaError');
+      if (captchaError) captchaError.textContent = 'CAPTCHA is required.';
+      return;
+    }
+
     this.loginBtn.classList.add('loading');
     this.loginBtn.disabled = true;
 
@@ -441,7 +471,7 @@ export class FormHandler {
       // cookie and go straight in (same hardening as password login).
       if (data.session) {
         try {
-          await this.establishServerSession(data.session, false);
+          await this.establishServerSession(data.session, false, this.turnstileToken);
         } catch (err) {
           logger.error('Session establish failed', { error: err.message });
           this.loginBtn.classList.remove('loading');
