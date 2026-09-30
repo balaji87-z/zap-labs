@@ -866,6 +866,18 @@ test('username oracle is rate-limited (429 after the window cap)', async () => {
   assert.equal(sawLimit, true);
 });
 
+test('public profile routes share the oracle throttle', async () => {
+  // Same limiter bucket as the check/search oracles (keyed by IP here): a
+  // burst across profile + progress trips the same 429.
+  let sawLimit = false;
+  for (let i = 0; i < 35; i++) {
+    const a = await http('/api/users/someone');
+    const b = await http('/api/users/someone/progress');
+    if (a.status === 429 || b.status === 429) { sawLimit = true; break; }
+  }
+  assert.equal(sawLimit, true);
+});
+
 test('POST /submit is rate-limited (429 after the window cap)', async () => {
   const key = 'rl-probe'; // its own bucket → independent of the other tests
   let sawLimit = false;

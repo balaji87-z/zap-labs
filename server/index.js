@@ -2090,7 +2090,9 @@ app.put('/api/users/title', async (req, res) => {
 
 // ── Public User Profiles ─────────────────────────────────────────────────────
 // GET /api/users/:username — sanitized public profile (no email, no UUID).
-app.get('/api/users/:username', async (req, res) => {
+// Throttled like the sibling oracles: usernames are semi-public by design,
+// wire-speed enumeration is not.
+app.get('/api/users/:username', oracleLimiter, async (req, res) => {
   const username = String(req.params.username || '').trim();
   if (!username) return res.status(400).json({ ok: false, error: 'Missing username' });
   if (!CONFIGURED) return res.status(404).json({ ok: false, error: 'Not configured' });
@@ -2110,7 +2112,8 @@ app.get('/api/users/:username', async (req, res) => {
 });
 
 // GET /api/users/:username/progress — aggregated public stats for a user.
-app.get('/api/users/:username/progress', async (req, res) => {
+// Same throttle as the profile route above.
+app.get('/api/users/:username/progress', oracleLimiter, async (req, res) => {
   const username = String(req.params.username || '').trim();
   if (!username) return res.status(400).json({ ok: false, error: 'Missing username' });
   if (!CONFIGURED) return res.status(404).json({ ok: false, error: 'Not configured' });
