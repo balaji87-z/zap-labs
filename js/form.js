@@ -357,7 +357,11 @@ export class FormHandler {
       return;
     }
     try {
-      await supabase.auth.resend({ type: 'signup', email });
+      await supabase.auth.resend({
+        type: 'signup',
+        email,
+        options: { redirectTo: `${window.location.origin}/app.html#/dashboard` },
+      });
     } catch (err) {
       logger.warn('Verification resend failed', { error: err.message });
     }
@@ -417,7 +421,10 @@ export class FormHandler {
       const { data, error } = await supabase.auth.signUp({
         email: email,
         password: password,
-        options: { data: { username } },
+        options: {
+          data: { username },
+          redirectTo: `${window.location.origin}/app.html#/dashboard`,
+        },
       });
 
       if (error) {
