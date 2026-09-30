@@ -68,6 +68,22 @@ function makeDelegatingFetch(realFetch) {
     if (table === 'user_progress') return method === 'GET' ? resp(200, []) : resp(204, null);
     // Clan forum state, honoring PostgREST eq filters (incl. clan_id scope).
     if (table === 'clan_members') {
+      if (method === 'PATCH') {
+        // failPatchNumber: fail exactly the Nth PATCH (demote=#1, promote=#2,
+        // rollback=#3), so a test can break the promote while the demote and
+        // the rollback both succeed.
+        clanState.patchCount = (clanState.patchCount || 0) + 1;
+        if (clanState.failPatchNumber != null && clanState.patchCount === clanState.failPatchNumber) {
+          return resp(500, {});
+        }
+        const b = JSON.parse(opts.body);
+        for (const [k, role] of [...clanState.members]) {
+          if ((!eq('clan_id') || k.startsWith(`${eq('clan_id')}:`)) && (!uid || k.endsWith(`:${uid}`))) {
+            clanState.members.set(k, b.role ?? role);
+          }
+        }
+        return resp(204, null);
+      }
       const rows = [...clanState.members]
         .filter(([k]) => (!eq('clan_id') || k.startsWith(`${eq('clan_id')}:`)) && (!uid || k.endsWith(`:${uid}`)))
         .map(([, role]) => ({ role }));
@@ -480,6 +496,39 @@ test('title equip requires ownership (valid-but-unearned is 403)', async () => {
   // Unequip (null) always works.
   r = await put({ title: null });
   assert.equal(r.status, 200);
+});
+
+test('clan leadership transfer swaps roles atomically, rolls back on failure', async () => {
+  const reset = () => {
+    global.__clanState.members = new Map([['B:user-1', 'leader'], ['B:user-2', 'member']]);
+    global.__clanState.patchCount = 0;
+    global.__clanState.failPatchNumber = null;
+  };
+  const put = (body) => http('/api/clans/B/transfer-leader', {
+    method: 'POST', headers: { 'content-type': 'application/json', ...bearer('good-token') },
+    body: JSON.stringify(body),
+  });
+
+  // Happy path: leader -> member, member -> leader.
+  reset();
+  let r = await put({ new_leader_id: 'user-2' });
+  assert.equal(r.status, 200);
+  assert.equal(global.__clanState.members.get('B:user-1'), 'member');
+  assert.equal(global.__clanState.members.get('B:user-2'), 'leader');
+
+  // Promote fails (PATCH #2): demotion is rolled back, leadership never lost.
+  reset();
+  global.__clanState.failPatchNumber = 2;
+  r = await put({ new_leader_id: 'user-2' });
+  assert.equal(r.status, 500);
+  assert.equal(global.__clanState.members.get('B:user-1'), 'leader', 'demoter re-promoted');
+  assert.equal(global.__clanState.members.get('B:user-2'), 'member');
+
+  // Non-leader cannot transfer (re-checked inside the lock).
+  reset();
+  global.__clanState.members.set('B:user-1', 'member');
+  r = await put({ new_leader_id: 'user-2' });
+  assert.equal(r.status, 403);
 });
 
 test('comment upvotes are lab-scoped and exclude self-votes', async () => {

@@ -112,6 +112,11 @@ const oracleLimiter = rateLimiter({ windowMs: 60_000, max: 30 });
 // first (lost update). Serialized per key; keys self-GC when idle (see ./locks).
 const withProgressLock = makeKeyedMutex();
 
+// Per-clan FIFO mutex for multi-step clan mutations (leadership transfer,
+// score updates, join/leave): two interleaved flows must not observe each
+// other's half-written state. Same single-process rationale as locks.js.
+const withClanLock = makeKeyedMutex();
+
 // Shared auth resolver (Supabase JWT → user id) for the manager + submit routes.
 const resolveUserId = makeAuth({ SUPABASE_URL, SERVICE_KEY, CONFIGURED });
 
@@ -1085,21 +1090,45 @@ app.post('/api/clans/:id/transfer-leader', async (req, res) => {
     const nRows = await nq.json();
     if (!nRows.length) return res.status(400).json({ ok: false, error: 'Target user is not a member of this clan' });
 
-    // Demote old leader → member
-    const d1 = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}`,
-      { method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' }, body: JSON.stringify({ role: 'member' }) },
-    );
-    if (!d1.ok) return res.status(500).json({ ok: false, error: 'Failed to demote leader' });
+    // Demote + promote as ONE atomic unit under the per-clan lock. Two separate
+    // PATCHes with a crash/502/concurrent transfer between them would strand a
+    // leaderless clan (nobody could transfer, delete, or pin afterwards). On a
+    // promote failure the demotion is rolled back so leadership is never lost.
+    return withClanLock(`clan:${clanId}`, async () => {
+      // Re-verify leadership inside the lock (a concurrent transfer may have won).
+      const rq = await fetch(
+        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}&select=role`,
+        { headers: h },
+      );
+      if (!rq.ok) return res.status(500).json({ ok: false, error: 'Server error' });
+      const rRows = await rq.json();
+      if (!rRows.length || rRows[0].role !== 'leader') {
+        return res.status(403).json({ ok: false, error: 'Only the leader can transfer leadership' });
+      }
 
-    // Promote new leader → leader
-    const d2 = await fetch(
-      `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${new_leader_id}`,
-      { method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' }, body: JSON.stringify({ role: 'leader' }) },
-    );
-    if (!d2.ok) return res.status(500).json({ ok: false, error: 'Failed to promote new leader' });
+      // Demote old leader → member
+      const d1 = await fetch(
+        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}`,
+        { method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' }, body: JSON.stringify({ role: 'member' }) },
+      );
+      if (!d1.ok) return res.status(500).json({ ok: false, error: 'Failed to demote leader' });
 
-    return res.json({ ok: true });
+      // Promote new leader → leader
+      const d2 = await fetch(
+        `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${new_leader_id}`,
+        { method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' }, body: JSON.stringify({ role: 'leader' }) },
+      );
+      if (!d2.ok) {
+        // Roll back: re-promote the demoter so the clan never ends leaderless.
+        await fetch(
+          `${SUPABASE_URL}/rest/v1/clan_members?clan_id=eq.${clanId}&user_id=eq.${userId}`,
+          { method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' }, body: JSON.stringify({ role: 'leader' }) },
+        ).catch(() => {});
+        return res.status(500).json({ ok: false, error: 'Failed to promote new leader' });
+      }
+
+      return res.json({ ok: true });
+    });
   } catch (e) {
     console.error('[clans] transfer-leader error:', e.message);
     return res.status(500).json({ ok: false, error: 'Server error' });
