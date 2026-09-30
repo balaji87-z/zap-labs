@@ -77,6 +77,11 @@ export class FormHandler {
       });
     }
 
+    const resendLink = document.getElementById('resendLink');
+    if (resendLink) {
+      resendLink.addEventListener('click', (e) => this.handleResendVerification(e));
+    }
+
     const forgotLink = document.getElementById('forgotPassword');
     if (forgotLink) {
       forgotLink.addEventListener('click', (e) => {
@@ -132,9 +137,12 @@ export class FormHandler {
   }
 
   async checkExistingSession() {
+    // Cookie session (not local tokens): a valid cookie means signed in even
+    // though the memory-only Supabase client starts empty every page load.
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session) {
+      const res = await fetch('/api/auth/me');
+      const data = await res.json().catch(() => ({}));
+      if (data && data.ok && data.authenticated) {
         logger.info('Existing session found');
         this.showDashboard();
       }
@@ -149,7 +157,10 @@ export class FormHandler {
 
   async handleLogout() {
     await logAuditEvent('logout');
-    await supabase.auth.signOut();
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch { /* cookie may already be gone — continue to local purge */ }
+    try { await supabase.auth.signOut({ scope: 'local' }); } catch { /* ignore */ }
     localStorage.removeItem('zaplabs_token');
     location.reload();
   }
@@ -261,6 +272,25 @@ export class FormHandler {
     }
   }
 
+  // Hand freshly-issued Supabase tokens to the server once: it validates them
+  // and sets the httpOnly cookie session. Tokens are then purged from JS
+  // memory (local sign-out) so nothing persistable remains client-side.
+  // Remember-me only controls cookie persistence (session vs 30-day cookie).
+  async establishServerSession(session, remember) {
+    const res = await fetch('/api/auth/session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        access_token: session.access_token,
+        refresh_token: session.refresh_token,
+        remember: !!remember,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Could not establish session');
+    try { await supabase.auth.signOut({ scope: 'local' }); } catch { /* ignore */ }
+  }
+
   async handleLogin() {
     if (!this.validateEmail() || !this.validatePassword()) {
       return;
@@ -284,7 +314,7 @@ export class FormHandler {
       }
 
       await logAuditEvent('login');
-      logger.info('Login successful', { userId: data.user?.id });
+      logger.info('Login successful');
 
       this.loginBtn.classList.remove('loading');
       this.loginBtn.classList.add('success');
@@ -297,14 +327,28 @@ export class FormHandler {
       logger.error('Login failed', { error: err.message });
       this.loginBtn.classList.remove('loading');
       this.loginBtn.disabled = false;
-      // Generic: Supabase messages like "Email not confirmed" would otherwise
-      // let anyone probe which emails are registered. Users who haven't
-      // verified still get a usable hint via the resend flow, not here.
-      const msg = /email not confirmed/i.test(err.message || '')
-        ? 'Please verify your email before signing in.'
-        : 'Invalid email or password.';
-      this.showToast(msg, 'error');
+      // Fully generic: even "email not confirmed" would let anyone probe which
+      // addresses are registered. Unconfirmed users use Resend below instead.
+      this.showToast('Invalid email or password.', 'error');
     }
+  }
+
+  // Non-oracle verification resend: identical success UI whether or not the
+  // address is registered or confirmed — the server/Supabase decides silently.
+  async handleResendVerification(e) {
+    if (e) e.preventDefault();
+    const email = this.emailInput.value.trim();
+    if (!isValidEmail(email)) {
+      this.showToast('Enter your email above first', 'error');
+      this.emailInput.focus();
+      return;
+    }
+    try {
+      await supabase.auth.resend({ type: 'signup', email });
+    } catch (err) {
+      logger.warn('Verification resend failed', { error: err.message });
+    }
+    this.showToast('If an account exists for this email, a verification link has been sent', 'success');
   }
 
   async handleRegister() {
@@ -372,6 +416,28 @@ export class FormHandler {
       }
 
       await logAuditEvent('register');
+
+      // No-confirm instances return a session immediately: establish the
+      // cookie and go straight in (same hardening as password login).
+      if (data.session) {
+        try {
+          await this.establishServerSession(data.session, false);
+        } catch (err) {
+          logger.error('Session establish failed', { error: err.message });
+          this.loginBtn.classList.remove('loading');
+          this.loginBtn.disabled = false;
+          this.showToast('Account created but the session could not start. Sign in.', 'error');
+          setTimeout(() => { this.toggleMode(); this.resetForm(); }, 2000);
+          return;
+        }
+        this.loginBtn.classList.remove('loading');
+        this.loginBtn.classList.add('success');
+        this.loginBtn.querySelector('.btn-text').textContent = 'ACCOUNT CREATED';
+        this.showToast('Account created!', 'success');
+        this.particleSystem.create();
+        setTimeout(() => this.showDashboard(), 1500);
+        return;
+      }
 
       this.loginBtn.classList.remove('loading');
       this.loginBtn.classList.add('success');

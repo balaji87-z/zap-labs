@@ -301,9 +301,21 @@ class SPA {
   }
 
   async checkAuth() {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) { window.location.href = '/'; return; }
-    this.user = session.user;
+    // Cookie session (httpOnly): the memory-only Supabase client starts empty
+    // every page load, so the server is the source of truth here.
+    try {
+      const res = await fetch('/api/auth/me');
+      const data = await res.json().catch(() => ({}));
+      if (!data || !data.ok || !data.authenticated || !data.user) {
+        window.location.href = '/';
+        return;
+      }
+      // Shape-compatible with the old Supabase session.user (id / email /
+      // user_metadata.username are all the UI reads).
+      this.user = { id: data.user.id, email: data.user.email, user_metadata: { username: data.user.username } };
+    } catch {
+      window.location.href = '/';
+    }
   }
 
   setupNavigation() {
@@ -3279,7 +3291,8 @@ class SPA {
     `;
     transitionPage(container, html, () => {
       document.getElementById('logoutBtn')?.addEventListener('click', async () => {
-        await supabase.auth.signOut();
+        try { await fetch('/api/auth/logout', { method: 'POST' }); } catch { /* ignore */ }
+        try { await supabase.auth.signOut({ scope: 'local' }); } catch { /* ignore */ }
         window.location.href = '/';
       });
 
@@ -3407,9 +3420,11 @@ class SPA {
   // HELPERS
   // ================================================================
   async loadProgress() {
+    // Server-read (GET /api/progress): no client JWT needed anymore.
     try {
-      const { data } = await supabase.from('user_progress').select('*').eq('user_id', this.user.id);
-      this.progress = data || [];
+      const res = await fetch('/api/progress');
+      const data = await res.json().catch(() => ({}));
+      this.progress = (data && data.ok && Array.isArray(data.progress)) ? data.progress : [];
     } catch { this.progress = []; }
   }
 

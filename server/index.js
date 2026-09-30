@@ -15,6 +15,15 @@ const crypto = require('crypto');
 })();
 const LAB_FLAGS = require('./labs');
 const makeAuth = require('./lab-manager/auth');
+const {
+  readSessionCookie,
+  bearerOrSessionToken,
+  encodeSessionValue,
+  setRequestSessionValue,
+  buildSessionCookie,
+  clearSessionCookie,
+  jwtExp,
+} = require('./session');
 const labManagerRoutes = require('./lab-manager/routes');
 const manager = require('./lab-manager/manager');
 const attackerRoutes = require('./attacker/routes');
@@ -106,6 +115,38 @@ app.use('/api', (req, res, next) => {
 // (keyed by IP without a session). Otherwise anyone can enumerate registered
 // usernames at wire speed.
 const oracleLimiter = rateLimiter({ windowMs: 60_000, max: 30 });
+
+// Transparent session refresh: when the cookie's access token is expired (or
+// expiring within 60s), swap it via the stored refresh token BEFORE routes run,
+// so a 1h-old tab never sees a spurious 401. Best-effort — failures leave the
+// cookie untouched and routes decide auth as before. Skipped unconfigured.
+async function refreshSessionIfNeeded(req, res) {
+  if (!CONFIGURED) return;
+  const sess = readSessionCookie(req);
+  if (!sess) return;
+  const exp = jwtExp(sess.access_token);
+  if (exp && exp * 1000 > Date.now() + 60000) return; // fresh — nothing to do
+  try {
+    const r = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+      method: 'POST',
+      headers: { apikey: SERVICE_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: sess.refresh_token }),
+    });
+    if (!r.ok) return; // refresh dead (revoked/rotated) — routes will 401
+    const data = await r.json();
+    if (!data || typeof data.access_token !== 'string') return;
+    const fresh = {
+      access_token: data.access_token,
+      refresh_token: typeof data.refresh_token === 'string' ? data.refresh_token : sess.refresh_token,
+      remember: sess.remember,
+    };
+    setRequestSessionValue(req, encodeSessionValue(fresh)); // this request uses it now
+    res.append('Set-Cookie', buildSessionCookie(req, fresh, fresh.remember === 1)); // later ones via cookie
+  } catch { /* network down — leave the cookie; routes decide */ }
+}
+app.use('/api', (req, res, next) => {
+  refreshSessionIfNeeded(req, res).then(() => next(), () => next());
+});
 
 // Free-form URL IDs must be inert: alphanumerics/dash/underscore only, so
 // metacharacters (&, (, ), ,, /) can't alter PostgREST filter semantics on the
@@ -1741,6 +1782,65 @@ app.get('/api/achievements', async (req, res) => {
 });
 
 // ── Lab Notes ──────────────────────────────────────────────────────────────
+// GET /api/progress — the caller's own progress rows. Replaces the client's
+// former direct Supabase query (service-role read, so no client JWT needed).
+app.get('/api/progress', async (req, res) => {
+  if (!CONFIGURED) return res.json({ ok: true, progress: [] });
+  const userId = await resolveUserId(req, { allowDev: true });
+  if (!userId) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  try {
+    const q = await fetch(
+      `${SUPABASE_URL}/rest/v1/user_progress?user_id=eq.${userId}&select=lab_id,status,score,levels`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, Accept: 'application/json' } },
+    );
+    if (!q.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
+    return res.json({ ok: true, progress: await q.json() });
+  } catch {
+    return res.status(502).json({ ok: false, error: 'Upstream error' });
+  }
+});
+
+// POST /api/audit — server-stamped audit events. Replaces the client's direct
+// audit_logs insert: the user_id comes from the cookie session (not client
+// input), the action is allowlisted, and metadata is size-capped. Pre-session
+// actions (login-page events before any session exists) stay permitted with a
+// null user_id, mirroring the RLS insert policy.
+const AUDIT_ACTIONS = new Set(['login', 'logout', 'failed_login', 'register', 'password_reset_request']);
+const AUDIT_PRESESSION = new Set(['failed_login', 'register', 'password_reset_request']);
+app.post('/api/audit', async (req, res) => {
+  const { action, metadata } = req.body || {};
+  if (typeof action !== 'string' || !AUDIT_ACTIONS.has(action)) {
+    return res.status(400).json({ ok: false, error: 'Invalid action.' });
+  }
+  if (metadata !== undefined) {
+    if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+      return res.status(400).json({ ok: false, error: 'Invalid metadata.' });
+    }
+    let size = 0;
+    try { size = Buffer.byteLength(JSON.stringify(metadata)); } catch {
+      return res.status(400).json({ ok: false, error: 'Invalid metadata.' });
+    }
+    if (size > 2048) return res.status(400).json({ ok: false, error: 'Metadata too large.' });
+  }
+  const userId = CONFIGURED ? await resolveUserId(req, { allowDev: false }) : null;
+  if (!userId && !AUDIT_PRESESSION.has(action)) {
+    return res.status(401).json({ ok: false, error: 'Not authenticated' });
+  }
+  if (!CONFIGURED) return res.json({ ok: true }); // dev: accept, nowhere to store
+  try {
+    const ua = String(req.headers['user-agent'] || '').slice(0, 512);
+    const iq = await fetch(`${SUPABASE_URL}/rest/v1/audit_logs`, {
+      method: 'POST',
+      headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      body: JSON.stringify({ user_id: userId, action, metadata: metadata || {}, user_agent: ua }),
+    });
+    if (!iq.ok) return res.status(502).json({ ok: false, error: 'Upstream error' });
+    return res.json({ ok: true });
+  } catch {
+    return res.status(502).json({ ok: false, error: 'Upstream error' });
+  }
+});
+
 app.get('/api/labs/:id/notes', async (req, res) => {
   if (!CONFIGURED) return res.json({ ok: true, note: null });
   const userId = await resolveUserId(req, { allowDev: false });
@@ -2010,6 +2110,74 @@ app.post('/api/assistant/stream', assistantLimiter, async (req, res) => {
 
 // ── User Profile ────────────────────────────────────────────────────────────
 // Get current user's profile (including onboarding status).
+// ── Cookie session ─────────────────────────────────────────────────────────
+// The browser keeps Supabase tokens OUT of JS (memory-only client): after a
+// password login/signup the client hands the freshly-issued tokens to
+// POST /api/auth/session once, the server validates them, and all further API
+// auth rides the httpOnly SameSite=Lax cookie. Remember-me only controls
+// cookie persistence (session cookie vs 30-day Max-Age).
+app.post('/api/auth/session', async (req, res) => {
+  if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Server not configured.' });
+  const { access_token, refresh_token, remember } = req.body || {};
+  if (typeof access_token !== 'string' || !access_token ||
+      typeof refresh_token !== 'string' || !refresh_token) {
+    return res.status(400).json({ ok: false, error: 'Missing tokens.' });
+  }
+  if (access_token.length > 8192 || refresh_token.length > 4096) {
+    return res.status(400).json({ ok: false, error: 'Tokens too large.' });
+  }
+  try {
+    // Validate before storing: only genuinely-issued tokens become a cookie.
+    const u = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+      headers: { Authorization: `Bearer ${access_token}`, apikey: SERVICE_KEY },
+    });
+    if (!u.ok) return res.status(401).json({ ok: false, error: 'Invalid session.' });
+    await u.json();
+    res.append('Set-Cookie', buildSessionCookie(req, { access_token, refresh_token }, !!remember));
+    return res.json({ ok: true });
+  } catch {
+    return res.status(502).json({ ok: false, error: 'Upstream error' });
+  }
+});
+
+// Who am I (cookie or Bearer): boot check for the SPA + landing gate, and the
+// identity the UI renders (id/email/username). No tokens are ever returned.
+app.get('/api/auth/me', async (req, res) => {
+  if (!CONFIGURED) return res.json({ ok: true, authenticated: false });
+  const userId = await resolveUserId(req, { allowDev: false });
+  if (!userId) return res.json({ ok: true, authenticated: false });
+  try {
+    const u = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+      headers: { Authorization: `Bearer ${bearerOrSessionToken(req)}`, apikey: SERVICE_KEY },
+    });
+    if (!u.ok) return res.json({ ok: true, authenticated: false });
+    const j = await u.json();
+    return res.json({
+      ok: true,
+      authenticated: true,
+      user: { id: j.id || userId, email: j.email || null, username: j.user_metadata?.username || null },
+    });
+  } catch {
+    return res.status(502).json({ ok: false, error: 'Upstream error' });
+  }
+});
+
+// Logout: best-effort server-side revoke, then kill the cookie. The client
+// also drops its in-memory session; either half alone is enough to end it.
+app.post('/api/auth/logout', async (req, res) => {
+  const sess = readSessionCookie(req);
+  if (CONFIGURED && sess) {
+    try {
+      await fetch(`${SUPABASE_URL}/auth/v1/logout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${sess.access_token}`, apikey: SERVICE_KEY },
+      });
+    } catch { /* best-effort — cookie clear below ends the session regardless */ }
+  }
+  res.append('Set-Cookie', clearSessionCookie());
+  return res.json({ ok: true });
+});
+
 app.get('/api/users/me', async (req, res) => {
   if (!CONFIGURED) return res.json({ ok: true, user: { onboarded: true, username: null, title: null } });
   const userId = await resolveUserId(req, { allowDev: true });

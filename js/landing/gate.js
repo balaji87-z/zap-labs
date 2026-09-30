@@ -1,13 +1,23 @@
 // Public gate for the cinematic landing: visitors without a session stay
-// and browse; a signed-in session skips straight to the app. Reuses the
-// ONE shared Supabase client — no second client, listener, or router.
-import { supabase } from '../supabase.js';
-
+// and browse; a signed-in session skips straight to the app.
+//
+// Auth check is the httpOnly cookie session (GET /api/auth/me) — no Supabase
+// lib, no tokens in JS. Perf: a single tiny same-origin fetch after first
+// paint; anonymous visitors pay nothing extra.
 const APP_HOME = '/app.html#/dashboard';
 
+function idle() {
+  return new Promise((resolve) => {
+    if ('requestIdleCallback' in window) requestIdleCallback(() => resolve(), { timeout: 3000 });
+    else setTimeout(resolve, 500);
+  });
+}
+
 try {
-  const { data: { session } } = await supabase.auth.getSession();
-  if (session) {
+  await idle();
+  const res = await fetch('/api/auth/me');
+  const data = await res.json().catch(() => ({}));
+  if (data && data.ok && data.authenticated) {
     // Upgrade CTAs in place (in case the redirect is ever delayed), then go.
     document.querySelectorAll('[data-app-href]').forEach((a) => {
       a.setAttribute('href', a.dataset.appHref);
@@ -15,5 +25,5 @@ try {
     window.location.replace(APP_HOME);
   }
 } catch {
-  // Offline or client hiccup: landing stays fully usable, CTAs go to login.
+  // Offline or server hiccup: landing stays fully usable, CTAs go to login.
 }

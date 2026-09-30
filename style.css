@@ -672,6 +672,10 @@ body {
   margin-top: 16px;
 }
 
+.resend-text {
+  margin-top: 8px;
+}
+
 .signup-link {
   color: rgba(255, 255, 255, 0.7);
   text-decoration: none;

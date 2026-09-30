@@ -1,0 +1,119 @@
+// Cookie-session helpers: stateless httpOnly session cookies holding the user's
+// Supabase tokens. The server NEVER trusts claims inside the cookie — it only
+// uses the tokens as bearer credentials toward Supabase (/auth/v1/user), exactly
+// as it did with Authorization headers. Tampered tokens just fail validation.
+//
+// Why a cookie instead of localStorage: any XSS (this platform hosts
+// deliberately vulnerable labs proxied same-origin) could exfiltrate persisted
+// tokens. httpOnly cookies are invisible to JS; SameSite=Lax is the CSRF
+// defense for our same-origin fetch POSTs.
+const SESSION_COOKIE = 'zaplabs_session';
+const REMEMBER_MAX_AGE = 2592000; // 30 days, matches "remember me" persistence
+
+function parseCookies(req) {
+  const out = {};
+  const raw = req.headers?.cookie || '';
+  for (const part of raw.split(';')) {
+    const i = part.indexOf('=');
+    if (i === -1) continue;
+    const k = part.slice(0, i).trim();
+    if (!k || k in out) continue;
+    try {
+      out[k] = decodeURIComponent(part.slice(i + 1).trim());
+    } catch {
+      out[k] = '';
+    }
+  }
+  return out;
+}
+
+// Returns { access_token, refresh_token, remember } or null. Shape-checked;
+// oversized values are rejected before any upstream call.
+function readSessionCookie(req) {
+  try {
+    const raw = parseCookies(req)[SESSION_COOKIE];
+    if (!raw) return null;
+    if (raw.length > 8192) return null;
+    const s = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    if (!s || typeof s.access_token !== 'string' || !s.access_token ||
+        typeof s.refresh_token !== 'string' || !s.refresh_token) return null;
+    if (s.access_token.length > 8192 || s.refresh_token.length > 4096) return null;
+    return { access_token: s.access_token, refresh_token: s.refresh_token, remember: s.remember ? 1 : 0 };
+  } catch {
+    return null;
+  }
+}
+
+// Bearer header wins when present AND non-empty; otherwise the cookie. Empty
+// `Bearer ` (memory session cleared, cookie alive) must fall through.
+function bearerOrSessionToken(req) {
+  const h = req.headers?.authorization || '';
+  if (h.startsWith('Bearer ') && h.slice(7).trim()) return h.slice(7).trim();
+  const sess = readSessionCookie(req);
+  return sess ? sess.access_token : '';
+}
+
+function encodeSessionValue(sess) {
+  return Buffer.from(JSON.stringify({
+    access_token: sess.access_token,
+    refresh_token: sess.refresh_token,
+    remember: sess.remember ? 1 : 0,
+  })).toString('base64url');
+}
+
+// Swap the session cookie in the LIVE request headers so downstream handlers
+// in THIS request already see refreshed tokens (the response Set-Cookie covers
+// later requests). base64url values never contain ';', so segment surgery is
+// exact and other cookies pass through byte-identical.
+function setRequestSessionValue(req, value) {
+  const raw = req.headers?.cookie || '';
+  if (/zaplabs_session=/.test(raw)) {
+    req.headers.cookie = raw.replace(/zaplabs_session=[^;]*/, `zaplabs_session=${value}`);
+  } else {
+    req.headers.cookie = raw ? `${raw}; zaplabs_session=${value}` : `zaplabs_session=${value}`;
+  }
+}
+
+function isSecureRequest(req) {
+  if (req.secure) return true;
+  const proto = String(req.headers?.['x-forwarded-proto'] || '').toLowerCase();
+  return proto.split(',').map((s) => s.trim()).includes('https');
+}
+
+function buildSessionCookie(req, sess, remember) {
+  const val = encodeSessionValue({ ...sess, remember: remember ? 1 : 0 });
+  // Secure only over HTTPS: emitting it over plain-http localhost would make
+  // browsers reject the cookie and silently break local dev logins.
+  const secure = isSecureRequest(req) ? '; Secure' : '';
+  const maxAge = remember ? `; Max-Age=${REMEMBER_MAX_AGE}` : '';
+  return `${SESSION_COOKIE}=${val}; Path=/; HttpOnly; SameSite=Lax${maxAge}${secure}`;
+}
+
+function clearSessionCookie() {
+  return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+}
+
+// Expiry (seconds) of a JWT, unverified — used ONLY to decide whether a
+// refresh attempt is worthwhile. Authenticity is always checked server-side
+// via Supabase afterwards, so a forged exp can at most trigger a wasted call.
+function jwtExp(token) {
+  try {
+    const payload = JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8'));
+    return typeof payload.exp === 'number' ? payload.exp : null;
+  } catch {
+    return null;
+  }
+}
+
+module.exports = {
+  SESSION_COOKIE,
+  REMEMBER_MAX_AGE,
+  parseCookies,
+  readSessionCookie,
+  bearerOrSessionToken,
+  encodeSessionValue,
+  setRequestSessionValue,
+  buildSessionCookie,
+  clearSessionCookie,
+  jwtExp,
+};

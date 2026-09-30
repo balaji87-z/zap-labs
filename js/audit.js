@@ -1,19 +1,17 @@
-import { supabase } from './supabase.js';
 import { logger } from './logger.js';
 
+// Server-stamped audit trail: the user_id is taken from the cookie session
+// server-side, never from client input — a caller can't file events as someone
+// else. Actions are allowlisted and metadata size-capped by POST /api/audit.
 export async function logAuditEvent(action, metadata = {}) {
   try {
-    const { data: { user } } = await supabase.auth.getUser();
-
-    const { error } = await supabase.from('audit_logs').insert({
-      user_id: user?.id || null,
-      action,
-      metadata,
-      user_agent: navigator.userAgent,
+    const res = await fetch('/api/audit', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action, metadata }),
     });
-
-    if (error) {
-      logger.warn('Audit log failed', { error: error.message });
+    if (!res.ok) {
+      logger.warn('Audit log failed', { status: res.status });
     }
   } catch (err) {
     logger.warn('Audit log error', { error: err.message });
@@ -21,17 +19,8 @@ export async function logAuditEvent(action, metadata = {}) {
 }
 
 export async function getAuditLogs(limit = 50) {
-  try {
-    const { data, error } = await supabase
-      .from('audit_logs')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(limit);
-
-    if (error) throw error;
-    return data || [];
-  } catch (err) {
-    logger.error('Get audit logs failed', { error: err.message });
-    return [];
-  }
+  // No server read endpoint (audit rows are write-only from clients; reads are
+  // service-role). Kept for API compatibility — resolves empty.
+  void limit;
+  return [];
 }

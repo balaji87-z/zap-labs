@@ -306,9 +306,9 @@ export class AssistantPanel {
     let lastError = '';
     while (attempt < ASSIST_RETRIES) {
       try {
-        const { supabase } = await import('./supabase.js');
-        const { data: { session } } = await supabase.auth.getSession();
-        const reply = await this.streamReply(route, session?.access_token || '', draft, idemKey);
+        // Cookie session authenticates (same-origin fetch sends it); no token
+        // is read out of JS — there is nothing persistable to steal.
+        const reply = await this.streamReply(route, draft, idemKey);
         this.clearThinking('done');
         this.pushHistory('assistant', reply.text);
         this.setBudget(reply.requestsLeft);
@@ -337,11 +337,9 @@ export class AssistantPanel {
     // budget reserve — acceptable for a rare path, and still rate-limited.
     if (route.url) {
       try {
-        const { supabase } = await import('./supabase.js');
-        const { data: { session } } = await supabase.auth.getSession();
         const res = await fetch(route.url, {
           method: 'POST',
-          headers: { 'content-type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}`, 'Idempotency-Key': idemKey },
+          headers: { 'content-type': 'application/json', 'Idempotency-Key': idemKey },
           body: JSON.stringify({ ...route.body, history: [...route.body.history, { role: 'user', content: text }] }),
           signal: AbortSignal.timeout(ASSIST_TIMEOUT_MS),
         });
@@ -364,10 +362,11 @@ export class AssistantPanel {
   // Streaming POST: renders deltas live, final authoritative text on done.
   // Throws {status} like the server contract (401/429/400) or Error('...') .
   // key is the per-send idempotency UUID, shared by retries + JSON fallback.
-  async streamReply(route, token, text, key) {
+  // Auth is the httpOnly cookie (no Authorization header by design).
+  async streamReply(route, text, key) {
     const res = await fetch(route.streamUrl, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}`, ...(key ? { 'Idempotency-Key': key } : {}) },
+      headers: { 'content-type': 'application/json', ...(key ? { 'Idempotency-Key': key } : {}) },
       body: JSON.stringify({ ...route.body, history: [...route.body.history, { role: 'user', content: text }] }),
       signal: AbortSignal.timeout(ASSIST_TIMEOUT_MS),
     });

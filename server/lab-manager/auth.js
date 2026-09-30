@@ -10,11 +10,12 @@
 // configured (production) server an invalid token is simply unauthenticated —
 // allowDev must never rescue it, or every allowDev:true route becomes anonymous.
 const crypto = require('crypto');
+const { bearerOrSessionToken } = require('../session');
 
 module.exports = function makeAuth({ SUPABASE_URL, SERVICE_KEY, CONFIGURED }) {
   return async function resolveUserId(req, { allowDev = false } = {}) {
-    const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+    // Bearer header first, httpOnly session cookie second (see server/session.js).
+    const token = bearerOrSessionToken(req);
 
     if (CONFIGURED && token) {
       try {

@@ -52,6 +52,7 @@ function makeDelegatingFetch(realFetch) {
   global.__clanScores = clanScores;
   const progressState = new Map(); // userId -> [{ score }] completed rows
   global.__progressState = progressState;
+  global.__auditRows = []; // captured audit_logs inserts
   const resp = (status, obj) => ({
     ok: status >= 200 && status < 300, status,
     async json() { return obj; }, async text() { return JSON.stringify(obj); },
@@ -66,8 +67,20 @@ function makeDelegatingFetch(realFetch) {
 
     if (u.pathname === '/auth/v1/user') {
       const uid = tokenToUser[auth.replace('Bearer ', '')];
-      return uid ? resp(200, { id: uid }) : resp(401, {});
+      if (!uid) return resp(401, {});
+      // /api/auth/me reads identity fields; other callers only need id.
+      return resp(200, { id: uid, email: `${uid}@x.test`, user_metadata: { username: uid } });
     }
+    // Token refresh (cookie-session middleware): valid refresh mints good-token.
+    if (u.pathname === '/auth/v1/token' && method === 'POST') {
+      let refresh = '';
+      try { refresh = JSON.parse(opts.body)?.refresh_token; } catch { /* ignore */ }
+      if (refresh === 'good-refresh') {
+        return resp(200, { access_token: 'good-token', refresh_token: 'good-refresh' });
+      }
+      return resp(400, { error: 'invalid refresh' });
+    }
+    if (u.pathname === '/auth/v1/logout' && method === 'POST') return resp(204, null);
     const table = u.pathname.split('/').pop();
     const uid = eq('user_id');
     const idParam = eq('id');
@@ -84,7 +97,18 @@ function makeDelegatingFetch(realFetch) {
       if (method === 'GET' && eq('status') === 'completed') {
         return resp(200, (progressState.get(uid) || []).map((r) => ({ score: r.score })));
       }
+      // Seeded full-shape rows for the GET /api/progress test.
+      if (method === 'GET' && global.__progressRows) return resp(200, global.__progressRows);
       return method === 'GET' ? resp(200, []) : resp(204, null);
+    }
+    // Server-stamped audit writes (POST /api/audit): capture for assertions.
+    if (table === 'audit_logs') {
+      if (method === 'POST') {
+        const b = JSON.parse(opts.body);
+        global.__auditRows.push(b);
+        return resp(201, null);
+      }
+      return resp(200, []);
     }
     if (table === 'clans' && method === 'GET') {
       const id = eq('id');
@@ -1165,4 +1189,100 @@ test('POST /submit is rate-limited (429 after the window cap)', async () => {
     if (r.status === 429) { sawLimit = true; break; }
   }
   assert.equal(sawLimit, true);
+});
+
+test('cookie session: establish, authenticate, refresh, logout', async () => {
+  const cookieFor = (access, refresh = 'good-refresh', remember = 0) =>
+    `zaplabs_session=${Buffer.from(JSON.stringify({ access_token: access, refresh_token: refresh, remember })).toString('base64url')}`;
+  const withCookie = (c, extra = {}) => ({ headers: { Cookie: c, ...extra } });
+  const expiredAccess = (() => {
+    const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    return `${enc({ alg: 'none' })}.${enc({ exp: Math.floor(Date.now() / 1000) - 3600 })}.x`;
+  })();
+
+  // Establish with valid tokens sets a hardened cookie.
+  let r = await http('/api/auth/session', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ access_token: 'good-token', refresh_token: 'good-refresh', remember: true }),
+  });
+  assert.equal(r.status, 200);
+  const setCookie = r.headers.get('set-cookie') || '';
+  assert.match(setCookie, /zaplabs_session=/);
+  assert.match(setCookie, /HttpOnly/);
+  assert.match(setCookie, /SameSite=Lax/);
+  assert.match(setCookie, /Max-Age=2592000/);
+
+  // Cookie authenticates without any Bearer header.
+  global.__progressRows = [{ lab_id: 1, status: 'completed', score: 100, levels: ['a'] }];
+  try {
+    r = await http('/api/progress', withCookie(cookieFor('good-token')));
+    assert.equal(r.status, 200);
+    assert.deepEqual((await r.json()).progress, global.__progressRows);
+  } finally {
+    global.__progressRows = null;
+  }
+
+  // No cookie, no Bearer → 401.
+  r = await http('/api/progress');
+  assert.equal(r.status, 401);
+
+  // /api/auth/me reports identity from the cookie.
+  r = await http('/api/auth/me', withCookie(cookieFor('good-token')));
+  const me = await r.json();
+  assert.equal(me.authenticated, true);
+  assert.equal(me.user.id, 'user-1');
+  assert.equal(me.user.username, 'user-1');
+
+  // Non-empty Bearer still wins over the cookie.
+  r = await http('/api/auth/me', withCookie(cookieFor('good-token'), { Authorization: 'Bearer admin-token' }));
+  assert.equal((await r.json()).user.id, 'admin-1');
+
+  // Establish rejects bogus tokens.
+  r = await http('/api/auth/session', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ access_token: 'bogus', refresh_token: 'bogus' }),
+  });
+  assert.equal(r.status, 401);
+
+  // Expired access token is refreshed transparently (new cookie + authed).
+  r = await http('/api/auth/me', withCookie(cookieFor(expiredAccess)));
+  const refreshed = await r.json();
+  assert.equal(refreshed.authenticated, true, 'expired cookie refreshed via refresh token');
+  assert.equal(refreshed.user.id, 'user-1');
+  assert.match(r.headers.get('set-cookie') || '', /zaplabs_session=/);
+
+  // Dead refresh token stays unauthenticated (no crash, no cookie).
+  r = await http('/api/auth/me', withCookie(cookieFor(expiredAccess, 'dead-refresh')));
+  assert.equal((await r.json()).authenticated, false);
+
+  // Logout clears the cookie.
+  r = await http('/api/auth/logout', { method: 'POST', ...withCookie(cookieFor('good-token')) });
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('set-cookie') || '', /Max-Age=0/);
+});
+
+test('POST /api/audit stamps the session user, allowlists actions', async () => {
+  global.__auditRows.length = 0;
+  const post = (body, headers = {}) => http('/api/audit', {
+    method: 'POST', headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  });
+  // Pre-session action without auth is accepted (login-page trail).
+  let r = await post({ action: 'failed_login', metadata: { email: 'a@b.co' } });
+  assert.equal(r.status, 200);
+  // Unknown action rejected.
+  r = await post({ action: 'drop table users' });
+  assert.equal(r.status, 400);
+  // Authed-only action without session rejected.
+  r = await post({ action: 'login' });
+  assert.equal(r.status, 401);
+  // Oversized metadata rejected.
+  r = await post({ action: 'login', metadata: { blob: 'x'.repeat(3000) } }, bearer('good-token'));
+  assert.equal(r.status, 400);
+  // Valid authed event: user_id comes from the session, not the body.
+  r = await post({ action: 'login', metadata: {}, user_id: 'attacker-chosen' }, bearer('good-token'));
+  assert.equal(r.status, 200);
+  assert.equal(global.__auditRows.length, 2);
+  assert.equal(global.__auditRows[1].user_id, 'user-1');
+  assert.equal(global.__auditRows[1].action, 'login');
 });
