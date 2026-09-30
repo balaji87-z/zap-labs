@@ -190,7 +190,6 @@ export class FormHandler {
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
     } catch { /* cookie may already be gone — continue to local purge */ }
-    try { await supabase.auth.signOut({ scope: 'local' }); } catch { /* ignore */ }
     localStorage.removeItem('zaplabs_token');
     location.reload();
   }

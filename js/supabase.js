@@ -17,5 +17,5 @@ function memoryStorage() {
 }
 
 export const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-  auth: { storage: memoryStorage(), persistSession: true, autoRefreshToken: true },
+  auth: { storage: memoryStorage(), persistSession: false, autoRefreshToken: false },
 });
