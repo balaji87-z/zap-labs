@@ -29,6 +29,25 @@ function publicView(p) {
   };
 }
 
+const VALID_MODES = ['ai_assisted', 'manual', 'hybrid'];
+const VALID_PLATFORMS = ['esp32', 'arduino', 'generic'];
+const VALID_POWER = ['usb', 'battery', 'external'];
+
+function validateEnum(value, valid, field) {
+  if (value !== undefined && !valid.includes(value)) {
+    return `Invalid ${field}: must be one of ${valid.join(', ')}`;
+  }
+  return null;
+}
+
+function validateDesign(design) {
+  if (design === undefined) return null;
+  if (design === null || typeof design !== 'object' || Array.isArray(design)) {
+    return 'design must be an object';
+  }
+  return null;
+}
+
 // ── router factory ───────────────────────────────────────────────────────────
 
 module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_KEY } = {}) {
@@ -58,14 +77,19 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
     const userId = await auth(req, res);
     if (!userId) return;
     try {
-      const { data, error } = await fetch(
+      const resp = await fetch(
         `${SUPABASE_URL}/rest/v1/hardware_projects?user_id=eq.${userId}&order=updated_at.desc&limit=100`,
         { headers: sb() },
-      ).then(r => r.json());
-      if (error) throw new Error(error.message);
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        console.error('[hardware] list failed:', resp.status, JSON.stringify(data).slice(0, 300));
+        return res.status(resp.status).json({ ok: false, error: data.error || `Supabase error ${resp.status}` });
+      }
       res.json({ ok: true, projects: (data || []).map(publicView) });
     } catch (e) {
-      res.status(500).json({ ok: false, error: 'Failed to load projects' });
+      console.error('[hardware] list exception:', e.message);
+      res.status(500).json({ ok: false, error: 'Failed to load projects: ' + e.message });
     }
   });
 
@@ -75,6 +99,12 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
     const { name, description, mode, targetPlatform, powerSource } = req.body || {};
     if (!name || typeof name !== 'string' || !name.trim()) {
       return res.status(400).json({ ok: false, error: 'Name is required' });
+    }
+    const modeErr = validateEnum(mode, VALID_MODES, 'mode');
+    const platformErr = validateEnum(targetPlatform, VALID_PLATFORMS, 'targetPlatform');
+    const powerErr = validateEnum(powerSource, VALID_POWER, 'powerSource');
+    if (modeErr || platformErr || powerErr) {
+      return res.status(400).json({ ok: false, error: modeErr || platformErr || powerErr });
     }
     try {
       const resp = await fetch(
@@ -112,15 +142,20 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
     const id = safeIdParam(req.params.id);
     if (!id) return res.status(400).json({ ok: false, error: 'Invalid project id' });
     try {
-      const { data, error } = await fetch(
+      const resp = await fetch(
         `${SUPABASE_URL}/rest/v1/hardware_projects?id=eq.${id}&user_id=eq.${userId}&limit=1`,
         { headers: sb() },
-      ).then(r => r.json());
-      if (error) throw new Error(error.message);
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        console.error('[hardware] get failed:', resp.status, JSON.stringify(data).slice(0, 300));
+        return res.status(resp.status).json({ ok: false, error: data.error || `Supabase error ${resp.status}` });
+      }
       if (!data || !data.length) return res.status(404).json({ ok: false, error: 'Project not found' });
       res.json({ ok: true, project: publicView(data[0]) });
     } catch (e) {
-      res.status(500).json({ ok: false, error: 'Failed to load project' });
+      console.error('[hardware] get exception:', e.message);
+      res.status(500).json({ ok: false, error: 'Failed to load project: ' + e.message });
     }
   });
 
@@ -130,6 +165,13 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
     const id = safeIdParam(req.params.id);
     if (!id) return res.status(400).json({ ok: false, error: 'Invalid project id' });
     const { name, description, mode, targetPlatform, powerSource, design } = req.body || {};
+    const designErr = validateDesign(design);
+    const modeErr = validateEnum(mode, VALID_MODES, 'mode');
+    const platformErr = validateEnum(targetPlatform, VALID_PLATFORMS, 'targetPlatform');
+    const powerErr = validateEnum(powerSource, VALID_POWER, 'powerSource');
+    if (designErr || modeErr || platformErr || powerErr) {
+      return res.status(400).json({ ok: false, error: designErr || modeErr || platformErr || powerErr });
+    }
     const updates = { updated_at: new Date().toISOString() };
     if (name !== undefined) updates.name = String(name).trim();
     if (description !== undefined) updates.description = String(description);
@@ -138,19 +180,24 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
     if (powerSource !== undefined) updates.power_source = String(powerSource);
     if (design !== undefined) updates.design = design;
     try {
-      const { data, error } = await fetch(
+      const resp = await fetch(
         `${SUPABASE_URL}/rest/v1/hardware_projects?id=eq.${id}&user_id=eq.${userId}`,
         {
           method: 'PATCH',
           headers: { ...sb(), Prefer: 'return=representation' },
           body: JSON.stringify(updates),
         },
-      ).then(r => r.json());
-      if (error) throw new Error(error.message);
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        console.error('[hardware] update failed:', resp.status, JSON.stringify(data).slice(0, 300));
+        return res.status(resp.status).json({ ok: false, error: data.error || `Supabase error ${resp.status}` });
+      }
       if (!data || !data.length) return res.status(404).json({ ok: false, error: 'Project not found' });
       res.json({ ok: true, project: publicView(data[0]) });
     } catch (e) {
-      res.status(500).json({ ok: false, error: 'Failed to update project' });
+      console.error('[hardware] update exception:', e.message);
+      res.status(500).json({ ok: false, error: 'Failed to update project: ' + e.message });
     }
   });
 
@@ -179,17 +226,21 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
   // ── component catalog ─────────────────────────────────────────────────────
 
   r.get('/components', async (req, res) => {
-    const userId = await auth(req, res);
-    if (!userId) return;
+    // Public catalog — no auth required (RLS allows public read)
     try {
-      const { data, error } = await fetch(
+      const resp = await fetch(
         `${SUPABASE_URL}/rest/v1/hardware_component_catalog?order=category.asc,name.asc&limit=500`,
         { headers: sb() },
-      ).then(r => r.json());
-      if (error) throw new Error(error.message);
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        console.error('[hardware] catalog failed:', resp.status, JSON.stringify(data).slice(0, 300));
+        return res.status(resp.status).json({ ok: false, error: data.error || `Supabase error ${resp.status}` });
+      }
       res.json({ ok: true, components: data || [] });
     } catch (e) {
-      res.status(500).json({ ok: false, error: 'Failed to load catalog' });
+      console.error('[hardware] catalog exception:', e.message);
+      res.status(500).json({ ok: false, error: 'Failed to load catalog: ' + e.message });
     }
   });
 
@@ -204,8 +255,11 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
     if (!name || typeof name !== 'string' || !name.trim()) {
       return res.status(400).json({ ok: false, error: 'Net name is required' });
     }
+    if (connections !== undefined && !Array.isArray(connections)) {
+      return res.status(400).json({ ok: false, error: 'connections must be an array' });
+    }
     try {
-      const { data, error } = await fetch(
+      const resp = await fetch(
         `${SUPABASE_URL}/rest/v1/hardware_nets`,
         {
           method: 'POST',
@@ -216,11 +270,16 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
             connections: connections || [],
           }),
         },
-      ).then(r => r.json());
-      if (error) throw new Error(error.message);
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        console.error('[hardware] net create failed:', resp.status, JSON.stringify(data).slice(0, 300));
+        return res.status(resp.status).json({ ok: false, error: data.error || `Supabase error ${resp.status}` });
+      }
       res.json({ ok: true, net: data[0] });
     } catch (e) {
-      res.status(500).json({ ok: false, error: 'Failed to create net' });
+      console.error('[hardware] net create exception:', e.message);
+      res.status(500).json({ ok: false, error: 'Failed to create net: ' + e.message });
     }
   });
 
@@ -231,14 +290,19 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
     const netId = safeIdParam(req.params.netId);
     if (!id || !netId) return res.status(400).json({ ok: false, error: 'Invalid id' });
     try {
-      const { error } = await fetch(
+      const resp = await fetch(
         `${SUPABASE_URL}/rest/v1/hardware_nets?id=eq.${netId}&project_id=eq.${id}`,
         { method: 'DELETE', headers: sb() },
-      ).then(r => r.json());
-      if (error) throw new Error(error.message);
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        console.error('[hardware] net delete failed:', resp.status, JSON.stringify(data).slice(0, 300));
+        return res.status(resp.status).json({ ok: false, error: data.error || `Supabase error ${resp.status}` });
+      }
       res.json({ ok: true });
     } catch (e) {
-      res.status(500).json({ ok: false, error: 'Failed to delete net' });
+      console.error('[hardware] net delete exception:', e.message);
+      res.status(500).json({ ok: false, error: 'Failed to delete net: ' + e.message });
     }
   });
 
@@ -250,18 +314,25 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
     const id = safeIdParam(req.params.id);
     if (!id) return res.status(400).json({ ok: false, error: 'Invalid project id' });
     try {
-      const { data, error } = await fetch(
+      const resp = await fetch(
         `${SUPABASE_URL}/rest/v1/hardware_validations?project_id=eq.${id}&order=created_at.desc&limit=100`,
         { headers: sb() },
-      ).then(r => r.json());
-      if (error) throw new Error(error.message);
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        console.error('[hardware] validation failed:', resp.status, JSON.stringify(data).slice(0, 300));
+        return res.status(resp.status).json({ ok: false, error: data.error || `Supabase error ${resp.status}` });
+      }
       res.json({ ok: true, validations: data || [] });
     } catch (e) {
-      res.status(500).json({ ok: false, error: 'Failed to load validations' });
+      console.error('[hardware] validation exception:', e.message);
+      res.status(500).json({ ok: false, error: 'Failed to load validations: ' + e.message });
     }
   });
 
-  // ── AI propose/apply (stub) ───────────────────────────────────────────────
+  // ── AI propose/apply ─────────────────────────────────────────────────────────
+
+  const { propose, validateProposal } = require('./hardware-ai');
 
   r.post('/projects/:id/ai/propose', mutationLimiter, async (req, res) => {
     const userId = await auth(req, res);
@@ -269,33 +340,29 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
     const id = safeIdParam(req.params.id);
     if (!id) return res.status(400).json({ ok: false, error: 'Invalid project id' });
     const { prompt } = req.body || {};
-    // Stub: return a structured proposal placeholder.
-    // Real AI integration goes here later.
-    const proposal = {
-      project_requirements: { prompt: prompt || '' },
-      components: [],
-      connections: [],
-      power_domains: [],
-      firmware_targets: [],
-      simulation_scenarios: [],
-      pcb_constraints: [],
-      assumptions: ['AI service not yet configured'],
-      warnings: [],
-      unresolved_questions: [],
-    };
     try {
-      const { data, error } = await fetch(
+      const proposal = await propose(prompt, { targetPlatform: 'esp32' });
+      const validation = validateProposal(proposal);
+      if (!validation.valid) {
+        return res.status(400).json({ ok: false, error: 'Invalid proposal: ' + validation.errors.join(', ') });
+      }
+      const resp = await fetch(
         `${SUPABASE_URL}/rest/v1/hardware_ai_changes`,
         {
           method: 'POST',
           headers: { ...sb(), Prefer: 'return=representation' },
           body: JSON.stringify({ project_id: id, change_set: proposal, status: 'pending' }),
         },
-      ).then(r => r.json());
-      if (error) throw new Error(error.message);
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        console.error('[hardware] ai propose failed:', resp.status, JSON.stringify(data).slice(0, 300));
+        return res.status(resp.status).json({ ok: false, error: data.error || `Supabase error ${resp.status}` });
+      }
       res.json({ ok: true, proposal: data[0] });
     } catch (e) {
-      res.status(500).json({ ok: false, error: 'Failed to create proposal' });
+      console.error('[hardware] ai propose exception:', e.message);
+      res.status(500).json({ ok: false, error: 'Failed to create proposal: ' + e.message });
     }
   });
 
@@ -307,19 +374,24 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
     const { changeId } = req.body || {};
     if (!changeId) return res.status(400).json({ ok: false, error: 'changeId is required' });
     try {
-      const { data, error } = await fetch(
+      const resp = await fetch(
         `${SUPABASE_URL}/rest/v1/hardware_ai_changes?id=eq.${changeId}&project_id=eq.${id}`,
         {
           method: 'PATCH',
           headers: { ...sb(), Prefer: 'return=representation' },
           body: JSON.stringify({ status: 'applied' }),
         },
-      ).then(r => r.json());
-      if (error) throw new Error(error.message);
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        console.error('[hardware] ai apply failed:', resp.status, JSON.stringify(data).slice(0, 300));
+        return res.status(resp.status).json({ ok: false, error: data.error || `Supabase error ${resp.status}` });
+      }
       if (!data || !data.length) return res.status(404).json({ ok: false, error: 'Change not found' });
       res.json({ ok: true, change: data[0] });
     } catch (e) {
-      res.status(500).json({ ok: false, error: 'Failed to apply change' });
+      console.error('[hardware] ai apply exception:', e.message);
+      res.status(500).json({ ok: false, error: 'Failed to apply change: ' + e.message });
     }
   });
 
