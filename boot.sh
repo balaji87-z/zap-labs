@@ -39,12 +39,17 @@ if [ "$DRY" -eq 0 ]; then
       exit 1
     fi
   fi
-  if ! printf '%s\n' "$SUDO_PASS" | sudo -S -n true 2>/dev/null && \
-     ! printf '%s\n' "$SUDO_PASS" | sudo -S true 2>/dev/null; then
+  if ! printf '%s\n' "$SUDO_PASS" | sudo -S -v 2>/dev/null; then
     say "ERROR: sudo authentication failed"
     exit 1
   fi
-  SUDO="printf '%s\n' \"\$SUDO_PASS\" | sudo -S"
+  # sudo -v cached the timestamp for this process tree. From here on use
+  # `sudo -n`: no password read, and stdin passes through UNCHANGED to the
+  # command — so `printf 'payload' | $SUDO tee file` writes the PAYLOAD.
+  # (The old `printf pass | sudo -S` indirection created a 3-stage pipe that
+  # discarded the payload and, with a valid timestamp, wrote the PASSWORD
+  # into the target file instead. Proven: daemon.json ended up containing it.)
+  SUDO="sudo -n"
 else
   SUDO="sudo"
 fi

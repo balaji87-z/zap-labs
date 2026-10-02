@@ -33,7 +33,17 @@ if docker ps --format '{{.Names}}' | grep -q '^zaplabs-traefik$'; then
   echo "[0/3] Traefik already running."
 else
   echo "[0/3] Starting Traefik..."
-  docker compose up -d >/dev/null 2>&1 || echo "       Traefik: FAILED to start — direct lab URLs unavailable (proxy path still works)."
+  if docker compose up -d >/dev/null 2>&1; then
+    :
+  else
+    # Stale-container guard: after a docker-data wipe (host recreation), the old
+    # zaplabs-traefik container's RWLayer is nil and `compose up` dies with
+    # "RWLayer of container ... unexpectedly nil". Drop the stale container —
+    # compose recreates it from the local traefik:v3.5 image — and retry once.
+    docker rm -f zaplabs-traefik >/dev/null 2>&1 || true
+    docker compose up -d >/dev/null 2>&1 \
+      || echo "       Traefik: FAILED to start — direct lab URLs unavailable (proxy path still works)."
+  fi
 fi
 
 # 0c. Lab images present? Warn-only (never auto-pull/build here).
