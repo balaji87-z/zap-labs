@@ -35,9 +35,15 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
   const r = express.Router();
 
   const auth = async (req, res) => {
-    const userId = await resolveUserId(req);
-    if (!userId) { res.status(401).json({ ok: false, error: 'Sign in to use Hardware Lab' }); return null; }
-    return userId;
+    try {
+      const userId = await resolveUserId(req);
+      if (!userId) { res.status(401).json({ ok: false, error: 'Sign in to use Hardware Lab' }); return null; }
+      return userId;
+    } catch (e) {
+      console.error('[hardware] auth error:', e.message);
+      res.status(500).json({ ok: false, error: 'Auth failed: ' + e.message });
+      return null;
+    }
   };
 
   const sb = () => ({
@@ -71,7 +77,7 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
       return res.status(400).json({ ok: false, error: 'Name is required' });
     }
     try {
-      const { data, error } = await fetch(
+      const resp = await fetch(
         `${SUPABASE_URL}/rest/v1/hardware_projects`,
         {
           method: 'POST',
@@ -87,11 +93,16 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
             revision: 1,
           }),
         },
-      ).then(r => r.json());
-      if (error) throw new Error(error.message);
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        console.error('[hardware] create failed:', resp.status, JSON.stringify(data).slice(0, 300));
+        return res.status(resp.status).json({ ok: false, error: data.error || `Supabase error ${resp.status}` });
+      }
       res.json({ ok: true, project: publicView(data[0]) });
     } catch (e) {
-      res.status(500).json({ ok: false, error: 'Failed to create project' });
+      console.error('[hardware] create exception:', e.message);
+      res.status(500).json({ ok: false, error: 'Failed to create project: ' + e.message });
     }
   });
 
@@ -149,14 +160,19 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
     const id = safeIdParam(req.params.id);
     if (!id) return res.status(400).json({ ok: false, error: 'Invalid project id' });
     try {
-      const { error } = await fetch(
+      const resp = await fetch(
         `${SUPABASE_URL}/rest/v1/hardware_projects?id=eq.${id}&user_id=eq.${userId}`,
         { method: 'DELETE', headers: sb() },
-      ).then(r => r.json());
-      if (error) throw new Error(error.message);
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        console.error('[hardware] delete failed:', resp.status, JSON.stringify(data).slice(0, 300));
+        return res.status(resp.status).json({ ok: false, error: data.error || `Supabase error ${resp.status}` });
+      }
       res.json({ ok: true });
     } catch (e) {
-      res.status(500).json({ ok: false, error: 'Failed to delete project' });
+      console.error('[hardware] delete exception:', e.message);
+      res.status(500).json({ ok: false, error: 'Failed to delete project: ' + e.message });
     }
   });
 
