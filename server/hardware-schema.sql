@@ -20,7 +20,7 @@ create table if not exists public.hardware_projects (
   description     text not null default '',
   mode            text not null default 'manual' check (mode in ('ai_assisted','manual','hybrid')),
   target_platform text not null default 'esp32' check (target_platform in ('esp32','arduino','generic')),
-  power_source    text not null default 'usb',
+  power_source    text not null default 'usb' check (power_source in ('usb','battery','external')),
   design          jsonb not null default '{}'::jsonb,  -- components, nets, schematic, breadboard
   revision        integer not null default 1,
   created_at      timestamptz not null default now(),
@@ -28,6 +28,19 @@ create table if not exists public.hardware_projects (
 );
 create index if not exists hardware_projects_user_idx on public.hardware_projects(user_id);
 create index if not exists hardware_projects_updated_idx on public.hardware_projects(updated_at desc);
+
+-- Auto-update updated_at on any change
+create or replace function public.set_updated_at()
+returns trigger language plpgsql as $$
+begin
+  new.updated_at = now();
+  return new;
+end $$;
+
+drop trigger if exists trigger_hardware_projects_updated_at on public.hardware_projects;
+create trigger trigger_hardware_projects_updated_at
+  before update on public.hardware_projects
+  for each row execute function public.set_updated_at();
 
 alter table public.hardware_projects enable row level security;
 
@@ -75,7 +88,8 @@ grant  select                 on public.hardware_component_catalog to authentica
 grant  select, insert, update, delete on public.hardware_component_catalog to service_role;
 
 -- =============================================================================
--- 3) hardware_pins — pin definitions per catalog component. READ-ALL.
+-- 3) hardware_pins — normalized pin definitions (derived from catalog.pins JSONB).
+--    Provides queryable FK target for nets.pinId. SERVER-WRITE ONLY.
 -- =============================================================================
 create table if not exists public.hardware_pins (
   id            uuid primary key default gen_random_uuid(),
@@ -111,6 +125,7 @@ create table if not exists public.hardware_nets (
   created_at  timestamptz not null default now()
 );
 create index if not exists hardware_nets_project_idx on public.hardware_nets(project_id);
+create index if not exists hardware_nets_name_idx on public.hardware_nets(name);
 
 alter table public.hardware_nets enable row level security;
 
@@ -187,16 +202,17 @@ grant  select, insert, update, delete on public.hardware_ai_changes to service_r
 create table if not exists public.hardware_validations (
   id            uuid primary key default gen_random_uuid(),
   project_id    uuid not null references public.hardware_projects(id) on delete cascade,
+  revision      integer references public.hardware_revisions(id) on delete set null,
   severity      text not null check (severity in ('info','warning','error')),
   category      text not null,
   message       text not null,
   component_ids jsonb not null default '[]'::jsonb,
   pin_ids       jsonb not null default '[]'::jsonb,
   net_ids       jsonb not null default '[]'::jsonb,
-  revision      integer,
   created_at    timestamptz not null default now()
 );
 create index if not exists hardware_validations_project_idx on public.hardware_validations(project_id);
+create index if not exists hardware_validations_revision_idx on public.hardware_validations(revision);
 
 alter table public.hardware_validations enable row level security;
 
@@ -296,18 +312,19 @@ on conflict (id) do nothing;
 -- =============================================================================
 -- 9) Seed: demo project (ESP32 Temperature Monitor)
 -- =============================================================================
--- Note: This creates a demo project for user_id = 00000000-0000-0000-0000-000000000000
--- which is a placeholder. In production, the server creates projects with the
--- real user's UUID. This seed is for reference/testing only.
+-- This seed project uses a placeholder user_id. In production, the server creates
+-- projects with the real authenticated user's UUID. To use this seed, replace
+-- '00000000-0000-0000-0000-000000000000' with an actual user UUID from auth.users.
 -- =============================================================================
--- insert into public.hardware_projects (id, user_id, name, description, mode, target_platform, power_source, design, revision)
--- values
---   ('b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a01', '00000000-0000-0000-0000-000000000000',
---    'ESP32 Temperature Monitor',
---    'ESP32 device that measures temperature, shows the value on OLED and sends the data through Wi-Fi.',
---    'hybrid', 'esp32', 'usb',
---    '{"components":[{"id":"comp-1","type":"esp32","name":"ESP32 Dev Board","x":200,"y":200,"rotation":0},{"id":"comp-2","type":"dht22","name":"DHT22","x":400,"y":150,"rotation":0},{"id":"comp-3","type":"oled-096","name":"0.96\" I2C OLED","x":400,"y":300,"rotation":0},{"id":"comp-4","type":"led","name":"LED","x":600,"y":200,"rotation":0},{"id":"comp-5","type":"resistor","name":"Resistor","x":600,"y":300,"rotation":0},{"id":"comp-6","type":"3v3-supply","name":"3.3V Supply","x":100,"y":100,"rotation":0},{"id":"comp-7","type":"gnd","name":"GND","x":100,"y":400,"rotation":0}],"nets":[{"id":"net-1","name":"I2C","connections":[{"componentId":"comp-1","pinId":"SDA"},{"componentId":"comp-3","pinId":"SDA"}]},{"id":"net-2","name":"DATA","connections":[{"componentId":"comp-1","pinId":"GPIO4"},{"componentId":"comp-2","pinId":"DATA"}]},{"id":"net-3","name":"VCC","connections":[{"componentId":"comp-1","pinId":"VCC"},{"componentId":"comp-2","pinId":"VCC"},{"componentId":"comp-3","pinId":"VCC"},{"componentId":"comp-6","pinId":"VCC"}]},{"id":"net-4","name":"GND","connections":[{"componentId":"comp-1","pinId":"GND"},{"componentId":"comp-2","pinId":"GND"},{"componentId":"comp-3","pinId":"GND"},{"componentId":"comp-4","pinId":"Cathode"},{"componentId":"comp-5","pinId":"Pin2"},{"componentId":"comp-7","pinId":"GND"}]}],"schematic":{"wires":[]},"breadboard":{"holes":[]}}'::jsonb,
---    1);
+insert into public.hardware_projects (id, user_id, name, description, mode, target_platform, power_source, design, revision)
+values
+  ('b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a01', '00000000-0000-0000-0000-000000000000',
+   'ESP32 Temperature Monitor',
+   'ESP32 device that measures temperature, shows the value on OLED and sends the data through Wi-Fi.',
+   'hybrid', 'esp32', 'usb',
+   '{"components":[{"id":"comp-1","type":"esp32","name":"ESP32 Dev Board","x":200,"y":200,"rotation":0},{"id":"comp-2","type":"dht22","name":"DHT22","x":400,"y":150,"rotation":0},{"id":"comp-3","type":"oled-096","name":"0.96\" I2C OLED","x":400,"y":300,"rotation":0},{"id":"comp-4","type":"led","name":"LED","x":600,"y":200,"rotation":0},{"id":"comp-5","type":"resistor","name":"Resistor","x":600,"y":300,"rotation":0},{"id":"comp-6","type":"3v3-supply","name":"3.3V Supply","x":100,"y":100,"rotation":0},{"id":"comp-7","type":"gnd","name":"GND","x":100,"y":400,"rotation":0}],"nets":[{"id":"net-1","name":"I2C","connections":[{"componentId":"comp-1","pinId":"SDA"},{"componentId":"comp-3","pinId":"SDA"}]},{"id":"net-2","name":"DATA","connections":[{"componentId":"comp-1","pinId":"GPIO4"},{"componentId":"comp-2","pinId":"DATA"}]},{"id":"net-3","name":"VCC","connections":[{"componentId":"comp-1","pinId":"VCC"},{"componentId":"comp-2","pinId":"VCC"},{"componentId":"comp-3","pinId":"VCC"},{"componentId":"comp-6","pinId":"VCC"}]},{"id":"net-4","name":"GND","connections":[{"componentId":"comp-1","pinId":"GND"},{"componentId":"comp-2","pinId":"GND"},{"componentId":"comp-3","pinId":"GND"},{"componentId":"comp-4","pinId":"Cathode"},{"componentId":"comp-5","pinId":"Pin2"},{"componentId":"comp-7","pinId":"GND"}]}],"schematic":{"wires":[]},"breadboard":{"holes":[]}}'::jsonb,
+   1)
+on conflict (id) do nothing;
 
 -- =============================================================================
 -- 10) Grants for service_role on all hardware tables
