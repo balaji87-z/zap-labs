@@ -1,970 +1,910 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ZAP-LABS · Hardware Lab</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg">
-  <script src="./vendor/hw/tailwind-browser.js"></script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hardware Lab — ZAP-LABS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="/vendor/hw/tailwind-browser.js"></script>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap');
-
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; }
     body {
-      font-family: 'Inter', sans-serif;
-      background: #000;
-      color: #e2e8f0;
-      overflow: hidden;
-      height: 100vh;
-      width: 100vw;
-    }
-
-    .font-mono { font-family: 'JetBrains Mono', monospace; }
-
-    #dither-root {
-      position: fixed;
-      inset: 0;
-      z-index: 0;
-    }
-
-    .dither-container {
-      width: 100%;
-      height: 100%;
-      position: relative;
-    }
-
-    .ui-overlay {
-      position: fixed;
-      inset: 0;
-      z-index: 10;
-      pointer-events: none;
-    }
-
-    .ui-overlay > * {
-      pointer-events: auto;
-    }
-
-    .glass {
-      background: rgba(10, 10, 15, 0.75);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-    }
-
-    .glass-strong {
-      background: rgba(10, 10, 15, 0.9);
-      backdrop-filter: blur(24px);
-      -webkit-backdrop-filter: blur(24px);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-    }
-
-    .accent-glow {
-      box-shadow: 0 0 20px rgba(228, 228, 231, 0.15), 0 0 60px rgba(228, 228, 231, 0.05);
-    }
-
-    .accent-text { color: #e4e4e7; }
-    .accent-border { border-color: rgba(228, 228, 231, 0.3); }
-
-    .pulse-dot {
-      animation: pulse-dot 2s ease-in-out infinite;
-    }
-
-    @keyframes pulse-dot {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.4; }
-    }
-
-    .fade-in {
-      animation: fadeIn 0.6s ease-out;
-    }
-
-    @keyframes fadeIn {
-      from { opacity: 0; transform: translateY(10px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-
-    .slide-up {
-      animation: slideUp 0.4s ease-out;
-    }
-
-    @keyframes slideUp {
-      from { opacity: 0; transform: translateY(20px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-
-    .btn-primary {
-      background: linear-gradient(135deg, #fafafa, #d4d4d8);
-      color: #09090b;
-      font-weight: 600;
-      transition: all 0.2s ease;
-    }
-
-    .btn-primary:hover {
-      background: linear-gradient(135deg, #ffffff, #e4e4e7);
-      box-shadow: 0 0 20px rgba(255, 255, 255, 0.25);
-      transform: translateY(-1px);
-    }
-
-    .btn-secondary {
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      color: #e2e8f0;
-      font-weight: 500;
-      transition: all 0.2s ease;
-    }
-
-    .btn-secondary:hover {
-      background: rgba(255, 255, 255, 0.1);
-      border-color: rgba(255, 255, 255, 0.2);
-    }
-
-    .tab-active {
-      background: rgba(255, 255, 255, 0.08);
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: #09090b;
       color: #fafafa;
-      border-bottom: 2px solid #fafafa;
+      -webkit-font-smoothing: antialiased;
+    }
+    #root { height: 100%; }
+    .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+
+    /* ── Design tokens ── */
+    :root {
+      --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+      --space-5: 24px; --space-6: 32px; --space-7: 48px; --space-8: 64px;
+      --radius-sm: 4px; --radius-md: 6px; --radius-lg: 8px; --radius-xl: 12px;
+      --color-bg: #09090b; --color-surface: #18181b; --color-surface-2: #27272a;
+      --color-border: #27272a; --color-border-focus: #3b82f6;
+      --color-text: #fafafa; --color-text-muted: #a1a1aa; --color-text-subtle: #71717a;
+      --color-accent: #3b82f6; --color-accent-hover: #2563eb;
+      --color-success: #22c55e; --color-warning: #f59e0b; --color-error: #ef4444;
     }
 
-    .tab-inactive {
-      color: #64748b;
-      border-bottom: 2px solid transparent;
+    /* ── Scrollbar ── */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #52525b; }
+
+    /* ── Focus ── */
+    :focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+      border-radius: var(--radius-sm);
     }
 
-    .tab-inactive:hover {
-      color: #94a3b8;
-      background: rgba(255, 255, 255, 0.03);
-    }
-
-    .component-card {
-      background: rgba(8, 8, 12, 0.78);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      transition: all 0.2s ease;
-    }
-
-    .component-card:hover {
-      background: rgba(8, 8, 12, 0.88);
-      border-color: rgba(255, 255, 255, 0.22);
-    }
-
-    .status-badge {
-      font-size: 10px;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      padding: 2px 8px;
-      border-radius: 4px;
-      font-weight: 600;
-    }
-
-    .status-ready { background: rgba(228, 228, 231, 0.15); color: #e4e4e7; }
-    .status-warning { background: rgba(255, 170, 0, 0.15); color: #ffaa00; }
-    .status-error { background: rgba(255, 68, 68, 0.15); color: #ff4444; }
-
-    .grid-bg {
-      background-image:
-        linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
-      background-size: 20px 20px;
-    }
-
-    .scrollbar-thin::-webkit-scrollbar { width: 4px; }
-    .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
-    .scrollbar-thin::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
-    .scrollbar-thin::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.2); }
-
+    /* ── Utility ── */
     .sr-only {
       position: absolute; width: 1px; height: 1px;
       padding: 0; margin: -1px; overflow: hidden;
       clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
     }
 
-    :focus-visible {
-      outline: 2px solid #e4e4e7;
-      outline-offset: 2px;
-      border-radius: 4px;
+    /* ── Component classes ── */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center;
+      gap: var(--space-2); padding: var(--space-2) var(--space-4);
+      font-size: 13px; font-weight: 500; line-height: 1;
+      border-radius: var(--radius-md); border: 1px solid transparent;
+      cursor: pointer; transition: all 150ms ease; white-space: nowrap;
+    }
+    .btn:disabled { opacity: 50; cursor: not-allowed; }
+    .btn-primary { background: var(--color-accent); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--color-accent-hover); }
+    .btn-secondary { background: var(--color-surface-2); color: var(--color-text); border-color: var(--color-border); }
+    .btn-secondary:hover:not(:disabled) { background: #3f3f46; }
+    .btn-ghost { background: transparent; color: var(--color-text-muted); }
+    .btn-ghost:hover:not(:disabled) { background: var(--color-surface-2); color: var(--color-text); }
+    .btn-danger { background: transparent; color: var(--color-error); border-color: var(--color-error); }
+    .btn-danger:hover:not(:disabled) { background: rgba(239,68,68,0.1); }
+
+    .input {
+      width: 100%; padding: var(--space-2) var(--space-3);
+      font-size: 13px; line-height: 1.5; color: var(--color-text);
+      background: var(--color-surface); border: 1px solid var(--color-border);
+      border-radius: var(--radius-md); transition: border-color 150ms ease;
+    }
+    .input:focus { outline: none; border-color: var(--color-border-focus); }
+    .input::placeholder { color: var(--color-text-subtle); }
+
+    .card {
+      background: var(--color-surface); border: 1px solid var(--color-border);
+      border-radius: var(--radius-lg);
     }
 
-    .comp-ico { display: inline-flex; align-items: center; justify-content: center; flex: none; }
-    .comp-ico svg { width: 16px; height: 16px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: var(--space-1);
+      padding: 2px var(--space-2); font-size: 11px; font-weight: 500;
+      border-radius: var(--radius-sm); text-transform: uppercase; letter-spacing: 0.025em;
+    }
+    .badge-success { background: rgba(34,197,94,0.1); color: var(--color-success); }
+    .badge-warning { background: rgba(245,158,11,0.1); color: var(--color-warning); }
+    .badge-error { background: rgba(239,68,68,0.1); color: var(--color-error); }
+    .badge-info { background: rgba(59,130,246,0.1); color: var(--color-accent); }
+
+    /* ── Layout ── */
+    .app-shell { display: flex; flex-direction: column; height: 100%; }
+    .app-header {
+      display: flex; align-items: center; gap: var(--space-4);
+      padding: var(--space-3) var(--space-5); border-bottom: 1px solid var(--color-border);
+      background: var(--color-surface); flex-shrink: 0;
+    }
+    .app-body { display: flex; flex: 1; overflow: hidden; }
+    .app-sidebar {
+      width: 240px; flex-shrink: 0; border-right: 1px solid var(--color-border);
+      background: var(--color-surface); display: flex; flex-direction: column;
+    }
+    .app-main { flex: 1; overflow: hidden; display: flex; flex-direction: column; }
+    .app-content { flex: 1; overflow: auto; padding: var(--space-5); }
+
+    /* ── Tab bar ── */
+    .tab-bar {
+      display: flex; gap: var(--space-1); padding: var(--space-2) var(--space-5);
+      border-bottom: 1px solid var(--color-border); background: var(--color-surface);
+    }
+    .tab {
+      padding: var(--space-2) var(--space-3); font-size: 13px; font-weight: 500;
+      color: var(--color-text-muted); border-radius: var(--radius-md);
+      cursor: pointer; transition: all 150ms ease; border: none; background: none;
+    }
+    .tab:hover { color: var(--color-text); background: var(--color-surface-2); }
+    .tab-active { color: var(--color-text); background: var(--color-surface-2); }
+
+    /* ── Schematic editor ── */
+    .schematic-layout { display: flex; height: 100%; }
+    .schematic-sidebar {
+      width: 200px; flex-shrink: 0; border-right: 1px solid var(--color-border);
+      background: var(--color-surface); display: flex; flex-direction: column;
+    }
+    .schematic-canvas-wrap { flex: 1; position: relative; overflow: hidden; }
+    .schematic-properties {
+      width: 240px; flex-shrink: 0; border-left: 1px solid var(--color-border);
+      background: var(--color-surface); display: flex; flex-direction: column;
+    }
+
+    /* ── Component library ── */
+    .component-category {
+      padding: var(--space-3) var(--space-3) var(--space-1);
+      font-size: 10px; font-weight: 600; text-transform: uppercase;
+      letter-spacing: 0.05em; color: var(--color-text-subtle);
+    }
+    .component-item {
+      display: flex; align-items: center; gap: var(--space-2);
+      padding: var(--space-2) var(--space-3); font-size: 12px;
+      color: var(--color-text-muted); cursor: pointer;
+      transition: all 150ms ease; border: none; background: none; width: 100%; text-align: left;
+    }
+    .component-item:hover { background: var(--color-surface-2); color: var(--color-text); }
+
+    /* ── Properties panel ── */
+    .property-row { display: flex; flex-direction: column; gap: var(--space-1); margin-bottom: var(--space-3); }
+    .property-label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--color-text-subtle); }
+    .property-value { font-size: 13px; color: var(--color-text); }
+
+    /* ── Modal ── */
+    .modal-overlay {
+      position: fixed; inset: 0; z-index: 50;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(0,0,0,0.6); backdrop-filter: blur(4px);
+    }
+    .modal {
+      width: 100%; max-width: 480px; background: var(--color-surface);
+      border: 1px solid var(--color-border); border-radius: var(--radius-xl);
+      box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5);
+    }
+    .modal-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--color-border);
+    }
+    .modal-body { padding: var(--space-5); }
+    .modal-footer {
+      display: flex; justify-content: flex-end; gap: var(--space-2);
+      padding: var(--space-4) var(--space-5); border-top: 1px solid var(--color-border);
+    }
+
+    /* ── Form ── */
+    .form-group { margin-bottom: var(--space-4); }
+    .form-label {
+      display: block; margin-bottom: var(--space-1);
+      font-size: 12px; font-weight: 500; color: var(--color-text-muted);
+    }
+    .form-hint { margin-top: var(--space-1); font-size: 11px; color: var(--color-text-subtle); }
+
+    /* ── Empty state ── */
+    .empty-state {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: var(--space-8); text-align: center; color: var(--color-text-muted);
+    }
+    .empty-state-icon { margin-bottom: var(--space-3); opacity: 0.5; }
+    .empty-state-title { font-size: 14px; font-weight: 600; color: var(--color-text); margin-bottom: var(--space-1); }
+    .empty-state-desc { font-size: 13px; max-width: 320px; }
+
+    /* ── Loading ── */
+    .loading-spinner {
+      width: 24px; height: 24px; border: 2px solid var(--color-border);
+      border-top-color: var(--color-accent); border-radius: 50%;
+      animation: spin 0.6s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Toast ── */
+    .toast-container {
+      position: fixed; bottom: var(--space-5); right: var(--space-5); z-index: 100;
+      display: flex; flex-direction: column; gap: var(--space-2);
+    }
+    .toast {
+      display: flex; align-items: center; gap: var(--space-2);
+      padding: var(--space-3) var(--space-4); font-size: 13px;
+      background: var(--color-surface); border: 1px solid var(--color-border);
+      border-radius: var(--radius-lg); box-shadow: 0 10px 15px -3px rgba(0,0,0,0.3);
+      animation: slideIn 200ms ease;
+    }
+    @keyframes slideIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* ── Dither background ── */
+    .dither-bg { position: fixed; inset: 0; z-index: 0; opacity: 0.15; pointer-events: none; }
+    .app-shell { position: relative; z-index: 1; }
   </style>
 </head>
 <body>
-  <div id="dither-root"></div>
   <div id="root"></div>
+  <script type="text/babel" data-presets="react">
+    const { useState, useEffect, useRef, useCallback, useMemo } = React;
 
-  <script type="importmap">
-  {
-    "imports": {
-      "react": "./vendor/hw/react.mjs",
-      "react/jsx-runtime": "./vendor/hw/jsx-runtime.mjs",
-      "react-dom": "./vendor/hw/react-dom.mjs",
-      "react-dom/client": "./vendor/hw/client.mjs",
-      "scheduler": "./vendor/hw/scheduler.mjs",
-      "react-reconciler": "./vendor/hw/reconciler.mjs",
-      "react-reconciler/constants": "./vendor/hw/reconciler-constants.mjs",
-      "its-fine": "./vendor/hw/its-fine.mjs",
-      "zustand": "./vendor/hw/zustand.mjs",
-      "suspend-react": "./vendor/hw/suspend-react.mjs",
-      "react-use-measure": "./vendor/hw/react-use-measure.mjs",
-      "three": "./vendor/hw/three.mjs",
-      "maath": "./vendor/hw/maath.mjs",
-      "three-stdlib": "./vendor/hw/three-stdlib.mjs",
-      "@react-three/fiber": "./vendor/hw/fiber.mjs",
-      "@react-three/postprocessing": "./vendor/hw/r3pp.mjs",
-      "postprocessing": "./vendor/hw/postprocessing.mjs"
-    }
-  }
-  </script>
-
-  <script type="module">
-import React, { useRef, useEffect, forwardRef, useState } from "react";
-import { createRoot } from "react-dom/client";
-import * as THREE from "three";
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { EffectComposer, wrapEffect } from "@react-three/postprocessing";
-import { Effect } from "postprocessing";
-const waveVertexShader = `
-    precision highp float;
-    varying vec2 vUv;
-    void main() {
-      vUv = uv;
-      vec4 modelPosition = modelMatrix * vec4(position, 1.0);
-      vec4 viewPosition = viewMatrix * modelPosition;
-      gl_Position = projectionMatrix * viewPosition;
-    }
-    `;
-const waveFragmentShader = `
-    precision highp float;
-    uniform vec2 resolution;
-    uniform float time;
-    uniform float waveSpeed;
-    uniform float waveFrequency;
-    uniform float waveAmplitude;
-    uniform vec3 waveColor;
-    uniform vec3 backgroundColor;
-    uniform vec2 mousePos;
-    uniform int enableMouseInteraction;
-    uniform float mouseRadius;
-
-    vec4 mod289(vec4 x) { return x - floor(x * (1.0/289.0)) * 289.0; }
-    vec4 permute(vec4 x) { return mod289(((x * 34.0) + 1.0) * x); }
-    vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
-    vec2 fade(vec2 t) { return t*t*t*(t*(t*6.0-15.0)+10.0); }
-
-    float cnoise(vec2 P) {
-      vec4 Pi = floor(P.xyxy) + vec4(0.0,0.0,1.0,1.0);
-      vec4 Pf = fract(P.xyxy) - vec4(0.0,0.0,1.0,1.0);
-      Pi = mod289(Pi);
-      vec4 ix = Pi.xzxz;
-      vec4 iy = Pi.yyww;
-      vec4 fx = Pf.xzxz;
-      vec4 fy = Pf.yyww;
-      vec4 i = permute(permute(ix) + iy);
-      vec4 gx = fract(i * (1.0/41.0)) * 2.0 - 1.0;
-      vec4 gy = abs(gx) - 0.5;
-      vec4 tx = floor(gx + 0.5);
-      gx = gx - tx;
-      vec2 g00 = vec2(gx.x, gy.x);
-      vec2 g10 = vec2(gx.y, gy.y);
-      vec2 g01 = vec2(gx.z, gy.z);
-      vec2 g11 = vec2(gx.w, gy.w);
-      vec4 norm = taylorInvSqrt(vec4(dot(g00,g00), dot(g01,g01), dot(g10,g10), dot(g11,g11)));
-      g00 *= norm.x; g01 *= norm.y; g10 *= norm.z; g11 *= norm.w;
-      float n00 = dot(g00, vec2(fx.x, fy.x));
-      float n10 = dot(g10, vec2(fx.y, fy.y));
-      float n01 = dot(g01, vec2(fx.z, fy.z));
-      float n11 = dot(g11, vec2(fx.w, fy.w));
-      vec2 fade_xy = fade(Pf.xy);
-      vec2 n_x = mix(vec2(n00, n01), vec2(n10, n11), fade_xy.x);
-      return 2.3 * mix(n_x.x, n_x.y, fade_xy.y);
-    }
-
-    const int OCTAVES = 4;
-    float fbm(vec2 p) {
-      float value = 0.0;
-      float amp = 1.0;
-      float freq = waveFrequency;
-      for (int i = 0; i < OCTAVES; i++) {
-        value += amp * abs(cnoise(p));
-        p *= freq;
-        amp *= waveAmplitude;
-      }
-      return value;
-    }
-
-    float pattern(vec2 p) {
-      vec2 p2 = p - time * waveSpeed;
-      return fbm(p + fbm(p2));
-    }
-
-    void main() {
-      vec2 uv = gl_FragCoord.xy / resolution.xy;
-      uv -= 0.5;
-      uv.x *= resolution.x / resolution.y;
-      float f = pattern(uv);
-      if (enableMouseInteraction == 1) {
-        vec2 mouseNDC = (mousePos / resolution - 0.5) * vec2(1.0, -1.0);
-        mouseNDC.x *= resolution.x / resolution.y;
-        float dist = length(uv - mouseNDC);
-        float effect = 1.0 - smoothstep(0.0, mouseRadius, dist);
-        f -= 0.5 * effect;
-      }
-      vec3 col = mix(backgroundColor, waveColor, clamp(f, 0.0, 1.0));
-      gl_FragColor = vec4(col, 1.0);
-    }
-    `;
-const ditherFragmentShader = `
-    precision highp float;
-    uniform float colorNum;
-    uniform float pixelSize;
-    const float bayerMatrix8x8[64] = float[64](
-      0.0/64.0, 48.0/64.0, 12.0/64.0, 60.0/64.0,  3.0/64.0, 51.0/64.0, 15.0/64.0, 63.0/64.0,
-      32.0/64.0,16.0/64.0, 44.0/64.0, 28.0/64.0, 35.0/64.0,19.0/64.0, 47.0/64.0, 31.0/64.0,
-      8.0/64.0, 56.0/64.0,  4.0/64.0, 52.0/64.0, 11.0/64.0,59.0/64.0,  7.0/64.0, 55.0/64.0,
-      40.0/64.0,24.0/64.0, 36.0/64.0, 20.0/64.0, 43.0/64.0,27.0/64.0, 39.0/64.0, 23.0/64.0,
-      2.0/64.0, 50.0/64.0, 14.0/64.0, 62.0/64.0,  1.0/64.0,49.0/64.0, 13.0/64.0, 61.0/64.0,
-      34.0/64.0,18.0/64.0, 46.0/64.0, 30.0/64.0, 33.0/64.0,17.0/64.0, 45.0/64.0, 29.0/64.0,
-      10.0/64.0,58.0/64.0,  6.0/64.0, 54.0/64.0,  9.0/64.0,57.0/64.0,  5.0/64.0, 53.0/64.0,
-      42.0/64.0,26.0/64.0, 38.0/64.0, 22.0/64.0, 41.0/64.0,25.0/64.0, 37.0/64.0, 21.0/64.0
-    );
-
-    vec3 dither(vec2 uv, vec3 color) {
-      vec2 scaledCoord = floor(uv * resolution / pixelSize);
-      int x = int(mod(scaledCoord.x, 8.0));
-      int y = int(mod(scaledCoord.y, 8.0));
-      float threshold = bayerMatrix8x8[y * 8 + x] - 0.25;
-      float step = 1.0 / (colorNum - 1.0);
-      color += threshold * step;
-      float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
-      float bias = mix(0.2, 0.0, smoothstep(0.45, 0.8, luminance));
-      color = clamp(color - bias, 0.0, 1.0);
-      return floor(color * (colorNum - 1.0) + 0.5) / (colorNum - 1.0);
-    }
-
-    void mainImage(in vec4 inputColor, in vec2 uv, out vec4 outputColor) {
-      vec2 normalizedPixelSize = pixelSize / resolution;
-      vec2 uvPixel = normalizedPixelSize * floor(uv / normalizedPixelSize);
-      vec4 color = texture2D(inputBuffer, uvPixel);
-      color.rgb = dither(uv, color.rgb);
-      outputColor = color;
-    }
-    `;
-class RetroEffectImpl extends Effect {
-  constructor() {
-    const uniforms = /* @__PURE__ */ new Map([
-      ["colorNum", new THREE.Uniform(4)],
-      ["pixelSize", new THREE.Uniform(2)]
-    ]);
-    super("RetroEffect", ditherFragmentShader, { uniforms });
-    this.uniforms = uniforms;
-  }
-  set colorNum(v) {
-    this.uniforms.get("colorNum").value = v;
-  }
-  get colorNum() {
-    return this.uniforms.get("colorNum").value;
-  }
-  set pixelSize(v) {
-    this.uniforms.get("pixelSize").value = v;
-  }
-  get pixelSize() {
-    return this.uniforms.get("pixelSize").value;
-  }
-}
-const WrappedRetro = wrapEffect(RetroEffectImpl);
-const RetroEffect = forwardRef((props, ref) => {
-  const { colorNum, pixelSize } = props;
-  return /* @__PURE__ */ React.createElement(WrappedRetro, { ref, colorNum, pixelSize });
-});
-RetroEffect.displayName = "RetroEffect";
-function DitheredWaves({
-  waveSpeed,
-  waveFrequency,
-  waveAmplitude,
-  waveColor,
-  backgroundColor,
-  colorNum,
-  pixelSize,
-  disableAnimation,
-  enableMouseInteraction,
-  mouseRadius
-}) {
-  const mesh = useRef(null);
-  const mouseRef = useRef(new THREE.Vector2());
-  const { viewport, size, gl } = useThree();
-  const waveUniformsRef = useRef({
-    time: new THREE.Uniform(0),
-    resolution: new THREE.Uniform(new THREE.Vector2(0, 0)),
-    waveSpeed: new THREE.Uniform(waveSpeed),
-    waveFrequency: new THREE.Uniform(waveFrequency),
-    waveAmplitude: new THREE.Uniform(waveAmplitude),
-    waveColor: new THREE.Uniform(new THREE.Color(...waveColor)),
-    backgroundColor: new THREE.Uniform(new THREE.Color(...backgroundColor)),
-    mousePos: new THREE.Uniform(new THREE.Vector2(0, 0)),
-    enableMouseInteraction: new THREE.Uniform(enableMouseInteraction ? 1 : 0),
-    mouseRadius: new THREE.Uniform(mouseRadius)
-  });
-  useEffect(() => {
-    const dpr = gl.getPixelRatio();
-    const w = Math.floor(size.width * dpr), h = Math.floor(size.height * dpr);
-    const res = waveUniformsRef.current.resolution.value;
-    if (res.x !== w || res.y !== h) {
-      res.set(w, h);
-    }
-  }, [size, gl]);
-  const prevColor = useRef([...waveColor]);
-  const prevBackgroundColor = useRef([...backgroundColor]);
-  useFrame(({ clock }) => {
-    const u = waveUniformsRef.current;
-    if (!disableAnimation) {
-      u.time.value = clock.getElapsedTime();
-    }
-    if (u.waveSpeed.value !== waveSpeed) u.waveSpeed.value = waveSpeed;
-    if (u.waveFrequency.value !== waveFrequency) u.waveFrequency.value = waveFrequency;
-    if (u.waveAmplitude.value !== waveAmplitude) u.waveAmplitude.value = waveAmplitude;
-    if (!prevColor.current.every((v, i) => v === waveColor[i])) {
-      u.waveColor.value.set(...waveColor);
-      prevColor.current = [...waveColor];
-    }
-    if (!prevBackgroundColor.current.every((v, i) => v === backgroundColor[i])) {
-      u.backgroundColor.value.set(...backgroundColor);
-      prevBackgroundColor.current = [...backgroundColor];
-    }
-    u.enableMouseInteraction.value = enableMouseInteraction ? 1 : 0;
-    u.mouseRadius.value = mouseRadius;
-    if (enableMouseInteraction) {
-      u.mousePos.value.copy(mouseRef.current);
-    }
-  });
-  const handlePointerMove = (e) => {
-    if (!enableMouseInteraction) return;
-    const rect = gl.domElement.getBoundingClientRect();
-    const dpr = gl.getPixelRatio();
-    mouseRef.current.set((e.clientX - rect.left) * dpr, (e.clientY - rect.top) * dpr);
-  };
-  // The UI overlay covers the full viewport above the canvas, so R3F mesh
-  // pointer events never reach it. Track the mouse at window level instead —
-  // same coordinate math, works regardless of overlay stacking.
-  useEffect(() => {
-    if (!enableMouseInteraction) return;
-    const onWindowMove = (e) => {
-      const canvas = gl.domElement;
-      if (!canvas) return;
-      const rect = canvas.getBoundingClientRect();
-      if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) return;
-      const dpr = gl.getPixelRatio();
-      mouseRef.current.set((e.clientX - rect.left) * dpr, (e.clientY - rect.top) * dpr);
+    // ── API client ────────────────────────────────────────────────────────────
+    const api = {
+      async request(path, options = {}) {
+        const res = await fetch(`/api/hardware${path}`, {
+          ...options,
+          headers: { 'Content-Type': 'application/json', ...options.headers },
+          credentials: 'include',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `Request failed: ${res.status}`);
+        return data;
+      },
+      getProjects: () => api.request('/projects'),
+      createProject: (body) => api.request('/projects', { method: 'POST', body: JSON.stringify(body) }),
+      getProject: (id) => api.request(`/projects/${id}`),
+      updateProject: (id, body) => api.request(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+      deleteProject: (id) => api.request(`/projects/${id}`, { method: 'DELETE' }),
+      getComponents: () => api.request('/components'),
+      createNet: (projectId, body) => api.request(`/projects/${projectId}/nets`, { method: 'POST', body: JSON.stringify(body) }),
+      deleteNet: (projectId, netId) => api.request(`/projects/${projectId}/nets/${netId}`, { method: 'DELETE' }),
+      getValidations: (projectId) => api.request(`/projects/${projectId}/validation`),
+      propose: (projectId, prompt) => api.request(`/projects/${projectId}/ai/propose`, { method: 'POST', body: JSON.stringify({ prompt }) }),
+      applyChange: (projectId, changeId) => api.request(`/projects/${projectId}/ai/apply`, { method: 'POST', body: JSON.stringify({ changeId }) }),
     };
-    window.addEventListener("pointermove", onWindowMove);
-    return () => window.removeEventListener("pointermove", onWindowMove);
-  }, [gl, enableMouseInteraction]);
-  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("mesh", { ref: mesh, scale: [viewport.width, viewport.height, 1] }, /* @__PURE__ */ React.createElement("planeGeometry", { args: [1, 1] }), /* @__PURE__ */ React.createElement(
-    "shaderMaterial",
-    {
-      vertexShader: waveVertexShader,
-      fragmentShader: waveFragmentShader,
-      uniforms: waveUniformsRef.current
+
+    // ── Toast system ──────────────────────────────────────────────────────────
+    function useToast() {
+      const [toasts, setToasts] = useState([]);
+      const add = useCallback((message, type = 'info') => {
+        const id = Date.now() + Math.random();
+        setToasts(t => [...t, { id, message, type }]);
+        setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 4000);
+      }, []);
+      return { toasts, add };
     }
-  )), /* @__PURE__ */ React.createElement(EffectComposer, null, /* @__PURE__ */ React.createElement(RetroEffect, { colorNum, pixelSize })), /* @__PURE__ */ React.createElement(
-    "mesh",
-    {
-      onPointerMove: handlePointerMove,
-      position: [0, 0, 0.01],
-      scale: [viewport.width, viewport.height, 1],
-      visible: false
-    },
-    /* @__PURE__ */ React.createElement("planeGeometry", { args: [1, 1] }),
-    /* @__PURE__ */ React.createElement("meshBasicMaterial", { transparent: true, opacity: 0 })
-  ));
-}
-function Dither({
-  waveSpeed = 0.05,
-  waveFrequency = 3,
-  waveAmplitude = 0.3,
-  waveColor = [0.5, 0.5, 0.5],
-  backgroundColor = [0, 0, 0],
-  colorNum = 4,
-  pixelSize = 2,
-  disableAnimation = false,
-  enableMouseInteraction = true,
-  mouseRadius = 1
-}) {
-  return /* @__PURE__ */ React.createElement(
-    Canvas,
-    {
-      className: "dither-container",
-      camera: { position: [0, 0, 6] },
-      dpr: 1,
-      gl: { antialias: true, preserveDrawingBuffer: true }
-    },
-    /* @__PURE__ */ React.createElement(
-      DitheredWaves,
-      {
-        waveSpeed,
-        waveFrequency,
-        waveAmplitude,
-        waveColor,
-        backgroundColor,
-        colorNum,
-        pixelSize,
-        disableAnimation,
-        enableMouseInteraction,
-        mouseRadius
-      }
-    )
-  );
-}
-const ICON_PATHS = {
-  cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="10" y="10" width="4" height="4"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>',
-  thermo: '<path d="M10 4a2 2 0 0 1 4 0v9.3a4.5 4.5 0 1 1-4 0Z"/><circle cx="12" cy="17.5" r="1.5" fill="currentColor" stroke="none"/>',
-  gauge: '<path d="M4 14a8 8 0 1 1 16 0"/><path d="M12 14l4-4"/><circle cx="12" cy="14" r="1.4" fill="currentColor" stroke="none"/>',
-  display: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M9 20h6M12 16v4"/>',
-  led: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/>',
-  resistor: '<path d="M3 12h3l2-5 3 10 3-10 3 10 2-5h2"/>',
-  capacitor: '<path d="M9 4v16M15 4v16M6 9h3M6 15h3M15 9h3M15 15h3"/>',
-  button: '<rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="12" cy="12" r="3.5"/>',
-  speaker: '<path d="M4 10v4h4l5 4V6l-5 4Z"/><path d="M17 9a4 4 0 0 1 0 6M19.5 6.5a8 8 0 0 1 0 11"/>',
-  dial: '<circle cx="12" cy="12" r="8"/><path d="M12 12l4-4"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>',
-  power: '<rect x="7" y="8" width="13" height="9" rx="1.5"/><path d="M4 11v3M20 11v1.5"/><path d="M11 11v3M13.5 11v3"/>',
-  ground: '<path d="M12 3v8M7 11h10M9 14h6M10.5 17h3"/>'
-};
-function CompIcon({ name, size }) {
-  const s = size || 16;
-  return React.createElement("span", { className: "comp-ico", "aria-hidden": "true" },
-    React.createElement("svg", {
-      viewBox: "0 0 24 24", width: s, height: s, fill: "none", stroke: "currentColor",
-      strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round",
-      focusable: "false", dangerouslySetInnerHTML: { __html: ICON_PATHS[name] || ICON_PATHS.cpu }
-    }));
-}
-const COMPONENT_CATALOG = [
-  { id: "esp32", name: "ESP32 Dev Board", category: "Controller", icon: "cpu", pins: 30 },
-  { id: "arduino-uno", name: "Arduino Uno", category: "Controller", icon: "cpu", pins: 14 },
-  { id: "dht11", name: "DHT11", category: "Sensor", icon: "thermo", pins: 4 },
-  { id: "dht22", name: "DHT22", category: "Sensor", icon: "thermo", pins: 4 },
-  { id: "bmp280", name: "BMP280", category: "Sensor", icon: "gauge", pins: 6 },
-  { id: "oled-096", name: '0.96" I2C OLED', category: "Display", icon: "display", pins: 4 },
-  { id: "led", name: "LED", category: "Basic", icon: "led", pins: 2 },
-  { id: "resistor", name: "Resistor", category: "Basic", icon: "resistor", pins: 2 },
-  { id: "capacitor", name: "Capacitor", category: "Basic", icon: "capacitor", pins: 2 },
-  { id: "push-button", name: "Push Button", category: "Basic", icon: "button", pins: 4 },
-  { id: "buzzer", name: "Buzzer", category: "Basic", icon: "speaker", pins: 2 },
-  { id: "potentiometer", name: "Potentiometer", category: "Basic", icon: "dial", pins: 3 },
-  { id: "5v-supply", name: "5V Supply", category: "Power", icon: "power", pins: 1 },
-  { id: "3v3-supply", name: "3.3V Supply", category: "Power", icon: "power", pins: 1 },
-  { id: "gnd", name: "GND", category: "Power", icon: "ground", pins: 1 }
-];
-const PROJECTS = [
-  {
-    id: "proj-1",
-    name: "Smart Temperature Monitor",
-    description: "ESP32 device that measures temperature, shows the value on OLED and sends data through Wi-Fi.",
-    platform: "ESP32",
-    mode: "AI Assisted",
-    components: 6,
-    revision: 3,
-    lastModified: "2 minutes ago",
-    status: "ready"
-  },
-  {
-    id: "proj-2",
-    name: "Smart Plant Monitor",
-    description: "ESP32 + soil moisture sensor with OLED display and Wi-Fi connectivity.",
-    platform: "ESP32",
-    mode: "Manual",
-    components: 5,
-    revision: 1,
-    lastModified: "1 hour ago",
-    status: "ready"
-  },
-  {
-    id: "proj-3",
-    name: "Weather Station",
-    description: "BMP280 pressure sensor with OLED display and data logging.",
-    platform: "Arduino",
-    mode: "Hybrid",
-    components: 4,
-    revision: 2,
-    lastModified: "yesterday",
-    status: "warning"
-  }
-];
-function Header({ onNewProject }) {
-  return /* @__PURE__ */ React.createElement("div", { className: "glass-strong border-b border-white/10 px-6 py-3 flex items-center justify-between" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-3" }, /* @__PURE__ */ React.createElement("div", { className: "w-8 h-8 rounded-lg bg-gradient-to-br from-zinc-100 to-zinc-500 flex items-center justify-center" }, /* @__PURE__ */ React.createElement("svg", { width: "18", height: "18", viewBox: "0 0 24 24", fill: "none", stroke: "black", strokeWidth: "2.5", strokeLinecap: "round", strokeLinejoin: "round" }, /* @__PURE__ */ React.createElement("path", { d: "M13 2 4.5 13H11l-1 9 9.5-12H13Z", fill: "black" }))), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h1", { className: "text-sm font-bold tracking-wide text-white" }, "ZAP-LABS"), /* @__PURE__ */ React.createElement("p", { className: "text-[10px] text-gray-500 tracking-widest uppercase" }, "Hardware Lab"))), /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-3" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 border border-white/20" }, /* @__PURE__ */ React.createElement("div", { className: "w-1.5 h-1.5 rounded-full bg-zinc-100 pulse-dot" }), /* @__PURE__ */ React.createElement("span", { className: "text-[10px] text-zinc-100 font-medium tracking-wide" }, "READY")), /* @__PURE__ */ React.createElement(
-    "button",
-    {
-      onClick: onNewProject,
-      className: "btn-primary px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 whitespace-nowrap"
-    },
-    /* @__PURE__ */ React.createElement("svg", { width: "14", height: "14", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "2.5", strokeLinecap: "round" }, /* @__PURE__ */ React.createElement("path", { d: "M12 5v14M5 12h14" })),
-    "New Project"
-  )));
-}
-function TabBar({ activeTab, onTabChange }) {
-  const tabs = [
-    { id: "overview", label: "Overview" },
-    { id: "schematic", label: "Schematic" },
-    { id: "breadboard", label: "Breadboard" },
-    { id: "ai", label: "AI Assistant" }
-  ];
-  return /* @__PURE__ */ React.createElement("div", { className: "glass border-b border-white/10 px-6 flex items-center gap-1 overflow-x-auto", role: "tablist", "aria-label": "Hardware Lab views" }, tabs.map((tab) => /* @__PURE__ */ React.createElement(
-    "button",
-    {
-      key: tab.id,
-      onClick: () => onTabChange(tab.id),
-      role: "tab",
-      "aria-selected": activeTab === tab.id,
-      className: `px-4 py-3 text-xs font-medium tracking-wide transition-all whitespace-nowrap ${activeTab === tab.id ? "tab-active" : "tab-inactive"}`
-    },
-    tab.label
-  )), /* @__PURE__ */ React.createElement("div", { className: "ml-auto flex items-center gap-2 shrink-0" }, /* @__PURE__ */ React.createElement("span", { className: "text-[10px] text-gray-600 tracking-wider" }, "PCB \xB7 Simulation \xB7 Firmware \xB7 Manufacturing"), /* @__PURE__ */ React.createElement("span", { className: "text-[10px] text-gray-700" }, "\u2014 Coming Soon")));
-}
-function ProjectCard({ project, onOpen }) {
-  const statusColors = {
-    ready: "status-ready",
-    warning: "status-warning",
-    error: "status-error"
-  };
-  return /* @__PURE__ */ React.createElement(
-    "div",
-    {
-      onClick: () => onOpen(project),
-      onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(project); } },
-      role: "button",
-      tabIndex: 0,
-      "aria-label": `Open project ${project.name}`,
-      className: "component-card rounded-xl p-5 cursor-pointer group"
-    },
-    /* @__PURE__ */ React.createElement("div", { className: "flex items-start justify-between mb-3" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-3" }, /* @__PURE__ */ React.createElement("div", { className: "w-10 h-10 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-zinc-300" }, /* @__PURE__ */ React.createElement(CompIcon, { name: "cpu" })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h3", { className: "text-sm font-semibold text-white group-hover:text-zinc-100 transition-colors" }, project.name), /* @__PURE__ */ React.createElement("p", { className: "text-[11px] text-gray-500" }, project.platform, " \xB7 ", project.mode))), /* @__PURE__ */ React.createElement("span", { className: `status-badge ${statusColors[project.status]}` }, project.status)),
-    /* @__PURE__ */ React.createElement("p", { className: "text-xs text-gray-400 mb-4 line-clamp-2" }, project.description),
-    /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between text-[10px] text-gray-600" }, /* @__PURE__ */ React.createElement("span", null, project.components, " components"), /* @__PURE__ */ React.createElement("span", null, "Rev ", project.revision), /* @__PURE__ */ React.createElement("span", null, project.lastModified))
-  );
-}
-function OverviewTab({ projects, onOpenProject, onNewProject }) {
-  return /* @__PURE__ */ React.createElement("div", { className: "flex-1 overflow-y-auto p-6 scrollbar-thin bg-black/40" }, /* @__PURE__ */ React.createElement("div", { className: "max-w-6xl mx-auto" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between mb-6" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h2", { className: "text-lg font-bold text-white" }, "Hardware Projects"), /* @__PURE__ */ React.createElement("p", { className: "text-xs text-gray-500 mt-1" }, "Design IoT and electronic hardware with AI assistance")), /* @__PURE__ */ React.createElement(
-    "button",
-    {
-      onClick: onNewProject,
-      className: "btn-primary px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 whitespace-nowrap"
-    },
-    /* @__PURE__ */ React.createElement("svg", { width: "14", height: "14", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "2.5", strokeLinecap: "round" }, /* @__PURE__ */ React.createElement("path", { d: "M12 5v14M5 12h14" })),
-    "New Hardware Project"
-  )), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" }, projects.map((project) => /* @__PURE__ */ React.createElement(ProjectCard, { key: project.id, project, onOpen: onOpenProject }))), projects.length === 0 && /* @__PURE__ */ React.createElement("div", { className: "text-center py-20" }, /* @__PURE__ */ React.createElement("div", { className: "mb-4 text-zinc-600 flex justify-center" }, /* @__PURE__ */ React.createElement(CompIcon, { name: "cpu", size: 44 })), /* @__PURE__ */ React.createElement("h3", { className: "text-sm font-semibold text-white mb-2" }, "No hardware projects yet"), /* @__PURE__ */ React.createElement("p", { className: "text-xs text-gray-500 mb-6" }, "Create your first IoT or electronics project"), /* @__PURE__ */ React.createElement(
-    "button",
-    {
-      onClick: onNewProject,
-      className: "btn-primary px-6 py-2.5 rounded-lg text-xs font-semibold"
-    },
-    "Create Your First Project"
-  ))));
-}
-function SchematicTab() {
-  const [components, setComponents] = useState([
-    { id: "esp32-1", type: "esp32", x: 200, y: 150, name: "ESP32" },
-    { id: "dht22-1", type: "dht22", x: 450, y: 100, name: "DHT22" },
-    { id: "oled-1", type: "oled-096", x: 450, y: 250, name: "OLED" },
-    { id: "led-1", type: "led", x: 200, y: 350, name: "LED" }
-  ]);
-  const [selectedId, setSelectedId] = useState(null);
-  const [wires, setWires] = useState([
-    { id: "w1", from: "esp32-1", to: "dht22-1" },
-    { id: "w2", from: "esp32-1", to: "oled-1" },
-    { id: "w3", from: "esp32-1", to: "led-1" }
-  ]);
-  const canvasRef = useRef(null);
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    const rect = canvas.getBoundingClientRect();
-    canvas.width = rect.width;
-    canvas.height = rect.height;
-    ctx.strokeStyle = "rgba(255,255,255,0.03)";
-    ctx.lineWidth = 1;
-    for (let x = 0; x < canvas.width; x += 20) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, canvas.height);
-      ctx.stroke();
+
+    function ToastContainer({ toasts }) {
+      return (
+        <div className="toast-container">
+          {toasts.map(t => (
+            <div key={t.id} className="toast" role="status">
+              {t.type === 'success' && <span style={{ color: 'var(--color-success)' }}>✓</span>}
+              {t.type === 'error' && <span style={{ color: 'var(--color-error)' }}>✕</span>}
+              {t.type === 'info' && <span style={{ color: 'var(--color-accent)' }}>ℹ</span>}
+              <span>{t.message}</span>
+            </div>
+          ))}
+        </div>
+      );
     }
-    for (let y = 0; y < canvas.height; y += 20) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(canvas.width, y);
-      ctx.stroke();
+
+    // ── Dither background ─────────────────────────────────────────────────────
+    function DitherBackground() {
+      const canvasRef = useRef(null);
+      useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        const resize = () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight; };
+        resize();
+        window.addEventListener('resize', resize);
+        // Simple animated dither pattern
+        let frame;
+        const draw = (t) => {
+          ctx.fillStyle = '#09090b';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          const size = 4;
+          for (let y = 0; y < canvas.height; y += size) {
+            for (let x = 0; x < canvas.width; x += size) {
+              const v = Math.sin(x * 0.01 + t * 0.0003) * Math.cos(y * 0.01 + t * 0.0002) * 0.5 + 0.5;
+              if (v > 0.7) {
+                ctx.fillStyle = `rgba(255,255,255,${(v - 0.7) * 0.3})`;
+                ctx.fillRect(x, y, 1, 1);
+              }
+            }
+          }
+          frame = requestAnimationFrame(draw);
+        };
+        frame = requestAnimationFrame(draw);
+        return () => { cancelAnimationFrame(frame); window.removeEventListener('resize', resize); };
+      }, []);
+      return <canvas ref={canvasRef} className="dither-bg" aria-hidden="true" />;
     }
-    wires.forEach((wire) => {
-      const fromComp = components.find((c) => c.id === wire.from);
-      const toComp = components.find((c) => c.id === wire.to);
-      if (fromComp && toComp) {
-        ctx.strokeStyle = "rgba(228, 228, 231, 0.4)";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(fromComp.x + 40, fromComp.y + 20);
-        ctx.lineTo(toComp.x, toComp.y + 20);
-        ctx.stroke();
-      }
-    });
-    components.forEach((comp) => {
-      const isSelected = comp.id === selectedId;
-      ctx.fillStyle = isSelected ? "rgba(228, 228, 231, 0.15)" : "rgba(255,255,255,0.05)";
-      ctx.strokeStyle = isSelected ? "rgba(228, 228, 231, 0.6)" : "rgba(255,255,255,0.15)";
-      ctx.lineWidth = isSelected ? 2 : 1;
-      ctx.beginPath();
-      ctx.roundRect(comp.x, comp.y, 80, 40, 6);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = isSelected ? "#e4e4e7" : "#94a3b8";
-      ctx.font = "10px JetBrains Mono, monospace";
-      ctx.textAlign = "center";
-      ctx.fillText(comp.name, comp.x + 40, comp.y + 24);
-    });
-  }, [components, wires, selectedId]);
-  const handleCanvasClick = (e) => {
-    const rect = canvasRef.current.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    const clicked = components.find(
-      (comp) => x >= comp.x && x <= comp.x + 80 && y >= comp.y && y <= comp.y + 40
+
+    // ── Icons ─────────────────────────────────────────────────────────────────
+    const Icon = ({ path, size = 16 }) => (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d={path} />
+      </svg>
     );
-    setSelectedId(clicked ? clicked.id : null);
-  };
-  const addComponent = (type) => {
-    const cat = COMPONENT_CATALOG.find((c) => c.id === type);
-    if (!cat) return;
-    const id = type + "-" + Date.now();
-    const k = components.length;
-    const next = { id, type, x: 120 + (k % 5) * 48, y: 120 + (k % 4) * 48, name: cat.name.split(" ")[0] };
-    setComponents([...components, next]);
-    setSelectedId(id);
-  };
-  const deleteSelected = () => {
-    if (!selectedId) return;
-    setComponents(components.filter((c) => c.id !== selectedId));
-    setWires(wires.filter((w) => w.from !== selectedId && w.to !== selectedId));
-    setSelectedId(null);
-  };
-  const duplicateSelected = () => {
-    const src = components.find((c) => c.id === selectedId);
-    if (!src) return;
-    const id = src.type + "-" + Date.now();
-    setComponents([...components, { ...src, id, x: src.x + 24, y: src.y + 24 }]);
-    setSelectedId(id);
-  };
-  const onCanvasKeyDown = (e) => {
-    if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteSelected(); }
-  };
-  return /* @__PURE__ */ React.createElement("div", { className: "flex-1 flex overflow-hidden" }, /* @__PURE__ */ React.createElement("div", { className: "w-56 glass border-r border-white/10 hidden md:flex flex-col" }, /* @__PURE__ */ React.createElement("div", { className: "p-3 border-b border-white/10" }, /* @__PURE__ */ React.createElement("h3", { className: "text-[10px] font-semibold text-gray-500 tracking-widest uppercase" }, "Components")), /* @__PURE__ */ React.createElement("div", { className: "flex-1 overflow-y-auto p-2 scrollbar-thin" }, ["Controller", "Sensor", "Display", "Basic", "Power"].map((category) => /* @__PURE__ */ React.createElement("div", { key: category, className: "mb-3" }, /* @__PURE__ */ React.createElement("div", { className: "text-[9px] text-gray-600 tracking-wider uppercase px-2 py-1" }, category), COMPONENT_CATALOG.filter((c) => c.category === category).map((comp) => /* @__PURE__ */ React.createElement(
-    "div",
-    {
-      key: comp.id,
-      onClick: () => addComponent(comp.id),
-      onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); addComponent(comp.id); } },
-      role: "button",
-      tabIndex: 0,
-      "aria-label": `Add ${comp.name} to canvas`,
-      className: "flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-white/5 cursor-pointer text-xs text-gray-400 hover:text-white transition-colors"
-    },
-    /* @__PURE__ */ React.createElement("span", { className: "text-zinc-400" }, /* @__PURE__ */ React.createElement(CompIcon, { name: comp.icon })),
-    /* @__PURE__ */ React.createElement("span", { className: "truncate" }, comp.name)
-  )))))), /* @__PURE__ */ React.createElement("div", { className: "flex-1 flex flex-col" }, /* @__PURE__ */ React.createElement("div", { className: "glass border-b border-white/10 px-4 py-2 flex items-center gap-2" }, /* @__PURE__ */ React.createElement("button", { className: "btn-secondary px-3 py-1.5 rounded text-[10px] font-medium" }, "Select"), /* @__PURE__ */ React.createElement("button", { className: "btn-secondary px-3 py-1.5 rounded text-[10px] font-medium" }, "Wire"), /* @__PURE__ */ React.createElement("button", { className: "btn-secondary px-3 py-1.5 rounded text-[10px] font-medium" }, "Pan"), /* @__PURE__ */ React.createElement("div", { className: "w-px h-4 bg-white/10 mx-1" }), /* @__PURE__ */ React.createElement("button", { className: "btn-secondary px-3 py-1.5 rounded text-[10px] font-medium" }, "Undo"), /* @__PURE__ */ React.createElement("button", { className: "btn-secondary px-3 py-1.5 rounded text-[10px] font-medium" }, "Redo"), /* @__PURE__ */ React.createElement("div", { className: "w-px h-4 bg-white/10 mx-1" }), /* @__PURE__ */ React.createElement("button", { className: "btn-secondary px-3 py-1.5 rounded text-[10px] font-medium" }, "Zoom +"), /* @__PURE__ */ React.createElement("button", { className: "btn-secondary px-3 py-1.5 rounded text-[10px] font-medium" }, "Zoom -"), /* @__PURE__ */ React.createElement("div", { className: "ml-auto flex items-center gap-3 text-[10px] text-gray-600" }, /* @__PURE__ */ React.createElement("span", null, "Grid: ON"), /* @__PURE__ */ React.createElement("span", null, "Snap: ON"), /* @__PURE__ */ React.createElement("span", null, "Zoom: 100%"))), /* @__PURE__ */ React.createElement("div", { className: "flex-1 relative overflow-hidden bg-black/60", tabIndex: 0, role: "img", "aria-label": "Schematic canvas. Click a component to select it. Press Delete to remove the selected component.", onKeyDown: onCanvasKeyDown }, /* @__PURE__ */ React.createElement(
-    "canvas",
-    {
-      ref: canvasRef,
-      onClick: handleCanvasClick,
-      className: "w-full h-full cursor-crosshair"
-    },
-    "Schematic editor canvas"
-  ))), /* @__PURE__ */ React.createElement("div", { className: "w-64 glass border-l border-white/10 hidden lg:flex flex-col" }, /* @__PURE__ */ React.createElement("div", { className: "p-3 border-b border-white/10" }, /* @__PURE__ */ React.createElement("h3", { className: "text-[10px] font-semibold text-gray-500 tracking-widest uppercase" }, "Properties")), /* @__PURE__ */ React.createElement("div", { className: "flex-1 overflow-y-auto p-4 scrollbar-thin" }, selectedId ? /* @__PURE__ */ React.createElement("div", { className: "space-y-4" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "text-[10px] text-gray-500 tracking-wider uppercase" }, "Component"), /* @__PURE__ */ React.createElement("p", { className: "text-sm text-white font-medium mt-1" }, components.find((c) => c.id === selectedId)?.name)), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "text-[10px] text-gray-500 tracking-wider uppercase" }, "Part Number"), /* @__PURE__ */ React.createElement("p", { className: "text-xs text-gray-400 mt-1" }, "ESP32-DEVKIT-V1")), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "text-[10px] text-gray-500 tracking-wider uppercase" }, "Pins"), /* @__PURE__ */ React.createElement("p", { className: "text-xs text-gray-400 mt-1" }, "30 pins")), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "text-[10px] text-gray-500 tracking-wider uppercase" }, "Position"), /* @__PURE__ */ React.createElement("p", { className: "text-xs text-gray-400 mt-1 font-mono" }, "X: ", components.find((c) => c.id === selectedId)?.x, ", Y: ", components.find((c) => c.id === selectedId)?.y)), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "text-[10px] text-gray-500 tracking-wider uppercase" }, "Rotation"), /* @__PURE__ */ React.createElement("p", { className: "text-xs text-gray-400 mt-1" }, "0\xB0")), /* @__PURE__ */ React.createElement("div", { className: "pt-4 space-y-2" }, /* @__PURE__ */ React.createElement("button", { onClick: duplicateSelected, className: "btn-secondary w-full px-3 py-2 rounded text-[10px] font-medium" }, "Duplicate"), /* @__PURE__ */ React.createElement("button", { onClick: deleteSelected, className: "w-full px-3 py-2 rounded text-[10px] font-medium bg-red-500/10 text-red-400 border border-red-500/20 hover:bg-red-500/20 transition-colors" }, "Delete"))) : /* @__PURE__ */ React.createElement("div", { className: "text-center py-10" }, /* @__PURE__ */ React.createElement("p", { className: "text-xs text-gray-600" }, "Select a component to view properties")))));
-}
-function BreadboardTab() {
-  return /* @__PURE__ */ React.createElement("div", { className: "flex-1 flex flex-col overflow-hidden" }, /* @__PURE__ */ React.createElement("div", { className: "glass border-b border-white/10 px-4 py-2 flex items-center gap-2" }, /* @__PURE__ */ React.createElement("button", { className: "btn-secondary px-3 py-1.5 rounded text-[10px] font-medium" }, "Add Component"), /* @__PURE__ */ React.createElement("button", { className: "btn-secondary px-3 py-1.5 rounded text-[10px] font-medium" }, "Add Wire"), /* @__PURE__ */ React.createElement("div", { className: "w-px h-4 bg-white/10 mx-1" }), /* @__PURE__ */ React.createElement("span", { className: "text-[10px] text-gray-600 ml-auto" }, "830 tie-point breadboard")), /* @__PURE__ */ React.createElement("div", { className: "flex-1 overflow-auto p-8 flex items-center justify-center grid-bg bg-black/45" }, /* @__PURE__ */ React.createElement("div", { className: "relative" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-1 mb-2" }, /* @__PURE__ */ React.createElement("div", { className: "w-8 h-6 rounded bg-red-500/20 border border-red-500/30 flex items-center justify-center" }, /* @__PURE__ */ React.createElement("span", { className: "text-[8px] text-red-400 font-bold" }, "+")), /* @__PURE__ */ React.createElement("div", { className: "flex-1 h-6 rounded bg-red-500/10 border border-red-500/20" }), /* @__PURE__ */ React.createElement("div", { className: "w-8 h-6 rounded bg-blue-500/20 border border-blue-500/30 flex items-center justify-center" }, /* @__PURE__ */ React.createElement("span", { className: "text-[8px] text-blue-400 font-bold" }, "-"))), /* @__PURE__ */ React.createElement("div", { className: "bg-gray-900/50 border border-white/10 rounded-lg p-4", role: "img", "aria-label": "830 tie-point breadboard layout, visual reference" }, ["A", "B", "C", "D", "E"].map((row) => /* @__PURE__ */ React.createElement("div", { key: row, className: "flex items-center gap-1 mb-1" }, /* @__PURE__ */ React.createElement("span", { className: "text-[8px] text-gray-600 w-4" }, row), Array.from({ length: 30 }, (_, i) => /* @__PURE__ */ React.createElement(
-    "div",
-    {
-      key: i,
-      "aria-hidden": "true",
-      className: "w-3 h-3 rounded-full bg-gray-800 border border-gray-700 hover:border-white/50 hover:bg-white/10 cursor-pointer transition-colors"
-    }
-  )))), /* @__PURE__ */ React.createElement("div", { className: "h-4 my-2" }), ["F", "G", "H", "I", "J"].map((row) => /* @__PURE__ */ React.createElement("div", { key: row, className: "flex items-center gap-1 mb-1" }, /* @__PURE__ */ React.createElement("span", { className: "text-[8px] text-gray-600 w-4" }, row), Array.from({ length: 30 }, (_, i) => /* @__PURE__ */ React.createElement(
-    "div",
-    {
-      key: i,
-      "aria-hidden": "true",
-      className: "w-3 h-3 rounded-full bg-gray-800 border border-gray-700 hover:border-white/50 hover:bg-white/10 cursor-pointer transition-colors"
-    }
-  ))))), /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-1 mt-2" }, /* @__PURE__ */ React.createElement("div", { className: "w-8 h-6 rounded bg-red-500/20 border border-red-500/30 flex items-center justify-center" }, /* @__PURE__ */ React.createElement("span", { className: "text-[8px] text-red-400 font-bold" }, "+")), /* @__PURE__ */ React.createElement("div", { className: "flex-1 h-6 rounded bg-red-500/10 border border-red-500/20" }), /* @__PURE__ */ React.createElement("div", { className: "w-8 h-6 rounded bg-blue-500/20 border border-blue-500/30 flex items-center justify-center" }, /* @__PURE__ */ React.createElement("span", { className: "text-[8px] text-blue-400 font-bold" }, "-"))))));
-}
-function AITab() {
-  const [messages, setMessages] = useState([
-    {
-      role: "assistant",
-      content: "Hello! I'm your AI hardware design assistant. I can help you design circuits, suggest components, and create connections. What would you like to build?"
-    }
-  ]);
-  const [input, setInput] = useState("");
-  const handleSend = () => {
-    if (!input.trim()) return;
-    const newMessages = [
-      ...messages,
-      { role: "user", content: input },
-      { role: "assistant", content: "I understand you want to work on that. In Phase 1, I can help you understand the component catalog and guide you through manual design. The full AI generation engine will be available in Phase 2." }
+    const ICONS = {
+      plus: 'M12 5v14M5 12h14',
+      x: 'M18 6L6 18M6 6l12 12',
+      cpu: 'M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3M6 6h12v12H6z',
+      trash: 'M3 6h18M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2m3 0v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6h14z',
+      save: 'M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2zM17 21v-8H7v8M7 3v5h8',
+      zap: 'M13 2L3 14h9l-1 8 10-12h-9l1-8z',
+      settings: 'M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z',
+      chevronRight: 'M9 18l6-6-6-6',
+      chevronDown: 'M6 9l6 6 6-6',
+      alertCircle: 'M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10zM12 8v4M12 16h.01',
+      check: 'M20 6L9 17l-5-5',
+      info: 'M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10zM12 16v-4M12 8h.01',
+    };
+
+    // ── Component catalog (fallback if API fails) ────────────────────────────
+    const FALLBACK_CATALOG = [
+      { id: 'esp32', name: 'ESP32 Dev Board', category: 'Controller', icon: 'cpu', pins: 30 },
+      { id: 'arduino-uno', name: 'Arduino Uno', category: 'Controller', icon: 'cpu', pins: 14 },
+      { id: 'dht11', name: 'DHT11', category: 'Sensor', icon: 'cpu', pins: 4 },
+      { id: 'dht22', name: 'DHT22', category: 'Sensor', icon: 'cpu', pins: 4 },
+      { id: 'bmp280', name: 'BMP280', category: 'Sensor', icon: 'cpu', pins: 6 },
+      { id: 'oled-096', name: '0.96" I2C OLED', category: 'Display', icon: 'cpu', pins: 4 },
+      { id: 'led', name: 'LED', category: 'Basic', icon: 'cpu', pins: 2 },
+      { id: 'resistor', name: 'Resistor', category: 'Basic', icon: 'cpu', pins: 2 },
+      { id: 'capacitor', name: 'Capacitor', category: 'Basic', icon: 'cpu', pins: 2 },
+      { id: 'push-button', name: 'Push Button', category: 'Basic', icon: 'cpu', pins: 4 },
+      { id: 'buzzer', name: 'Buzzer', category: 'Basic', icon: 'cpu', pins: 2 },
+      { id: 'potentiometer', name: 'Potentiometer', category: 'Basic', icon: 'cpu', pins: 3 },
+      { id: '5v-supply', name: '5V Supply', category: 'Power', icon: 'cpu', pins: 1 },
+      { id: '3v3-supply', name: '3.3V Supply', category: 'Power', icon: 'cpu', pins: 1 },
+      { id: 'gnd', name: 'GND', category: 'Power', icon: 'cpu', pins: 1 },
     ];
-    setMessages(newMessages);
-    setInput("");
-  };
-  return /* @__PURE__ */ React.createElement("div", { className: "flex-1 flex overflow-hidden" }, /* @__PURE__ */ React.createElement("div", { className: "flex-1 flex flex-col bg-black/40" }, /* @__PURE__ */ React.createElement("div", { className: "flex-1 overflow-y-auto p-6 space-y-4 scrollbar-thin" }, messages.map((msg, i) => /* @__PURE__ */ React.createElement("div", { key: i, className: `flex ${msg.role === "user" ? "justify-end" : "justify-start"}` }, /* @__PURE__ */ React.createElement("div", { className: `max-w-md rounded-xl px-4 py-3 ${msg.role === "user" ? "bg-white/10 border border-white/20" : "glass border border-white/10"}` }, /* @__PURE__ */ React.createElement("p", { className: "text-xs text-gray-300 leading-relaxed" }, msg.content))))), /* @__PURE__ */ React.createElement("div", { className: "glass border-t border-white/10 p-4" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-3" }, /* @__PURE__ */ React.createElement(
-    "input",
-    {
-      type: "text",
-      value: input,
-      "aria-label": "Ask AI for help with your hardware design",
-      onChange: (e) => setInput(e.target.value),
-      onKeyPress: (e) => e.key === "Enter" && handleSend(),
-      placeholder: "Ask AI for help with your hardware design...",
-      className: "flex-1 bg-white/5 border border-white/10 rounded-lg px-4 py-2.5 text-xs text-white placeholder-gray-600 focus:outline-none focus:border-white/30"
+
+    // ── New Project Modal ─────────────────────────────────────────────────────
+    function NewProjectModal({ onClose, onCreate }) {
+      const [name, setName] = useState('');
+      const [description, setDescription] = useState('');
+      const [mode, setMode] = useState('manual');
+      const [platform, setPlatform] = useState('esp32');
+      const [powerSource, setPowerSource] = useState('usb');
+      const [loading, setLoading] = useState(false);
+      const [error, setError] = useState('');
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        if (!name.trim()) { setError('Project name is required'); return; }
+        setLoading(true);
+        setError('');
+        try {
+          await onCreate({ name: name.trim(), description, mode, targetPlatform: platform, powerSource });
+          onClose();
+        } catch (err) {
+          setError(err.message);
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      return (
+        <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="new-project-title">
+            <div className="modal-header">
+              <h2 id="new-project-title" style={{ fontSize: 16, fontWeight: 600 }}>New Hardware Project</h2>
+              <button className="btn-ghost btn" onClick={onClose} aria-label="Close"><Icon path={ICONS.x} size={18} /></button>
+            </div>
+            <form onSubmit={handleSubmit}>
+              <div className="modal-body">
+                {error && <div className="badge badge-error" style={{ marginBottom: 'var(--space-3)' }}>{error}</div>}
+                <div className="form-group">
+                  <label className="form-label" htmlFor="np-name">Project Name</label>
+                  <input id="np-name" className="input" value={name} onChange={e => setName(e.target.value)} placeholder="e.g., Smart Temperature Monitor" autoFocus />
+                </div>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="np-desc">Description</label>
+                  <textarea id="np-desc" className="input" rows="3" value={description} onChange={e => setDescription(e.target.value)} placeholder="Describe your project..." />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Design Mode</label>
+                  <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
+                    {['manual', 'ai_assisted', 'hybrid'].map(m => (
+                      <button key={m} type="button" className={`btn ${mode === m ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setMode(m)}>
+                        {m === 'ai_assisted' ? 'AI Assisted' : m === 'hybrid' ? 'AI + Manual' : 'Manual'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 'var(--space-3)' }}>
+                  <div className="form-group" style={{ flex: 1 }}>
+                    <label className="form-label" htmlFor="np-platform">Target Platform</label>
+                    <select id="np-platform" className="input" value={platform} onChange={e => setPlatform(e.target.value)}>
+                      <option value="esp32">ESP32</option>
+                      <option value="arduino">Arduino</option>
+                      <option value="generic">Generic Electronics</option>
+                    </select>
+                  </div>
+                  <div className="form-group" style={{ flex: 1 }}>
+                    <label className="form-label" htmlFor="np-power">Power Source</label>
+                    <select id="np-power" className="input" value={powerSource} onChange={e => setPowerSource(e.target.value)}>
+                      <option value="usb">USB</option>
+                      <option value="battery">Battery</option>
+                      <option value="external">External Supply</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={loading}>
+                  {loading ? 'Creating...' : 'Create Project'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      );
     }
-  ), /* @__PURE__ */ React.createElement(
-    "button",
-    {
-      onClick: handleSend,
-      className: "btn-primary px-4 py-2.5 rounded-lg text-xs font-semibold"
-    },
-    "Send"
-  )))), /* @__PURE__ */ React.createElement("div", { className: "w-72 glass border-l border-white/10 hidden lg:flex flex-col" }, /* @__PURE__ */ React.createElement("div", { className: "p-3 border-b border-white/10" }, /* @__PURE__ */ React.createElement("h3", { className: "text-[10px] font-semibold text-gray-500 tracking-widest uppercase" }, "AI Context")), /* @__PURE__ */ React.createElement("div", { className: "flex-1 overflow-y-auto p-4 space-y-4 scrollbar-thin" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "text-[10px] text-gray-500 tracking-wider uppercase" }, "Project"), /* @__PURE__ */ React.createElement("p", { className: "text-xs text-white mt-1" }, "Smart Temperature Monitor")), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "text-[10px] text-gray-500 tracking-wider uppercase" }, "Components"), /* @__PURE__ */ React.createElement("p", { className: "text-xs text-gray-400 mt-1" }, "6 components in design")), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "text-[10px] text-gray-500 tracking-wider uppercase" }, "Connections"), /* @__PURE__ */ React.createElement("p", { className: "text-xs text-gray-400 mt-1" }, "5 nets defined")), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "text-[10px] text-gray-500 tracking-wider uppercase" }, "Selected"), /* @__PURE__ */ React.createElement("p", { className: "text-xs text-gray-400 mt-1" }, "None")), /* @__PURE__ */ React.createElement("div", { className: "pt-4" }, /* @__PURE__ */ React.createElement("div", { className: "text-[10px] text-gray-500 tracking-wider uppercase mb-2" }, "Quick Actions"), /* @__PURE__ */ React.createElement("div", { className: "space-y-2" }, /* @__PURE__ */ React.createElement("button", { className: "btn-secondary w-full px-3 py-2 rounded text-[10px] font-medium text-left" }, "Suggest Components"), /* @__PURE__ */ React.createElement("button", { className: "btn-secondary w-full px-3 py-2 rounded text-[10px] font-medium text-left" }, "Review Connections"), /* @__PURE__ */ React.createElement("button", { className: "btn-secondary w-full px-3 py-2 rounded text-[10px] font-medium text-left" }, "Generate Firmware"))))));
-}
-function CreateProjectModal({ onClose, onCreate }) {
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [mode, setMode] = useState("ai_assisted");
-  const [platform, setPlatform] = useState("esp32");
-  const [powerSource, setPowerSource] = useState("usb");
-  const nameRef = useRef(null);
-  useEffect(() => {
-    if (nameRef.current) nameRef.current.focus();
-    const onKey = (e) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-  const handleCreate = () => {
-    if (!name.trim()) return;
-    onCreate({
-      id: "proj-" + Date.now(),
-      name,
-      description,
-      platform: platform === "esp32" ? "ESP32" : platform === "arduino" ? "Arduino" : "Generic",
-      mode: mode === "ai_assisted" ? "AI Assisted" : mode === "manual" ? "Manual" : "Hybrid",
-      components: 0,
-      revision: 1,
-      lastModified: "Just now",
-      status: "ready"
-    });
-    onClose();
-  };
-  return /* @__PURE__ */ React.createElement("div", { className: "fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm", role: "presentation", onClick: (e) => { if (e.target === e.currentTarget) onClose(); } }, /* @__PURE__ */ React.createElement("div", { className: "glass-strong rounded-2xl w-full max-w-lg mx-4 overflow-hidden slide-up", role: "dialog", "aria-modal": "true", "aria-labelledby": "hw-modal-title" }, /* @__PURE__ */ React.createElement("div", { className: "px-6 py-4 border-b border-white/10 flex items-center justify-between" }, /* @__PURE__ */ React.createElement("h2", { id: "hw-modal-title", className: "text-sm font-bold text-white" }, "Create Hardware Project"), /* @__PURE__ */ React.createElement("button", { onClick: onClose, className: "text-gray-500 hover:text-white transition-colors" }, /* @__PURE__ */ React.createElement("svg", { width: "18", height: "18", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "2", strokeLinecap: "round" }, /* @__PURE__ */ React.createElement("path", { d: "M18 6 6 18M6 6l12 12" })))), /* @__PURE__ */ React.createElement("div", { className: "p-6 space-y-5" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "text-[10px] text-gray-500 tracking-wider uppercase block mb-2" }, "Project Name"), /* @__PURE__ */ React.createElement(
-    "input",
-    {
-      ref: nameRef,
-      type: "text",
-      value: name,
-      onChange: (e) => setName(e.target.value),
-      placeholder: "e.g., Smart Temperature Monitor",
-      className: "w-full bg-white/5 border border-white/10 rounded-lg px-4 py-2.5 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-white/30"
+
+    // ── Project Card ──────────────────────────────────────────────────────────
+    function ProjectCard({ project, onOpen, onDelete }) {
+      const [deleting, setDeleting] = useState(false);
+      const handleDelete = async (e) => {
+        e.stopPropagation();
+        if (!confirm('Delete this project?')) return;
+        setDeleting(true);
+        try { await onDelete(project.id); } finally { setDeleting(false); }
+      };
+      const modeLabel = project.mode === 'ai_assisted' ? 'AI Assisted' : project.mode === 'hybrid' ? 'AI + Manual' : 'Manual';
+      const compCount = project.design?.components?.length || 0;
+      return (
+        <div className="card" style={{ padding: 'var(--space-4)', cursor: 'pointer', transition: 'border-color 150ms ease' }}
+          onClick={() => onOpen(project)}
+          onMouseEnter={e => e.currentTarget.style.borderColor = 'var(--color-accent)'}
+          onMouseLeave={e => e.currentTarget.style.borderColor = 'var(--color-border)'}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--space-2)' }}>
+            <div>
+              <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 'var(--space-1)' }}>{project.name}</h3>
+              <p style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>{project.description || 'No description'}</p>
+            </div>
+            <button className="btn-ghost btn" onClick={handleDelete} disabled={deleting} aria-label="Delete project" style={{ padding: 'var(--space-1)' }}>
+              <Icon path={ICONS.trash} size={14} />
+            </button>
+          </div>
+          <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+            <span className="badge badge-info">{project.targetPlatform || 'esp32'}</span>
+            <span className="badge badge-info">{modeLabel}</span>
+            <span className="badge badge-info">{compCount} components</span>
+            <span className="badge badge-info">Rev {project.revision || 1}</span>
+          </div>
+        </div>
+      );
     }
-  )), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "text-[10px] text-gray-500 tracking-wider uppercase block mb-2" }, "Description"), /* @__PURE__ */ React.createElement(
-    "textarea",
-    {
-      value: description,
-      onChange: (e) => setDescription(e.target.value),
-      placeholder: "Describe your hardware project...",
-      rows: 3,
-      className: "w-full bg-white/5 border border-white/10 rounded-lg px-4 py-2.5 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-white/30 resize-none"
+
+    // ── Overview Tab ──────────────────────────────────────────────────────────
+    function OverviewTab({ projects, loading, onOpenProject, onNewProject, onDeleteProject }) {
+      if (loading) {
+        return (
+          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
+            <div className="loading-spinner" />
+          </div>
+        );
+      }
+      if (!projects.length) {
+        return (
+          <div className="empty-state">
+            <div className="empty-state-icon"><Icon path={ICONS.cpu} size={48} /></div>
+            <div className="empty-state-title">No hardware projects yet</div>
+            <div className="empty-state-desc">Create your first IoT or electronics project to get started.</div>
+            <button className="btn btn-primary" style={{ marginTop: 'var(--space-4)' }} onClick={onNewProject}>
+              <Icon path={ICONS.plus} size={16} /> New Project
+            </button>
+          </div>
+        );
+      }
+      return (
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-5)' }}>
+            <div>
+              <h2 style={{ fontSize: 20, fontWeight: 700 }}>Projects</h2>
+              <p style={{ fontSize: 13, color: 'var(--color-text-muted)', marginTop: 'var(--space-1)' }}>{projects.length} project{projects.length !== 1 ? 's' : ''}</p>
+            </div>
+            <button className="btn btn-primary" onClick={onNewProject}>
+              <Icon path={ICONS.plus} size={16} /> New Project
+            </button>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 'var(--space-4)' }}>
+            {projects.map(p => (
+              <ProjectCard key={p.id} project={p} onOpen={onOpenProject} onDelete={onDeleteProject} />
+            ))}
+          </div>
+        </div>
+      );
     }
-  )), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "text-[10px] text-gray-500 tracking-wider uppercase block mb-2" }, "Design Mode"), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-3 gap-2" }, [
-    { id: "ai_assisted", label: "AI Assisted", desc: "AI generates design" },
-    { id: "manual", label: "Manual", desc: "You design everything" },
-    { id: "hybrid", label: "AI + Manual", desc: "AI suggests, you edit" }
-  ].map((m) => /* @__PURE__ */ React.createElement(
-    "button",
-    {
-      key: m.id,
-      onClick: () => setMode(m.id),
-      className: `p-3 rounded-lg border text-left transition-all ${mode === m.id ? "border-white/40 bg-white/10" : "border-white/10 bg-white/5 hover:border-white/20"}`
-    },
-    /* @__PURE__ */ React.createElement("div", { className: "text-xs font-semibold text-white" }, m.label),
-    /* @__PURE__ */ React.createElement("div", { className: "text-[10px] text-gray-500 mt-1" }, m.desc)
-  )))), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-2 gap-4" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "text-[10px] text-gray-500 tracking-wider uppercase block mb-2" }, "Target Platform"), /* @__PURE__ */ React.createElement(
-    "select",
-    {
-      value: platform,
-      onChange: (e) => setPlatform(e.target.value),
-      className: "w-full bg-white/5 border border-white/10 rounded-lg px-4 py-2.5 text-sm text-white focus:outline-none focus:border-white/30"
-    },
-    /* @__PURE__ */ React.createElement("option", { value: "esp32" }, "ESP32"),
-    /* @__PURE__ */ React.createElement("option", { value: "arduino" }, "Arduino"),
-    /* @__PURE__ */ React.createElement("option", { value: "generic" }, "Generic Electronics")
-  )), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "text-[10px] text-gray-500 tracking-wider uppercase block mb-2" }, "Power Source"), /* @__PURE__ */ React.createElement(
-    "select",
-    {
-      value: powerSource,
-      onChange: (e) => setPowerSource(e.target.value),
-      className: "w-full bg-white/5 border border-white/10 rounded-lg px-4 py-2.5 text-sm text-white focus:outline-none focus:border-white/30"
-    },
-    /* @__PURE__ */ React.createElement("option", { value: "usb" }, "USB"),
-    /* @__PURE__ */ React.createElement("option", { value: "battery" }, "Battery"),
-    /* @__PURE__ */ React.createElement("option", { value: "external" }, "External Supply")
-  )))), /* @__PURE__ */ React.createElement("div", { className: "px-6 py-4 border-t border-white/10 flex items-center justify-end gap-3" }, /* @__PURE__ */ React.createElement("button", { onClick: onClose, className: "btn-secondary px-4 py-2 rounded-lg text-xs font-medium" }, "Cancel"), /* @__PURE__ */ React.createElement(
-    "button",
-    {
-      onClick: handleCreate,
-      disabled: !name.trim(),
-      className: "btn-primary px-6 py-2 rounded-lg text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
-    },
-    "Create Project"
-  ))));
-}
-function App() {
-  const [activeTab, setActiveTab] = useState("overview");
-  const [projects, setProjects] = useState(PROJECTS);
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [selectedProject, setSelectedProject] = useState(null);
-  const handleCreateProject = (project) => {
-    setProjects([project, ...projects]);
-  };
-  const handleOpenProject = (project) => {
-    setSelectedProject(project);
-    setActiveTab("schematic");
-  };
-  return /* @__PURE__ */ React.createElement("div", { className: "h-screen w-screen flex flex-col overflow-hidden" }, /* @__PURE__ */ React.createElement("div", { className: "fixed inset-0 z-0" }, /* @__PURE__ */ React.createElement(
-    Dither,
-    {
-      waveColor: [0.5, 0.5, 0.5],
-      backgroundColor: [0, 0, 0],
-      disableAnimation: false,
-      enableMouseInteraction: true,
-      mouseRadius: 0.3,
-      colorNum: 4,
-      waveAmplitude: 0.3,
-      waveFrequency: 3,
-      waveSpeed: 0.05
+
+    // ── Schematic Editor ──────────────────────────────────────────────────────
+    function SchematicTab({ project, onSave, catalog }) {
+      const [components, setComponents] = useState(project.design?.components || []);
+      const [nets, setNets] = useState(project.design?.nets || []);
+      const [selectedId, setSelectedId] = useState(null);
+      const [saving, setSaving] = useState(false);
+      const canvasRef = useRef(null);
+
+      const selected = components.find(c => c.id === selectedId);
+
+      // Draw canvas
+      useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        const rect = canvas.getBoundingClientRect();
+        canvas.width = rect.width;
+        canvas.height = rect.height;
+        // Grid
+        ctx.strokeStyle = 'rgba(255,255,255,0.03)';
+        ctx.lineWidth = 1;
+        for (let x = 0; x < canvas.width; x += 20) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke(); }
+        for (let y = 0; y < canvas.height; y += 20) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke(); }
+        // Nets
+        nets.forEach(net => {
+          const conns = net.connections || [];
+          if (conns.length < 2) return;
+          ctx.strokeStyle = 'rgba(59,130,246,0.6)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          conns.forEach((conn, i) => {
+            const comp = components.find(c => c.id === conn.componentId);
+            if (!comp) return;
+            if (i === 0) ctx.moveTo(comp.x, comp.y);
+            else ctx.lineTo(comp.x, comp.y);
+          });
+          ctx.stroke();
+        });
+        // Components
+        components.forEach(comp => {
+          const isSelected = comp.id === selectedId;
+          ctx.fillStyle = isSelected ? 'rgba(59,130,246,0.2)' : 'rgba(39,39,42,0.8)';
+          ctx.strokeStyle = isSelected ? '#3b82f6' : '#3f3f46';
+          ctx.lineWidth = isSelected ? 2 : 1;
+          const w = 60, h = 40;
+          ctx.beginPath();
+          ctx.roundRect(comp.x - w/2, comp.y - h/2, w, h, 4);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#fafafa';
+          ctx.font = '10px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(comp.name || comp.type, comp.x, comp.y + 3);
+        });
+      }, [components, nets, selectedId]);
+
+      const addComponent = (type) => {
+        const cat = catalog.find(c => c.id === type);
+        if (!cat) return;
+        const id = `comp-${Date.now()}`;
+        const k = components.length;
+        const newComp = { id, type, name: cat.name, x: 150 + (k % 5) * 80, y: 150 + (k % 4) * 80, rotation: 0 };
+        setComponents([...components, newComp]);
+        setSelectedId(id);
+      };
+
+      const deleteSelected = () => {
+        if (!selectedId) return;
+        setComponents(components.filter(c => c.id !== selectedId));
+        setNets(nets.map(n => ({ ...n, connections: (n.connections || []).filter(c => c.componentId !== selectedId) })));
+        setSelectedId(null);
+      };
+
+      const handleCanvasClick = (e) => {
+        const rect = canvasRef.current.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        const clicked = components.find(c => Math.abs(c.x - x) < 30 && Math.abs(c.y - y) < 20);
+        setSelectedId(clicked ? clicked.id : null);
+      };
+
+      const handleSave = async () => {
+        setSaving(true);
+        try {
+          await onSave({ ...project, design: { ...project.design, components, nets } });
+        } finally {
+          setSaving(false);
+        }
+      };
+
+      const categories = ['Controller', 'Sensor', 'Display', 'Basic', 'Power'];
+
+      return (
+        <div className="schematic-layout">
+          <div className="schematic-sidebar">
+            <div style={{ padding: 'var(--space-3)', borderBottom: '1px solid var(--color-border)' }}>
+              <h3 style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--color-text-subtle)' }}>Components</h3>
+            </div>
+            <div style={{ flex: 1, overflow: 'auto' }}>
+              {categories.map(cat => (
+                <div key={cat}>
+                  <div className="component-category">{cat}</div>
+                  {catalog.filter(c => c.category === cat).map(c => (
+                    <button key={c.id} className="component-item" onClick={() => addComponent(c.id)}>
+                      <Icon path={ICONS.cpu} size={14} />
+                      <span>{c.name}</span>
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="schematic-canvas-wrap">
+            <canvas ref={canvasRef} onClick={handleCanvasClick} style={{ width: '100%', height: '100%', cursor: 'crosshair' }} aria-label="Schematic canvas" />
+            <div style={{ position: 'absolute', bottom: 'var(--space-3)', right: 'var(--space-3)', display: 'flex', gap: 'var(--space-2)' }}>
+              <button className="btn btn-secondary" onClick={deleteSelected} disabled={!selectedId}>
+                <Icon path={ICONS.trash} size={14} /> Delete
+              </button>
+              <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
+                <Icon path={ICONS.save} size={14} /> {saving ? 'Saving...' : 'Save'}
+              </button>
+            </div>
+          </div>
+          <div className="schematic-properties">
+            <div style={{ padding: 'var(--space-3)', borderBottom: '1px solid var(--color-border)' }}>
+              <h3 style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--color-text-subtle)' }}>Properties</h3>
+            </div>
+            <div style={{ flex: 1, overflow: 'auto', padding: 'var(--space-3)' }}>
+              {selected ? (
+                <>
+                  <div className="property-row">
+                    <span className="property-label">Component</span>
+                    <span className="property-value">{selected.name}</span>
+                  </div>
+                  <div className="property-row">
+                    <span className="property-label">Type</span>
+                    <span className="property-value">{selected.type}</span>
+                  </div>
+                  <div className="property-row">
+                    <span className="property-label">Position</span>
+                    <span className="property-value font-mono">X: {Math.round(selected.x)}, Y: {Math.round(selected.y)}</span>
+                  </div>
+                  <div className="property-row">
+                    <span className="property-label">Rotation</span>
+                    <span className="property-value">{selected.rotation || 0}°</span>
+                  </div>
+                </>
+              ) : (
+                <p style={{ fontSize: 12, color: 'var(--color-text-subtle)' }}>Select a component to view its properties.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      );
     }
-  )), /* @__PURE__ */ React.createElement("div", { className: "relative z-10 flex flex-col h-full" }, /* @__PURE__ */ React.createElement(Header, { onNewProject: () => setShowCreateModal(true) }), /* @__PURE__ */ React.createElement(TabBar, { activeTab, onTabChange: setActiveTab }), activeTab === "overview" && /* @__PURE__ */ React.createElement(
-    OverviewTab,
-    {
-      projects,
-      onOpenProject: handleOpenProject,
-      onNewProject: () => setShowCreateModal(true)
+
+    // ── Breadboard Tab ────────────────────────────────────────────────────────
+    function BreadboardTab({ project }) {
+      const components = project.design?.components || [];
+      return (
+        <div style={{ padding: 'var(--space-5)' }}>
+          <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 'var(--space-4)' }}>Breadboard</h2>
+          <div className="card" style={{ padding: 'var(--space-5)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 'var(--space-4)' }}>
+              <div>
+                <h3 style={{ fontSize: 14, fontWeight: 600 }}>Virtual Breadboard</h3>
+                <p style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 'var(--space-1)' }}>
+                  {components.length} component{components.length !== 1 ? 's' : ''} placed
+                </p>
+              </div>
+            </div>
+            {components.length === 0 ? (
+              <div className="empty-state" style={{ padding: 'var(--space-6)' }}>
+                <div className="empty-state-title">No components yet</div>
+                <div className="empty-state-desc">Add components in the Schematic tab to see them on the breadboard.</div>
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 'var(--space-3)' }}>
+                {components.map(comp => (
+                  <div key={comp.id} className="card" style={{ padding: 'var(--space-3)', textAlign: 'center' }}>
+                    <div style={{ width: 48, height: 48, margin: '0 auto var(--var(--space-2)', background: 'var(--color-surface-2)', borderRadius: 'var(--radius-md)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <Icon path={ICONS.cpu} size={24} />
+                    </div>
+                    <div style={{ fontSize: 12, fontWeight: 500 }}>{comp.name}</div>
+                    <div style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>{comp.type}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      );
     }
-  ), activeTab === "schematic" && /* @__PURE__ */ React.createElement(SchematicTab, null), activeTab === "breadboard" && /* @__PURE__ */ React.createElement(BreadboardTab, null), activeTab === "ai" && /* @__PURE__ */ React.createElement(AITab, null)), showCreateModal && /* @__PURE__ */ React.createElement(
-    CreateProjectModal,
-    {
-      onClose: () => setShowCreateModal(false),
-      onCreate: handleCreateProject
+
+    // ── AI Tab ────────────────────────────────────────────────────────────────
+    function AITab({ project, onApply }) {
+      const [prompt, setPrompt] = useState('');
+      const [proposal, setProposal] = useState(null);
+      const [loading, setLoading] = useState(false);
+      const [error, setError] = useState('');
+
+      const handlePropose = async () => {
+        if (!prompt.trim()) return;
+        setLoading(true);
+        setError('');
+        try {
+          const res = await api.propose(project.id, prompt);
+          setProposal(res.proposal);
+        } catch (err) {
+          setError(err.message);
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      const handleApply = async () => {
+        if (!proposal) return;
+        setLoading(true);
+        setError('');
+        try {
+          await onApply(project.id, proposal);
+          setProposal(null);
+          setPrompt('');
+        } catch (err) {
+          setError(err.message);
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      return (
+        <div style={{ padding: 'var(--space-5)', maxWidth: 640 }}>
+          <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 'var(--space-4)' }}>AI Assistant</h2>
+          <div className="card" style={{ padding: 'var(--space-4)', marginBottom: 'var(--space-4)' }}>
+            <label className="form-label" htmlFor="ai-prompt">Describe what you want to build or modify</label>
+            <textarea id="ai-prompt" className="input" rows="3" value={prompt} onChange={e => setPrompt(e.target.value)} placeholder="e.g., Add a DHT22 temperature sensor connected to GPIO4..." style={{ marginBottom: 'var(--space-3)' }} />
+            <button className="btn btn-primary" onClick={handlePropose} disabled={loading || !prompt.trim()}>
+              <Icon path={ICONS.zap} size={14} /> {loading ? 'Generating...' : 'Generate Proposal'}
+            </button>
+          </div>
+          {error && <div className="badge badge-error" style={{ marginBottom: 'var(--space-3)' }}>{error}</div>}
+          {proposal && (
+            <div className="card" style={{ padding: 'var(--space-4)' }}>
+              <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 'var(--space-3)' }}>Proposal</h3>
+              <div style={{ fontSize: 13, color: 'var(--color-text-muted)', marginBottom: 'var(--space-3)' }}>
+                <p><strong>Components:</strong> {proposal.components?.length || 0}</p>
+                <p><strong>Connections:</strong> {proposal.connections?.length || 0}</p>
+                <p><strong>Assumptions:</strong> {proposal.assumptions?.join(', ') || 'None'}</p>
+                {proposal.warnings?.length > 0 && <p style={{ color: 'var(--color-warning)' }}><strong>Warnings:</strong> {proposal.warnings.join(', ')}</p>}
+              </div>
+              <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
+                <button className="btn btn-primary" onClick={handleApply} disabled={loading}>
+                  <Icon path={ICONS.check} size={14} /> Apply
+                </button>
+                <button className="btn btn-secondary" onClick={() => setProposal(null)}>Reject</button>
+              </div>
+            </div>
+          )}
+        </div>
+      );
     }
-  ));
-}
-const root = createRoot(document.getElementById("root"));
-root.render(/* @__PURE__ */ React.createElement(App, null));
+
+    // ── Main App ──────────────────────────────────────────────────────────────
+    function App() {
+      const [projects, setProjects] = useState([]);
+      const [currentProject, setCurrentProject] = useState(null);
+      const [activeTab, setActiveTab] = useState('overview');
+      const [loading, setLoading] = useState(true);
+      const [showNewProject, setShowNewProject] = useState(false);
+      const [catalog, setCatalog] = useState(FALLBACK_CATALOG);
+      const { toasts, add: toast } = useToast();
+
+      // Load projects + catalog on mount
+      useEffect(() => {
+        Promise.all([
+          api.getProjects().catch(() => ({ projects: [] })),
+          api.getComponents().catch(() => ({ components: FALLBACK_CATALOG })),
+        ]).then(([projRes, catRes]) => {
+          setProjects(projRes.projects || []);
+          setCatalog(catRes.components || FALLBACK_CATALOG);
+          setLoading(false);
+        });
+      }, []);
+
+      const handleCreateProject = async (data) => {
+        const res = await api.createProject(data);
+        setProjects([res.project, ...projects]);
+        toast('Project created', 'success');
+        return res.project;
+      };
+
+      const handleOpenProject = (project) => {
+        setCurrentProject(project);
+        setActiveTab('schematic');
+      };
+
+      const handleDeleteProject = async (id) => {
+        await api.deleteProject(id);
+        setProjects(projects.filter(p => p.id !== id));
+        toast('Project deleted', 'success');
+      };
+
+      const handleSaveProject = async (updated) => {
+        const res = await api.updateProject(updated.id, { design: updated.design });
+        setCurrentProject(res.project);
+        setProjects(projects.map(p => p.id === res.project.id ? res.project : p));
+        toast('Project saved', 'success');
+      };
+
+      const handleApplyAI = async (projectId, proposal) => {
+        // Stub: just save the proposal as a new revision
+        toast('AI integration coming soon', 'info');
+      };
+
+      const tabs = [
+        { id: 'overview', label: 'Overview' },
+        { id: 'schematic', label: 'Schematic' },
+        { id: 'breadboard', label: 'Breadboard' },
+        { id: 'ai', label: 'AI' },
+      ];
+
+      return (
+        <>
+          <DitherBackground />
+          <div className="app-shell">
+            <header className="app-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                <Icon path={ICONS.cpu} size={20} />
+                <span style={{ fontSize: 14, fontWeight: 600 }}>Hardware Lab</span>
+              </div>
+              {currentProject && (
+                <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+                  <span style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>{currentProject.name}</span>
+                  <button className="btn btn-secondary" onClick={() => { setCurrentProject(null); setActiveTab('overview'); }}>
+                    ← Back
+                  </button>
+                </div>
+              )}
+            </header>
+            {currentProject && (
+              <nav className="tab-bar" role="tablist" aria-label="Project views">
+                {tabs.map(tab => (
+                  <button key={tab.id} role="tab" aria-selected={activeTab === tab.id}
+                    className={`tab ${activeTab === tab.id ? 'tab-active' : ''}`}
+                    onClick={() => setActiveTab(tab.id)}>
+                    {tab.label}
+                  </button>
+                ))}
+              </nav>
+            )}
+            <main className="app-main">
+              <div className="app-content">
+                {loading ? (
+                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
+                    <div className="loading-spinner" />
+                  </div>
+                ) : !currentProject ? (
+                  <OverviewTab
+                    projects={projects}
+                    loading={loading}
+                    onOpenProject={handleOpenProject}
+                    onNewProject={() => setShowNewProject(true)}
+                    onDeleteProject={handleDeleteProject}
+                  />
+                ) : activeTab === 'schematic' ? (
+                  <SchematicTab project={currentProject} onSave={handleSaveProject} catalog={catalog} />
+                ) : activeTab === 'breadboard' ? (
+                  <BreadboardTab project={currentProject} />
+                ) : activeTab === 'ai' ? (
+                  <AITab project={currentProject} onApply={handleApplyAI} />
+                ) : (
+                  <OverviewTab
+                    projects={projects}
+                    loading={loading}
+                    onOpenProject={handleOpenProject}
+                    onNewProject={() => setShowNewProject(true)}
+                    onDeleteProject={handleDeleteProject}
+                  />
+                )}
+              </div>
+            </main>
+          </div>
+          {showNewProject && (
+            <NewProjectModal
+              onClose={() => setShowNewProject(false)}
+              onCreate={handleCreateProject}
+            />
+          )}
+          <ToastContainer toasts={toasts} />
+        </>
+      );
+    }
+
+    // ── Mount ─────────────────────────────────────────────────────────────────
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
   </script>
 </body>
 </html>
