@@ -27,6 +27,7 @@ const {
 const labManagerRoutes = require('./lab-manager/routes');
 const manager = require('./lab-manager/manager');
 const attackerRoutes = require('./attacker/routes');
+const hardwareRoutes = require('./hardware');
 const attackerManager = require('./attacker/manager');
 const mountConsoleProxy = require('./attacker/proxy');
 const { pingDocker } = require('./lab-manager/docker');
@@ -87,7 +88,7 @@ app.use(express.json({ limit: '64kb' }));
 // the documented twin. HSTS is deliberately Caddy-only: emitting it over
 // plain-http localhost would pin HTTPS and break local dev.
 app.disable('x-powered-by'); // don't advertise the stack
-const CSP_POLICY = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://unpkg.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' blob: https://*.supabase.co wss://*.supabase.co https://challenges.cloudflare.com https://static.cloudflareinsights.com; worker-src 'self' blob:; frame-src 'self' https://challenges.cloudflare.com; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'";
+const CSP_POLICY = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://unpkg.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' blob: https://unpkg.com https://*.supabase.co wss://*.supabase.co https://challenges.cloudflare.com https://static.cloudflareinsights.com; worker-src 'self' blob:; frame-src 'self' https://challenges.cloudflare.com; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'";
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN'); // console is iframed same-origin; blocks cross-origin clickjacking
@@ -2573,6 +2574,7 @@ app.post('/api/admin/backfill-mastery', async (req, res) => {
 // Lab instance lifecycle (launch/status/extend/terminate). Mounted before the
 // submit route below and before static — all under /api/labs.
 app.use('/api/labs', labManagerRoutes(resolveUserId, { SUPABASE_URL, SERVICE_KEY }));
+app.use('/api/hardware', hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_KEY }));
 
 // Lab proxy: routes browser requests through the platform to lab containers.
 // This makes labs accessible behind CGNAT/tunnels — the browser hits the tunnel,

@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hardware Lab — ZAP-LABS</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚡</text></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -286,9 +287,13 @@
         const resize = () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight; };
         resize();
         window.addEventListener('resize', resize);
-        // Simple animated dither pattern
         let frame;
+        let lastTime = 0;
         const draw = (t) => {
+          frame = requestAnimationFrame(draw);
+          // Throttle to ~15fps — the dither is decorative, not interactive
+          if (t - lastTime < 66) return;
+          lastTime = t;
           ctx.fillStyle = '#09090b';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           const size = 4;
@@ -301,7 +306,6 @@
               }
             }
           }
-          frame = requestAnimationFrame(draw);
         };
         frame = requestAnimationFrame(draw);
         return () => { cancelAnimationFrame(frame); window.removeEventListener('resize', resize); };
