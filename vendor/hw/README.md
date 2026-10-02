@@ -26,6 +26,7 @@ Pinned versions (all verified working together — upgrade with care):
 | barba.umd.js | @barba/core@2.10.3 | UMD dist copy (`dist/barba.umd.js`), sourceMappingURL stripped; sets `window.barba`; page-transition entrance/choreography on hardware-lab.html |
 | gsap.min.js | gsap@3.15.0 | UMD dist (`dist/gsap.min.js`), sourcemap stripped; sets `window.gsap` |
 | SplitText.min.js | gsap@3.15.0/SplitText | UMD plugin (`dist/SplitText.min.js`), sourcemap stripped; free since GSAP 3.13; registers into `window.gsap`; used by the SplitText hero/text component |
+| ScrollTrigger.min.js | gsap@3.15.0/ScrollTrigger | UMD plugin (`dist/ScrollTrigger.min.js`), sourcemap stripped; powers the dashboard scroll reveals |
 
 How they were produced: `https://esm.sh/<pkg>?bundle&external=…`
 (per-file externals above), then `sourceMappingURL` comment lines stripped
