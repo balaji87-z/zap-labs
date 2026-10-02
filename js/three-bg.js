@@ -1393,6 +1393,11 @@ export class DeckScene {
       if (f.slowSeconds >= 3) {
         f.degraded = true;
         this.scene.remove(this.shards);
+        // Shed the real costs too: the fullscreen bloom pass is the single
+        // most expensive draw, and a lower pixel ratio cuts fill rate.
+        // Direct render at 1x looks near-identical behind page content.
+        this.bloomOK = false;
+        try { this.renderer.setPixelRatio(1); } catch { /* noop */ }
       }
     }
   }

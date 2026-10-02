@@ -191,13 +191,24 @@ class SPA {
     // Remove the HTML fallback so it never overlaps with SPA content
     document.getElementById('initFallback')?.remove();
     logger.info('SPA initializing');
-    // Each step is individually guarded — one failure never blocks the rest.
-    try { await this.initBackground(); } catch(e) { console.warn('[spa] initBackground:', e); }
-    try { await this.checkAuth(); } catch(e) { console.warn('[spa] checkAuth:', e); }
-    try { await this.loadCatalog(); } catch(e) { console.warn('[spa] loadCatalog:', e); }
-    try { await this.loadUserProfile(); } catch(e) { console.warn('[spa] loadUserProfile:', e); }
-    try { await this.loadDaily(); } catch(e) { console.warn('[spa] loadDaily:', e); }
-    try { await this.loadQuizScores(); } catch(e) { console.warn('[spa] loadQuizScores:', e); }
+    // Independent steps run concurrently — sequential awaits here added every
+    // round trip to time-to-interactive. Each step stays individually guarded.
+    const settle = async (steps) => {
+      const results = await Promise.allSettled(steps.map((s) => s.fn()));
+      results.forEach((r, i) => {
+        if (r.status === 'rejected') console.warn(`[spa] ${steps[i].name}:`, r.reason);
+      });
+    };
+    await settle([
+      { name: 'initBackground', fn: () => this.initBackground() },
+      { name: 'checkAuth', fn: () => this.checkAuth() },
+    ]);
+    await settle([
+      { name: 'loadCatalog', fn: () => this.loadCatalog() },
+      { name: 'loadUserProfile', fn: () => this.loadUserProfile() },
+      { name: 'loadDaily', fn: () => this.loadDaily() },
+      { name: 'loadQuizScores', fn: () => this.loadQuizScores() },
+    ]);
     try { this.renderNotifDropdown(); } catch(e) { console.warn('[spa] renderNotifDropdown:', e); }
     try { this.setupNavigation(); } catch(e) { console.warn('[spa] setupNavigation:', e); }
     try { this.setupTilt(); } catch(e) { console.warn('[spa] setupTilt:', e); }
@@ -1167,13 +1178,11 @@ class SPA {
   // category view instead of an expanded card).
   // ================================================================
   async renderLabs(container) {
-    // All labs views (catalog/categories/category/machines) derive pwned
-    // state from this.progress — ensure it is loaded (freshness-cached like
-    // renderDashboard) so cold boots straight to #/labs* render correctly.
-    if (!this._isFresh('labs-progress', 5000)) {
-      await this.loadProgress();
-      this._markFetched('labs-progress');
-    }
+    // Paint immediately from cached progress so the page appears in the same
+    // frame as the navigation; refresh the pwned count when fresh data lands.
+    const progressReady = !this._isFresh('labs-progress', 5000)
+      ? this.loadProgress().then(() => this._markFetched('labs-progress'))
+      : null;
     if (this.currentPage !== 'labs') return;
     const pwned = this.progress.filter(p => p.status === 'completed').length;
     const seg = this.labCatFromHash();
@@ -1191,7 +1200,7 @@ class SPA {
         <header class="deck-section labs-brief" data-nav="BRIEF" data-depth="1">
           <div class="glitch-title" data-text="// MISSION CATALOG">// MISSION CATALOG</div>
           <h1 class="hero-name">Security Labs</h1>
-          <p class="hero-meta"><span class="meta-chip"><b>${LABS.length}</b> targets</span><span class="meta-sep" aria-hidden="true">//</span><span class="meta-chip"><b>${pwned}</b> pwned</span><span class="meta-sep" aria-hidden="true">//</span><span class="meta-chip">difficulty chosen at launch</span></p>
+          <p class="hero-meta"><span class="meta-chip"><b>${LABS.length}</b> targets</span><span class="meta-sep" aria-hidden="true">//</span><span class="meta-chip"><b id="labsPwnedCount">${pwned}</b> pwned</span><span class="meta-sep" aria-hidden="true">//</span><span class="meta-chip">difficulty chosen at launch</span></p>
         </header>
 
         ${view === 'catalog' ? this.labsCatalogHTML(pwned) : ''}
@@ -1209,6 +1218,14 @@ class SPA {
       // New view → start at the top (instant under reduced motion).
       const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
+      // Fresh progress landed after paint — correct the pwned count in place.
+      if (progressReady) {
+        progressReady.then(() => {
+          if (this.currentPage !== 'labs') return;
+          const el = container.querySelector('#labsPwnedCount');
+          if (el) el.textContent = String(this.progress.filter(p => p.status === 'completed').length);
+        });
+      }
     });
   }
 
@@ -1469,35 +1486,32 @@ class SPA {
     // (including its 200ms close fade, or a rapid double-click) is ignored
     // instead of stacking a duplicate overlay + backdrop + listeners.
     if (document.querySelector('.launch-overlay')) return;
-    // Walkthrough/unlock UI needs wallet + per-level solved state, which are
-    // only guaranteed after Dashboard/a labs view ran. Ensure both (cached).
+    // Paint the modal shell FIRST (same frame as the click) so ENGAGE feels
+    // instant. Progress/wallet fill in just below, in parallel, and patch the
+    // per-level + walkthrough rows when they land.
+    const dataReady = [];
     if (!this._isFresh('labs-progress', 5000)) {
-      await this.loadProgress();
-      this._markFetched('labs-progress');
+      dataReady.push(this.loadProgress().then(() => this._markFetched('labs-progress')));
     }
     if (!this._isFresh('launch-wallet', 5000)) {
-      await this.loadWallet();
-      this._markFetched('launch-wallet');
+      dataReady.push(this.loadWallet().then(() => this._markFetched('launch-wallet')));
     }
     let selected = ['low', 'medium', 'high'].includes(this.securityLevel) ? this.securityLevel : 'low';
     // Per-level state for this lab: which levels are already solved, and the points
     // each level is worth (low/medium = 3, high = the remainder). A pre-per-level
     // "completed" row (no levels recorded) counts as all three done.
-    const prog = this.progress.find(p => p.lab_id === lab.id);
-    const solvedLevels = new Set(
-      Array.isArray(prog?.levels) && prog.levels.length ? prog.levels
-      : (prog?.status === 'completed' ? ['low', 'medium', 'high'] : [])
-    );
-    // Points come from the server catalog so the displayed per-level values can't
-    // drift from what the server actually awards. `high` is the remainder.
+    // NOTE: computed inside paintMeta() so the shell can render before data arrives.
     const totalPts = this.labPoints(lab);
     const hasContainer = this.labHasContainer(lab.id);
     const levelPts = { low: 3, medium: 3, high: Math.max(0, totalPts - 6) };
-    // Walkthrough is gated behind a coin unlock (per lab, one-time). Reflect ownership +
-    // balance in the intel section.
-    const walkOwned = this.walletUnlocked(lab.id);
-    const walkCoins = this.wallet?.coins;
-    const walkLabel = walkOwned ? 'Full walkthrough' : `Unlock walkthrough (${WALKTHROUGH_COST} coins)`;
+    const solvedFor = () => {
+      const prog = this.progress.find(p => p.lab_id === lab.id);
+      return new Set(
+        Array.isArray(prog?.levels) && prog.levels.length ? prog.levels
+        : (prog?.status === 'completed' ? ['low', 'medium', 'high'] : [])
+      );
+    };
+    const walkLabelFor = (owned) => owned ? 'Full walkthrough' : `Unlock walkthrough (${WALKTHROUGH_COST} coins)`;
     const modName = (MODULES.find(m => m.id === lab.module)?.name || lab.module || '').toUpperCase();
     const overlay = document.createElement('div');
     overlay.className = 'launch-overlay';
@@ -1544,8 +1558,8 @@ class SPA {
             const isImp = l === 'impossible';
             const s = isImp ? (lab.security.impossible || { label: 'Secure reference build' }) : lab.security[l];
             const c = SECURITY_DESCRIPTIONS[l].color;
-            const solved = !isImp && solvedLevels.has(l);
-            const foot = isImp ? 'study · no flag' : (solved ? 'solved ✓' : `+${levelPts[l]} pts`);
+            const solved = false; // patched by paintMeta() once progress lands
+            const foot = isImp ? 'study · no flag' : `+${levelPts[l]} pts`;
             return `<button class="launch-level ${l === selected ? 'sel' : ''} ${solved ? 'solved' : ''} ${isImp ? 'impossible' : ''}" data-level="${l}" role="radio" aria-checked="${l === selected}">
               <span class="launch-level-name" style="color:${c}">${l.toUpperCase()}</span>
               <span class="launch-level-desc">${escHtml(s?.label || '')}</span>
@@ -1580,9 +1594,9 @@ class SPA {
               <ol class="intel-hints" id="intelHints"></ol>
               <div class="intel-actions">
                 <button class="hud-btn" id="hintBtn" type="button">Show a hint</button>
-                <button class="hud-btn" id="walkBtn" type="button">${walkLabel}</button>
+                <button class="hud-btn" id="walkBtn" type="button">${walkLabelFor(this.walletUnlocked(lab.id))}</button>
               </div>
-              <p class="intel-coins" id="intelCoins">Balance: <b>${walkCoins ?? '—'}</b> ZAP coins${walkOwned ? ' · walkthrough owned ✓' : ''}</p>
+              <p class="intel-coins" id="intelCoins">Balance: <b>${this.wallet?.coins ?? '—'}</b> ZAP coins${this.walletUnlocked(lab.id) ? ' · walkthrough owned ✓' : ''}</p>
             </section>
             <section data-spage="walkthrough" hidden>
               <div class="intel-walk" id="intelWalk" hidden></div>
@@ -1728,7 +1742,7 @@ class SPA {
       else hintBtn.textContent = `Show hint ${hintsShown + 1} of ${hints.length}`;
     });
     let walkLoaded = false;
-    let walkOwnedNow = walkOwned;
+    let walkOwnedNow = this.walletUnlocked(lab.id);
     const coinsEl = overlay.querySelector('#intelCoins');
     const paintBalance = () => {
       coinsEl.innerHTML = `Balance: <b>${this.wallet?.coins ?? '—'}</b> ZAP coins${walkOwnedNow ? ' · walkthrough owned ✓' : ''}`;
@@ -1751,7 +1765,7 @@ class SPA {
       } catch {
         walkEl.innerHTML = '<p class="intel-empty">Walkthrough not available for this lab yet.</p>';
         walkEl.hidden = false;
-        walkBtn.disabled = false; walkBtn.textContent = walkOwnedNow ? 'Full walkthrough' : walkLabel;
+        walkBtn.disabled = false; walkBtn.textContent = walkOwnedNow ? 'Full walkthrough' : walkLabelFor(walkOwnedNow);
       }
     };
     walkBtn.addEventListener('click', async () => {
@@ -1776,13 +1790,13 @@ class SPA {
           await fetchAndShow();
         } else if (res.status === 402 || data.insufficient) {
           if (typeof data.coins === 'number') { this.wallet.coins = data.coins; paintBalance(); this.updateCoinHud(); }
-          walkBtn.disabled = false; walkBtn.textContent = walkLabel;
+          walkBtn.disabled = false; walkBtn.textContent = walkLabelFor(false);
           this.notifications.show(data.error || 'Not enough coins.', 'error', 4000);
         } else {
           throw new Error(data.error || 'unlock failed');
         }
       } catch {
-        walkBtn.disabled = false; walkBtn.textContent = walkLabel;
+        walkBtn.disabled = false; walkBtn.textContent = walkLabelFor(false);
         this.notifications.show('Could not unlock — is the server running and configured?', 'error', 4000);
       }
     });
@@ -2216,6 +2230,29 @@ class SPA {
       document.body.classList.add('modal-open');
       input.focus();
     });
+
+    // Patch per-level solved marks + walkthrough state once the background
+    // data lands. No-op if the modal closed first.
+    if (dataReady.length) {
+      Promise.allSettled(dataReady).then(() => {
+        if (!overlay.isConnected) return;
+        const solved = solvedFor();
+        overlay.querySelectorAll('.launch-level[data-level]').forEach((btn) => {
+          const l = btn.dataset.level;
+          if (l === 'impossible') return;
+          if (solved.has(l)) {
+            btn.classList.add('solved');
+            const prot = btn.querySelector('.launch-level-prot');
+            if (prot) prot.textContent = 'solved ✓';
+          }
+        });
+        walkOwnedNow = this.walletUnlocked(lab.id);
+        // Don't clobber an in-flight walkthrough fetch ('Loading…') or a
+        // shown walkthrough ('Hide walkthrough').
+        if (!walkLoaded && !walkBtn.disabled) walkBtn.textContent = walkLabelFor(walkOwnedNow);
+        paintBalance();
+      });
+    }
   }
 
   // Validate a captured flag through the control plane. On success the server

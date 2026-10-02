@@ -35,8 +35,11 @@ function statusColor(status) {
   return 0x00D9FF;
 }
 
-export function createRangeScene(canvas, opts = {}) {
+export async function createRangeScene(canvas, opts = {}) {
   const mobile = !!opts.mobile;
+  // Frame yields split the world build into sub-50ms tasks (no 300ms+ long
+  // task on load). setTimeout — not rAF — so a background tab still builds.
+  const frame = () => new Promise((r) => setTimeout(r, 0));
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.25 : 2));
   renderer.setClearColor(0x03070d, 1);
@@ -80,6 +83,7 @@ export function createRangeScene(canvas, opts = {}) {
 
   // Procedural detail kit: synthetic env map for the PBR materials,
   // canvas textures, and scrolling chase-light materials.
+  await frame();
   const detail = createDetailKit(renderer, scene);
   const anim = []; // per-frame detail updaters: fn(dt, t)
   // distance-faded labels: sprites near the lens fade out so flythroughs
@@ -177,6 +181,7 @@ export function createRangeScene(canvas, opts = {}) {
   scene.add(blocks, wins);
 
   // ---- sector 0: boot core (wireframe icosahedron + rings + glow) ----
+  await frame();
   const core = new THREE.Group();
   core.position.set(0, 4, 0);
   const coreWire = new THREE.LineSegments(
@@ -311,6 +316,7 @@ export function createRangeScene(canvas, opts = {}) {
   }
 
   // ---- sector 1: gate arch ----
+  await frame();
   const gateMat = new THREE.MeshStandardMaterial({ color: 0x0c1826, roughness: 0.4, metalness: 0.85 });
   const gateEdge = new THREE.LineBasicMaterial({ color: 0x00d9ff, transparent: true, opacity: 0.8 });
   for (const sx of [-9, 9]) {
@@ -359,6 +365,7 @@ export function createRangeScene(canvas, opts = {}) {
   }
 
   // ---- sector 2: network graph ----
+  await frame();
   const netGroup = new THREE.Group();
   scene.add(netGroup);
   const nodeById = {};
@@ -426,6 +433,7 @@ export function createRangeScene(canvas, opts = {}) {
   netGroup.add(discs);
 
   // ---- sector 3: attack chain pillars + path ----
+  await frame();
   const CHAIN = CHAIN_STAGES.map((name, i) => ({ name, x: -20 + i * 8, z: -196 - Math.abs(i - 2.5) * 4 }));
   const chainGroup = new THREE.Group();
   scene.add(chainGroup);
@@ -478,6 +486,7 @@ export function createRangeScene(canvas, opts = {}) {
   scene.add(chainPackets);
 
   // ---- sector 5: lab monoliths (real MODULES data bound by journey.js) ----
+  await frame();
   const labGroup = new THREE.Group();
   labGroup.position.set(0, 0, -290);
   scene.add(labGroup);
@@ -548,6 +557,7 @@ export function createRangeScene(canvas, opts = {}) {
   anim.push((dt, t) => { tipMat.opacity = 0.6 + Math.abs(Math.sin(t * 2.2)) * 0.4; });
 
   // ---- sector 7: defense streams + alert beacon ----
+  await frame();
   const defenseGroup = new THREE.Group();
   defenseGroup.position.set(0, 0, -370);
   scene.add(defenseGroup);
@@ -655,6 +665,7 @@ export function createRangeScene(canvas, opts = {}) {
   }
 
   // ---- sector 9: finale gate ----
+  await frame();
   const gate = new THREE.Mesh(
     new THREE.TorusGeometry(15, 0.55, 14, 90),
     new THREE.MeshBasicMaterial({ color: 0x00d9ff, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false })
@@ -772,6 +783,12 @@ export function createRangeScene(canvas, opts = {}) {
     if (post) post.resize();
   }
   window.addEventListener('resize', resize);
+  // When quality is low, render on demand: scroll/mouse/touch/wheel.
+  const triggerRender = () => { if (qualityLow) renderNeeded = true; };
+  window.addEventListener('scroll', triggerRender, { passive: true });
+  window.addEventListener('mousemove', triggerRender, { passive: true });
+  window.addEventListener('touchmove', triggerRender, { passive: true });
+  window.addEventListener('wheel', triggerRender, { passive: true });
   resize();
 
   const raycaster = new THREE.Raycaster();
@@ -784,9 +801,19 @@ export function createRangeScene(canvas, opts = {}) {
     return hits.length ? hits[0].object : null;
   }
 
-  function tick() {
+  let qualityLow = false;
+  let lastFrameTime = 0;
+  let renderNeeded = true;
+
+  function tick(now) {
     if (!running) return;
     rafId = requestAnimationFrame(tick);
+    // When quality is low, only render on demand (scroll/mouse) —
+    // the scene is too complex for this GPU and continuous rendering
+    // blocks the main thread (~2.4s/4s measured).
+    if (qualityLow && !renderNeeded) return;
+    renderNeeded = false;
+    lastFrameTime = now;
     const dt = Math.min(clock.getDelta(), 0.05);
     const t = frozen ? 0 : clock.elapsedTime;
 
@@ -927,6 +954,8 @@ export function createRangeScene(canvas, opts = {}) {
       fovKick = Math.max(fovKick, 0.55);
     },
     setQuality(q) {
+      qualityLow = q === 'low';
+      renderNeeded = true; // render at least one frame at the new quality
       shakeAmp = q === 'low' ? 0 : 1;
       if (post) post.setQuality(q);
     },
