@@ -12,6 +12,8 @@
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="/vendor/hw/tailwind-browser.js"></script>
   <script src="/vendor/hw/barba.umd.js"></script>
+  <script src="/vendor/hw/gsap.min.js"></script>
+  <script src="/vendor/hw/SplitText.min.js"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { height: 100%; overflow: hidden; }
@@ -407,6 +409,63 @@
     /* ── Dither background ── */
     .dither-container { width: 100%; height: 100%; position: relative; display: block; }
 
+    /* ── Text animations (SplitText / ShinyText / GradientText) ── */
+    .split-parent { display: inline-block; }
+    .split-char, .split-word { display: inline-block; will-change: transform, opacity; }
+    .shiny-text {
+      background: linear-gradient(100deg, var(--shine-base) 0%, var(--shine-base) 40%, var(--shine-peak) 50%, var(--shine-base) 60%, var(--shine-base) 100%);
+      background-size: 200% auto;
+      -webkit-background-clip: text; background-clip: text;
+      -webkit-text-fill-color: transparent; color: transparent;
+      animation: shine var(--shine-speed, 3s) linear infinite;
+    }
+    @keyframes shine { from { background-position: 150% center; } to { background-position: -50% center; } }
+    .gradient-text {
+      background-size: 300% 100%;
+      -webkit-background-clip: text; background-clip: text;
+      -webkit-text-fill-color: transparent; color: transparent;
+      animation: gradientSweep var(--gt-speed, 6s) linear infinite;
+    }
+    @keyframes gradientSweep { from { background-position: 0% 50%; } to { background-position: 300% 50%; } }
+
+    /* ── Spotlight card ── */
+    .spotlight-card { position: relative; overflow: hidden; }
+    .spotlight-layer {
+      position: absolute; inset: 0; pointer-events: none;
+      transition: opacity var(--dur-slow) var(--ease-out);
+    }
+
+    /* ── Project dashboard (in-project Overview) ── */
+    .po-hero { margin-bottom: var(--space-5); }
+    .po-kicker { font-size: 10px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; }
+    .po-title { font-size: 28px; font-weight: 700; line-height: 1.2; margin: var(--space-2) 0; }
+    .po-desc { font-size: 13px; color: var(--color-text-muted); max-width: 640px; margin-bottom: var(--space-4); }
+    .po-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+    .po-badges { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+    .po-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-4); margin-bottom: var(--space-4); }
+    .po-stat { padding: var(--space-4); }
+    .po-stat-label { display: block; font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-text-subtle); margin-bottom: var(--space-2); }
+    .po-stat-value { font-family: 'JetBrains Mono', monospace; font-size: 26px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+    .po-stat-sub { font-size: 11px; color: var(--color-text-muted); margin-top: var(--space-2); }
+    .po-columns { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); align-items: start; }
+    @media (max-width: 900px) { .po-columns { grid-template-columns: 1fr; } }
+    .po-panel { padding: var(--space-4); }
+    .po-panel-title { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-text-subtle); margin-bottom: var(--space-3); }
+    .po-list-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) 0; font-size: 12px; border-bottom: 1px dashed var(--color-border); }
+    .po-list-row:last-child { border-bottom: none; }
+    .po-list-name { color: var(--color-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .po-list-meta { color: var(--color-text-subtle); font-family: 'JetBrains Mono', monospace; font-size: 11px; white-space: nowrap; }
+    .po-bar { display: block; height: 4px; background: var(--color-surface-2); border-radius: 2px; overflow: hidden; }
+    .po-bar-fill { display: block; height: 100%; background: var(--color-accent); border-radius: 2px; transition: width var(--dur-slow) var(--ease-out); }
+    .po-sev { display: inline-flex; align-items: center; gap: var(--space-1); font-size: 11px; }
+    .po-sev-error { color: var(--color-error); }
+    .po-sev-warning { color: var(--color-warning); }
+    .po-sev-info { color: var(--color-accent); }
+    .po-check-row { display: flex; gap: var(--space-2); padding: var(--space-2) 0; font-size: 12px; border-bottom: 1px dashed var(--color-border); }
+    .po-check-row:last-child { border-bottom: none; }
+    .po-empty { font-size: 12px; color: var(--color-text-subtle); padding: var(--space-2) 0; }
+    .page-h2 { font-size: 20px; font-weight: 700; }
+
     /* ── Reduced motion ── */
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
@@ -753,6 +812,105 @@ void main() {
       return <DitheredWaves {...props} />;
     }
 
+    // ── Text animations ───────────────────────────────────────────────────────
+    // SplitText from React Bits (JS variant), adapted for our UMD/Babel setup:
+    // window.gsap + window.SplitText globals instead of ESM imports, manual
+    // gsap.context instead of @gsap/react, mount-time reveal (no ScrollTrigger),
+    // fonts-ready gate, and a graceful no-op (visible text) if GSAP is absent.
+    // NOTE: named SplitReveal, NOT SplitText — Babel evaluates this script in
+    // the global scope, so a top-level `function SplitText` would overwrite
+    // window.SplitText (the GSAP plugin) and blow up with React #321 when
+    // constructing it.
+    function SplitReveal({
+      text,
+      className = '',
+      delay = 30,
+      duration = 0.9,
+      splitType = 'chars',
+      from = { opacity: 0, y: 24 },
+      to = { opacity: 1, y: 0 },
+      tag = 'span',
+    }) {
+      const ref = useRef(null);
+      const done = useRef(false);
+      const [fontsReady, setFontsReady] = useState(false);
+
+      useEffect(() => {
+        if (document.fonts && document.fonts.status === 'loaded') setFontsReady(true);
+        else if (document.fonts) document.fonts.ready.then(() => setFontsReady(true));
+        else setFontsReady(true);
+      }, []);
+
+      useEffect(() => {
+        const el = ref.current;
+        const g = window.gsap;
+        const Split = window.SplitText; // real GSAP plugin (window global)
+        if (!el || !g || !Split || typeof Split !== 'function' || !text || !fontsReady || done.current) return;
+        let split = null;
+        try { g.registerPlugin(Split); } catch (_) { /* idempotent */ }
+        const ctx = g.context(() => {
+          split = new Split(el, { type: splitType, smartWrap: true, charsClass: 'split-char', wordsClass: 'split-word' });
+          const targets = split[splitType] || split.chars || split.words || split.lines || [];
+          if (!targets.length) return;
+          g.fromTo(targets, { ...from }, {
+            ...to, duration, ease: 'power3.out', stagger: delay / 1000,
+            onComplete: () => { done.current = true; },
+          });
+        }, el);
+        return () => {
+          ctx.revert();
+          if (split) { try { split.revert(); } catch (_) { /* ignore */ } }
+        };
+      }, [text, splitType, delay, duration, fontsReady]);
+
+      const Tag = tag || 'span';
+      return <Tag ref={ref} className={`split-parent ${className}`}>{text}</Tag>;
+    }
+
+    // ShinyText / GradientText — CSS-compositor adaptations of the React Bits
+    // effects (identical visuals; no `motion` bundle — the sweeps run on the
+    // compositor and respect prefers-reduced-motion via the global rule).
+    function ShinyText({ text, className = '', speed = 4, base = 'var(--color-text-subtle)', shine = 'var(--color-text)' }) {
+      return (
+        <span className={`shiny-text ${className}`}
+          style={{ '--shine-speed': `${speed}s`, '--shine-base': base, '--shine-peak': shine }}>
+          {text}
+        </span>
+      );
+    }
+
+    function GradientText({ children, className = '', colors = ['#3b82f6', '#22d3ee', '#a78bfa'], speed = 7 }) {
+      return (
+        <span className={`gradient-text ${className}`}
+          style={{ '--gt-speed': `${speed}s`, backgroundImage: `linear-gradient(90deg, ${[...colors, colors[0]].join(', ')})` }}>
+          {children}
+        </span>
+      );
+    }
+
+    // SpotlightCard from React Bits — cursor-following radial illumination,
+    // restyled to our card tokens and the zinc/blue palette.
+    function SpotlightCard({ children, className = '', style, spotlightColor = 'rgba(59,130,246,0.14)' }) {
+      const ref = useRef(null);
+      const [pos, setPos] = useState({ x: 0, y: 0 });
+      const [active, setActive] = useState(false);
+      const onMove = (e) => {
+        if (!ref.current) return;
+        const r = ref.current.getBoundingClientRect();
+        setPos({ x: e.clientX - r.left, y: e.clientY - r.top });
+      };
+      return (
+        <div ref={ref} className={`card spotlight-card ${className}`} style={style}
+          onMouseMove={onMove}
+          onMouseEnter={() => setActive(true)}
+          onMouseLeave={() => setActive(false)}>
+          <div className="spotlight-layer" aria-hidden="true"
+            style={{ opacity: active ? 1 : 0, background: `radial-gradient(260px circle at ${pos.x}px ${pos.y}px, ${spotlightColor}, transparent 70%)` }} />
+          {children}
+        </div>
+      );
+    }
+
     // ── Icons ─────────────────────────────────────────────────────────────────
     const Icon = ({ path, size = 16 }) => (
       <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -997,7 +1155,7 @@ void main() {
         return (
           <div className="empty-state">
             <div className="pulse-wrap"><Icon path={ICONS.cpu} size={26} /></div>
-            <div className="empty-state-title">No hardware projects yet</div>
+            <div className="empty-state-title"><GradientText>No hardware projects yet</GradientText></div>
             <div className="empty-state-desc">Create your first IoT or electronics project to get started.</div>
             <button className="btn btn-primary" style={{ marginTop: 'var(--space-4)' }} onClick={onNewProject}>
               <Icon path={ICONS.plus} size={16} /> New Project
@@ -1009,7 +1167,7 @@ void main() {
         <div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-5)' }}>
             <div>
-              <h2 style={{ fontSize: 20, fontWeight: 700 }}>Projects</h2>
+              <SplitReveal text="Projects" tag="h2" className="page-h2" splitType="chars" delay={35} duration={0.6} />
               <p style={{ fontSize: 13, color: 'var(--color-text-muted)', marginTop: 'var(--space-1)' }}>{projects.length} project{projects.length !== 1 ? 's' : ''} in this workspace</p>
             </div>
             <button className="btn btn-primary" onClick={onNewProject}>
@@ -1288,6 +1446,147 @@ void main() {
       );
     }
 
+    // ── Project Overview (in-project dashboard) ───────────────────────────────
+    // Deliberately DIFFERENT from the home overview: a single-project dashboard
+    // built from the loaded design + the validation endpoint — stats, category
+    // inventory, nets, and latest design checks. Opens with SplitText/ShinyText
+    // choreography so it never reads as "the same list again".
+    function ProjectOverview({ project, catalog, onOpenTab }) {
+      const [validations, setValidations] = useState(null);
+      useEffect(() => {
+        let alive = true;
+        setValidations(null);
+        api.getValidations(project.id)
+          .then(r => { if (alive) setValidations(r.validations || []); })
+          .catch(() => { if (alive) setValidations([]); });
+        return () => { alive = false; };
+      }, [project.id]);
+
+      const comps = project.design?.components || [];
+      const nets = project.design?.nets || [];
+      const modeLabel = project.mode === 'ai_assisted' ? 'AI Assisted' : project.mode === 'hybrid' ? 'AI + Manual' : 'Manual';
+
+      const catOf = {};
+      (catalog || []).forEach(c => { catOf[c.id] = c.category; });
+      const groups = {};
+      comps.forEach(c => {
+        const k = catOf[c.type] || 'Other';
+        (groups[k] = groups[k] || []).push(c);
+      });
+      const groupEntries = Object.entries(groups);
+      const maxGroup = Math.max(1, ...groupEntries.map(([, g]) => g.length));
+
+      const vals = validations || [];
+      const errCount = vals.filter(v => v.severity === 'error').length;
+      const warnCount = vals.filter(v => v.severity === 'warning').length;
+      const infoCount = vals.filter(v => v.severity === 'info').length;
+
+      return (
+        <div className="project-overview">
+          <header className="po-hero">
+            <span className="po-kicker"><ShinyText text="Project Dashboard" /></span>
+            <h1 className="po-title">
+              <SplitReveal text={project.name} splitType="chars" delay={24} duration={0.75} />
+            </h1>
+            <p className="po-desc">{project.description || 'No description yet.'}</p>
+            <div className="po-badges">
+              <span className="badge badge-info">{project.targetPlatform || 'esp32'}</span>
+              <span className="badge badge-info">{modeLabel}</span>
+              <span className="badge badge-info">rev {project.revision || 1}</span>
+            </div>
+            <div className="po-actions" style={{ marginTop: 'var(--space-4)' }}>
+              <button className="btn btn-primary" onClick={() => onOpenTab('schematic')}>
+                <Icon path={ICONS.cpu} size={14} /> Open Schematic
+              </button>
+              <button className="btn btn-secondary" onClick={() => onOpenTab('breadboard')}>Breadboard</button>
+              <button className="btn btn-secondary" onClick={() => onOpenTab('ai')}>
+                <Icon path={ICONS.zap} size={14} /> Ask AI
+              </button>
+            </div>
+          </header>
+
+          <div className="po-grid">
+            <SpotlightCard className="po-stat">
+              <span className="po-stat-label">Components</span>
+              <span className="po-stat-value">{comps.length}</span>
+              <div className="po-stat-sub">{groupEntries.length} categor{groupEntries.length === 1 ? 'y' : 'ies'} in use</div>
+            </SpotlightCard>
+            <SpotlightCard className="po-stat" spotlightColor="rgba(34,197,94,0.12)">
+              <span className="po-stat-label">Nets</span>
+              <span className="po-stat-value">{nets.length}</span>
+              <div className="po-stat-sub">{nets.reduce((n, x) => n + (x.connections?.length || 0), 0)} connections traced</div>
+            </SpotlightCard>
+            <SpotlightCard className="po-stat" spotlightColor="rgba(245,158,11,0.12)">
+              <span className="po-stat-label">Design checks</span>
+              <span className="po-stat-value">{validations === null ? '—' : vals.length}</span>
+              <div className="po-stat-sub">
+                {validations === null ? 'loading…' : (
+                  <>
+                    {errCount > 0 && <span className="po-sev po-sev-error">{errCount} error{errCount !== 1 ? 's' : ''}</span>}
+                    {errCount > 0 && warnCount > 0 && ' · '}
+                    {warnCount > 0 && <span className="po-sev po-sev-warning">{warnCount} warning{warnCount !== 1 ? 's' : ''}</span>}
+                    {errCount === 0 && warnCount === 0 && (infoCount > 0 ? `${infoCount} note${infoCount !== 1 ? 's' : ''}` : 'all clear')}
+                  </>
+                )}
+              </div>
+            </SpotlightCard>
+            <SpotlightCard className="po-stat">
+              <span className="po-stat-label">Revision</span>
+              <span className="po-stat-value">{project.revision || 1}</span>
+              <div className="po-stat-sub">
+                {project.updatedAt ? `updated ${new Date(project.updatedAt).toLocaleDateString()}` : 'server-tracked'}
+              </div>
+            </SpotlightCard>
+          </div>
+
+          <div className="po-columns">
+            <div className="card po-panel">
+              <h3 className="po-panel-title">Component inventory</h3>
+              {comps.length === 0 ? (
+                <p className="po-empty">No components yet — open the Schematic tab to place your first part.</p>
+              ) : (
+                groupEntries.map(([cat, items]) => (
+                  <div key={cat} className="po-list-row">
+                    <span className="po-list-name" style={{ minWidth: 90 }}>{cat}</span>
+                    <span className="po-bar" style={{ flex: 1 }}>
+                      <span className="po-bar-fill" style={{ width: `${(items.length / maxGroup) * 100}%` }} />
+                    </span>
+                    <span className="po-list-meta">{items.length}</span>
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="card po-panel">
+              <h3 className="po-panel-title">Nets</h3>
+              {nets.length === 0 ? (
+                <p className="po-empty">No nets yet — connections appear here as you wire components.</p>
+              ) : (
+                nets.slice(0, 8).map(n => (
+                  <div key={n.id} className="po-list-row">
+                    <span className="po-list-name">{n.name}</span>
+                    <span className="po-list-meta">{n.connections?.length || 0} pins</span>
+                  </div>
+                ))
+              )}
+              <h3 className="po-panel-title" style={{ marginTop: 'var(--space-4)' }}>Latest design checks</h3>
+              {validations === null ? (
+                <p className="po-empty">Loading validation results…</p>
+              ) : vals.length === 0 ? (
+                <p className="po-empty">No validation results yet — checks run server-side and land here.</p>
+              ) : (
+                vals.slice(0, 5).map(v => (
+                  <div key={v.id} className="po-check-row">
+                    <span className={`po-sev po-sev-${v.severity}`}>{v.severity === 'error' ? '✕' : v.severity === 'warning' ? '⚠' : 'ℹ'}</span>
+                    <span style={{ color: 'var(--color-text-muted)' }}>{v.message}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     // ── Command Palette (⌘K) ──────────────────────────────────────────────────
     function CmdPalette({ open, onClose, actions }) {
       const [query, setQuery] = useState('');
@@ -1558,13 +1857,7 @@ void main() {
                   ) : activeTab === 'ai' ? (
                     <AITab project={currentProject} onApply={handleApplyAI} />
                   ) : (
-                    <OverviewTab
-                      projects={projects}
-                      loading={loading}
-                      onOpenProject={handleOpenProject}
-                      onNewProject={() => setShowNewProject(true)}
-                      onDeleteProject={handleDeleteProject}
-                    />
+                    <ProjectOverview project={currentProject} catalog={catalog} onOpenTab={setActiveTab} />
                   )}
                 </div>
               </div>

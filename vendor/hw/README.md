@@ -24,6 +24,8 @@ Pinned versions (all verified working together — upgrade with care):
 | buffer/process/events/tty/async_hooks.mjs | Node polyfills (via esm.sh `/node/*`) | needed by bundled CJS remnants |
 | tailwind-browser.js | @tailwindcss/browser@4.3.3 | pinned (was floating `@4`); single-file compiler |
 | barba.umd.js | @barba/core@2.10.3 | UMD dist copy (`dist/barba.umd.js`), sourceMappingURL stripped; sets `window.barba`; page-transition entrance/choreography on hardware-lab.html |
+| gsap.min.js | gsap@3.15.0 | UMD dist (`dist/gsap.min.js`), sourcemap stripped; sets `window.gsap` |
+| SplitText.min.js | gsap@3.15.0/SplitText | UMD plugin (`dist/SplitText.min.js`), sourcemap stripped; free since GSAP 3.13; registers into `window.gsap`; used by the SplitText hero/text component |
 
 How they were produced: `https://esm.sh/<pkg>?bundle&external=…`
 (per-file externals above), then `sourceMappingURL` comment lines stripped
