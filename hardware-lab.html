@@ -471,6 +471,13 @@
     .po-check-row { display: flex; gap: var(--space-2); padding: var(--space-2) 0; font-size: var(--text-sm); border-bottom: 1px dashed var(--color-border); }
     .po-check-row:last-child { border-bottom: none; }
     .po-empty { font-size: var(--text-sm); color: var(--color-text-subtle); padding: var(--space-2) 0; }
+    .po-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-3); }
+    .po-rev-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; padding: 1px 6px; font-size: var(--text-2xs); color: var(--color-accent); background: rgba(59,130,246,0.1); border-radius: var(--radius-sm); }
+    .po-act-icon { display: inline-flex; color: var(--color-text-subtle); }
+    .po-act-revision { color: var(--color-success); }
+    .po-act-validation { color: var(--color-warning); }
+    .po-act-ai { color: var(--color-accent); }
+    .po-history { margin-top: var(--space-4); }
     .page-h2 { font-size: var(--text-2xl); font-weight: 700; }
 
     /* ── Design thumbnail ── */
@@ -568,6 +575,9 @@
       createNet: (projectId, body) => api.request(`/projects/${projectId}/nets`, { method: 'POST', body: JSON.stringify(body) }),
       deleteNet: (projectId, netId) => api.request(`/projects/${projectId}/nets/${netId}`, { method: 'DELETE' }),
       getValidations: (projectId) => api.request(`/projects/${projectId}/validation`),
+      runValidation: (projectId) => api.request(`/projects/${projectId}/validate`, { method: 'POST' }),
+      getRevisions: (projectId) => api.request(`/projects/${projectId}/revisions`),
+      getActivity: (projectId) => api.request(`/projects/${projectId}/activity`),
       propose: (projectId, prompt) => api.request(`/projects/${projectId}/ai/propose`, { method: 'POST', body: JSON.stringify({ prompt }) }),
       applyChange: (projectId, changeId) => api.request(`/projects/${projectId}/ai/apply`, { method: 'POST', body: JSON.stringify({ changeId }) }),
     };
@@ -1070,6 +1080,17 @@ void main() {
         return () => cancelAnimationFrame(raf);
       }, [value, delay, duration]);
       return <span className={className}>{shown}</span>;
+    }
+
+    // ── Relative time helper ─────────────────────────────────────────────────
+    function relTime(ts) {
+      if (!ts) return '';
+      const s = (Date.now() - new Date(ts).getTime()) / 1000;
+      if (!isFinite(s)) return '';
+      if (s < 60) return 'just now';
+      if (s < 3600) return Math.floor(s / 60) + 'm ago';
+      if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+      return Math.floor(s / 86400) + 'd ago';
     }
 
     // ── Scroll reveal (GSAP ScrollTrigger, reduced-motion aware) ─────────────
@@ -1861,17 +1882,36 @@ void main() {
     // built from the loaded design + the validation endpoint — stats, category
     // inventory, nets, and latest design checks. Opens with SplitText/ShinyText
     // choreography so it never reads as "the same list again".
-    function ProjectOverview({ project, catalog, onOpenTab }) {
+    function ProjectOverview({ project, catalog, onOpenTab, toast }) {
       const [validations, setValidations] = useState(null);
+      const [revisions, setRevisions] = useState(null);
+      const [activity, setActivity] = useState(null);
+      const [checking, setChecking] = useState(false);
       const schematicBtnRef = useMagnetic();
-      useEffect(() => {
+
+      const loadAux = useCallback(() => {
         let alive = true;
-        setValidations(null);
-        api.getValidations(project.id)
-          .then(r => { if (alive) setValidations(r.validations || []); })
-          .catch(() => { if (alive) setValidations([]); });
+        setValidations(null); setRevisions(null); setActivity(null);
+        api.getValidations(project.id).then(r => { if (alive) setValidations(r.validations || []); }).catch(() => { if (alive) setValidations([]); });
+        api.getRevisions(project.id).then(r => { if (alive) setRevisions(r.revisions || []); }).catch(() => { if (alive) setRevisions([]); });
+        api.getActivity(project.id).then(r => { if (alive) setActivity(r.activity || []); }).catch(() => { if (alive) setActivity([]); });
         return () => { alive = false; };
       }, [project.id]);
+      useEffect(() => loadAux(), [loadAux]);
+
+      const runCheck = async () => {
+        setChecking(true);
+        try {
+          const r = await api.runValidation(project.id);
+          setValidations(r.validations || []);
+          if (toast) toast(`${(r.validations || []).length} design checks recorded`, 'success');
+          api.getActivity(project.id).then(x => setActivity(x.activity || [])).catch(() => {});
+        } catch (err) {
+          if (toast) toast('Design check failed: ' + err.message, 'error');
+        } finally {
+          setChecking(false);
+        }
+      };
 
       const comps = project.design?.components || [];
       const nets = project.design?.nets || [];
@@ -1983,7 +2023,13 @@ void main() {
                   </div>
                 ))
               )}
-              <h3 className="po-panel-title" style={{ marginTop: 'var(--space-4)' }}>Latest design checks</h3>
+              <div className="po-panel-head" style={{ marginTop: 'var(--space-4)' }}>
+                <h3 className="po-panel-title" style={{ margin: 0 }}>Latest design checks</h3>
+                <button className="btn btn-secondary" onClick={runCheck} disabled={checking}
+                  style={{ padding: 'var(--space-1) var(--space-3)', fontSize: 'var(--text-xs)' }}>
+                  {checking ? 'Checking…' : 'Run design check'}
+                </button>
+              </div>
               {validations === null ? (
                 <p className="po-empty">Loading validation results…</p>
               ) : vals.length === 0 ? (
@@ -1993,6 +2039,43 @@ void main() {
                   <div key={v.id} className="po-check-row">
                     <span className={`po-sev po-sev-${v.severity}`}>{v.severity === 'error' ? '✕' : v.severity === 'warning' ? '⚠' : 'ℹ'}</span>
                     <span style={{ color: 'var(--color-text-muted)' }}>{v.message}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </ScrollReveal>
+
+          <ScrollReveal className="po-columns po-history" delay={0.12}>
+            <div className="card po-panel">
+              <h3 className="po-panel-title">Revision history</h3>
+              {revisions === null ? (
+                <p className="po-empty">Loading revisions…</p>
+              ) : revisions.length === 0 ? (
+                <p className="po-empty">No revisions yet — save the schematic to snapshot a revision.</p>
+              ) : (
+                revisions.slice(0, 6).map(r => (
+                  <div key={r.id || r.revisionNumber} className="po-list-row">
+                    <span className="po-rev-badge mono">r{r.revisionNumber}</span>
+                    <span className="po-list-name" style={{ flex: 1 }}>{r.changeSummary || 'saved'}</span>
+                    <span className="po-list-meta">{relTime(r.createdAt)}</span>
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="card po-panel">
+              <h3 className="po-panel-title">Activity</h3>
+              {activity === null ? (
+                <p className="po-empty">Loading activity…</p>
+              ) : activity.length === 0 ? (
+                <p className="po-empty">Nothing yet — saves, checks and AI proposals land here.</p>
+              ) : (
+                activity.slice(0, 8).map((ev, i) => (
+                  <div key={i} className="po-list-row">
+                    <span className={`po-act-icon po-act-${ev.type}`}>
+                      <Icon path={ev.type === 'revision' ? ICONS.save : ev.type === 'validation' ? ICONS.alertCircle : ICONS.zap} size={12} />
+                    </span>
+                    <span className="po-list-name" style={{ flex: 1 }}>{ev.title}{ev.detail ? ` — ${ev.detail}` : ''}</span>
+                    <span className="po-list-meta">{relTime(ev.at)}</span>
                   </div>
                 ))
               )}
@@ -2313,7 +2396,7 @@ void main() {
                   ) : activeTab === 'ai' ? (
                     <AITab project={currentProject} onApply={handleApplyAI} />
                   ) : (
-                    <ProjectOverview project={currentProject} catalog={catalog} onOpenTab={setActiveTab} />
+                    <ProjectOverview project={currentProject} catalog={catalog} onOpenTab={setActiveTab} toast={toast} />
                   )}
                 </div>
               </div>

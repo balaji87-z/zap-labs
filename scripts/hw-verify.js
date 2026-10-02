@@ -60,6 +60,22 @@ const check = (name, ok, detail = '') => {
         window.__patches.push(JSON.parse(opts.body || '{}'));
         return Promise.resolve(json({ ok: true, project: { ...PROJECT, design: JSON.parse(opts.body).design, revision: 4 } }));
       }
+      if (opts && opts.method === 'POST' && u.includes('/validate')) {
+        window.__validates = (window.__validates || 0) + 1;
+        return Promise.resolve(json({ ok: true, validations: [
+          { id: 'nv1', severity: 'info', message: '3 components and 2 nets analyzed.' },
+          { id: 'nv2', severity: 'error', message: 'Controller pin GPIO4 is on multiple nets (DATA, I2C) - short risk.' },
+          { id: 'nv3', severity: 'warning', message: 'No ground (GND) net found - connect all modules to a common ground.' },
+        ] }));
+      }
+      if (u.includes('/revisions')) return Promise.resolve(json({ ok: true, revisions: [
+        { id: 'r2', revisionNumber: 3, changeSummary: 'Schematic saved', createdAt: new Date(Date.now() - 3600e3).toISOString() },
+        { id: 'r1', revisionNumber: 2, changeSummary: 'Schematic saved', createdAt: new Date(Date.now() - 86400e3).toISOString() },
+      ] }));
+      if (u.includes('/activity')) return Promise.resolve(json({ ok: true, activity: [
+        { type: 'revision', title: 'Revision 3 saved', detail: 'Schematic saved', at: new Date(Date.now() - 3600e3).toISOString() },
+        { type: 'validation', title: 'Design check - warning', detail: 'DHT22 data line lacks a pull-up resistor', at: new Date(Date.now() - 7200e3).toISOString() },
+      ] }));
       if (u.includes('/validation')) return Promise.resolve(json({ ok: true, validations: VALIDATIONS }));
       if (u.includes('/projects/test-1')) return Promise.resolve(json({ ok: true, project: PROJECT }));
       if (u.includes('/projects')) return Promise.resolve(json({ ok: true, projects: [PROJECT] }));
@@ -127,21 +143,39 @@ const check = (name, ok, detail = '') => {
     titleChars: document.querySelectorAll('.po-title .split-char').length,
     shiny: !!document.querySelector('.po-kicker .shiny-text'),
     stats: document.querySelectorAll('.po-stat').length,
-    reveals: document.querySelectorAll('.po-grid, .po-columns').length,
+    reveals: document.querySelectorAll('.po-grid, .po-columns').length, // grid + main cols + history
     tickerValues: Array.from(document.querySelectorAll('.po-stat-value')).map(e => e.textContent),
-    inventoryRows: document.querySelectorAll('.po-columns .po-panel:first-child .po-list-row').length,
-    netRows: document.querySelectorAll('.po-columns .po-panel:last-child .po-list-row').length,
+    inventoryRows: (() => { const c = document.querySelector('.po-columns'); return c ? c.querySelectorAll('.po-panel:first-child .po-list-row').length : 0; })(),
+    netRows: (() => { const c = document.querySelector('.po-columns'); return c ? c.querySelectorAll('.po-panel:last-child .po-list-row').length : 0; })(),
     checkRows: document.querySelectorAll('.po-check-row').length,
+    revisionRows: document.querySelectorAll('.po-history .po-panel:first-child .po-list-row').length,
+    activityRows: document.querySelectorAll('.po-history .po-panel:last-child .po-list-row').length,
+    runCheckBtn: Array.from(document.querySelectorAll('button')).some(b => b.textContent.includes('Run design check')),
   }));
   check('dashboard hero present', dash.hero);
   check('dashboard title SplitReveal chars', dash.titleChars > 0, `${dash.titleChars} chars`);
   check('ShinyText kicker', dash.shiny);
   check('4 spotlight stat cards', dash.stats === 4);
-  check('ScrollReveal wrappers on grid + columns', dash.reveals === 2);
+  check('ScrollReveal wrappers on grid + columns + history', dash.reveals === 3);
   check('ticker values counted up', dash.tickerValues.join(',') === '3,2,2,3', dash.tickerValues.join(','));
   check('inventory categories', dash.inventoryRows === 3, `${dash.inventoryRows} rows`);
   check('nets listed', dash.netRows >= 2);
   check('validation rows', dash.checkRows === 2);
+  check('revision history rows', dash.revisionRows === 2, `${dash.revisionRows} rows`);
+  check('activity feed rows', dash.activityRows === 2, `${dash.activityRows} rows`);
+  check('run design check button', dash.runCheckBtn);
+
+  // Run a design check -> POST + refreshed rows + toast
+  await page.click('button:has-text("Run design check")');
+  await page.waitForTimeout(800);
+  const afterCheck = await page.evaluate(() => ({
+    validates: window.__validates || 0,
+    checkRows: document.querySelectorAll('.po-check-row').length,
+    toast: document.body.textContent.includes('design checks recorded'),
+  }));
+  check('run check POSTs /validate', afterCheck.validates === 1);
+  check('check results refresh in panel', afterCheck.checkRows === 3, `${afterCheck.checkRows} rows`);
+  check('run check toast', afterCheck.toast);
 
   console.log('\n── Schematic tooling ──');
   await page.click('[data-tab-id="schematic"]');

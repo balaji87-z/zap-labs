@@ -48,6 +48,66 @@ function validateDesign(design) {
   return null;
 }
 
+// Rules-based design checks (no LLM). Deterministic, safe on any input shape.
+function computeValidations(design) {
+  const comps = Array.isArray(design && design.components) ? design.components.filter(Boolean) : [];
+  const nets = Array.isArray(design && design.nets) ? design.nets.filter(Boolean) : [];
+  if (!comps.length) return [];
+  const out = [];
+  const typeOf = {};
+  comps.forEach(c => { if (c && c.id) typeOf[c.id] = String(c.type || ''); });
+  const connsOf = (n) => (n && Array.isArray(n.connections) ? n.connections : []);
+  const hasKind = (re) => comps.some(c => re.test(String(c.type || '')));
+  const netByName = (re) => nets.find(n => re.test(String(n.name || '')));
+  const ctrlIds = new Set(comps.filter(c => /^(esp32|arduino-uno)$/.test(String(c.type))).map(c => c.id));
+
+  out.push({ severity: 'info', category: 'summary', message: `${comps.length} components and ${nets.length} nets analyzed.` });
+
+  const gnd = netByName(/^(gnd|ground|vss)$/i);
+  if (!gnd) out.push({ severity: 'warning', category: 'power', message: 'No ground (GND) net found — connect all modules to a common ground.' });
+  const pwr = netByName(/^(vcc|3v3|3\.3v|5v|vin|\+5v|\+3v3|power)$/i);
+  if (!pwr) out.push({ severity: 'warning', category: 'power', message: 'No power rail (VCC / 3V3 / 5V) net found.' });
+
+  // Controller pin reuse across nets = short risk
+  const pinNets = {};
+  nets.forEach(n => {
+    connsOf(n).forEach(cn => {
+      if (!cn || !ctrlIds.has(cn.componentId)) return;
+      const key = cn.componentId + ':' + cn.pinId;
+      (pinNets[key] = pinNets[key] || []).push(String(n.name || 'net'));
+    });
+  });
+  Object.entries(pinNets).forEach(([key, names]) => {
+    if (names.length > 1) {
+      out.push({ severity: 'error', category: 'pins', message: `Controller pin ${key.split(':')[1]} is on multiple nets (${names.join(', ')}) — short risk.` });
+    }
+  });
+
+  // LED without series resistor on the same net as a controller pin
+  nets.forEach(n => {
+    const conns = connsOf(n);
+    const hasLed = conns.some(cn => cn && /^led$/.test(typeOf[cn.componentId] || ''));
+    const hasRes = conns.some(cn => cn && /resistor/.test(typeOf[cn.componentId] || ''));
+    const hasCtrl = conns.some(cn => cn && ctrlIds.has(cn.componentId));
+    if (hasLed && hasCtrl && !hasRes) {
+      out.push({ severity: 'warning', category: 'protection', message: `LED on net "${n.name}" has no series resistor — add one to limit current.`, netIds: [n.id] });
+    }
+  });
+
+  // I2C device without a bus net
+  if (hasKind(/^(oled-096|bmp280)$/) && !netByName(/^(sda|scl|i2c)$/i) && !nets.some(n => /i2c|sda|scl/i.test(String(n.name || '')))) {
+    out.push({ severity: 'warning', category: 'protocol', message: 'I2C device present but no SDA/SCL (I2C) net was found.' });
+  }
+  // DHT sensor wiring sanity (info only)
+  if (hasKind(/^(dht11|dht22)$/) && !nets.some(n => connsOf(n).some(cn => cn && /^(dht11|dht22)$/.test(typeOf[cn.componentId] || '')))) {
+    out.push({ severity: 'info', category: 'protocol', message: 'DHT sensor is not wired to any net yet.' });
+  }
+  if (out.filter(v => v.severity === 'warning' || v.severity === 'error').length === 0) {
+    out.push({ severity: 'info', category: 'summary', message: 'No issues found by the built-in checks.' });
+  }
+  return out;
+}
+
 // ── router factory ───────────────────────────────────────────────────────────
 
 module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_KEY } = {}) {
@@ -179,6 +239,21 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
     if (targetPlatform !== undefined) updates.target_platform = String(targetPlatform);
     if (powerSource !== undefined) updates.power_source = String(powerSource);
     if (design !== undefined) updates.design = design;
+    // Design saves bump the revision and snapshot it (best-effort).
+    let nextRev = null;
+    if (design !== undefined) {
+      try {
+        const curResp = await fetch(
+          `${SUPABASE_URL}/rest/v1/hardware_projects?id=eq.${id}&user_id=eq.${userId}&select=revision`,
+          { headers: sb() },
+        );
+        const curRows = await curResp.json().catch(() => []);
+        if (Array.isArray(curRows) && curRows[0]) {
+          nextRev = (curRows[0].revision || 0) + 1;
+          updates.revision = nextRev;
+        }
+      } catch (e) { console.error('[hardware] revision lookup failed:', e.message); }
+    }
     try {
       const resp = await fetch(
         `${SUPABASE_URL}/rest/v1/hardware_projects?id=eq.${id}&user_id=eq.${userId}`,
@@ -194,6 +269,21 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
         return res.status(resp.status).json({ ok: false, error: data.error || `Supabase error ${resp.status}` });
       }
       if (!data || !data.length) return res.status(404).json({ ok: false, error: 'Project not found' });
+      if (nextRev && data[0]) {
+        try {
+          await fetch(`${SUPABASE_URL}/rest/v1/hardware_revisions`, {
+            method: 'POST',
+            headers: { ...sb(), Prefer: 'return=minimal' },
+            body: JSON.stringify([{
+              project_id: id,
+              revision_number: nextRev,
+              user_id: userId,
+              change_summary: 'Schematic saved',
+              design_snapshot: design,
+            }]),
+          });
+        } catch (e) { console.error('[hardware] revision snapshot failed:', e.message); }
+      }
       res.json({ ok: true, project: publicView(data[0]) });
     } catch (e) {
       console.error('[hardware] update exception:', e.message);
@@ -327,6 +417,127 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
     } catch (e) {
       console.error('[hardware] validation exception:', e.message);
       res.status(500).json({ ok: false, error: 'Failed to load validations: ' + e.message });
+    }
+  });
+
+  // ── revisions ─────────────────────────────────────────────────────────────
+
+  r.get('/projects/:id/revisions', async (req, res) => {
+    const userId = await auth(req, res);
+    if (!userId) return;
+    const id = safeIdParam(req.params.id);
+    if (!id) return res.status(400).json({ ok: false, error: 'Invalid project id' });
+    try {
+      const owns = await fetch(
+        `${SUPABASE_URL}/rest/v1/hardware_projects?id=eq.${id}&user_id=eq.${userId}&select=id`,
+        { headers: sb() },
+      );
+      const ownRows = await owns.json().catch(() => []);
+      if (!owns.ok) {
+        console.error('[hardware] revisions ownership check failed:', owns.status);
+        return res.status(owns.status).json({ ok: false, error: `Supabase error ${owns.status}` });
+      }
+      if (!Array.isArray(ownRows) || !ownRows.length) return res.status(404).json({ ok: false, error: 'Project not found' });
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/hardware_revisions?project_id=eq.${id}&order=revision_number.desc&limit=50&select=id,revision_number,change_summary,created_at`,
+        { headers: sb() },
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        console.error('[hardware] revisions failed:', resp.status, JSON.stringify(data).slice(0, 300));
+        return res.status(resp.status).json({ ok: false, error: data.error || `Supabase error ${resp.status}` });
+      }
+      res.json({
+        ok: true,
+        revisions: (Array.isArray(data) ? data : []).map(x => ({
+          id: x.id,
+          revisionNumber: x.revision_number,
+          changeSummary: x.change_summary,
+          createdAt: x.created_at,
+        })),
+      });
+    } catch (e) {
+      console.error('[hardware] revisions exception:', e.message);
+      res.status(500).json({ ok: false, error: 'Failed to load revisions: ' + e.message });
+    }
+  });
+
+  // ── activity feed (revisions + checks + AI proposals, merged + sorted) ────
+
+  r.get('/projects/:id/activity', async (req, res) => {
+    const userId = await auth(req, res);
+    if (!userId) return;
+    const id = safeIdParam(req.params.id);
+    if (!id) return res.status(400).json({ ok: false, error: 'Invalid project id' });
+    try {
+      const owns = await fetch(
+        `${SUPABASE_URL}/rest/v1/hardware_projects?id=eq.${id}&user_id=eq.${userId}&select=id`,
+        { headers: sb() },
+      );
+      const ownRows = await owns.json().catch(() => []);
+      if (!owns.ok) return res.status(owns.status).json({ ok: false, error: `Supabase error ${owns.status}` });
+      if (!Array.isArray(ownRows) || !ownRows.length) return res.status(404).json({ ok: false, error: 'Project not found' });
+      const [revR, valR, aiR] = await Promise.all([
+        fetch(`${SUPABASE_URL}/rest/v1/hardware_revisions?project_id=eq.${id}&order=created_at.desc&limit=10&select=revision_number,change_summary,created_at`, { headers: sb() }),
+        fetch(`${SUPABASE_URL}/rest/v1/hardware_validations?project_id=eq.${id}&order=created_at.desc&limit=10&select=severity,category,message,created_at`, { headers: sb() }),
+        fetch(`${SUPABASE_URL}/rest/v1/hardware_ai_changes?project_id=eq.${id}&order=created_at.desc&limit=10&select=status,change_set,created_at`, { headers: sb() }),
+      ]);
+      const [rev, val, ai] = await Promise.all([revR.json().catch(() => []), valR.json().catch(() => []), aiR.json().catch(() => [])]);
+      const events = [];
+      (Array.isArray(rev) ? rev : []).forEach(x => events.push({ type: 'revision', title: `Revision ${x.revision_number} saved`, detail: x.change_summary || '', at: x.created_at }));
+      (Array.isArray(val) ? val : []).forEach(x => events.push({ type: 'validation', title: `Design check · ${x.severity}`, detail: x.message || '', at: x.created_at }));
+      (Array.isArray(ai) ? ai : []).forEach(x => events.push({ type: 'ai', title: `AI change ${x.status || 'proposed'}`, detail: (x.change_set && x.change_set.summary) || '', at: x.created_at }));
+      events.sort((a, b) => new Date(b.at) - new Date(a.at));
+      res.json({ ok: true, activity: events.slice(0, 15) });
+    } catch (e) {
+      console.error('[hardware] activity exception:', e.message);
+      res.status(500).json({ ok: false, error: 'Failed to load activity: ' + e.message });
+    }
+  });
+
+  // ── design checks (rules-based; stores + returns results) ─────────────────
+
+  r.post('/projects/:id/validate', mutationLimiter, async (req, res) => {
+    const userId = await auth(req, res);
+    if (!userId) return;
+    const id = safeIdParam(req.params.id);
+    if (!id) return res.status(400).json({ ok: false, error: 'Invalid project id' });
+    try {
+      const presp = await fetch(
+        `${SUPABASE_URL}/rest/v1/hardware_projects?id=eq.${id}&user_id=eq.${userId}&limit=1`,
+        { headers: sb() },
+      );
+      const rows = await presp.json().catch(() => ({}));
+      if (!presp.ok) {
+        console.error('[hardware] validate load failed:', presp.status);
+        return res.status(presp.status).json({ ok: false, error: `Supabase error ${presp.status}` });
+      }
+      if (!Array.isArray(rows) || !rows.length) return res.status(404).json({ ok: false, error: 'Project not found' });
+      const validations = computeValidations(rows[0].design || {});
+      if (validations.length) {
+        try {
+          const ins = await fetch(`${SUPABASE_URL}/rest/v1/hardware_validations`, {
+            method: 'POST',
+            headers: { ...sb(), Prefer: 'return=representation' },
+            body: JSON.stringify(validations.map(v => ({
+              project_id: id,
+              severity: v.severity,
+              category: v.category,
+              message: v.message,
+              component_ids: v.componentIds || [],
+              pin_ids: [],
+              net_ids: v.netIds || [],
+            }))),
+          });
+          const stored = await ins.json().catch(() => null);
+          if (ins.ok && Array.isArray(stored)) return res.json({ ok: true, validations: stored });
+          console.error('[hardware] validate store failed:', ins.status);
+        } catch (e) { console.error('[hardware] validate store exception:', e.message); }
+      }
+      res.json({ ok: true, validations });
+    } catch (e) {
+      console.error('[hardware] validate exception:', e.message);
+      res.status(500).json({ ok: false, error: 'Failed to run design checks: ' + e.message });
     }
   });
 
