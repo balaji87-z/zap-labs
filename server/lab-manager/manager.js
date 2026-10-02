@@ -129,12 +129,22 @@ function labelExpiry(c) {
 }
 
 function describe(c) {
+  // Direct hostname (traefik mode): the Host() rule on the router label.
+  // Router names are random per launch, so scan all router-rule labels.
+  // Null in port mode (no Traefik) — the client hides the direct link then.
+  let host = null;
+  for (const [k, v] of Object.entries(c.Labels || {})) {
+    if (!/^traefik\.http\.routers\..+\.rule$/.test(k)) continue;
+    const m = String(v || '').match(/^Host\(`([^`]+)`\)$/);
+    if (m) { host = m[1]; break; }
+  }
   return {
     id: c.Id,
     labId: Number(c.Labels?.['zaplabs.lab']),
     userId: c.Labels?.['zaplabs.user'],
     level: c.Labels?.['zaplabs.level'] || 'low',
     url: c.Labels?.['zaplabs.url'] || null,
+    host,
     status: c.State, // 'running', 'exited', ...
     expiresAt: labelExpiry(c),
   };
@@ -447,6 +457,7 @@ async function launchLocked(userId, labId, level) {
       userId: String(userId),
       level: lvl,
       url: routing.url,
+      host: routing.host || null,
       status: 'running',
       expiresAt,
       reused: false,

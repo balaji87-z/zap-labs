@@ -15,10 +15,14 @@ const { rateLimiter } = require('../ratelimit');
 const lifecycleLimiter = rateLimiter({ windowMs: 60_000, max: 40 });
 
 // Only expose client-relevant fields (never the flag / container id).
+// directUrl is the Traefik-routed public hostname (traefik mode only — null
+// in port mode). It embeds the same proxy token the owner already holds, so
+// exposing it to the instance owner adds no new capability.
 function publicView(inst) {
   if (!inst) return null;
   return {
     url: inst.url,
+    directUrl: inst.host ? `https://${inst.host}/` : null,
     level: inst.level,
     status: inst.status,
     expiresAt: inst.expiresAt,

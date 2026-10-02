@@ -405,13 +405,24 @@ class SPA {
       this.chartTooltip.show(mark, clientX + 14, clientY + 14, label, value);
     };
 
-    document.addEventListener('mousemove', (e) => {
-      const mark = e.target.closest(markSelector);
-      if (mark) showFor(mark, e.clientX, e.clientY);
-      else this.chartTooltip.hide();
-    });
+    // Cursor-only: iOS synthesizes mousemove after a tap, which would pin the
+    // tooltip at the tap point; and hiding on scroll covers synthetic moves on
+    // any platform. Touch users get values in the chart legend/labels instead.
+    const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)');
+    if (finePointer.matches) {
+      document.addEventListener('mousemove', (e) => {
+        const mark = e.target.closest(markSelector);
+        if (mark) showFor(mark, e.clientX, e.clientY);
+        else this.chartTooltip.hide();
+      });
+    }
 
     document.addEventListener('mouseleave', () => this.chartTooltip.hide());
+
+    // Scroll/blur away = pointer is no longer on the mark — hide any pinned
+    // tooltip (also covers touch where mouseleave never fires).
+    window.addEventListener('scroll', () => this.chartTooltip.hide(), { passive: true });
+    window.addEventListener('blur', () => this.chartTooltip.hide());
 
     // Keyboard-focus parity: same tooltip content, positioned at the mark itself.
     document.addEventListener('focusin', (e) => {
@@ -1223,6 +1234,13 @@ class SPA {
               <span class="mini-sub"><b>${MACHINES.length}</b> virtual machines · coming soon</span>
               <span class="mini-cta" aria-hidden="true">OPEN →</span>
             </button>
+            <button class="mini-card" id="hardwareLabCard" type="button" onclick="window.open('/hardware-lab.html', '_blank')" aria-label="Open Hardware Lab">
+              <span class="mini-ico" aria-hidden="true">${icon('cpu')}</span>
+              <span class="mini-kicker">CATEGORY</span>
+              <span class="mini-title">Hardware Lab</span>
+              <span class="mini-sub">IoT & electronics design · ESP32 · Arduino</span>
+              <span class="mini-cta" aria-hidden="true">OPEN →</span>
+            </button>
           </div>
         </section>`;
   }
@@ -1502,7 +1520,10 @@ class SPA {
               </div>
               <div class="inst-live" hidden>
                 <div class="inst-row">
-                  <a class="inst-url" id="instUrl" href="#" target="_blank" rel="noopener">open target ↗</a>
+                  <span class="inst-links">
+                    <a class="inst-url" id="instDirectUrl" href="#" target="_blank" rel="noopener" hidden>open lab ↗</a>
+                    <a class="inst-url inst-fallback" id="instUrl" href="#" target="_blank" rel="noopener">open target ↗</a>
+                  </span>
                   <span class="inst-timer" id="instTimer" title="time left">--:--</span>
                 </div>
                 <div class="inst-actions">
@@ -2002,6 +2023,7 @@ class SPA {
     const idleView = overlay.querySelector('.inst-idle');
     const liveView = overlay.querySelector('.inst-live');
     const urlEl = overlay.querySelector('#instUrl');
+    const directEl = overlay.querySelector('#instDirectUrl');
     const timerEl = overlay.querySelector('#instTimer');
     const launchBtn = overlay.querySelector('#instLaunch');
     let expiresAt = 0;
@@ -2037,6 +2059,15 @@ class SPA {
       liveUrl = inst.url;
       urlEl.href = inst.url;
       urlEl.textContent = `${inst.url} ↗`;
+      // Direct public hostname (traefik mode only) alongside the same-origin
+      // proxy link. Hidden in port mode where no direct route exists.
+      if (inst.directUrl) {
+        directEl.href = inst.directUrl;
+        directEl.textContent = `${inst.directUrl} ↗`;
+        directEl.hidden = false;
+      } else {
+        directEl.hidden = true;
+      }
       idleView.hidden = true; liveView.hidden = false;
       instMsg.className = 'launch-msg'; instMsg.textContent = '';
       setFlagEnabled(true);
@@ -3301,6 +3332,9 @@ class SPA {
     transitionPage(container, html, () => {
       document.getElementById('logoutBtn')?.addEventListener('click', async () => {
         try { await fetch('/api/auth/logout', { method: 'POST' }); } catch { /* ignore */ }
+        // Wipe this account's tutor threads so the next user on this machine
+        // never opens the tutor onto someone else's conversation.
+        try { new AssistantPanel().purgeStored(); } catch { /* ignore */ }
         window.location.href = '/';
       });
 
@@ -4066,7 +4100,11 @@ class SPA {
 
   _setupDrag() {
     let dragEl = null, offsetX = 0, offsetY = 0;
-    document.addEventListener('mousedown', (e) => {
+    // Pointer events, not mouse events: this makes the floating panels
+    // draggable on touch too. touch-action:none on the handle lets the drag
+    // own the gesture instead of scrolling the page underneath; if the browser
+    // still claims the gesture, pointercancel ends the drag cleanly.
+    document.addEventListener('pointerdown', (e) => {
       const handle = e.target.closest('.fo-drag-handle');
       if (!handle || e.target.closest('.fo-btn')) return; // don't drag on button clicks
       dragEl = document.getElementById(handle.dataset.drag);
@@ -4077,7 +4115,7 @@ class SPA {
       dragEl.classList.add('dragging');
       e.preventDefault();
     });
-    document.addEventListener('mousemove', (e) => {
+    document.addEventListener('pointermove', (e) => {
       if (!dragEl) return;
       const x = Math.max(0, Math.min(window.innerWidth - dragEl.offsetWidth, e.clientX - offsetX));
       const y = Math.max(0, Math.min(window.innerHeight - dragEl.offsetHeight, e.clientY - offsetY));
@@ -4086,7 +4124,7 @@ class SPA {
       dragEl.style.right = 'auto';
       dragEl.style.bottom = 'auto';
     });
-    document.addEventListener('mouseup', () => {
+    const endDrag = () => {
       if (dragEl) {
         dragEl.classList.remove('dragging');
         try {
@@ -4094,7 +4132,9 @@ class SPA {
         } catch { /* ignore */ }
         dragEl = null;
       }
-    });
+    };
+    document.addEventListener('pointerup', endDrag);
+    document.addEventListener('pointercancel', endDrag);
   }
 
   // ── AI Tutor ──────────────────────────────────────────────────────────────
@@ -4102,6 +4142,9 @@ class SPA {
   // plus lab-attached entry from the lab overlay.
   setupAssistant() {
     this.assistant = new AssistantPanel();
+    // Namespace tutor threads by account — localStorage is per-origin, not per
+    // user, so unscoped keys would leak one account's chat into the next.
+    this.assistant.setUser(this.user?.id || this.user?.email || null);
     // FAQ launcher is free chat only; hints open solely from inside a lab.
     this.assistant.bindLauncher(document.getElementById('assistantLauncher'), () => null);
     document.getElementById('assistantLauncher')?.removeAttribute('hidden');

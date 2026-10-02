@@ -2205,6 +2205,8 @@ body {
   background: rgba(var(--accent-rgb), 0.06); }
 .inst-url { font-family: var(--font), monospace; font-size: 13px; color: var(--accent);
   text-decoration: none; word-break: break-all; }
+.inst-links { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.inst-fallback { color: var(--text2); font-size: 12px; }
 
 @media (hover: hover) and (pointer: fine) {
 .inst-url:hover { text-decoration: underline; }
@@ -2842,6 +2844,10 @@ body {
   cursor: grab;
   user-select: none;
 }
+/* The drag owns the gesture on touch — without this a finger drag on the
+   handle scrolls the page instead of moving the panel (the drag uses pointer
+   events; the browser claims pans unless told otherwise). */
+.fo-drag-handle { touch-action: none; }
 .fo-drag-handle:active { cursor: grabbing; }
 .fo-title {
   font-weight: 700;
@@ -4046,12 +4052,16 @@ body {
    ============================================================ */
 .mini-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 18px;
   align-items: stretch;
   width: 100%;
   margin: 0;
   padding: 0;
+}
+
+@media (max-width: 900px) {
+  .mini-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 650px) {

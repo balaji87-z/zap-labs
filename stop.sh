@@ -1,32 +1,40 @@
 #!/bin/bash
-# ZAP-LABS stop script — kills ngrok, platform, and Traefik
+# ZAP-LABS stop — tunnel plan: Traefik + cloudflared + Node app.
 # Usage: ./stop.sh
+#
+# Live lab/attacker containers are intentionally LEFT running: each carries a
+# TTL and the in-app reaper evicts expired instances.
+
+set -u
+cd /var/labsstorage/home/Kavinharish/zap-labs || exit 1
 
 echo "=== ZAP-LABS Stop ==="
 
-# 1. Stop ngrok
-if pgrep -f "ngrok http" > /dev/null 2>&1; then
-  pkill ngrok
-  echo "[1/3] ngrok stopped."
+# 1. Tunnel
+if pm2 describe tunnel >/dev/null 2>&1; then
+  pm2 stop tunnel >/dev/null 2>&1
+  pm2 delete tunnel >/dev/null 2>&1
+  echo "[1/3] Tunnel stopped (pm2)."
 else
-  echo "[1/3] ngrok not running."
+  echo "[1/3] Tunnel not running (pm2)."
 fi
 
-# 2. Stop platform
-if pgrep -f "node server/index.js" > /dev/null 2>&1; then
-  pkill -f "node server/index.js"
-  echo "[2/3] Platform stopped."
+# 2. Platform
+if pm2 describe zaplabs >/dev/null 2>&1; then
+  pm2 stop zaplabs >/dev/null 2>&1
+  pm2 delete zaplabs >/dev/null 2>&1
+  echo "[2/3] Platform stopped (pm2)."
 else
-  echo "[2/3] Platform not running."
+  echo "[2/3] Platform not running (pm2)."
 fi
 
-# 3. Stop Traefik
-if docker ps --format '{{.Names}}' | grep -q zaplabs-traefik; then
-  docker compose down
+# 3. Traefik (direct lab hostnames only; proxy path doesn't need it)
+if docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^zaplabs-traefik$'; then
+  docker compose down >/dev/null 2>&1 || true
   echo "[3/3] Traefik stopped."
 else
   echo "[3/3] Traefik not running."
 fi
 
 echo ""
-echo "All services stopped."
+echo "All services stopped (lab containers, if any, left to TTL reaper)."
