@@ -23,6 +23,7 @@ Pinned versions (all verified working together — upgrade with care):
 | r3pp.mjs | @react-three/postprocessing@2.16.3 | externals incl. fiber (MUST stay v8 — esm.sh resolves `>=8.0` to v9, which crashes React 18) |
 | buffer/process/events/tty/async_hooks.mjs | Node polyfills (via esm.sh `/node/*`) | needed by bundled CJS remnants |
 | tailwind-browser.js | @tailwindcss/browser@4.3.3 | pinned (was floating `@4`); single-file compiler |
+| barba.umd.js | @barba/core@2.10.3 | UMD dist copy (`dist/barba.umd.js`), sourceMappingURL stripped; sets `window.barba`; page-transition entrance/choreography on hardware-lab.html |
 
 How they were produced: `https://esm.sh/<pkg>?bundle&external=…`
 (per-file externals above), then `sourceMappingURL` comment lines stripped
