@@ -46,7 +46,7 @@ function fetchHost(pathname, host, opts = {}) {
     });
     req.setTimeout(10000, () => req.destroy(new Error('timeout')));
     req.on('error', reject);
-    req.end();
+    req.end(opts.body || undefined);
   });
 }
 
@@ -54,9 +54,28 @@ function fetchHost(pathname, host, opts = {}) {
   console.log(`── Studio host routing + gate (base ${BASE}, studio ${STUDIO}) ──`);
 
   // Studio host: everything unauthenticated bounces to the range login.
-  for (const p of ['/', '/favicon.svg', '/hardware-lab.html', '/index.html', '/css/tokens.css', '/styleguide.html', '/nothing-here', '/app', '/app/assets/x.js']) {
+  for (const p of ['/', '/favicon.svg', '/hardware-lab.html', '/index.html', '/css/tokens.css', '/styleguide.html', '/contact.html', '/terms.html', '/privacy.html', '/404.html', '/nothing-here', '/app', '/app/assets/x.js']) {
     const r = await fetchHost(p, STUDIO);
     check(`gate: studio ${p} → 302 range`, r.status === 302 && r.location === RANGE, `${r.status} -> ${r.location || '(none)'}`);
+  }
+
+  // P2 contact endpoint: ungated by design (the marketing form must work
+  // signed-out later). Junk never delivers; the honeypot fakes success —
+  // both paths are side-effect-free, so this stays safe to hammer.
+  {
+    const bad = await fetchHost('/api/studio/contact', STUDIO, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '', email: 'nope', topic: 'ads', message: '' }),
+    });
+    check('contact: invalid payload → 400 error line', bad.status === 400 && bad.body.includes('"ok":false'), `${bad.status} ${bad.body.slice(0, 70)}`);
+
+    const bot = await fetchHost('/api/studio/contact', STUDIO, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Harness', email: 'h@x.co', topic: 'general', message: 'probe', website: 'http://spam.example' }),
+    });
+    check('contact: honeypot → fake success (no delivery)', bot.status === 200 && bot.body.includes('"stored":false'), `${bot.status} ${bot.body.slice(0, 70)}`);
   }
 
   // POST to the gated surface gets a JSON 401, not a redirect.

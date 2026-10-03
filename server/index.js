@@ -29,6 +29,7 @@ const manager = require('./lab-manager/manager');
 const attackerRoutes = require('./attacker/routes');
 const hardwareRoutes = require('./hardware');
 const createStudioMiddleware = require('./studio');
+const createContactRouter = require('./studio-contact');
 const attackerManager = require('./attacker/manager');
 const mountConsoleProxy = require('./attacker/proxy');
 const { pingDocker } = require('./lab-manager/docker');
@@ -2580,6 +2581,16 @@ app.use('/api/hardware', hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_K
 // /api/studio so the studio app speaks its own namespace while the legacy
 // lab lives on /api/hardware until retirement. New studio-only routers
 // (library, layers, comments, shares, jobs) mount under this prefix too.
+// Contact must register FIRST — Express matches in order, and a router
+// mounted at /api/studio would otherwise swallow /api/studio/contact.
+app.use('/api/studio/contact', createContactRouter({
+  SUPABASE_URL,
+  SERVICE_KEY,
+  RESEND_API_KEY: process.env.RESEND_API_KEY || '',
+  EMAIL_FROM: process.env.EMAIL_FROM || '',
+  CONTACT_TO: process.env.STUDIO_CONTACT_TO || '',
+  resolveUserId,
+}));
 app.use('/api/studio', hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_KEY }));
 
 // Lab proxy: routes browser requests through the platform to lab containers.

@@ -33,7 +33,6 @@ const AUTH_REDIRECT = process.env.STUDIO_AUTH_REDIRECT || 'https://zaplabs.me/';
 
 const SITE_ROOT = path.join(__dirname, '..', 'studio', 'site');
 const APP_DIST = path.join(__dirname, '..', 'studio', 'app', 'dist');
-const REPO_ROOT = path.join(__dirname, '..');
 
 // Mirror the main express.static behavior: no-cache HTML (entry points may
 // change), 1h generic assets, year-long immutable for hashed build assets,
@@ -133,7 +132,10 @@ function createStudioMiddleware(deps = {}) {
     return siteStatic(req, res, (err) => {
       if (err) return next(err);
       if (req.method !== 'GET') return res.status(404).end();
-      res.status(404).sendFile('404.html', { root: REPO_ROOT });
+      res.status(404).sendFile('404.html', { root: SITE_ROOT }, (err) => {
+        // Never let a missing page file turn into a 500 (or leak a stack).
+        if (err && !res.headersSent) res.type('text/plain; charset=utf-8').send('Not found — ZapLabs Studio');
+      });
     });
   };
 }
