@@ -1251,7 +1251,7 @@ class SPA {
               <span class="mini-sub"><b>${MACHINES.length}</b> virtual machines · coming soon</span>
               <span class="mini-cta" aria-hidden="true">OPEN →</span>
             </button>
-            <button class="mini-card" id="hardwareLabCard" type="button" onclick="window.open('/hardware-lab.html', '_blank')" aria-label="Open Hardware Lab">
+            <button class="mini-card" id="hardwareLabCard" type="button" onclick="window.open(location.hostname === 'zaplabs.me' ? 'https://studio.zaplabs.me' : 'http://studio.zaplabs.me:3000', '_blank')" aria-label="Open Hardware Lab (Studio)">
               <span class="mini-ico" aria-hidden="true">${icon('cpu')}</span>
               <span class="mini-kicker">CATEGORY</span>
               <span class="mini-title">Hardware Lab</span>

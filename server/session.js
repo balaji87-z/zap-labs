@@ -10,6 +10,16 @@
 const SESSION_COOKIE = 'zaplabs_session';
 const REMEMBER_MAX_AGE = 2592000; // 30 days, matches "remember me" persistence
 
+// Optional parent-domain SSO (ZapLabs Studio on studio.zaplabs.me): when
+// COOKIE_DOMAIN is set (e.g. `.zaplabs.me`), session cookies are shared across
+// the security range and the studio app so sign-in happens once. Host-only
+// cookies remain the default with the env unset. Loosely validated — the value
+// must look like a real dotted domain (so localhost dev, where Domain would be
+// rejected and silently break logins, degrades to host-only instead).
+const COOKIE_DOMAIN = (process.env.COOKIE_DOMAIN || '').trim();
+const SAFE_DOMAIN = /^\.?[a-z0-9][a-z0-9-]*(\.[a-z0-9-]+)+$/i.test(COOKIE_DOMAIN) ? COOKIE_DOMAIN : '';
+const DOMAIN_PART = SAFE_DOMAIN ? `; Domain=${SAFE_DOMAIN}` : '';
+
 function parseCookies(req) {
   const out = {};
   const raw = req.headers?.cookie || '';
@@ -86,11 +96,11 @@ function buildSessionCookie(req, sess, remember) {
   // browsers reject the cookie and silently break local dev logins.
   const secure = isSecureRequest(req) ? '; Secure' : '';
   const maxAge = remember ? `; Max-Age=${REMEMBER_MAX_AGE}` : '';
-  return `${SESSION_COOKIE}=${val}; Path=/; HttpOnly; SameSite=Lax${maxAge}${secure}`;
+  return `${SESSION_COOKIE}=${val}; Path=/; HttpOnly; SameSite=Lax${DOMAIN_PART}${maxAge}${secure}`;
 }
 
 function clearSessionCookie() {
-  return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+  return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${DOMAIN_PART}`;
 }
 
 // Expiry (seconds) of a JWT, unverified — used ONLY to decide whether a

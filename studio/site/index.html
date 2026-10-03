@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FBF7F2">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="ZapLabs Studio — a browser-based, AI-assisted PCB design tool. Early preview of the Warm Studio surface.">
+  <meta property="og:title" content="ZapLabs Studio">
+  <meta property="og:description" content="Sketch it. Zap it. Ship it. Hardware design in the browser with an AI partner.">
+  <meta property="og:type" content="website">
+  <title>ZapLabs Studio — hardware design, in the browser</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600;700&family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <!--
+    P0 skeleton. The real Warm Studio design system ships in P1 and this page
+    is replaced by the full Home (§7.1) in P2. Visual placeholders only.
+  -->
+  <style>
+    :root {
+      --bg-canvas: #FBF7F2; --bg-surface: #FFFFFF; --bg-inverse: #2B2420;
+      --text-primary: #2B2420; --text-secondary: #5C5149; --text-muted: #7A6E65;
+      --border-subtle: #E7DFD5; --border-strong: #C9BDAE;
+      --accent: #C2410C; --accent-hover: #A83709; --accent-2: #2F7D6B;
+      --radius-card: 12px; --radius-btn: 8px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :focus-visible { outline: 2px solid #1F5FBF; outline-offset: 2px; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      font-family: 'DM Sans', system-ui, sans-serif;
+      color: var(--text-primary); background: var(--bg-canvas);
+      /* dotted graph-paper motif (Warm Studio §4.6) */
+      background-image: radial-gradient(circle, rgba(43,36,32,0.05) 1px, transparent 1px);
+      background-size: 24px 24px;
+      min-height: 100svh; display: flex; flex-direction: column;
+    }
+    main { flex: 1; display: grid; place-items: center; padding: 32px 16px; }
+    .wrap { max-width: 720px; width: 100%; }
+    .eyebrow {
+      font-family: 'JetBrains Mono', monospace; font-size: 13px; letter-spacing: 0.14em;
+      text-transform: uppercase; color: var(--accent-2); margin-bottom: 16px;
+    }
+    h1 {
+      font-family: 'Fraunces', Georgia, serif; font-weight: 700;
+      font-size: clamp(40px, 7vw, 56px); line-height: 1.07; letter-spacing: -0.01em;
+      margin-bottom: 16px;
+    }
+    h1 em { font-style: italic; color: var(--accent); }
+    .sub { font-size: 18px; line-height: 28px; color: var(--text-secondary); max-width: 60ch; margin-bottom: 32px; }
+    .cta-row { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      min-height: 48px; padding: 0 24px; border-radius: var(--radius-btn);
+      background: var(--accent); color: #fff; text-decoration: none;
+      font-weight: 600; font-size: 16px; transition: background 140ms ease-out;
+      box-shadow: 0 1px 2px rgba(43,36,32,.08), 0 6px 18px rgba(43,36,32,.10);
+    }
+    .btn:hover { background: var(--accent-hover); }
+    .link { color: var(--text-secondary); font-size: 16px; text-decoration-color: var(--border-strong); text-underline-offset: 4px; }
+    .link:hover { color: var(--text-primary); }
+    .note {
+      margin-top: 40px; font-family: 'JetBrains Mono', monospace; font-size: 13px;
+      color: var(--text-muted); display: flex; align-items: center; gap: 8px;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); flex-shrink: 0; }
+    .dot.on { background: #2B7A4B; }
+    .dot.err { background: #B3261E; }
+    .board-art { margin-top: 40px; }
+    .board-art svg { display: block; width: 100%; height: auto; max-width: 560px; }
+    footer {
+      border-top: 1px solid var(--border-subtle); padding: 16px;
+      font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--text-muted);
+      display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .board-art svg { transition: transform 240ms ease-out; }
+      .board-art:hover svg { transform: rotate(-0.5deg) translateY(-2px); }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="wrap">
+      <p class="eyebrow">ZapLabs Studio · Early Preview</p>
+      <h1>Sketch it. Zap it. <em>Ship it.</em></h1>
+      <p class="sub">
+        Describe your hardware in plain language. An agent draws the schematic, places the
+        board, runs the checks, and preps the files — and you can steer every step.
+        This is the studio's scaffolding: the workbench is being built now.
+      </p>
+      <div class="cta-row">
+        <a class="btn" href="/app">Open the studio →</a>
+        <a class="link" href="https://zaplabs.me">← back to the range</a>
+      </div>
+
+      <!-- Illustrated board placeholder (original, in-house art). Real
+           photography lands later per plan defaults. -->
+      <div class="board-art" aria-hidden="true">
+        <svg viewBox="0 0 560 300" role="img" aria-label="Illustrated circuit board placeholder">
+          <rect x="20" y="20" width="520" height="260" rx="16" fill="#2F7D6B" opacity="0.16"/>
+          <rect x="20" y="20" width="520" height="260" rx="16" fill="none" stroke="#2B2420" stroke-width="2" opacity="0.55"/>
+          <rect x="70" y="70" width="120" height="120" rx="10" fill="#2B2420"/>
+          <rect x="86" y="86" width="88" height="88" rx="6" fill="none" stroke="#FBF7F2" stroke-width="2" stroke-dasharray="4 4" opacity="0.7"/>
+          <text x="130" y="136" text-anchor="middle" font-family="JetBrains Mono" font-size="14" fill="#FBF7F2">U1</text>
+          <g stroke="#D94F3D" stroke-width="3" fill="none" opacity="0.9">
+            <path d="M190 100 H 260 V 150 H 340"/>
+            <path d="M190 160 H 280 V 210 H 380"/>
+          </g>
+          <g stroke="#2F6FB5" stroke-width="3" fill="none" opacity="0.9">
+            <path d="M190 130 H 240 V 60 H 330"/>
+            <path d="M190 190 H 300 V 250 H 430"/>
+          </g>
+          <g fill="#B8892B">
+            <rect x="335" y="142" width="60" height="16" rx="8"/>
+            <rect x="375" y="202" width="60" height="16" rx="8"/>
+            <rect x="325" y="52" width="60" height="16" rx="8"/>
+            <rect x="425" y="242" width="60" height="16" rx="8"/>
+          </g>
+          <g fill="#2B2420">
+            <circle cx="500" cy="40" r="8"/><circle cx="40" cy="260" r="8"/>
+            <circle cx="500" cy="260" r="8"/><circle cx="40" cy="40" r="8"/>
+          </g>
+          <g fill="#FBF7F2">
+            <circle cx="500" cy="40" r="3"/><circle cx="40" cy="260" r="3"/>
+            <circle cx="500" cy="260" r="3"/><circle cx="40" cy="40" r="3"/>
+          </g>
+          <text x="470" y="290" font-family="JetBrains Mono" font-size="12" fill="#7A6E65">rev 0.1 — placeholder art</text>
+        </svg>
+      </div>
+
+      <p class="note"><span class="dot" id="dot"></span><span id="health">linking to platform…</span></p>
+    </div>
+  </main>
+  <footer>
+    <span>© ZapLabs Studio</span>
+    <span>studio.zaplabs.me · warming up</span>
+  </footer>
+  <script>
+    // Same-origin health ping proves the studio host reaches the shared API.
+    (function () {
+      var dot = document.getElementById('dot');
+      var el = document.getElementById('health');
+      fetch('/api/healthz').then(function (r) { return r.json(); }).then(function (h) {
+        dot.className = 'dot on';
+        el.textContent = 'platform link ok · uptime ' + Math.floor((h.uptime || 0)) + 's · host ' + location.hostname;
+      }).catch(function () {
+        dot.className = 'dot err';
+        el.textContent = 'platform link failed — check the tunnel';
+      });
+    })();
+  </script>
+</body>
+</html>

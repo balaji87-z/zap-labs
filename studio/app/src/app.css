@@ -1,0 +1,129 @@
+/* P0 shell layout for the app skeleton — the real frame lands in P4a. */
+
+.shell {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.mono { font-family: var(--zs-mono); }
+
+/* ── Top bar (48px) ── */
+.topbar {
+  height: 48px;
+  flex: 0 0 48px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 12px;
+  background: var(--zs-surface);
+  border-bottom: 1px solid var(--zs-border);
+}
+.topbar-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.wordmark { font-family: 'Fraunces', Georgia, serif; font-weight: 600; font-size: 16px; letter-spacing: -0.01em; }
+.chip {
+  font-size: 11px;
+  color: var(--zs-ink-2);
+  border: 1px solid var(--zs-border);
+  border-radius: 999px;
+  padding: 2px 10px;
+  background: var(--zs-sunken);
+  white-space: nowrap;
+}
+.chip-agent { color: var(--zs-green); border-color: color-mix(in srgb, var(--zs-green) 40%, transparent); }
+.topbar-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+
+.tabs { display: flex; gap: 2px; align-self: center; }
+.tab {
+  font: inherit;
+  font-weight: 500;
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--zs-ink-2);
+  cursor: pointer;
+}
+.tab:disabled { cursor: default; opacity: 0.6; }
+.tab-active { color: var(--zs-accent); background: color-mix(in srgb, var(--zs-accent) 9%, transparent); opacity: 1; }
+
+.btn {
+  font: inherit;
+  font-weight: 600;
+  height: 32px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--zs-accent);
+  color: #fff;
+}
+.btn:disabled { opacity: 0.55; cursor: default; }
+.btn:not(:disabled):hover { background: var(--zs-accent-hover); }
+
+/* ── Workspace ── */
+.workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 360px 1fr 320px;
+}
+.dock {
+  padding: 16px;
+  overflow: auto;
+  background: var(--zs-surface);
+}
+.dock-left { border-right: 1px solid var(--zs-border); }
+.dock-right { border-left: 1px solid var(--zs-border); }
+.dock-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+.dock-note { color: var(--zs-ink-2); }
+
+.canvas-area {
+  background: var(--zs-sunken);
+  display: grid;
+  place-items: center;
+  background-image: radial-gradient(circle, rgba(43, 36, 32, 0.07) 1px, transparent 1px);
+  background-size: 24px 24px;
+  min-width: 0;
+}
+.canvas-inner { text-align: center; max-width: 46ch; padding: 24px; }
+.canvas-inner h1 {
+  font-family: 'Fraunces', Georgia, serif;
+  font-weight: 700;
+  font-size: 24px;
+  line-height: 32px;
+  margin: 12px 0 8px;
+}
+.canvas-inner p { color: var(--zs-ink-2); margin: 0 0 16px; }
+.canvas-mark { opacity: 0.85; }
+
+.health-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--zs-surface);
+  border: 1px solid var(--zs-border);
+  font-size: 12px;
+  color: var(--zs-ink-2);
+}
+
+/* ── Status bar (28px) ── */
+.statusbar {
+  height: 28px;
+  flex: 0 0 28px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 12px;
+  background: var(--zs-surface);
+  border-top: 1px solid var(--zs-border);
+  font-size: 11px;
+  color: var(--zs-ink-3);
+}
+.statusbar .spacer { flex: 1; }

@@ -1,0 +1,29 @@
+/* ZapLabs Studio · Warm Studio base (P0 skeleton — the full tokens +
+   component kit from spec §4–§5 land in P1 and will replace this file's
+   inline fallbacks). */
+:root {
+  --zs-canvas: #FBF7F2;
+  --zs-surface: #FFFFFF;
+  --zs-sunken: #F3ECE2;
+  --zs-ink: #2B2420;
+  --zs-ink-2: #5C5149;
+  --zs-ink-3: #7A6E65;
+  --zs-border: #E7DFD5;
+  --zs-border-strong: #C9BDAE;
+  --zs-accent: #C2410C;
+  --zs-accent-hover: #A83709;
+  --zs-green: #2F7D6B;
+  --zs-blue: #1F5FBF;
+  --zs-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body {
+  font-family: 'DM Sans', system-ui, sans-serif;
+  background: var(--zs-canvas);
+  color: var(--zs-ink);
+  font-size: 13px;
+  line-height: 20px;
+  -webkit-font-smoothing: antialiased;
+}
+:focus-visible { outline: 2px solid var(--zs-blue); outline-offset: 2px; }

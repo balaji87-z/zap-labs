@@ -8,7 +8,10 @@
     "dev": "node server/index.js",
     "test": "node --test server/*.test.js server/lab-manager/*.test.js server/attacker/*.test.js js/*.test.js",
     "lint": "eslint .",
-    "smoke": "bash labs/smoke-test.sh"
+    "smoke": "bash labs/smoke-test.sh",
+    "studio:install": "npm --prefix studio/app install",
+    "studio:dev": "npm --prefix studio/app run dev",
+    "studio:build": "npm --prefix studio/app run build"
   },
   "keywords": [],
   "author": "",

@@ -28,6 +28,7 @@ const labManagerRoutes = require('./lab-manager/routes');
 const manager = require('./lab-manager/manager');
 const attackerRoutes = require('./attacker/routes');
 const hardwareRoutes = require('./hardware');
+const createStudioMiddleware = require('./studio');
 const attackerManager = require('./attacker/manager');
 const mountConsoleProxy = require('./attacker/proxy');
 const { pingDocker } = require('./lab-manager/docker');
@@ -2575,6 +2576,11 @@ app.post('/api/admin/backfill-mastery', async (req, res) => {
 // submit route below and before static — all under /api/labs.
 app.use('/api/labs', labManagerRoutes(resolveUserId, { SUPABASE_URL, SERVICE_KEY }));
 app.use('/api/hardware', hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_KEY }));
+// Studio product API namespace: same tested hardware router, aliased under
+// /api/studio so the studio app speaks its own namespace while the legacy
+// lab lives on /api/hardware until retirement. New studio-only routers
+// (library, layers, comments, shares, jobs) mount under this prefix too.
+app.use('/api/studio', hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_KEY }));
 
 // Lab proxy: routes browser requests through the platform to lab containers.
 // This makes labs accessible behind CGNAT/tunnels — the browser hits the tunnel,
@@ -3008,7 +3014,10 @@ app.get('/metrics', async (req, res) => {
 // reachable; anything sensitive falls through to the 404 handlers below, so a
 // denied path is indistinguishable from a missing one.
 const STATIC_DENY_DIRS = new Set(
-  ['server', 'labs', 'attacker', 'deploy', 'supabase', 'docs', 'plans', 'node_modules'],
+  ['server', 'labs', 'attacker', 'deploy', 'supabase', 'docs', 'plans', 'node_modules',
+   // Studio product surface: only reachable on the studio host via the
+   // host-scoped middleware below — never through the main host's static root.
+   'studio'],
 );
 const STATIC_DENY_EXTS = new Set(['.md', '.sql', '.sh', '.test.js']);
 const STATIC_DENY_FILES = new Set(
@@ -3033,6 +3042,12 @@ app.use((req, res, next) => {
   if (req.method !== 'GET') return res.status(404).end();
   res.status(404).sendFile('404.html', { root: path.join(__dirname, '..') });
 });
+
+// Studio subdomain surface. Host-scoped: only engages when the request's Host
+// matches STUDIO_HOST (default studio.zaplabs.me — served by the same
+// cloudflared tunnel into this app). Main-host traffic falls straight through
+// to the security-range static surface below with zero behavior change.
+app.use(createStudioMiddleware());
 
 // Static SPA (after the API so /api routes aren't shadowed).
 // Short cache for immutable assets (CSS/JS/images) to avoid re-fetching on every nav.
