@@ -57,3 +57,85 @@ test('studio middleware passes /api through on the studio host', () => {
   mw({ hostname: STUDIO_HOST, path: '/api/healthz', method: 'GET' }, {}, () => { nexted = true; });
   assert.equal(nexted, true);
 });
+
+// ── Auth gate ────────────────────────────────────────────────────────────────
+
+function fakeRes() {
+  const r = { statusCode: 200, headersSent: false, location: null, body: undefined, sent404: false };
+  r.redirect = (code, loc) => { r.statusCode = code; r.location = loc; return r; };
+  r.status = (c) => { r.statusCode = c; return r; };
+  r.json = (b) => { r.body = b; return r; };
+  r.sendFile = (...args) => { r.sent404 = true; return r; };
+  r.end = () => r;
+  r.type = () => r;
+  r.send = () => r;
+  return r;
+}
+
+// serve-static parses req.url — bare fakes need url + path + method + headers.
+function fakeReq(pathname, headers = {}, method = 'GET', hostname = STUDIO_HOST) {
+  return { hostname, path: pathname, url: pathname, method, headers };
+}
+
+test('gate: unauthenticated GET on studio host redirects to the range', async () => {
+  const mw = createStudioMiddleware({ resolveUserId: async () => null });
+  const res = fakeRes();
+  let nexted = false;
+  await mw(fakeReq('/'), res, () => { nexted = true; });
+  assert.equal(nexted, false);
+  assert.equal(res.statusCode, 302);
+  assert.equal(res.location, 'https://zaplabs.me/');
+});
+
+test('gate: unauthenticated POST answers 401 JSON (no redirect loop)', async () => {
+  const mw = createStudioMiddleware({ resolveUserId: async () => null });
+  const res = fakeRes();
+  await mw(fakeReq('/app', {}, 'POST'), res, () => {});
+  assert.equal(res.statusCode, 401);
+  assert.match(res.body.error, /Sign in via zaplabs\.me/);
+});
+
+test('gate: invalid session token also redirects', async () => {
+  const mw = createStudioMiddleware({ resolveUserId: async () => null });
+  const res = fakeRes();
+  await mw(fakeReq('/', { authorization: 'Bearer bogus' }), res, () => {});
+  assert.equal(res.statusCode, 302);
+});
+
+test('gate: valid session passes through to statics (one Supabase hit, then cached)', async () => {
+  // serve-static's miss callback fires asynchronously (after fs.stat) — wait
+  // one macrotask before asserting on the isolation-404 side effects.
+  const settle = () => new Promise((r) => setTimeout(r, 10));
+  let calls = 0;
+  const mw = createStudioMiddleware({ resolveUserId: async () => { calls += 1; return 'user-1'; } });
+  const headers = { authorization: 'Bearer good-token' };
+  // path not present in studio/site → after the gate it falls to the isolation 404
+  const res1 = fakeRes(); let next1 = false;
+  await mw(fakeReq('/missing-xyz', headers), res1, () => { next1 = true; });
+  await settle();
+  assert.equal(next1, false);
+  assert.equal(res1.statusCode, 404);
+  assert.equal(res1.sent404, true);
+  // second request within TTL → no additional resolveUserId call
+  const res2 = fakeRes();
+  await mw(fakeReq('/missing-xyz', headers), res2, () => {});
+  await settle();
+  assert.equal(calls, 1);
+  assert.equal(res2.sent404, true);
+});
+
+test('gate: STUDIO_REQUIRE_AUTH=0 opens the surface', async () => {
+  const prev = process.env.STUDIO_REQUIRE_AUTH;
+  process.env.STUDIO_REQUIRE_AUTH = '0';
+  const p = require.resolve('./studio.js');
+  delete require.cache[p];
+  const factory = require('./studio.js');
+  delete require.cache[p];
+  if (prev === undefined) delete process.env.STUDIO_REQUIRE_AUTH; else process.env.STUDIO_REQUIRE_AUTH = prev;
+  const mw = factory({ resolveUserId: async () => null });
+  const res = fakeRes();
+  await mw(fakeReq('/missing-xyz'), res, () => {});
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(res.statusCode, 404);
+  assert.equal(res.sent404, true);
+});

@@ -8,17 +8,28 @@
 // (studio/app/dist) with SPA fallback. API paths fall through so the shared
 // routes (/api/auth, /api/hardware, /api/studio) keep working same-origin.
 //
+// AUTH GATE (default ON): the whole studio surface requires a logged-in
+// zaplabs.me session — the studio shares the range's auth via the
+// COOKIE_DOMAIN=.zaplabs.me parent-domain cookie. Unauthenticated page/asset
+// requests redirect to the range (302 → https://zaplabs.me/) rather than
+// serving anything. Set STUDIO_REQUIRE_AUTH=0 later when the public marketing
+// pages (Home/Journal/Tools) should be open; the /app deep-gate stays
+// desirable either way and can be split out then.
+//
 // Isolation rule: nothing from the repo-root static surface is ever reachable
 // on the studio host — unknown studio paths die with the branded 404 here
 // instead of falling through to the security range's files.
 //
-// TODO(P2): give the studio surface its own Warm Studio branded 404 page
-// instead of borrowing the range's 404.html.
+// TODO(P3): landing page could deep-link back to studio after range login
+// (login.html next/redirect param — not yet implemented on the main site).
 
 const path = require('path');
 const express = require('express');
+const { bearerOrSessionToken } = require('./session');
 
 const STUDIO_HOST = (process.env.STUDIO_HOST || 'studio.zaplabs.me').trim().toLowerCase();
+const REQUIRE_AUTH = (process.env.STUDIO_REQUIRE_AUTH ?? '1') !== '0';
+const AUTH_REDIRECT = process.env.STUDIO_AUTH_REDIRECT || 'https://zaplabs.me/';
 
 const SITE_ROOT = path.join(__dirname, '..', 'studio', 'site');
 const APP_DIST = path.join(__dirname, '..', 'studio', 'app', 'dist');
@@ -44,9 +55,30 @@ const staticOpts = () => ({
   },
 });
 
-function createStudioMiddleware() {
+function createStudioMiddleware(deps = {}) {
+  const resolveUserId = deps.resolveUserId || null;
   const siteStatic = express.static(SITE_ROOT, staticOpts());
   const appStatic = express.static(APP_DIST, staticOpts());
+
+  // Session-token → userId cache so per-asset gate checks don't hit Supabase
+  // on every request. 60s TTL = worst-case revocation lag for static reads.
+  const AUTH_CACHE_TTL = 60_000;
+  const authCache = new Map(); // token → { userId: string|null, at: number }
+
+  async function studioUserId(req) {
+    if (!resolveUserId) return null;
+    const token = bearerOrSessionToken(req);
+    if (!token) return null;
+    const hit = authCache.get(token);
+    if (hit && (Date.now() - hit.at) < AUTH_CACHE_TTL) return hit.userId;
+    // allowDev:true → in an unconfigured local dev server the gate is open
+    // (matches the platform's dev mode); in production CONFIGURED=true and an
+    // invalid token resolves to null → redirected. Fail-closed by design.
+    const userId = await resolveUserId(req, { allowDev: true });
+    authCache.set(token, { userId, at: Date.now() });
+    if (authCache.size > 2000) authCache.clear();
+    return userId;
+  }
 
   const sendAppIndex = (res, next) => {
     res.sendFile(path.join(APP_DIST, 'index.html'), (err) => {
@@ -58,7 +90,7 @@ function createStudioMiddleware() {
     });
   };
 
-  return function studioHost(req, res, next) {
+  return async function studioHost(req, res, next) {
     const host = String(req.hostname || '').trim().toLowerCase();
     if (host !== STUDIO_HOST) return next();
     const p = String(req.path || '/');
@@ -67,6 +99,17 @@ function createStudioMiddleware() {
     // healthz, …). Defined API routes are registered earlier in the stack and
     // have already answered; unknown /api paths continue to the API JSON 404.
     if (p === '/api' || p.startsWith('/api/')) return next();
+
+    // ── Auth gate ──────────────────────────────────────────────────────────
+    if (REQUIRE_AUTH) {
+      const userId = await studioUserId(req).catch(() => null);
+      if (!userId) {
+        if (req.method === 'GET' || req.method === 'HEAD') {
+          return res.redirect(302, AUTH_REDIRECT);
+        }
+        return res.status(401).json({ ok: false, error: 'Sign in via zaplabs.me to use ZapLabs Studio' });
+      }
+    }
 
     // The app/editor: Vite build over at /app with client-side routing —
     // any non-asset path under it falls back to the built index.html.
@@ -79,6 +122,9 @@ function createStudioMiddleware() {
       return appStatic(req, res, (err) => {
         req.url = originalUrl;
         if (err) return next(err);
+        // A missed hashed asset means a stale/broken build — answer plainly
+        // instead of masking it with the SPA HTML (which would 200-as-HTML).
+        if (p.startsWith('/app/assets/')) return res.status(404).end();
         sendAppIndex(res, next);
       });
     }
@@ -94,3 +140,5 @@ function createStudioMiddleware() {
 
 module.exports = createStudioMiddleware;
 module.exports.STUDIO_HOST = STUDIO_HOST;
+module.exports.REQUIRE_AUTH = REQUIRE_AUTH;
+module.exports.AUTH_REDIRECT = AUTH_REDIRECT;

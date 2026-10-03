@@ -1,8 +1,11 @@
 #!/usr/bin/env node
-// ZapLabs Studio — P0 host-routing parity check (no browser).
-// Verifies: studio host serves studio/site, main host is unchanged,
-// APIs are reachable on both hosts, and the studio surface is isolated
-// from repo-root files (incl. the legacy hardware lab).
+// ZapLabs Studio — host-routing + auth-gate parity check (no browser).
+// Verifies: the studio host is fully gated behind the range login (302
+// unauthenticated → zaplabs.me), APIs stay reachable ungated on both hosts,
+// and the main host remains the untouched security range.
+//
+// Authenticated happy-path (302 → 200 with cookie) is covered by unit stubs
+// in server/studio.test.js; verifying with a REAL session needs a live login.
 //
 // Usage: node scripts/studio-verify.js [baseUrl]
 //   STUDIO_HOST env overrides the studio host name (default studio.zaplabs.me).
@@ -13,6 +16,7 @@ const { URL } = require('url');
 
 const BASE = process.argv[2] || 'http://127.0.0.1:3000';
 const STUDIO = process.env.STUDIO_HOST || 'studio.zaplabs.me';
+const RANGE = 'https://zaplabs.me/';
 const MAIN = 'zaplabs.me';
 
 let pass = 0, fail = 0;
@@ -21,18 +25,24 @@ const check = (name, ok, detail = '') => {
   console.log(`${ok ? '  ✓' : '  ✗'} ${name}${detail ? ' — ' + detail : ''}`);
 };
 
-function fetchHost(pathname, host) {
+function fetchHost(pathname, host, opts = {}) {
   return new Promise((resolve, reject) => {
     const u = new URL(BASE + pathname);
     const req = http.request({
       hostname: u.hostname,
       port: u.port,
       path: u.pathname + u.search,
-      headers: { Host: host, Connection: 'close' },
+      method: opts.method || 'GET',
+      headers: { Host: host, Connection: 'close', ...(opts.headers || {}) },
     }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
-      res.on('end', () => resolve({ status: res.statusCode, contentType: String(res.headers['content-type'] || ''), body: Buffer.concat(chunks).toString('utf8') }));
+      res.on('end', () => resolve({
+        status: res.statusCode,
+        location: String(res.headers.location || ''),
+        contentType: String(res.headers['content-type'] || ''),
+        body: Buffer.concat(chunks).toString('utf8'),
+      }));
     });
     req.setTimeout(10000, () => req.destroy(new Error('timeout')));
     req.on('error', reject);
@@ -41,53 +51,43 @@ function fetchHost(pathname, host) {
 }
 
 (async () => {
-  console.log(`── Studio host routing (base ${BASE}, studio ${STUDIO}) ──`);
+  console.log(`── Studio host routing + gate (base ${BASE}, studio ${STUDIO}) ──`);
 
-  let r = await fetchHost('/', STUDIO);
-  check('studio host serves studio/site home', r.status === 200 && r.body.includes('ZapLabs Studio'), `status ${r.status}`);
-
-  r = await fetchHost('/', MAIN);
-  check('main host still serves the security range', r.status === 200 && r.body.includes('ZAP-LABS'), `status ${r.status}`);
-
-  r = await fetchHost('/', 'localhost');
-  check('bare host behaves like main host', r.status === 200 && r.body.includes('ZAP-LABS'), `status ${r.status}`);
-
-  r = await fetchHost('/favicon.svg', STUDIO);
-  check('studio favicon is the warm mark', r.status === 200 && r.body.includes('C2410C'), `status ${r.status}`);
-
-  r = await fetchHost('/hardware-lab.html', STUDIO);
-  check('studio host isolated from legacy lab page', r.status === 404, `status ${r.status}`);
-
-  r = await fetchHost('/index.html', STUDIO);
-  check('studio /index.html is the studio page (not the range)', r.status === 200 && r.body.includes('ZapLabs Studio') && !r.body.includes('Web Security Cyber Range'), `status ${r.status}`);
-
-  r = await fetchHost('/index.html', MAIN);
-  check('main host index.html still reachable', r.status === 200, `status ${r.status}`);
-
-  r = await fetchHost('/healthz', STUDIO);
-  check('healthz reachable on studio host', r.status === 200 && r.body.includes('"ok"'), `status ${r.status}`);
-
-  r = await fetchHost('/healthz', MAIN);
-  check('healthz reachable on main host', r.status === 200, `status ${r.status}`);
-
-  r = await fetchHost('/css/tokens.css', STUDIO);
-  check('studio host cannot read main-site css', r.status === 404, `status ${r.status}`);
-
-  r = await fetchHost('/style987654-nova.html', STUDIO);
-  check('studio unknown path → 404 (not main static)', r.status === 404, `status ${r.status}`);
-
-  r = await fetchHost('/app', STUDIO);
-  const appOk = r.status === 200 && (r.body.includes('id="root"') || r.body.includes('/app/assets/'));
-  check('/app serves the built studio app (or 503 pre-build)', appOk || (r.status === 503 && r.body.includes('studio:build')), `status ${r.status}`);
-  if (r.status === 200 && r.body.includes('id="root"')) {
-    const assets = [...r.body.matchAll(/src="(\/app\/assets\/[^"]+\.js)"/g)].map(m => m[1]);
-    if (assets.length) {
-      const res2 = await fetchHost(assets[0], STUDIO);
-      check('app JS asset served as JS (not SPA fallback)', res2.status === 200 && res2.contentType.includes('javascript'), `${res2.status} ${res2.contentType}`);
-    }
+  // Studio host: everything unauthenticated bounces to the range login.
+  for (const p of ['/', '/favicon.svg', '/hardware-lab.html', '/index.html', '/css/tokens.css', '/nothing-here', '/app', '/app/assets/x.js']) {
+    const r = await fetchHost(p, STUDIO);
+    check(`gate: studio ${p} → 302 range`, r.status === 302 && r.location === RANGE, `${r.status} -> ${r.location || '(none)'}`);
   }
 
+  // POST to the gated surface gets a JSON 401, not a redirect.
+  {
+    const r = await fetchHost('/app', STUDIO, { method: 'POST' });
+    check('gate: studio POST → 401 JSON', r.status === 401 && r.body.includes('Sign in via zaplabs.me'), `${r.status} ${r.body.slice(0, 60)}`);
+  }
+
+  // API + health endpoints are shared infrastructure, not part of the gate.
+  {
+    const r = await fetchHost('/healthz', STUDIO);
+    check('healthz reachable on studio host', r.status === 200 && r.body.includes('"ok"'), `status ${r.status}`);
+    const r2 = await fetchHost('/healthz', MAIN);
+    check('healthz reachable on main host', r2.status === 200, `status ${r2.status}`);
+    const r3 = await fetchHost('/api/hardware/projects', STUDIO);
+    check('studio API self-gates (401 signed out)', r3.status === 401, `status ${r3.status}`);
+  }
+
+  // Main host: fully unchanged.
+  {
+    const r = await fetchHost('/', MAIN);
+    check('main host serves the security range', r.status === 200 && r.body.includes('ZAP-LABS'), `status ${r.status}`);
+    const r2 = await fetchHost('/', 'localhost');
+    check('bare host behaves like main host', r2.status === 200 && r2.body.includes('ZAP-LABS'), `status ${r2.status}`);
+    const r3 = await fetchHost('/index.html', MAIN);
+    check('main host index.html still reachable', r3.status === 200, `status ${r3.status}`);
+    const r4 = await fetchHost('/hardware-lab.html', MAIN);
+    check('legacy hardware lab still reachable on main host (until P8)', r4.status === 200, `status ${r4.status}`);
+  }
 
   console.log(`\n${fail === 0 ? 'ALL PASS' : fail + ' FAILED'} (${pass}/${pass + fail})`);
+  console.log('note: authenticated 302→200 path is covered by server/studio.test.js stubs.');
   process.exit(fail === 0 ? 0 : 1);
 })().catch((e) => { console.error('HARNESS ERROR:', e.message); process.exit(2); });

@@ -3045,9 +3045,11 @@ app.use((req, res, next) => {
 
 // Studio subdomain surface. Host-scoped: only engages when the request's Host
 // matches STUDIO_HOST (default studio.zaplabs.me — served by the same
-// cloudflared tunnel into this app). Main-host traffic falls straight through
-// to the security-range static surface below with zero behavior change.
-app.use(createStudioMiddleware());
+// cloudflared tunnel into this app). The whole surface is gated behind the
+// range's auth (redirect → https://zaplabs.me/ when signed out). Main-host
+// traffic falls straight through to the security-range static surface below
+// with zero behavior change.
+app.use(createStudioMiddleware({ resolveUserId }));
 
 // Static SPA (after the API so /api routes aren't shadowed).
 // Short cache for immutable assets (CSS/JS/images) to avoid re-fetching on every nav.
