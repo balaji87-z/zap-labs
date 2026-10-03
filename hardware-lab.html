@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Hardware Lab — ZAP-LABS</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚡</text></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -505,6 +505,64 @@
     @keyframes fadeOut { to { opacity: 0; } }
     ::view-transition-old(root) { animation: fadeOut 130ms var(--ease-in) both; }
     ::view-transition-new(root) { animation: fadeIn 220ms var(--ease-out) both; }
+
+    /* ── Mobile sheets ── */
+    .sheet-backdrop {
+      position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,0.5);
+      animation: fadeIn var(--dur-fast) ease-out;
+    }
+    .mobile-toolbar { display: none; }
+    @keyframes sheetUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+
+    /* ── Responsive (≤900px) ── */
+    @media (max-width: 900px) {
+      .schematic-sidebar, .schematic-properties { display: none; }
+      .schematic-sidebar.is-sheet, .schematic-properties.is-sheet {
+        display: flex; position: fixed; left: 0; right: 0; bottom: 0; top: auto;
+        width: 100%; max-height: 62vh; z-index: 70;
+        border: none; border-top: 1px solid var(--color-border-strong);
+        border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+        box-shadow: 0 -16px 40px -12px rgba(0,0,0,0.6);
+        animation: sheetUp var(--dur-med) var(--ease-out);
+        padding-bottom: env(safe-area-inset-bottom);
+      }
+      .mobile-toolbar { display: flex; gap: var(--space-2); position: absolute; left: var(--space-3); top: var(--space-3); z-index: 5; }
+      .app-content { padding: var(--space-4); padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom)); }
+      .status-bar { height: auto; min-height: 28px; padding-bottom: env(safe-area-inset-bottom); }
+      .status-bar .hide-sm { display: none; }
+      .po-columns { grid-template-columns: 1fr; }
+      .po-title { font-size: var(--text-3xl); }
+    }
+
+    @media (max-width: 700px) {
+      .app-header { padding: var(--space-3) var(--space-4); }
+      .tab-bar { overflow-x: auto; scrollbar-width: none; }
+      .tab-bar::-webkit-scrollbar { display: none; }
+      .breadcrumb-current { max-width: 130px; }
+      .modal { max-width: calc(100vw - 24px); }
+      .cmdk { max-width: calc(100vw - 24px); }
+      .cmdk-overlay { padding-top: 8vh; }
+      .toast-container { left: var(--space-4); right: var(--space-4); bottom: calc(var(--space-4) + env(safe-area-inset-bottom)); align-items: stretch; }
+      .stats-strip { display: grid; grid-template-columns: repeat(3, 1fr); }
+      .stat-chip { flex-direction: column; align-items: flex-start; gap: 2px; padding: var(--space-2) var(--space-3); }
+      .po-grid { grid-template-columns: 1fr 1fr; }
+      .po-actions .btn { flex: 1; }
+    }
+
+    /* ── Touch ergonomics ── */
+    @media (hover: none) {
+      .project-card:hover { transform: none; box-shadow: none; border-color: var(--color-border); }
+      .project-card::after { display: none; }
+      .component-item:hover { padding-left: var(--space-3); background: none; color: var(--color-text-muted); }
+      .tab:hover { background: none; }
+    }
+    @media (pointer: coarse) {
+      .btn { padding: var(--space-3) var(--space-4); }
+      .tab { padding: var(--space-2) var(--space-4); }
+      .component-item { padding: var(--space-3); }
+      .status-btn { padding: 6px 10px; }
+      .cmdk-item { padding: var(--space-3); }
+    }
 
     /* ── Reduced motion ── */
     @media (prefers-reduced-motion: reduce) {
@@ -1445,6 +1503,7 @@ void main() {
       const [selectedId, setSelectedId] = useState(null);
       const [saving, setSaving] = useState(false);
       const [dirty, setDirty] = useState(false);
+      const [mobilePanel, setMobilePanel] = useState(null);
       const canvasRef = useRef(null);
 
       // Report dirty state up (App guards navigation + beforeunload on it)
@@ -1653,6 +1712,7 @@ void main() {
         const onKey = (e) => {
           const tag = (e.target && e.target.tagName) || '';
           if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target.isContentEditable) return;
+          if (e.key === 'Escape' && mobilePanel) { setMobilePanel(null); return; }
           const meta = e.metaKey || e.ctrlKey;
           if (meta && e.key.toLowerCase() === 'z') {
             e.preventDefault();
@@ -1693,7 +1753,8 @@ void main() {
 
       return (
         <div className="schematic-layout">
-          <div className="schematic-sidebar">
+          {mobilePanel && <div className="sheet-backdrop" onClick={() => setMobilePanel(null)} aria-hidden="true" />}
+          <div className={`schematic-sidebar${mobilePanel === 'library' ? ' is-sheet' : ''}`}>
             <div style={{ padding: 'var(--space-3)', borderBottom: '1px solid var(--color-border)' }}>
               <h3 style={{ fontSize: 'var(--text-xs)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--color-text-subtle)' }}>Components</h3>
             </div>
@@ -1713,6 +1774,14 @@ void main() {
           </div>
           <div className="schematic-canvas-wrap" onPointerMove={handleWrapMove} onPointerLeave={handleWrapLeave}>
             <div className="canvas-glow" ref={glowRef} aria-hidden="true" />
+            <div className="mobile-toolbar">
+              <button className="btn btn-secondary" onClick={() => setMobilePanel(p => p === 'library' ? null : 'library')}>
+                <Icon path={ICONS.cpu} size={14} /> Components
+              </button>
+              <button className="btn btn-secondary" onClick={() => setMobilePanel(p => p === 'props' ? null : 'props')}>
+                <Icon path={ICONS.settings} size={14} /> Properties
+              </button>
+            </div>
             <canvas ref={canvasRef}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
@@ -1738,7 +1807,7 @@ void main() {
               </button>
             </div>
           </div>
-          <div className="schematic-properties">
+          <div className={`schematic-properties${mobilePanel === 'props' ? ' is-sheet' : ''}`}>
             <div style={{ padding: 'var(--space-3)', borderBottom: '1px solid var(--color-border)' }}>
               <h3 style={{ fontSize: 'var(--text-xs)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--color-text-subtle)' }}>Properties</h3>
             </div>
@@ -2153,9 +2222,9 @@ void main() {
         <footer className="status-bar" role="contentinfo">
           <div className="status-group">
             <span className="status-item status-strong"><Icon path={ICONS.cpu} size={12} /> {project ? project.name : 'Hardware Lab'}</span>
-            {project && <span className="status-item">{project.targetPlatform || 'esp32'}</span>}
-            {project && <span className="status-item">{count} components · {nets} nets</span>}
-            {project && <span className="status-item">rev {project.revision || 1}</span>}
+            {project && <span className="status-item hide-sm">{project.targetPlatform || 'esp32'}</span>}
+            {project && <span className="status-item hide-sm">{count} components · {nets} nets</span>}
+            {project && <span className="status-item hide-sm">rev {project.revision || 1}</span>}
           </div>
           <div className="status-group">
             <button className="status-btn" onClick={onToggleDither} aria-pressed={ditherOn} data-tip="Toggle animated background">

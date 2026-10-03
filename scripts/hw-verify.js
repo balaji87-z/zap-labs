@@ -50,7 +50,7 @@ const check = (name, ok, detail = '') => {
   page.on('pageerror', (e) => errors.push('PAGEERROR: ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push('CONSOLE: ' + m.text()); });
 
-  await page.addInitScript(({ PROJECT, CATALOG, VALIDATIONS }) => {
+  const stubFn = ({ PROJECT, CATALOG, VALIDATIONS }) => {
     window.__patches = [];
     const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'Content-Type': 'application/json' } });
     const orig = window.fetch;
@@ -82,7 +82,8 @@ const check = (name, ok, detail = '') => {
       if (u.includes('/components')) return Promise.resolve(json({ ok: true, components: CATALOG }));
       return orig(url, opts);
     };
-  }, { PROJECT, CATALOG, VALIDATIONS });
+  };
+  await page.addInitScript(stubFn, { PROJECT, CATALOG, VALIDATIONS });
 
   console.log('\n── Home ──');
   await page.goto(BASE + '/hardware-lab.html', { waitUntil: 'networkidle', timeout: 30000 });
@@ -246,6 +247,39 @@ const check = (name, ok, detail = '') => {
   await page.waitForTimeout(400);
   const onBreadboard = await page.evaluate(() => document.body.textContent.includes('Virtual Breadboard'));
   check('navigation guard allows discard flow', onBreadboard);
+
+  console.log('\n── Mobile (390x844) ──');
+  const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const mpage = await mctx.newPage();
+  mpage.on('pageerror', (e) => errors.push('MOBILE PAGEERROR: ' + e.message));
+  await mpage.addInitScript(stubFn, { PROJECT, CATALOG, VALIDATIONS });
+  await mpage.goto(BASE + '/hardware-lab.html', { waitUntil: 'networkidle', timeout: 30000 });
+  await mpage.waitForTimeout(1600);
+  await mpage.click('.project-card');
+  await mpage.waitForTimeout(600);
+  const mob = await mpage.evaluate(() => ({
+    toolbar: getComputedStyle(document.querySelector('.mobile-toolbar')).display !== 'none',
+    sidebarHidden: getComputedStyle(document.querySelector('.schematic-sidebar')).display === 'none',
+    propsHidden: getComputedStyle(document.querySelector('.schematic-properties')).display === 'none',
+    tabsScroll: getComputedStyle(document.querySelector('.tab-bar')).overflowX === 'auto',
+    hideSm: getComputedStyle(document.querySelector('.status-bar .hide-sm')).display === 'none',
+  }));
+  check('mobile toolbar visible', mob.toolbar);
+  check('schematic sidebars collapsed to sheets', mob.sidebarHidden && mob.propsHidden);
+  check('tab bar horizontally scrollable', mob.tabsScroll);
+  check('status bar compact on mobile', mob.hideSm);
+  await mpage.click('.mobile-toolbar button:has-text("Components")');
+  await mpage.waitForTimeout(400);
+  const sheetOpen = await mpage.evaluate(() => ({
+    open: !!document.querySelector('.schematic-sidebar.is-sheet'),
+    backdrop: !!document.querySelector('.sheet-backdrop'),
+  }));
+  check('components bottom sheet opens', sheetOpen.open && sheetOpen.backdrop);
+  await mpage.click('.sheet-backdrop');
+  await mpage.waitForTimeout(300);
+  const sheetClosed = await mpage.evaluate(() => !document.querySelector('.schematic-sidebar.is-sheet') && !document.querySelector('.sheet-backdrop'));
+  check('sheet closes via backdrop', sheetClosed);
+  await mctx.close();
 
   console.log('\n── Errors ──');
   const realErrors = errors.filter(e => !e.includes('401'));
