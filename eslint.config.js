@@ -26,8 +26,8 @@ module.exports = [
   },
   js.configs.recommended,
   {
-    // Node CommonJS: the server and its tests.
-    files: ['server/**/*.js', '*.js'],
+    // Node CommonJS: the server and its tests, and the verification scripts.
+    files: ['server/**/*.js', 'scripts/*.js', '*.js'],
     languageOptions: { sourceType: 'commonjs', ecmaVersion: 2023, globals: { ...globals.node } },
   },
   {
