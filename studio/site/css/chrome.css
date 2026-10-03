@@ -1,0 +1,144 @@
+/* ══════════════════════════════════════════════════════════════════════════
+   ZapLabs · Warm Studio — global chrome (spec §5.24, §6): sticky site header,
+   inverse footer, consent banner, mobile nav, custom cursor, scroll ribbon.
+   Used by every studio HMTL page on the studio host.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* ── Header (72 → 56 on scroll) ─────────────────────────────────────────── */
+.site-header {
+  position: sticky; top: 0; z-index: var(--z-sticky);
+  background: color-mix(in srgb, var(--canvas) 88%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid transparent;
+  transition: border-color var(--dur-panel) var(--ease-out), padding var(--dur-panel) var(--ease-out);
+}
+.site-header.is-scrolled { border-bottom-color: var(--border); }
+.site-header .bar {
+  display: flex; align-items: center; gap: var(--space-6);
+  max-width: 1200px; margin: 0 auto; padding: 18px 24px;
+  transition: padding var(--dur-panel) var(--ease-out);
+}
+.site-header.is-scrolled .bar { padding-top: 10px; padding-bottom: 10px; }
+
+.wordmark { display: inline-flex; align-items: center; gap: 10px; font-family: var(--font-display); font-weight: 600; font-size: 19px; letter-spacing: -.01em; color: var(--text); text-decoration: none !important; border: 0 !important; background: none !important; padding: 0 !important; }
+.wordmark svg { width: 30px; height: 30px; flex: none; }
+
+.site-nav { display: flex; gap: 2px; margin-left: auto; }
+.site-nav .nav-link {
+  position: relative; padding: 8px 12px; border: 0 !important; background: none !important;
+  color: var(--text-2); font-weight: 500; font-size: 15px; text-decoration: none;
+  border-radius: var(--r-input); cursor: pointer;
+  transition: color var(--dur-fast), background var(--dur-fast);
+}
+.site-nav .nav-link:hover { color: var(--text); background: var(--sunken); }
+.site-nav .nav-link[aria-current="page"] { color: var(--text); }
+.site-nav .nav-link[aria-current="page"]::after {
+  content: ""; position: absolute; left: 50%; bottom: 2px; transform: translateX(-50%);
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--surface); border: 2px solid var(--accent); /* pad-dot */
+}
+.header-actions { display: flex; align-items: center; gap: var(--space-2); margin-left: var(--space-2); }
+
+.hamburger { display: none; }
+
+@media (max-width: 860px) {
+  .site-nav, .header-actions .btn-primary { display: none; }
+  .hamburger { display: inline-flex; }
+  .header-actions { margin-left: auto; }
+}
+
+/* Mobile overlay menu */
+.mobile-menu {
+  position: fixed; inset: 0; z-index: var(--z-modal); background: var(--canvas);
+  display: grid; place-content: center; gap: var(--space-2);
+  opacity: 0; pointer-events: none; transition: opacity var(--dur-base) var(--ease-out);
+  text-align: center;
+}
+.mobile-menu.open { opacity: 1; pointer-events: auto; }
+.mobile-menu .nav-link {
+  font-family: var(--font-display); font-size: 34px; font-weight: 600; color: var(--text);
+  text-decoration: none; border: 0 !important; background: none !important; padding: 6px 12px;
+}
+.mobile-menu.open .nav-link { animation: menu-in var(--dur-base) var(--ease-out) backwards; }
+.mobile-menu.open .nav-link:nth-child(2) { animation-delay: 40ms; }
+.mobile-menu.open .nav-link:nth-child(3) { animation-delay: 80ms; }
+.mobile-menu.open .nav-link:nth-child(4) { animation-delay: 120ms; }
+.mobile-menu.open .nav-link:nth-child(5) { animation-delay: 160ms; }
+.mobile-menu.open .nav-link:nth-child(6) { animation-delay: 200ms; }
+@keyframes menu-in { from { opacity: 0; transform: translateY(12px); } }
+.mobile-menu .btn-primary { margin-top: var(--space-6); }
+.mobile-menu .close { position: absolute; top: 18px; right: 18px; }
+
+/* ── Theme toggle (sun/moon morph) ─────────────────────────────────────── */
+.theme-toggle {
+  width: 40px; height: 40px; border-radius: var(--r-input); border: 1px solid var(--border-strong);
+  background: var(--surface); color: var(--text-2); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: background var(--dur-fast), border-color var(--dur-fast);
+}
+.theme-toggle:hover { background: var(--sunken); }
+.theme-toggle svg { width: 18px; height: 18px; }
+.theme-toggle .moon { display: none; }
+:root[data-theme="night"] .theme-toggle .moon { display: block; }
+:root[data-theme="night"] .theme-toggle .sun { display: none; }
+
+/* ── Footer (inverse) ───────────────────────────────────────────────────── */
+.site-footer {
+  background: var(--inverse); color: var(--inverse-text);
+  margin-top: 0;
+}
+.site-footer .inner { max-width: 1200px; margin: 0 auto; padding: var(--space-16) 24px var(--space-8); }
+.site-footer .big-mark {
+  font-family: var(--font-display); font-weight: 700; letter-spacing: -.02em;
+  font-size: clamp(56px, 9vw, 128px); line-height: .95; margin: 0 0 var(--space-12);
+  color: var(--inverse-text); overflow-wrap: anywhere;
+}
+.site-footer .cols { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-8); }
+.site-footer h4 { font-family: var(--font-mono); font-size: var(--silk); letter-spacing: .08em; text-transform: uppercase; color: color-mix(in srgb, var(--inverse-text) 60%, transparent); margin: 0 0 14px; font-weight: 500; }
+.site-footer ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.site-footer a { color: var(--inverse-text); opacity: .82; text-decoration: none; border: 0 !important; background: none !important; padding: 0 !important; font-size: 15px; }
+.site-footer a:hover { opacity: 1; }
+.site-footer .legal-row {
+  margin-top: var(--space-12); padding-top: var(--space-6);
+  border-top: 1px solid color-mix(in srgb, var(--inverse-text) 14%, transparent);
+  display: flex; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap;
+  font-family: var(--font-mono); font-size: 12px; opacity: .62;
+}
+@media (max-width: 860px) { .site-footer .cols { grid-template-columns: 1fr 1fr; } }
+
+/* footer accent trace */
+.footer-trace { display: block; width: 100%; height: 2px; color: var(--accent); }
+.footer-trace path { stroke: currentColor; stroke-width: 2; }
+
+/* ── Consent banner ─────────────────────────────────────────────────────── */
+.consent {
+  position: fixed; bottom: var(--space-5); left: var(--space-5); z-index: var(--z-toast);
+  width: min(400px, calc(100vw - 32px));
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-card);
+  box-shadow: var(--e3); padding: var(--space-4);
+  transform: translateY(12px); opacity: 0; pointer-events: none;
+  transition: transform var(--dur-panel) var(--ease-out), opacity var(--dur-panel);
+}
+.consent.show { transform: none; opacity: 1; pointer-events: auto; }
+.consent p { font-size: 13px; color: var(--text-2); margin: 0 0 12px; }
+.consent .row { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* ── Custom cursor (site only; fine pointers + motion allowed) ─────────── */
+.cursor-dot, .cursor-ring {
+  position: fixed; top: 0; left: 0; z-index: var(--z-debug); pointer-events: none; border-radius: 50%;
+  opacity: 0; /* hidden until the first pointermove — never parks at 0,0 */
+}
+.cursor-dot.on, .cursor-ring.on { opacity: 1; }
+.cursor-dot { width: 10px; height: 10px; margin: -5px 0 0 -5px; background: var(--accent); }
+.cursor-ring {
+  width: 32px; height: 32px; margin: -16px 0 0 -16px;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  display: grid; place-items: center;
+  transition: width var(--dur-base) var(--ease-out), height var(--dur-base) var(--ease-out),
+              margin var(--dur-base) var(--ease-out), border-color var(--dur-fast);
+}
+.cursor-ring .c-label { font-family: var(--font-mono); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); opacity: 0; transition: opacity var(--dur-fast); white-space: nowrap; }
+.cursor-ring.big { width: 56px; height: 56px; margin: -28px 0 0 -28px; border-color: var(--accent); }
+.cursor-ring.big .c-label { opacity: 1; }
+.cursor-ring.crosshair { border-radius: 4px; }
+@media (hover: none), (pointer: coarse), (prefers-reduced-motion: reduce) { .cursor-dot, .cursor-ring { display: none; } }

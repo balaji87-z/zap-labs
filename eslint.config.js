@@ -17,6 +17,8 @@ module.exports = [
       'labs/*/**', // per-lab vendored apps (labs/*.mjs tooling at the top level IS linted)
       'attacker/*/**', // vendored console assets; attacker/*.mjs tooling stays linted
       'vendor/**', // third-party libs (Three.js, GSAP, Lenis, Supabase) — not our code
+      'studio/site/vendor/**', // third-party runtime copies (gsap, lenis, barba…)
+      'studio/app/dist/**', // committed Vite build output (generated)
       'models/**',
       'videos/**',
       'supabase/**',
@@ -51,6 +53,15 @@ module.exports = [
         Lenis: 'readonly',
         supabase: 'readonly',
       },
+    },
+  },
+  {
+    // Studio site (no-build static HTML + ES modules, served on the studio host).
+    files: ['studio/site/**/*.js'],
+    languageOptions: {
+      sourceType: 'module',
+      ecmaVersion: 2023,
+      globals: { ...globals.browser, gsap: 'readonly' },
     },
   },
   {

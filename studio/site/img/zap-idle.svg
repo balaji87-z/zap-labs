@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 140" role="img" aria-label="Zap the probe — the ZapLabs mascot, standing">
+  <!-- lead coil -->
+  <path d="M96 92 c 14 -6 18 -18 8 -24 c -8 -5 -18 -1 -19 7 c -1 7 6 12 12 9" fill="none" stroke="#2B2420" stroke-width="2.4" stroke-linecap="round"/>
+  <!-- body -->
+  <rect x="38" y="34" width="44" height="70" rx="14" fill="#C2410C" stroke="#2B2420" stroke-width="2.5" transform="rotate(-6 60 69)"/>
+  <!-- grip rings -->
+  <path d="M44 60 h34 M45 74 h32" stroke="#2B2420" stroke-width="2.5" stroke-linecap="round" transform="rotate(-6 60 69)" opacity=".55"/>
+  <!-- collar -->
+  <rect x="52" y="98" width="17" height="10" rx="4" fill="#B8892B" stroke="#2B2420" stroke-width="2.5" transform="rotate(-6 60 104)"/>
+  <!-- needle tip -->
+  <path d="M62 108 L 68 132" stroke="#2B2420" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M61 108 L 67 132" stroke="#F4B942" stroke-width="1.2" stroke-linecap="round"/>
+  <!-- face -->
+  <g transform="rotate(-6 60 69)">
+    <circle cx="52" cy="48" r="3.2" fill="#FBF7F2"/>
+    <circle cx="69" cy="47" r="3.2" fill="#FBF7F2"/>
+    <path d="M53 62 q 7 6 15 0" fill="none" stroke="#FBF7F2" stroke-width="2.4" stroke-linecap="round"/>
+  </g>
+  <!-- sparkle -->
+  <path d="M30 30 l 4 -8 M30 22 l 4 -2 M24 34 l 6 -4" stroke="#F4B942" stroke-width="2.4" stroke-linecap="round"/>
+  <circle cx="88" cy="30" r="4" fill="none" stroke="#2F7D6B" stroke-width="2.4"/>
+</svg>

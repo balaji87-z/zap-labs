@@ -54,7 +54,7 @@ function fetchHost(pathname, host, opts = {}) {
   console.log(`── Studio host routing + gate (base ${BASE}, studio ${STUDIO}) ──`);
 
   // Studio host: everything unauthenticated bounces to the range login.
-  for (const p of ['/', '/favicon.svg', '/hardware-lab.html', '/index.html', '/css/tokens.css', '/nothing-here', '/app', '/app/assets/x.js']) {
+  for (const p of ['/', '/favicon.svg', '/hardware-lab.html', '/index.html', '/css/tokens.css', '/styleguide.html', '/nothing-here', '/app', '/app/assets/x.js']) {
     const r = await fetchHost(p, STUDIO);
     check(`gate: studio ${p} → 302 range`, r.status === 302 && r.location === RANGE, `${r.status} -> ${r.location || '(none)'}`);
   }

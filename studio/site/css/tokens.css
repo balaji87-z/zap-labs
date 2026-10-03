@@ -1,0 +1,148 @@
+/* ══════════════════════════════════════════════════════════════════════════
+   ZapLabs · Warm Studio design tokens (spec §2)
+   Light is the default (day); :root[data-theme="night"] is the night variant.
+   The studio editor defaults to day and can toggle night; the site is day-first
+   with the same night set available.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+:root {
+  /* ── Color roles (Day) ── */
+  --canvas: #FBF7F2;
+  --surface: #FFFFFF;
+  --sunken: #F3ECE2;
+  --inverse: #2B2420;
+  --inverse-text: #FBF7F2;
+  --text: #2B2420;
+  --text-2: #5C5149;
+  --text-3: #7A6E65;          /* placeholder/meta ≥14px only */
+  --border: #E6DCCF;
+  --border-strong: #CBBBA8;
+  --focus: #1F5FBF;           /* 2px ring w/ 2px offset */
+
+  --accent: #C2410C;          /* copper orange */
+  --accent-hover: #A83709;
+  --accent-press: #8C2D06;
+  --on-accent: #FFFFFF;
+  --accent-soft: rgba(194, 65, 12, .10);
+
+  --green: #2F7D6B;           /* soldermask green */
+  --success: #2B7A4B;
+  --warning: #8A5A00;         /* text on --warning-fill */
+  --warning-fill: #F4B942;
+  --warning-bg: #FFF3D6;
+  --error: #B3261E;
+  --error-bg: #FDE8E6;
+  --info: #1F5FBF;
+
+  --chat-user: #F6E3D6;
+  --chat-assistant: #FFFFFF;
+  --selection-bg: rgba(194, 65, 12, .18);
+
+  /* ── PCB semantic colors (editor, §2.1) ── */
+  --pcb-top-copper: #D94F3D;
+  --pcb-bottom-copper: #2F6FB5;
+  --pcb-inner-1: #B8892B;
+  --pcb-inner-2: #7B5BA8;
+  --pcb-silk: #2B2420;
+  --pcb-soldermask: rgba(47, 125, 107, .12);
+  --pcb-drill: #8A8A8A;
+  --pcb-drill-ring: #FFFFFF;
+  --pcb-ratsnest: #F4B942;
+  --pcb-drc: #B3261E;
+  --pcb-outline: #5C5149;
+
+  /* ── Typography ── */
+  --font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
+  --font-ui: 'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* fluid scale (§4.1) */
+  --display-xl: clamp(56px, 3.5rem + 5vw, 120px);
+  --display-l: clamp(44px, 2.75rem + 3.4vw, 84px);
+  --h1: clamp(36px, 2.25rem + 1.8vw, 56px);
+  --h2: clamp(28px, 1.75rem + 1.1vw, 40px);
+  --h3: clamp(22px, 1.375rem + 0.6vw, 28px);
+  --body-l: clamp(18px, 1.125rem + 0.25vw, 20px);
+  --body: 16px;
+  --small: 14px;
+  --silk: 11.5px;             /* silkscreen label size */
+  --code: 13.5px;
+
+  /* ── Spacing (4px base scale) ── */
+  --space-0: 0; --space-05: 2px; --space-1: 4px; --space-2: 8px; --space-3: 12px;
+  --space-4: 16px; --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-10: 40px;
+  --space-12: 48px; --space-16: 64px; --space-20: 80px; --space-24: 96px; --space-32: 128px;
+
+  /* ── Radii ── */
+  --r-input: 8px; --r-card: 12px; --r-dialog: 16px; --r-pill: 999px;
+  --r-panel: 0px;             /* editor docked panels are flush */
+  --r-overlay: 8px;
+
+  /* ── Elevation (warm, never gray-blue) ── */
+  --e0: none;
+  --e1: 0 1px 2px rgb(43 36 32 / .08);
+  --e2: 0 4px 12px rgb(43 36 32 / .10);
+  --e3: 0 12px 32px rgb(43 36 32 / .14);
+  --e4: 0 24px 64px rgb(43 36 32 / .20);
+
+  /* ── Z-index ladder ── */
+  --z-sticky: 10; --z-dropdown: 20; --z-overlay: 30; --z-modal: 40;
+  --z-toast: 50; --z-curtain: 60; --z-debug: 99;
+
+  /* ── Motion (§2.4) ── */
+  --dur-instant: 80ms;
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-panel: 240ms;
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
+  --ease-in: cubic-bezier(.4, 0, 1, 1);
+  --ease-inout: cubic-bezier(.65, 0, .35, 1);
+
+  /* ── Dotted graph-paper motif (site backgrounds) ── */
+  --dotgrid: radial-gradient(circle, rgb(43 36 32 / .05) 1px, transparent 1px) 0 0 / 24px 24px;
+
+  color-scheme: light;
+}
+
+:root[data-theme="night"] {
+  --canvas: #1C1815;
+  --surface: #26211D;
+  --sunken: #1F1A17;
+  --inverse: #FBF7F2;
+  --inverse-text: #2B2420;
+  --text: #F3ECE2;
+  --text-2: #BDB1A6;
+  --text-3: #968A7F;
+  --border: #3A322C;
+  --border-strong: #54493F;
+  --focus: #7FB0FF;
+
+  --accent: #F08A5D;
+  --accent-hover: #F59E78;
+  --accent-press: #E27646;
+  --on-accent: #1C1815;
+  --accent-soft: rgba(240, 138, 93, .12);
+
+  --green: #6CC2A8;
+  --success: #6CC48F;
+  --warning: #F4B942;
+  --warning-bg: #39301A;
+  --error: #FF8A80;
+  --error-bg: #39201C;
+  --info: #7FB0FF;
+
+  --chat-user: #3B2B22;
+  --chat-assistant: #26211D;
+  --selection-bg: rgba(240, 138, 93, .24);
+
+  --pcb-silk: #F3ECE2;
+  --pcb-soldermask: rgba(108, 194, 168, .14);
+
+  --e1: 0 1px 2px rgb(0 0 0 / .40), inset 0 1px 0 rgb(255 255 255 / .04);
+  --e2: 0 4px 12px rgb(0 0 0 / .40), inset 0 1px 0 rgb(255 255 255 / .04);
+  --e3: 0 12px 32px rgb(0 0 0 / .45), inset 0 1px 0 rgb(255 255 255 / .04);
+  --e4: 0 24px 64px rgb(0 0 0 / .50), inset 0 1px 0 rgb(255 255 255 / .05);
+
+  --dotgrid: radial-gradient(circle, rgb(243 236 226 / .045) 1px, transparent 1px) 0 0 / 24px 24px;
+
+  color-scheme: dark;
+}

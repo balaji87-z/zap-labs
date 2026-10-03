@@ -31,3 +31,4 @@ Thumbs.db
 
 # Claude Code harness (local tooling / personal settings, not project source)
 .claude/
+!studio/app/dist/
