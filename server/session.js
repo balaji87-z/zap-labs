@@ -103,6 +103,25 @@ function clearSessionCookie() {
   return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${DOMAIN_PART}`;
 }
 
+// Multi-header variants: when a parent Domain is configured, the host-only
+// cookie set BEFORE the change is a DIFFERENT cookie triple (name+domain+path)
+// — the browser keeps both and sends both, and Cookie ordering is
+// (longer path, earlier creation) first, so the stale host-only value can
+// shadow a fresh domain-scoped session and look like a logout loop. Setting
+// the domain cookie must therefore also expire the host-only twin (and logout
+// must clear both variants).
+function sessionCookieHeaders(req, sess, remember) {
+  const primary = buildSessionCookie(req, sess, remember);
+  if (!DOMAIN_PART) return [primary];
+  return [primary, `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`];
+}
+
+function clearSessionCookieHeaders() {
+  const primary = clearSessionCookie();
+  if (!DOMAIN_PART) return [primary];
+  return [primary, `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`];
+}
+
 // Expiry (seconds) of a JWT, unverified — used ONLY to decide whether a
 // refresh attempt is worthwhile. Authenticity is always checked server-side
 // via Supabase afterwards, so a forged exp can at most trigger a wasted call.
@@ -125,5 +144,7 @@ module.exports = {
   setRequestSessionValue,
   buildSessionCookie,
   clearSessionCookie,
+  sessionCookieHeaders,
+  clearSessionCookieHeaders,
   jwtExp,
 };

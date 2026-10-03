@@ -37,6 +37,25 @@ test('non-dotted COOKIE_DOMAIN (localhost) disables Domain', () => {
   assert.ok(!cookie.includes('Domain='));
 });
 
+test('sessionCookieHeaders emits domain cookie + host-only clear when configured', () => {
+  const s = freshSession('COOKIE_DOMAIN', '.zaplabs.me');
+  const headers = s.sessionCookieHeaders({ headers: {} }, { access_token: 'a', refresh_token: 'b' }, false);
+  assert.equal(headers.length, 2);
+  assert.ok(headers[0].includes('zaplabs_session=') && headers[0].includes('Domain=.zaplabs.me'));
+  assert.ok(headers[1].includes('zaplabs_session=;') && headers[1].includes('Max-Age=0') && !headers[1].includes('Domain='));
+  const cleared = s.clearSessionCookieHeaders();
+  assert.equal(cleared.length, 2);
+  assert.ok(cleared[0].includes('Max-Age=0') && cleared[0].includes('Domain=.zaplabs.me'));
+  assert.ok(cleared[1].includes('Max-Age=0') && !cleared[1].includes('Domain='));
+});
+
+test('sessionCookieHeaders stays single-header when no domain configured', () => {
+  const s = freshSession('COOKIE_DOMAIN', undefined);
+  const headers = s.sessionCookieHeaders({ headers: {} }, { access_token: 'a', refresh_token: 'b' }, false);
+  assert.equal(headers.length, 1);
+  assert.equal(s.clearSessionCookieHeaders().length, 1);
+});
+
 const createStudioMiddleware = require('./studio');
 const STUDIO_HOST = require('./studio').STUDIO_HOST;
 

@@ -20,8 +20,8 @@ const {
   bearerOrSessionToken,
   encodeSessionValue,
   setRequestSessionValue,
-  buildSessionCookie,
-  clearSessionCookie,
+  sessionCookieHeaders,
+  clearSessionCookieHeaders,
   jwtExp,
 } = require('./session');
 const labManagerRoutes = require('./lab-manager/routes');
@@ -149,7 +149,7 @@ async function refreshSessionIfNeeded(req, res) {
       remember: sess.remember,
     };
     setRequestSessionValue(req, encodeSessionValue(fresh)); // this request uses it now
-    res.append('Set-Cookie', buildSessionCookie(req, fresh, fresh.remember === 1)); // later ones via cookie
+    res.append('Set-Cookie', sessionCookieHeaders(req, fresh, fresh.remember === 1)); // later ones via cookie
   } catch { /* network down — leave the cookie; routes decide */ }
 }
 app.use('/api', (req, res, next) => {
@@ -2163,7 +2163,7 @@ app.post('/api/auth/session', authSessionLimiter, async (req, res) => {
     });
     if (!u.ok) return res.status(401).json({ ok: false, error: 'Invalid session.' });
     await u.json();
-    res.append('Set-Cookie', buildSessionCookie(req, { access_token, refresh_token }, !!remember));
+    res.append('Set-Cookie', sessionCookieHeaders(req, { access_token, refresh_token }, !!remember));
     return res.json({ ok: true });
   } catch {
     return res.status(502).json({ ok: false, error: 'Upstream error' });
@@ -2204,7 +2204,7 @@ app.post('/api/auth/logout', async (req, res) => {
       });
     } catch { /* best-effort — cookie clear below ends the session regardless */ }
   }
-  res.append('Set-Cookie', clearSessionCookie());
+  res.append('Set-Cookie', clearSessionCookieHeaders());
   return res.json({ ok: true });
 });
 
