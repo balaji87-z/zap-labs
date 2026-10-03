@@ -32,7 +32,7 @@ function fetchHost(pathname, host) {
     }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
-      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+      res.on('end', () => resolve({ status: res.statusCode, contentType: String(res.headers['content-type'] || ''), body: Buffer.concat(chunks).toString('utf8') }));
     });
     req.setTimeout(10000, () => req.destroy(new Error('timeout')));
     req.on('error', reject);
@@ -82,8 +82,8 @@ function fetchHost(pathname, host) {
   if (r.status === 200 && r.body.includes('id="root"')) {
     const assets = [...r.body.matchAll(/src="(\/app\/assets\/[^"]+\.js)"/g)].map(m => m[1]);
     if (assets.length) {
-      const ra = await fetchHost(assets[0], STUDIO);
-      check('app JS asset served with immutable cache', ra.status === 200, `status ${ra.status}`);
+      const res2 = await fetchHost(assets[0], STUDIO);
+      check('app JS asset served as JS (not SPA fallback)', res2.status === 200 && res2.contentType.includes('javascript'), `${res2.status} ${res2.contentType}`);
     }
   }
 

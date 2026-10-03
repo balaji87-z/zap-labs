@@ -13,7 +13,7 @@ function HealthPill() {
   const [state, setState] = useState<'pending' | 'ok' | 'err'>('pending');
   useEffect(() => {
     let alive = true;
-    fetch('/api/healthz')
+    fetch('/healthz')
       .then((r) => r.json())
       .then((h) => { if (alive) { setHealth(h); setState('ok'); } })
       .catch(() => { if (alive) setState('err'); });

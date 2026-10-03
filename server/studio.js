@@ -70,8 +70,14 @@ function createStudioMiddleware() {
 
     // The app/editor: Vite build over at /app with client-side routing —
     // any non-asset path under it falls back to the built index.html.
-    if (p === '/app' || p === '/app/' || p.startsWith('/app/')) {
+    if (p === '/app' || p === '/app/') return sendAppIndex(res, next);
+    if (p.startsWith('/app/')) {
+      // express.static resolves against req.url; strip the /app prefix so
+      // /app/assets/x.js → dist/assets/x.js. Restore before the SPA fallback.
+      const originalUrl = req.url;
+      req.url = originalUrl.replace(/^\/app(?=\/|$)/, '') || '/';
       return appStatic(req, res, (err) => {
+        req.url = originalUrl;
         if (err) return next(err);
         sendAppIndex(res, next);
       });
