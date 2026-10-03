@@ -4,153 +4,436 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#FBF7F2">
-  <meta name="color-scheme" content="light">
-  <meta name="description" content="ZapLabs Studio — a browser-based, AI-assisted PCB design tool. Early preview of the Warm Studio surface.">
-  <meta property="og:title" content="ZapLabs Studio">
-  <meta property="og:description" content="Sketch it. Zap it. Ship it. Hardware design in the browser with an AI partner.">
-  <meta property="og:type" content="website">
+  <script>(function(){try{var t=localStorage.getItem('zs-theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'day';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='night'?'#1C1815':'#FBF7F2';}catch(e){}})();</script>
+  <meta name="color-scheme" content="light dark">
   <title>ZapLabs Studio — hardware design, in the browser</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600;700&family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-  <!--
-    P0 skeleton. The real Warm Studio design system ships in P1 and this page
-    is replaced by the full Home (§7.1) in P2. Visual placeholders only.
-  -->
-  <style>
-    :root {
-      --bg-canvas: #FBF7F2; --bg-surface: #FFFFFF; --bg-inverse: #2B2420;
-      --text-primary: #2B2420; --text-secondary: #5C5149; --text-muted: #7A6E65;
-      --border-subtle: #E7DFD5; --border-strong: #C9BDAE;
-      --accent: #C2410C; --accent-hover: #A83709; --accent-2: #2F7D6B;
-      --radius-card: 12px; --radius-btn: 8px;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    :focus-visible { outline: 2px solid #1F5FBF; outline-offset: 2px; }
-    html { -webkit-text-size-adjust: 100%; }
-    body {
-      font-family: 'DM Sans', system-ui, sans-serif;
-      color: var(--text-primary); background: var(--bg-canvas);
-      /* dotted graph-paper motif (Warm Studio §4.6) */
-      background-image: radial-gradient(circle, rgba(43,36,32,0.05) 1px, transparent 1px);
-      background-size: 24px 24px;
-      min-height: 100svh; display: flex; flex-direction: column;
-    }
-    main { flex: 1; display: grid; place-items: center; padding: 32px 16px; }
-    .wrap { max-width: 720px; width: 100%; }
-    .eyebrow {
-      font-family: 'JetBrains Mono', monospace; font-size: 13px; letter-spacing: 0.14em;
-      text-transform: uppercase; color: var(--accent-2); margin-bottom: 16px;
-    }
-    h1 {
-      font-family: 'Fraunces', Georgia, serif; font-weight: 700;
-      font-size: clamp(40px, 7vw, 56px); line-height: 1.07; letter-spacing: -0.01em;
-      margin-bottom: 16px;
-    }
-    h1 em { font-style: italic; color: var(--accent); }
-    .sub { font-size: 18px; line-height: 28px; color: var(--text-secondary); max-width: 60ch; margin-bottom: 32px; }
-    .cta-row { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
-    .btn {
-      display: inline-flex; align-items: center; gap: 8px;
-      min-height: 48px; padding: 0 24px; border-radius: var(--radius-btn);
-      background: var(--accent); color: #fff; text-decoration: none;
-      font-weight: 600; font-size: 16px; transition: background 140ms ease-out;
-      box-shadow: 0 1px 2px rgba(43,36,32,.08), 0 6px 18px rgba(43,36,32,.10);
-    }
-    .btn:hover { background: var(--accent-hover); }
-    .link { color: var(--text-secondary); font-size: 16px; text-decoration-color: var(--border-strong); text-underline-offset: 4px; }
-    .link:hover { color: var(--text-primary); }
-    .note {
-      margin-top: 40px; font-family: 'JetBrains Mono', monospace; font-size: 13px;
-      color: var(--text-muted); display: flex; align-items: center; gap: 8px;
-    }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); flex-shrink: 0; }
-    .dot.on { background: #2B7A4B; }
-    .dot.err { background: #B3261E; }
-    .board-art { margin-top: 40px; }
-    .board-art svg { display: block; width: 100%; height: auto; max-width: 560px; }
-    footer {
-      border-top: 1px solid var(--border-subtle); padding: 16px;
-      font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--text-muted);
-      display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
-    }
-    @media (prefers-reduced-motion: no-preference) {
-      .board-art svg { transition: transform 240ms ease-out; }
-      .board-art:hover svg { transform: rotate(-0.5deg) translateY(-2px); }
-    }
-  </style>
-</head>
-<body>
-  <main>
-    <div class="wrap">
-      <p class="eyebrow">ZapLabs Studio · Early Preview</p>
-      <h1>Sketch it. Zap it. <em>Ship it.</em></h1>
-      <p class="sub">
-        Describe your hardware in plain language. An agent draws the schematic, places the
-        board, runs the checks, and preps the files — and you can steer every step.
-        This is the studio's scaffolding: the workbench is being built now.
-      </p>
-      <div class="cta-row">
-        <a class="btn" href="/app">Open the studio →</a>
-        <a class="link" href="https://zaplabs.me">← back to the range</a>
-      </div>
-
-      <!-- Illustrated board placeholder (original, in-house art). Real
-           photography lands later per plan defaults. -->
-      <div class="board-art" aria-hidden="true">
-        <svg viewBox="0 0 560 300" role="img" aria-label="Illustrated circuit board placeholder">
-          <rect x="20" y="20" width="520" height="260" rx="16" fill="#2F7D6B" opacity="0.16"/>
-          <rect x="20" y="20" width="520" height="260" rx="16" fill="none" stroke="#2B2420" stroke-width="2" opacity="0.55"/>
-          <rect x="70" y="70" width="120" height="120" rx="10" fill="#2B2420"/>
-          <rect x="86" y="86" width="88" height="88" rx="6" fill="none" stroke="#FBF7F2" stroke-width="2" stroke-dasharray="4 4" opacity="0.7"/>
-          <text x="130" y="136" text-anchor="middle" font-family="JetBrains Mono" font-size="14" fill="#FBF7F2">U1</text>
-          <g stroke="#D94F3D" stroke-width="3" fill="none" opacity="0.9">
-            <path d="M190 100 H 260 V 150 H 340"/>
-            <path d="M190 160 H 280 V 210 H 380"/>
-          </g>
-          <g stroke="#2F6FB5" stroke-width="3" fill="none" opacity="0.9">
-            <path d="M190 130 H 240 V 60 H 330"/>
-            <path d="M190 190 H 300 V 250 H 430"/>
-          </g>
-          <g fill="#B8892B">
-            <rect x="335" y="142" width="60" height="16" rx="8"/>
-            <rect x="375" y="202" width="60" height="16" rx="8"/>
-            <rect x="325" y="52" width="60" height="16" rx="8"/>
-            <rect x="425" y="242" width="60" height="16" rx="8"/>
-          </g>
-          <g fill="#2B2420">
-            <circle cx="500" cy="40" r="8"/><circle cx="40" cy="260" r="8"/>
-            <circle cx="500" cy="260" r="8"/><circle cx="40" cy="40" r="8"/>
-          </g>
-          <g fill="#FBF7F2">
-            <circle cx="500" cy="40" r="3"/><circle cx="40" cy="260" r="3"/>
-            <circle cx="500" cy="260" r="3"/><circle cx="40" cy="40" r="3"/>
-          </g>
-          <text x="470" y="290" font-family="JetBrains Mono" font-size="12" fill="#7A6E65">rev 0.1 — placeholder art</text>
-        </svg>
-      </div>
-
-      <p class="note"><span class="dot" id="dot"></span><span id="health">linking to platform…</span></p>
-    </div>
-  </main>
-  <footer>
-    <span>© ZapLabs Studio</span>
-    <span>studio.zaplabs.me · warming up</span>
-  </footer>
-  <script>
-    // Same-origin health ping proves the studio host reaches the shared API.
-    (function () {
-      var dot = document.getElementById('dot');
-      var el = document.getElementById('health');
-      fetch('/healthz').then(function (r) { return r.json(); }).then(function (h) {
-        dot.className = 'dot on';
-        el.textContent = 'platform link ok · uptime ' + Math.floor((h.uptime || 0)) + 's · host ' + location.hostname;
-      }).catch(function () {
-        dot.className = 'dot err';
-        el.textContent = 'platform link failed — check the tunnel';
-      });
-    })();
+  <meta name="description" content="Describe your hardware in plain language. An AI agent draws the schematic, places the board, routes the traces and runs the checks — while you steer every step. Runs in your browser.">
+  <link rel="canonical" href="https://studio.zaplabs.me/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ZapLabs Studio">
+  <meta property="og:title" content="ZapLabs Studio — sketch it, zap it, ship it">
+  <meta property="og:description" content="AI-assisted PCB design in the browser. Describe the board, review the plan, steer the copper.">
+  <meta property="og:url" content="https://studio.zaplabs.me/">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/fraunces-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/dm-sans-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/chrome.css">
+  <link rel="stylesheet" href="/css/pages.css">
+  <script type="importmap">{ "imports": { "lenis": "/vendor/lenis.mjs", "@barba/core": "/vendor/barba-core.mjs", "@barba/prefetch": "/vendor/barba-prefetch.mjs", "split-type": "/vendor/split-type.mjs" } }</script>
+  <script src="/vendor/gsap.min.js"></script>
+  <script src="/js/chrome.js" defer></script>
+  <script type="module" src="/js/site.js"></script>
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"SoftwareApplication","name":"ZapLabs Studio","applicationCategory":"DesignApplication","operatingSystem":"Web","url":"https://studio.zaplabs.me/","description":"Browser-based, AI-assisted PCB design: describe your hardware and an agent drafts the schematic, places the board and runs the design rules while you steer."}
   </script>
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
+    {"@type":"Question","name":"What is ZapLabs Studio?","acceptedAnswer":{"@type":"Answer","text":"A browser-based, AI-assisted PCB design tool. You describe the hardware; an agent drafts the schematic, places the board and runs the design rules while you steer every step."}},
+    {"@type":"Question","name":"Do I need to install anything?","acceptedAnswer":{"@type":"Answer","text":"No. It runs in your browser — no CAD licence, no driver hunt, no local files to lose. Your projects sync with your zaplabs.me account."}},
+    {"@type":"Question","name":"Can the AI make mistakes?","acceptedAnswer":{"@type":"Answer","text":"Yes — which is why nothing ships unseen. Every change arrives as a diff you approve, and the checks panel runs ERC, DRC and sourcing review before you fabricate."}},
+    {"@type":"Question","name":"What boards can it handle?","acceptedAnswer":{"@type":"Answer","text":"Anything from a two-part blinky to a mixed-signal field board: ESP32 and Arduino-class controllers, sensors, displays and power stages. Dense high-speed designs are on the roadmap."}},
+    {"@type":"Question","name":"Is my design private?","acceptedAnswer":{"@type":"Answer","text":"Projects are private by default. Sharing is explicit — a link with view, comment or fork access, revocable any time."}},
+    {"@type":"Question","name":"Can I export files for fabrication?","acceptedAnswer":{"@type":"Answer","text":"Netlists and native project JSON export today; Gerber, pick-and-place and STEP packages land as the PCB tab matures. Nothing pretends to be ready before it is."}},
+    {"@type":"Question","name":"Does it work on a phone?","acceptedAnswer":{"@type":"Answer","text":"Reading, commenting and reviewing work on small screens; editing wants a real canvas — 1280x720 or better. Mobile is view/comment only for now."}},
+    {"@type":"Question","name":"How much does it cost?","acceptedAnswer":{"@type":"Answer","text":"The preview is free while we build. No metering, no credits — pricing hasn't been announced."}}
+  ]}
+  </script>
+</head>
+<body data-nav="home">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="progress-ribbon" id="progress-ribbon" aria-hidden="true"></div>
+
+  <div data-chrome="top"></div>
+
+  <div data-barba="wrapper">
+    <main id="main" tabindex="-1" data-barba="container" data-barba-namespace="home" data-page="home">
+
+      <!-- ─── Hero ─────────────────────────────────────────────────────── -->
+      <section class="hero">
+        <div class="wrap hero-grid">
+          <div class="hero-copy">
+            <span class="silk" data-scramble>ZapLabs Studio · at the bench</span>
+            <h1 data-split>Sketch it. Zap it. <em class="em">Ship it.</em></h1>
+            <p class="lede">Describe your hardware in plain language. An agent draws the schematic, places the board, routes the copper and runs the checks — and you steer every step.</p>
+            <div class="hero-cta">
+              <a class="btn btn-primary btn-l" href="/app" data-studio-link data-barba-prevent data-track="hero" data-magnetic data-cursor-label="Open">Open the studio →</a>
+              <a class="btn btn-ghost" href="#story" data-track="hero_how">How it works ↓</a>
+            </div>
+            <p class="hero-note">Runs in your browser. No install.</p>
+          </div>
+
+          <div class="hero-board">
+            <span class="hero-glow" aria-hidden="true"></span>
+            <svg viewBox="0 0 560 340" role="img" aria-label="Illustrated circuit board: an ESP32 module connected by routed copper traces to pads and silkscreen labels" data-trace data-trace-dur="1.7">
+              <rect x="10" y="10" width="540" height="300" rx="20" fill="var(--green)" opacity=".16"/>
+              <rect x="10" y="10" width="540" height="300" rx="20" fill="none" stroke="var(--border-strong)" stroke-width="2"/>
+              <g fill="var(--surface)" stroke="var(--text-3)" stroke-width="2">
+                <circle cx="36" cy="36" r="9"/><circle cx="524" cy="36" r="9"/>
+                <circle cx="36" cy="284" r="9"/><circle cx="524" cy="284" r="9"/>
+              </g>
+              <g>
+                <rect x="64" y="86" width="150" height="150" rx="12" fill="var(--inverse)"/>
+                <rect x="80" y="102" width="118" height="118" rx="8" fill="none" stroke="var(--inverse-text)" stroke-width="2" stroke-dasharray="6 5" opacity=".75"/>
+                <text x="139" y="172" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="28" fill="var(--inverse-text)">U1</text>
+              </g>
+              <g fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M214 120 H 300 V 62 H 420" stroke="var(--pcb-top-copper)"/>
+                <path d="M214 158 H 330 V 130 H 470" stroke="var(--pcb-bottom-copper)"/>
+                <path d="M214 196 H 290 V 250 H 430" stroke="var(--pcb-top-copper)"/>
+                <path d="M214 224 H 320 V 292 H 500" stroke="var(--pcb-inner-1)"/>
+                <path d="M470 130 V 210 H 400" stroke="var(--pcb-bottom-copper)"/>
+              </g>
+              <g fill="var(--pcb-inner-1)">
+                <rect x="414" y="54" width="42" height="16" rx="8"/>
+                <rect x="464" y="122" width="52" height="16" rx="8"/>
+                <rect x="424" y="242" width="46" height="16" rx="8"/>
+                <rect x="494" y="284" width="34" height="16" rx="8"/>
+              </g>
+              <g fill="var(--text)" opacity=".85">
+                <rect x="300" y="176" width="26" height="12" rx="3"/>
+                <rect x="352" y="92" width="26" height="12" rx="3"/>
+                <rect x="386" y="284" width="26" height="12" rx="3"/>
+              </g>
+              <g font-family="JetBrains Mono, monospace" font-size="12" fill="var(--pcb-silk)">
+                <text x="300" y="50">3V3</text>
+                <text x="474" y="112">I²C</text>
+                <text x="428" y="236">GND</text>
+                <text x="64" y="72" font-size="11" letter-spacing="1.5">ZAPLABS · SENSOR NODE</text>
+              </g>
+            </svg>
+            <span class="hero-tag" aria-hidden="true">rev A · original illustration</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ─── Protocol marquee ─────────────────────────────────────────── -->
+      <div class="band">
+        <div class="marquee" aria-label="Supported buses and interfaces">
+          <div class="marquee-track">
+            <span class="item silk"><span class="pad-dot"></span>I²C</span>
+            <span class="item silk"><span class="pad-dot"></span>SPI</span>
+            <span class="item silk"><span class="pad-dot"></span>USB-C</span>
+            <span class="item silk"><span class="pad-dot"></span>CAN</span>
+            <span class="item silk"><span class="pad-dot"></span>UART</span>
+            <span class="item silk"><span class="pad-dot"></span>JTAG</span>
+            <span class="item silk"><span class="pad-dot"></span>1-Wire</span>
+            <span class="item silk"><span class="pad-dot"></span>PWM</span>
+            <span class="item silk dup" aria-hidden="true"><span class="pad-dot"></span>I²C</span>
+            <span class="item silk dup" aria-hidden="true"><span class="pad-dot"></span>SPI</span>
+            <span class="item silk dup" aria-hidden="true"><span class="pad-dot"></span>USB-C</span>
+            <span class="item silk dup" aria-hidden="true"><span class="pad-dot"></span>CAN</span>
+            <span class="item silk dup" aria-hidden="true"><span class="pad-dot"></span>UART</span>
+            <span class="item silk dup" aria-hidden="true"><span class="pad-dot"></span>JTAG</span>
+            <span class="item silk dup" aria-hidden="true"><span class="pad-dot"></span>1-Wire</span>
+            <span class="item silk dup" aria-hidden="true"><span class="pad-dot"></span>PWM</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ─── Pinned story: tell → plan → board ────────────────────────── -->
+      <section class="sec" id="story" aria-labelledby="story-title">
+        <div class="wrap">
+          <div class="sec-head">
+            <span class="silk" data-scramble>How it works · three beats</span>
+            <h2 id="story-title" data-split>From a sentence to a <em class="em">board</em>.</h2>
+            <p>No blank canvas, no wizard. You talk; the bench answers with a plan you can argue with.</p>
+          </div>
+
+          <div class="story-grid">
+            <div class="story-steps">
+              <div class="beat active" data-beat="1">
+                <span class="n">01</span>
+                <h3>Tell the bench</h3>
+                <p>“USB-C powered ESP32 sensor node, OLED, two buttons.” One sentence is enough to start — parts, interfaces and constraints all come along.</p>
+              </div>
+              <div class="beat" data-beat="2">
+                <span class="n">02</span>
+                <h3>Plan together</h3>
+                <p>The agent drafts a plan card before anything is placed. Edit the steps, lock the ones you care about, then press start.</p>
+              </div>
+              <div class="beat" data-beat="3">
+                <span class="n">03</span>
+                <h3>Board in minutes</h3>
+                <p>Parts land, copper runs, checks fire live. You watch every move, click any trace, and steer — nothing happens off-screen.</p>
+              </div>
+            </div>
+
+            <div class="story-visual">
+              <div class="story-stage" aria-hidden="true">
+                <div class="story-frame on" data-beat="1">
+                  <span class="silk">01 · Tell the bench</span>
+                  <div class="mock-prompt">usb-c powered esp32 sensor node<br>with an oled and two buttons<span class="caret"></span></div>
+                  <span class="silk" style="color:var(--text-3)">prompt → parts, buses, constraints</span>
+                </div>
+                <div class="story-frame" data-beat="2">
+                  <span class="silk">02 · Plan together</span>
+                  <div class="mock-plan">
+                    <div class="row"><span class="status-dot done"></span><b>Place</b>&nbsp;power section first</div>
+                    <div class="row"><span class="status-dot working"></span><b>Route</b>&nbsp;I²C bus to the OLED</div>
+                    <div class="row"><span class="status-dot idle"></span><b>Run</b>&nbsp;DRC before 3D preview</div>
+                    <div class="row" style="margin-top:4px"><span class="btn btn-primary btn-s" style="pointer-events:none">Start plan</span><span class="silk" style="color:var(--text-3)">3 steps · 1 locked</span></div>
+                  </div>
+                </div>
+                <div class="story-frame" data-beat="3">
+                  <span class="silk">03 · Board</span>
+                  <div class="mock-board">
+                    <svg viewBox="0 0 420 200">
+                      <rect x="6" y="6" width="408" height="188" rx="14" fill="var(--green)" opacity=".16" stroke="var(--border-strong)" stroke-width="2"/>
+                      <rect x="34" y="42" width="96" height="96" rx="9" fill="var(--inverse)"/>
+                      <text x="82" y="96" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="18" fill="var(--inverse-text)">U1</text>
+                      <g fill="none" stroke-width="3" stroke-linecap="round">
+                        <path d="M130 66 H 210 V 44 H 330" stroke="var(--pcb-top-copper)"/>
+                        <path d="M130 96 H 250 V 130 H 360" stroke="var(--pcb-bottom-copper)"/>
+                        <path d="M130 126 H 200 V 160 H 300" stroke="var(--pcb-top-copper)"/>
+                      </g>
+                      <g fill="var(--pcb-inner-1)">
+                        <rect x="326" y="36" width="34" height="14" rx="7"/>
+                        <rect x="356" y="123" width="36" height="14" rx="7"/>
+                        <rect x="296" y="153" width="34" height="14" rx="7"/>
+                      </g>
+                      <text x="270" y="86" font-family="JetBrains Mono, monospace" font-size="11" fill="var(--pcb-silk)">OLED · I²C</text>
+                    </svg>
+                    <div class="check-row"><span class="status-dot done"></span><span class="rule">DRC</span><span class="desc">live · 0 blocking</span><span class="val">48 nets</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ─── Build tiers ──────────────────────────────────────────────── -->
+      <section class="sec sec-alt" aria-labelledby="tiers-title">
+        <div class="wrap">
+          <div class="sec-head">
+            <span class="silk" data-scramble>Build tiers · effort bolts</span>
+            <h2 id="tiers-title" data-split>Start small. Scale the <em class="em">bench</em>.</h2>
+            <p>Every tier is a real, buildable board. The bolts tell you what an afternoon looks like here.</p>
+          </div>
+          <div class="tiers">
+            <article class="card tier">
+              <div class="tier-top">
+                <span class="silk">Tier 01</span>
+                <span class="bolts" aria-label="Effort: 1 of 3 bolts">
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg>
+                  <svg class="off" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg>
+                  <svg class="off" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg>
+                </span>
+              </div>
+              <h3>Blink</h3>
+              <p class="effort">≈ 10 minutes at the bench</p>
+              <p>One LED, one resistor, one lesson. The agent draws the net while you learn what a net is.</p>
+            </article>
+            <article class="card tier">
+              <div class="tier-top">
+                <span class="silk">Tier 02</span>
+                <span class="bolts" aria-label="Effort: 2 of 3 bolts">
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg>
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg>
+                  <svg class="off" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg>
+                </span>
+              </div>
+              <h3>Sensor node</h3>
+              <p class="effort">≈ an afternoon</p>
+              <p>ESP32, a couple of sensors, an OLED. The plan card keeps every choice visible and arguable.</p>
+            </article>
+            <article class="card tier">
+              <div class="tier-top">
+                <span class="silk">Tier 03</span>
+                <span class="bolts" aria-label="Effort: 3 of 3 bolts">
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg>
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg>
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg>
+                </span>
+              </div>
+              <h3>Field board</h3>
+              <p class="effort">≈ a real product</p>
+              <p>Power, protection, connectors, enclosure-aware placement. Checks before copper, every time.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ─── Quotes (placeholders until real testimonials land) ───────── -->
+      <section class="sec" aria-labelledby="quotes-title">
+        <div class="wrap">
+          <div class="sec-head">
+            <span class="silk" data-scramble>From the bench</span>
+            <h2 id="quotes-title" data-split>What it feels like to <em class="em">drive</em>.</h2>
+          </div>
+          <!-- Placeholder copy: role-attributed samples until real testimonials arrive (plan §7). -->
+          <div class="quotes">
+            <figure class="card quote-card" data-placeholder>
+              <span class="ph">placeholder</span>
+              <blockquote>“I described a soil sensor and had a reviewable schematic before my coffee cooled.”</blockquote>
+              <figcaption>Robotics mentor · university lab</figcaption>
+            </figure>
+            <figure class="card quote-card" data-placeholder>
+              <span class="ph">placeholder</span>
+              <blockquote>“The diff review is what sold my students — they read every change the agent makes.”</blockquote>
+              <figcaption>Electronics tutor · community college</figcaption>
+            </figure>
+            <figure class="card quote-card" data-placeholder>
+              <span class="ph">placeholder</span>
+              <blockquote>“A PCB tool that explains its DRC instead of just failing the build.”</blockquote>
+              <figcaption>Embedded engineer · hardware startup</figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <!-- ─── AI partner ───────────────────────────────────────────────── -->
+      <section class="sec sec-alt" aria-labelledby="partner-title">
+        <div class="wrap">
+          <div class="sec-head">
+            <span class="silk" data-scramble>The agent · shows its work</span>
+            <h2 id="partner-title" data-split>Help that leaves <em class="em">receipts</em>.</h2>
+            <p>No black box: a plan before pixels, a diff for every move, and a rule cited for every check.</p>
+          </div>
+          <div class="partner-grid">
+            <article class="card partner">
+              <span class="silk">01 · Plan</span>
+              <svg class="mini-trace" viewBox="0 0 200 34" data-trace data-trace-dur="1.2" aria-hidden="true"><path d="M8 26 H 70 L 86 10 H 150 L 166 26 H 192" fill="none"/><circle class="pad" cx="8" cy="26" r="4"/></svg>
+              <h3>Plans with you</h3>
+              <p>The plan card lands first — steps you can edit, reorder or lock before a single part is placed.</p>
+            </article>
+            <article class="card partner">
+              <span class="silk">02 · Build</span>
+              <svg class="mini-trace" viewBox="0 0 200 34" data-trace data-trace-dur="1.2" aria-hidden="true"><path d="M8 10 H 60 V 26 H 120 V 10 H 192" fill="none"/><circle class="pad" cx="192" cy="10" r="4"/></svg>
+              <h3>Places &amp; routes</h3>
+              <p>Parts land where you would put them and traces follow the netlist. Hover any wire — it explains itself.</p>
+            </article>
+            <article class="card partner">
+              <span class="silk">03 · Prove</span>
+              <svg class="mini-trace" viewBox="0 0 200 34" data-trace data-trace-dur="1.2" aria-hidden="true"><path d="M8 26 H 90 V 10 H 192" fill="none"/><circle class="pad" cx="8" cy="26" r="4"/><circle class="pad" cx="192" cy="10" r="4"/></svg>
+              <h3>Shows its work</h3>
+              <p>Every change is a diff with the rule it satisfies attached. Approve, reject, or steer mid-run.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ─── Live checks ──────────────────────────────────────────────── -->
+      <section class="sec" aria-labelledby="checks-title">
+        <div class="wrap checks-grid">
+          <div class="checks-stat">
+            <span class="silk" style="color:var(--accent)">Live checks</span>
+            <h2 id="checks-title" data-split>Checks that run while you <em class="em">draw</em>.</h2>
+            <span class="big mono tnum" data-count="62">0</span>
+            <p style="color:var(--text-2);max-width:38ch;margin:0">ERC, DRC, power and sourcing reviewed on every save — together, not in three separate tools.</p>
+            <svg class="trace-divider" viewBox="0 0 600 40" data-trace data-trace-dur="1.4" aria-hidden="true">
+              <path d="M20 30 H 200 L 230 14 H 420 L 450 30 H 580"/>
+              <circle class="pad" cx="20" cy="30" r="5"/><circle class="pad" cx="580" cy="30" r="5"/>
+            </svg>
+          </div>
+          <div class="checks-list">
+            <div class="check-row"><span class="status-dot done"></span><div><div class="rule">Power integrity</div><div class="desc">decoupling within 3 mm of every VCC pin</div></div><span class="val">12/12</span></div>
+            <div class="check-row"><span class="status-dot done"></span><div><div class="rule">Clearance</div><div class="desc">0.2 mm minimum against your fab</div></div><span class="val">0 violations</span></div>
+            <div class="check-row"><span class="status-dot done"></span><div><div class="rule">Net connectivity</div><div class="desc">no floating pins, no unnamed nets</div></div><span class="val">48 nets</span></div>
+            <div class="check-row"><span class="status-dot idle"></span><div><div class="rule">Sourcing</div><div class="desc">2 parts still missing a manufacturer number</div></div><span class="val">review</span></div>
+            <div class="check-row"><span class="status-dot done"></span><div><div class="rule">Silkscreen</div><div class="desc">labels readable at 1 mm</div></div><span class="val">ok</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ─── Share like a doc ─────────────────────────────────────────── -->
+      <section class="sec sec-alt" aria-labelledby="share-title">
+        <div class="wrap share-grid">
+          <div class="share-visual" aria-hidden="true">
+            <svg class="mini-board" viewBox="0 0 400 220">
+              <rect x="6" y="6" width="388" height="208" rx="14" fill="var(--green)" opacity=".14" stroke="var(--border-strong)" stroke-width="2"/>
+              <rect x="40" y="52" width="90" height="90" rx="9" fill="var(--inverse)"/>
+              <text x="85" y="102" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="17" fill="var(--inverse-text)">U2</text>
+              <g fill="none" stroke-width="3" stroke-linecap="round">
+                <path d="M130 74 H 220 V 52 H 330" stroke="var(--pcb-top-copper)"/>
+                <path d="M130 112 H 250 V 150 H 344" stroke="var(--pcb-bottom-copper)"/>
+              </g>
+              <g fill="var(--pcb-inner-1)"><rect x="326" y="45" width="34" height="14" rx="7"/><rect x="340" y="143" width="34" height="14" rx="7"/></g>
+              <text x="30" y="196" font-family="JetBrains Mono, monospace" font-size="11" fill="var(--pcb-silk)">SHARED · SENSOR-NODE-V2</text>
+            </svg>
+            <span class="cursor-tag" style="--tag:#C2410C; left:56%; top:30%"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 3l14 8-6 1.6L10 19z"/></svg>Sam · editing</span>
+            <span class="cursor-tag t2" style="--tag:#2F7D6B; left:26%; top:66%"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 3l14 8-6 1.6L10 19z"/></svg>Rae · commenting</span>
+          </div>
+          <div class="share-copy">
+            <span class="silk" style="color:var(--accent)">Collaboration</span>
+            <h2 id="share-title" data-split>Share it like a <em class="em">doc</em>.</h2>
+            <p style="color:var(--text-2)">One link, three access levels — and comments that pin to the copper, not to a chat thread.</p>
+            <ul>
+              <li>View, comment or fork in one click — revocable any time</li>
+              <li>Labeled cursors show who is on the board right now</li>
+              <li>Viewers fork a copy; your original stays yours</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- ─── CTA band ─────────────────────────────────────────────────── -->
+      <section class="sec" aria-labelledby="cta-title">
+        <div class="wrap">
+          <div class="cta-band">
+            <span class="silk">The bench is warm</span>
+            <h2 id="cta-title">Your first board is one sentence away.</h2>
+            <p>Describe it, watch the plan, steer the copper. Runs in your browser — no install, no CAD licence.</p>
+            <div class="row">
+              <a class="btn btn-primary btn-l" href="/app" data-studio-link data-barba-prevent data-track="cta_band">Open the studio →</a>
+              <a class="btn btn-inverse" href="/contact.html" data-track="cta_contact">Talk to us</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ─── FAQ ──────────────────────────────────────────────────────── -->
+      <section class="sec" id="faq" aria-labelledby="faq-title">
+        <div class="wrap">
+          <div class="sec-head center">
+            <span class="silk" data-scramble>FAQ · eight questions</span>
+            <h2 id="faq-title" data-split>Asked at the bench.</h2>
+          </div>
+          <div class="accordion faq">
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="true"><span>What is ZapLabs Studio?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><div class="pad">A browser-based, AI-assisted PCB design tool. You describe the hardware; an agent drafts the schematic, places the board and runs the design rules while you steer every step.</div></div></div>
+            </div>
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>Do I need to install anything?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><div class="pad">No. It runs in your browser — no CAD licence, no driver hunt, no local files to lose. Your projects sync with your zaplabs.me account.</div></div></div>
+            </div>
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>Can the AI make mistakes?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><div class="pad">Yes — which is why nothing ships unseen. Every change arrives as a diff you approve, and the checks panel runs ERC, DRC and sourcing review before you fabricate.</div></div></div>
+            </div>
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>What boards can it handle?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><div class="pad">Anything from a two-part blinky to a mixed-signal field board: ESP32 and Arduino-class controllers, sensors, displays and power stages. Dense high-speed designs are on the roadmap.</div></div></div>
+            </div>
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>Is my design private?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><div class="pad">Projects are private by default. Sharing is explicit — a link with view, comment or fork access, revocable any time.</div></div></div>
+            </div>
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>Can I export files for fabrication?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><div class="pad">Netlists and native project JSON export today; Gerber, pick-and-place and STEP packages land as the PCB tab matures. Nothing pretends to be ready before it is.</div></div></div>
+            </div>
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>Does it work on a phone?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><div class="pad">Reading, commenting and reviewing work on small screens; editing wants a real canvas — 1280×720 or better. Mobile is view/comment only for now.</div></div></div>
+            </div>
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>How much does it cost?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><div class="pad">The preview is free while we build. No metering, no credits — pricing hasn't been announced.</div></div></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <div data-chrome="bottom"></div>
 </body>
 </html>

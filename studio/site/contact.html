@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FBF7F2">
+  <script>(function(){try{var t=localStorage.getItem('zs-theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'day';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='night'?'#1C1815':'#FBF7F2';}catch(e){}})();</script>
+  <meta name="color-scheme" content="light dark">
+  <title>Contact · ZapLabs Studio</title>
+  <meta name="description" content="Talk to the ZapLabs Studio bench — feedback, bugs, press or partnerships. One form, straight to the people building it.">
+  <link rel="canonical" href="https://studio.zaplabs.me/contact.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ZapLabs Studio">
+  <meta property="og:title" content="Contact · ZapLabs Studio">
+  <meta property="og:description" content="Feedback, bugs, press or partnerships — one form, straight to the bench.">
+  <meta property="og:url" content="https://studio.zaplabs.me/contact.html">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/fraunces-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/dm-sans-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/chrome.css">
+  <link rel="stylesheet" href="/css/pages.css">
+  <script type="importmap">{ "imports": { "lenis": "/vendor/lenis.mjs", "@barba/core": "/vendor/barba-core.mjs", "@barba/prefetch": "/vendor/barba-prefetch.mjs", "split-type": "/vendor/split-type.mjs" } }</script>
+  <script src="/vendor/gsap.min.js"></script>
+  <script src="/js/chrome.js" defer></script>
+  <script type="module" src="/js/site.js"></script>
+</head>
+<body data-nav="contact">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="progress-ribbon" id="progress-ribbon" aria-hidden="true"></div>
+
+  <div data-chrome="top"></div>
+
+  <div data-barba="wrapper">
+    <main id="main" tabindex="-1" data-barba="container" data-barba-namespace="contact" data-page="contact">
+
+      <div class="wrap">
+        <div class="doc-head">
+          <span class="silk" data-scramble>Contact · the bench listens</span>
+          <h1 data-split>Talk to the <em class="em">bench</em>.</h1>
+          <p class="body-l" style="color:var(--text-2);max-width:58ch;margin:0">Feedback, bug reports, press, partnerships — it all lands with the people building ZapLabs Studio. No ticket maze, no chatbot.</p>
+        </div>
+
+        <div class="sec contact-grid">
+          <div>
+            <!-- Success replaces the form (§7.7); the honeypot feeds the server's
+                 fake-success path, which is also how tests drive a real submit. -->
+            <form class="contact-form" id="contact-form" novalidate>
+              <div class="inline-alert error form-error" id="form-error" role="alert"><span></span></div>
+
+              <div class="field-row">
+                <div class="field">
+                  <label for="c-name">Name</label>
+                  <input class="input" id="c-name" name="name" autocomplete="name" maxlength="120" required>
+                  <p class="help">What should we call you?</p>
+                </div>
+                <div class="field">
+                  <label for="c-email">Email</label>
+                  <input class="input" id="c-email" name="email" type="email" autocomplete="email" maxlength="254" required>
+                  <p class="help">Only used to reply — no lists, ever.</p>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="c-topic">Topic</label>
+                <select class="select" id="c-topic" name="topic">
+                  <option value="general">General question</option>
+                  <option value="feedback">Feedback</option>
+                  <option value="bug">Bug report</option>
+                  <option value="partnership">Partnership</option>
+                  <option value="press">Press</option>
+                  <option value="education">Education</option>
+                  <option value="other">Something else</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="c-message">Message</label>
+                <textarea class="textarea" id="c-message" name="message" maxlength="4000" required></textarea>
+                <p class="help">Project names and the check that failed help a lot.</p>
+              </div>
+
+              <!-- honeypot: invisible to humans, irresistible to bots -->
+              <div class="sr-only" aria-hidden="true">
+                <label for="c-website">Leave this field empty</label>
+                <input id="c-website" name="website" tabindex="-1" autocomplete="off">
+              </div>
+
+              <div class="submit-row">
+                <button class="btn btn-primary btn-l" type="submit">
+                  <span class="trace-spinner" aria-hidden="true" hidden><svg viewBox="0 0 24 24"><path class="track" d="M4 4 h16 v16 h-16 z"/><path d="M4 4 h16 v16 h-16 z" stroke-dasharray=".3 .7" pathLength="1"/></svg></span>
+                  <span class="btn-label">Send message</span>
+                </button>
+                <span class="fineprint">Stored in our inbox · never sold, never a newsletter.</span>
+              </div>
+            </form>
+
+            <div class="contact-success card" id="form-success">
+              <img src="/img/zap-idle.svg" width="120" alt="Zap the probe, idle">
+              <h2>Message sent.</h2>
+              <p>It is on the bench now. Expect a reply within two working days — usually sooner.</p>
+              <p style="margin-top:16px"><a class="btn btn-ghost" href="/">← Back to home</a></p>
+            </div>
+          </div>
+
+          <aside class="contact-aside">
+            <div class="card">
+              <span class="silk">Response time</span>
+              <p>Two working days at the outside. Bug reports jump the queue.</p>
+            </div>
+            <div class="card">
+              <span class="silk">Before you write</span>
+              <p>Include the project name, the target board and which check failed. That's usually half the answer.</p>
+            </div>
+            <div class="card">
+              <span class="silk">The range</span>
+              <p>Here for the studio? Security labs live next door at <a href="https://zaplabs.me">zaplabs.me</a>.</p>
+            </div>
+            <!-- Education/student callout — hidden until decided (plan §6, spec §13.3). -->
+            <div class="card" hidden>
+              <span class="silk">Education</span>
+              <p>Teaching a class? Ask about classroom benches.</p>
+            </div>
+          </aside>
+        </div>
+      </div>
+
+    </main>
+  </div>
+
+  <div data-chrome="bottom"></div>
+</body>
+</html>

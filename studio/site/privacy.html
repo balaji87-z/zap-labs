@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FBF7F2">
+  <script>(function(){try{var t=localStorage.getItem('zs-theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'day';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='night'?'#1C1815':'#FBF7F2';}catch(e){}})();</script>
+  <meta name="color-scheme" content="light dark">
+  <title>Privacy · ZapLabs Studio</title>
+  <meta name="description" content="What ZapLabs Studio stores, why, and who processes it — design data, contact messages, cookies and your rights, in plain language.">
+  <link rel="canonical" href="https://studio.zaplabs.me/privacy.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ZapLabs Studio">
+  <meta property="og:title" content="Privacy · ZapLabs Studio">
+  <meta property="og:description" content="What we store, why, and who processes it — in plain language.">
+  <meta property="og:url" content="https://studio.zaplabs.me/privacy.html">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/fraunces-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/dm-sans-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/chrome.css">
+  <link rel="stylesheet" href="/css/pages.css">
+  <script type="importmap">{ "imports": { "lenis": "/vendor/lenis.mjs", "@barba/core": "/vendor/barba-core.mjs", "@barba/prefetch": "/vendor/barba-prefetch.mjs", "split-type": "/vendor/split-type.mjs" } }</script>
+  <script src="/vendor/gsap.min.js"></script>
+  <script src="/js/chrome.js" defer></script>
+  <script type="module" src="/js/site.js"></script>
+</head>
+<!-- Placeholder legal draft — plain-language, ready for counsel review before launch. -->
+<body data-nav="privacy">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="progress-ribbon" id="progress-ribbon" aria-hidden="true"></div>
+
+  <div data-chrome="top"></div>
+
+  <div data-barba="wrapper">
+    <main id="main" tabindex="-1" data-barba="container" data-barba-namespace="privacy" data-page="privacy">
+      <div class="wrap-narrow">
+        <div class="doc-head">
+          <span class="silk" data-scramble>Legal · privacy</span>
+          <h1 data-split>Privacy, in <em class="em">plain words</em>.</h1>
+          <p class="body-l" style="color:var(--text-2);max-width:58ch;margin:0 0 12px">What we store, why we store it, and who touches it. No clause forests.</p>
+          <p class="meta">Last updated 3 October 2026 · preview policy</p>
+        </div>
+
+        <nav class="toc" aria-label="On this page">
+          <span class="silk">On this page</span>
+          <ol>
+            <li><a href="#collect">What we collect</a></li>
+            <li><a href="#designs">Your designs</a></li>
+            <li><a href="#agent">Agent prompts</a></li>
+            <li><a href="#cookies">Cookies</a></li>
+            <li><a href="#contact-data">Contact messages</a></li>
+            <li><a href="#who">Who processes it</a></li>
+            <li><a href="#retention">Retention</a></li>
+            <li><a href="#rights">Your rights</a></li>
+          </ol>
+        </nav>
+
+        <article class="prose">
+          <h2 id="collect">What we collect</h2>
+          <p><strong>Account data</strong> — your name, email and login come from your zaplabs.me account (Supabase auth). <strong>Usage data</strong> — basic, aggregate page-view counts (Cloudflare Web Analytics, no cross-site tracking, no ads). <strong>Messages you send us</strong> — through the contact form. That's the inventory.</p>
+
+          <h2 id="designs">Your designs</h2>
+          <p>Projects (schematics, boards, revisions, comments) are stored so they open on any device. They are <strong>private by default</strong> and only exposed when you share them. We process them to run the service — save, render, check, share — and nothing else. We do not sell them, do not use them for advertising, and do not train models on them.</p>
+
+          <h2 id="agent">Agent prompts</h2>
+          <p>Prompts and the agent's replies are kept as conversation history so your project makes sense when you return. They are not used for model training. If a future model provider is ever added, this page will say so before it happens.</p>
+
+          <h2 id="cookies">Cookies</h2>
+          <p>One kind: <strong>essential session cookies</strong> that keep you signed in across zaplabs.me and studio.zaplabs.me. No advertising cookies, no cross-site trackers. The consent banner lets you decline the non-essential bits without losing sign-in.</p>
+
+          <h2 id="contact-data">Contact messages</h2>
+          <p>Messages go to our inbox (and a notification email via Resend). We keep the message, your email address, a one-way hash of the sender IP for spam defence, and the time. We never sell it or add you to a list — the form says so, and we mean it.</p>
+
+          <h2 id="who">Who processes it</h2>
+          <ul>
+            <li><strong>Supabase</strong> — database and authentication (projects, accounts).</li>
+            <li><strong>Cloudflare</strong> — tunnel, DNS and privacy-friendly analytics.</li>
+            <li><strong>Resend</strong> — transactional and contact notification email.</li>
+          </ul>
+          <p>That's the full list of third parties touching studio data today.</p>
+
+          <h2 id="retention">Retention</h2>
+          <p>Projects live until you delete them (deletes are real deletes). Contact messages are kept while they matter to the conversation. Auth sessions expire on their own. Backups age out on a short rolling window.</p>
+
+          <h2 id="rights">Your rights</h2>
+          <p>Ask for a copy of your data, ask us to correct or delete it, or object to processing — the <a href="/contact.html">contact form</a> reaches a human who can act on it. If we ever change this policy, the date at the top changes with it.</p>
+        </article>
+      </div>
+    </main>
+  </div>
+
+  <div data-chrome="bottom"></div>
+</body>
+</html>

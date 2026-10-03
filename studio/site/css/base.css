@@ -92,6 +92,10 @@ button { font: inherit; color: inherit; }
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
 
+/* [hidden] must beat class-level `display:` rules (e.g. `.card { display:grid }`
+   would otherwise render hidden elements). !important is the standard fix. */
+[hidden] { display: none !important; }
+
 /* Top of page progress ribbon (Barba / network) */
 .progress-ribbon {
   position: fixed; top: 0; left: 0; height: 2px; width: 100%;
