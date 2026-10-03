@@ -26,9 +26,15 @@ module.exports = [
   },
   js.configs.recommended,
   {
-    // Node CommonJS: the server and its tests, and the verification scripts.
-    files: ['server/**/*.js', 'scripts/*.js', '*.js'],
+    // Node CommonJS: the server and its tests.
+    files: ['server/**/*.js', '*.js'],
     languageOptions: { sourceType: 'commonjs', ecmaVersion: 2023, globals: { ...globals.node } },
+  },
+  {
+    // Verification harnesses: plain Node scripts that ALSO evaluate code in a
+    // real browser via Playwright — window/document exist there, node ones don't.
+    files: ['scripts/*.js'],
+    languageOptions: { sourceType: 'commonjs', ecmaVersion: 2023, globals: { ...globals.node, ...globals.browser } },
   },
   {
     // Browser client (ES modules). CDN libraries are loaded as <script> globals.
