@@ -90,7 +90,7 @@ export interface FramePrefs {
   focus: boolean;   // Ctrl+\ — docks hidden, canvas only
   grid: boolean;    // canvas dot grid
   snap: boolean;    // snapping (applies once components land, P4b)
-  panel: 'library' | 'objects';  // which right-dock tab is open (P4c)
+  panel: 'library' | 'objects' | 'checks';  // which right-dock tab is open (P4c/P4d)
   inspector: boolean;            // Inspector section expanded (P4c)
 }
 

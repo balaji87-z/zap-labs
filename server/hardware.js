@@ -90,7 +90,8 @@ function computeValidations(design) {
     const hasRes = conns.some(cn => cn && /resistor/.test(typeOf[cn.componentId] || ''));
     const hasCtrl = conns.some(cn => cn && ctrlIds.has(cn.componentId));
     if (hasLed && hasCtrl && !hasRes) {
-      out.push({ severity: 'warning', category: 'protection', message: `LED on net "${n.name}" has no series resistor — add one to limit current.`, netIds: [n.id] });
+      const ledConn = conns.find(cn => cn && /^led$/.test(typeOf[cn.componentId] || ''));
+      out.push({ severity: 'warning', category: 'protection', message: `LED on net "${n.name}" has no series resistor — add one to limit current.`, netIds: [n.id], componentIds: ledConn ? [ledConn.componentId] : [] });
     }
   });
 
@@ -552,8 +553,31 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
     const id = safeIdParam(req.params.id);
     if (!id) return res.status(400).json({ ok: false, error: 'Invalid project id' });
     const { prompt } = req.body || {};
+    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 2000) {
+      return res.status(400).json({ ok: false, error: 'prompt is required (max 2000 chars)' });
+    }
     try {
-      const proposal = await propose(prompt, { targetPlatform: 'esp32' });
+      // Ownership check (the change row is written even for other people's
+      // projects otherwise — the proposal is anchored to the project id).
+      const owns = await fetch(
+        `${SUPABASE_URL}/rest/v1/hardware_projects?id=eq.${id}&user_id=eq.${userId}&select=id`,
+        { headers: sb() },
+      );
+      const ownRows = await owns.json().catch(() => []);
+      if (!owns.ok) return res.status(owns.status).json({ ok: false, error: `Supabase error ${owns.status}` });
+      if (!Array.isArray(ownRows) || !ownRows.length) return res.status(404).json({ ok: false, error: 'Project not found' });
+      // Ground the scripted agent in the current design so proposals read the
+      // real board (refdes allocation, free pins, existing nets).
+      const presp = await fetch(
+        `${SUPABASE_URL}/rest/v1/hardware_projects?id=eq.${id}&select=design,target_platform`,
+        { headers: sb() },
+      );
+      const prows = await presp.json().catch(() => []);
+      const prow = Array.isArray(prows) && prows.length ? prows[0] : null;
+      const proposal = await propose(prompt, {
+        targetPlatform: (prow && prow.target_platform) || 'esp32',
+        design: (prow && prow.design) || {},
+      });
       const validation = validateProposal(proposal);
       if (!validation.valid) {
         return res.status(400).json({ ok: false, error: 'Invalid proposal: ' + validation.errors.join(', ') });

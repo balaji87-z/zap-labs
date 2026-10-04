@@ -39,6 +39,27 @@ export interface CatalogPart {
   created_at?: string;
 }
 
+// Design-check row as stored in hardware_validations (P4d · Checks).
+export interface ValidationRow {
+  id: string;
+  project_id?: string;
+  severity: 'error' | 'warning' | 'info';
+  category: string;
+  message: string;
+  component_ids?: string[] | null;
+  net_ids?: string[] | null;
+  created_at?: string;
+}
+
+// AI change row as stored in hardware_ai_changes (P4d · Agent).
+export interface AiChangeRow {
+  id: string;
+  project_id?: string;
+  status: string;                 // 'pending' | 'applied' | 'rejected'
+  change_set: any;                // scripted proposal (see agent.ts)
+  created_at?: string;
+}
+
 class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -82,6 +103,19 @@ export const api = {
     req(`/api/studio/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   catalog: () => req<{ ok: true; components: CatalogPart[] }>('/api/studio/components'),
+
+  // Design checks (P4d · §10.11): run + list stored validations.
+  validate: (id: string) =>
+    req<{ ok: true; validations: ValidationRow[] }>(`/api/studio/projects/${encodeURIComponent(id)}/validate`, { method: 'POST', body: '{}' }),
+  validations: (id: string) =>
+    req<{ ok: true; validations: ValidationRow[] }>(`/api/studio/projects/${encodeURIComponent(id)}/validation`),
+
+  // Scripted agent (P4d · §10.10): proposal is stored server-side; changes
+  // are merged into the design client-side and marked applied on approval.
+  propose: (id: string, prompt: string) =>
+    req<{ ok: true; proposal: AiChangeRow }>(`/api/studio/projects/${encodeURIComponent(id)}/ai/propose`, { method: 'POST', body: JSON.stringify({ prompt }) }),
+  applyChange: (id: string, changeId: string) =>
+    req<{ ok: true; change: AiChangeRow }>(`/api/studio/projects/${encodeURIComponent(id)}/ai/apply`, { method: 'POST', body: JSON.stringify({ changeId }) }),
 };
 
 export { ApiError };

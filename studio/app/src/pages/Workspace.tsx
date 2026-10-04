@@ -9,7 +9,8 @@
 // P4c: the panels dock holds Library + Objects tabs with the Inspector
 // beside/below them (§10.1, §10.5–10.8); agent/checks content in P4d.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, ApiError } from '../api';
+import { ApiError } from '../api';
+import { api } from '../api';
 import type { Project } from '../api';
 import { useSession } from '../session';
 import { navigate } from '../router';
@@ -20,6 +21,11 @@ import CanvasStage from '../canvas/CanvasStage';
 import { listComps, refdesMap } from '../canvas/model';
 import type { Design } from '../canvas/model';
 import { onSelect, selectFrom } from '../selectbus';
+import type { ValidationRow } from '../api';
+import AgentDock from '../components/AgentDock';
+import ChecksPanel from '../components/ChecksPanel';
+import { checkKey } from '../components/ChecksPanel';
+import type { Waiver } from '../components/ChecksPanel';
 import ObjectsTree from '../panels/ObjectsTree';
 import Inspector from '../panels/Inspector';
 import LibraryPanel from '../panels/LibraryPanel';
@@ -57,8 +63,14 @@ export default function Workspace({ id }: { id: string }) {
   const [inspFocus, setInspFocus] = useState(0);           // Enter in Objects → focus the Inspector
   const [coords, setCoords] = useState('0.0, 0.0');
   const [zoomPct, setZoomPct] = useState(100);
-  const [agentPrompt, setAgentPrompt] = useState('');
+  const [agentPrompt, setAgentPrompt] = useState('');   // seed handed to AgentDock
   const [online, setOnline] = useState(() => navigator.onLine);
+  // P4d — Checks (§10.11): rows/loading live here so the top-bar counts and
+  // the status-bar DRC chip can mirror the panel without prop-drilling up.
+  const [checkRows, setCheckRows] = useState<ValidationRow[] | null>(null);
+  const [checksLoading, setChecksLoading] = useState(false);
+  const [checksSeq, setChecksSeq] = useState(0);          // bumps re-run the panel
+  const [waivers, setWaivers] = useState<Waiver>({});      // browser-local (P4d)
   const [showShortcuts, setShowShortcuts] = useState(false);
   const canvasRef = useRef<HTMLElement>(null);
   const frameRef = useRef<FramePrefs>(frame);   // sync mirror: keeps handlers pure (no side effects in updaters)
@@ -199,6 +211,17 @@ export default function Workspace({ id }: { id: string }) {
     void save({ design: next }, 'Could not save the canvas');
   }, [save]);
 
+  // Agent approvals (P4d): apply, AWAIT the save, then refresh the checks —
+  // the validate endpoint reads the stored design, so a fire-and-forget save
+  // would race it and re-report the pre-apply findings.
+  const applyAgentDesign = useCallback((next: Design) => {
+    setProject((p) => (p ? { ...p, design: next } : p));
+    void (async () => {
+      const ok = await save({ design: next }, 'Could not save the agent’s changes');
+      if (ok) setChecksSeq((n) => n + 1);
+    })();
+  }, [save]);
+
   // ── Panel ↔ canvas selection sync (P4c) ─────────────────────────────────
   // Panels dispatch 'panel' events; the canvas echoes with 'canvas' and we
   // mirror that. CanvasStage owns the real selection.
@@ -259,8 +282,63 @@ export default function Workspace({ id }: { id: string }) {
 
   const handlePrompt = useCallback((prompt: string) => {
     setAgentPrompt(prompt);
-    toast('Sent to the Agent — replies stream in P4d');
-  }, [toast]);
+  }, []);
+
+  // ── Checks (P4d · §10.11) ─────────────────────────────────────────────────
+  const projectRef = useRef<Project | null>(null);
+  const smallRef = useRef(small);
+  useEffect(() => { projectRef.current = project; }, [project]);
+  useEffect(() => { smallRef.current = small; }, [small]);
+  const runChecks = useCallback(async () => {
+    const p = projectRef.current;
+    if (!p || smallRef.current) return;
+    setChecksLoading(true);
+    try {
+      const { validations } = await api.validate(p.id);
+      setCheckRows(validations || []);
+    } catch {
+      setCheckRows([]);   // failed runs read as clean rather than blocking the dock
+    } finally {
+      setChecksLoading(false);
+    }
+  }, []);
+
+  // Auto-run once per board load; the agent's approvals re-run via checksSeq.
+  useEffect(() => { void runChecks(); }, [runChecks, project?.id]);
+  // (checksSeq bumps from the agent-apply path are the refresh trigger now.)
+  useEffect(() => { if (checksSeq > 0) runChecks(); }, [checksSeq, runChecks]);
+
+  // Waivers are browser-local for P4d (they annotate the session, not the data).
+  const waiveKey = `zs-checks-waivers:${user?.id || 'anon'}:${project?.id || ''}`;
+  useEffect(() => {
+    try { setWaivers(JSON.parse(localStorage.getItem(waiveKey) || '{}')); } catch { setWaivers({}); }
+  }, [waiveKey]);
+  const onWaive = useCallback((checkId: string, reason: string) => {
+    setWaivers((w) => {
+      const next = { ...w, [checkId]: reason };
+      try { localStorage.setItem(waiveKey, JSON.stringify(next)); } catch { /* best-effort */ }
+      return next;
+    });
+  }, [waiveKey]);
+  const onUnwaive = useCallback((checkId: string) => {
+    setWaivers((w) => {
+      const next = { ...w };
+      delete next[checkId];
+      try { localStorage.setItem(waiveKey, JSON.stringify(next)); } catch { /* best-effort */ }
+      return next;
+    });
+  }, [waiveKey]);
+
+  const checkCounts = useMemo(() => {
+    const live = (checkRows || []).filter((r) => !waivers[checkKey(r)]);
+    return {
+      error: live.filter((r) => r.severity === 'error').length,
+      warning: live.filter((r) => r.severity === 'warning').length,
+      total: live.length,
+    };
+  }, [checkRows, waivers]);
+  const drcText = small ? 'n/a' : checkRows === null ? 'n/a'
+    : checksLoading ? '…' : checkCounts.error ? `DRC · ${checkCounts.error} err` : checkCounts.warning ? `DRC · ${checkCounts.warning} warn` : 'DRC · ok';
 
   const commitName = async () => {
     const name = draft.trim();
@@ -379,10 +457,14 @@ export default function Workspace({ id }: { id: string }) {
           <button className="view-tab" type="button" aria-selected="false" disabled title="Ships in P7">3D</button>
         </nav>
         <div className="topbar-right">
-          <span className="chip c-chip-sm ws-checks ws-chip-optional" title="Checks panel lands in P4d">
-            <span className="badge-dot" aria-hidden="true" />Checks <b>0</b>
+          <button type="button" className={`chip c-chip-sm ws-checks ws-chip-optional${checkCounts.error ? ' has-errors' : ''}`}
+            title="Design checks — findings by severity"
+            onClick={() => patchFrame({ panel: 'checks', rightRail: false })}>
+            <span className="badge-dot" aria-hidden="true" />Checks <b>{checkCounts.total}</b>
+          </button>
+          <span className={`chip c-chip-sm ws-agent-chip ws-chip-optional${agentPrompt ? ' busy' : ''}`} title="The scripted agent plans, proposes and applies with your approval">
+            {agentPrompt ? 'Agent · queued' : 'Agent idle'}
           </span>
-          <span className="chip c-chip-sm ws-chip-optional" title="The agent run chip fills in with P4d">Agent idle</span>
           <span className="chip chip-save" aria-live="polite" role="status">{statusText}</span>
           <button className="btn btn-soft ws-share" type="button" disabled title="Sharing ships in P6">Share</button>
           <span className="chip c-chip-sm ws-presence ws-chip-optional" title="Present: you">
@@ -421,13 +503,15 @@ export default function Workspace({ id }: { id: string }) {
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
                 </button>
               </div>
-              {agentPrompt ? (
-                <div className="agent-scaffold" aria-live="polite">
-                  <div className="agent-bubble user">{agentPrompt}</div>
-                  <p className="dock-note">Queued for the agent — streamed replies land in P4d.</p>
-                </div>
-              ) : (
-                <p className="dock-note">The agent dock lands in P4d — prompt, plan, steer, approve. Drag this edge to size it (300–560&nbsp;px).</p>
+              {project && (
+                <AgentDock
+                  projectId={project.id}
+                  design={project.design}
+                  readOnly={small}
+                  seedPrompt={agentPrompt}
+                  onSeedConsumed={() => setAgentPrompt('')}
+                  onApplyDesign={applyAgentDesign}
+                />
               )}
             </>
           )}
@@ -541,7 +625,10 @@ export default function Workspace({ id }: { id: string }) {
                 onKeyDown={(e) => {
                   if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
                     e.preventDefault();
-                    patchFrame({ panel: frame.panel === 'library' ? 'objects' : 'library' });
+                    const order: FramePrefs['panel'][] = ['library', 'objects', 'checks'];
+                    const i = order.indexOf(frame.panel);
+                    const next = order[(i + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
+                    patchFrame({ panel: next });
                   }
                 }}>
                 <button type="button" role="tab" id="ptab-library" aria-controls="ppanel-library"
@@ -552,6 +639,11 @@ export default function Workspace({ id }: { id: string }) {
                   aria-selected={frame.panel === 'objects'} tabIndex={frame.panel === 'objects' ? 0 : -1}
                   className="panel-tab" title="Everything on the board — click to select, F2 renames"
                   onClick={() => patchFrame({ panel: 'objects' })}>Objects</button>
+                <button type="button" role="tab" id="ptab-checks" aria-controls="ppanel-checks"
+                  aria-selected={frame.panel === 'checks'} tabIndex={frame.panel === 'checks' ? 0 : -1}
+                  className={`panel-tab${checkCounts.error ? ' has-errors' : ''}`}
+                  title="Design checks — ERC-style findings with Explain / Fix / Waive"
+                  onClick={() => patchFrame({ panel: 'checks' })}>Checks{checkCounts.total > 0 ? ` · ${checkCounts.total}` : ''}</button>
                 <button type="button" className="btn btn-ghost btn-icon panel-insp-toggle"
                   aria-label={frame.inspector ? 'Collapse Inspector' : 'Expand Inspector'}
                   aria-expanded={frame.inspector} aria-controls="ws-inspector"
@@ -566,8 +658,23 @@ export default function Workspace({ id }: { id: string }) {
                 <div className="dock-panel" role="tabpanel" id={`ppanel-${frame.panel}`} aria-labelledby={`ptab-${frame.panel}`} tabIndex={0}>
                   {frame.panel === 'library' ? (
                     <LibraryPanel design={project?.design} sel={panelSel} readOnly={small} onChange={applyDesign} />
-                  ) : project ? (
+                  ) : frame.panel === 'objects' ? (project ? (
                     <ObjectsTree design={project.design} sel={panelSel} readOnly={small} onSelect={selectFromPanel} onChange={applyDesign} />
+                  ) : (
+                    <p className="dock-note">Loading board…</p>
+                  )) : frame.panel === 'checks' && project ? (
+                    <ChecksPanel
+                      design={project.design}
+                      readOnly={small}
+                      rows={checkRows}
+                      loading={checksLoading}
+                      onRun={runChecks}
+                      onExplain={(m) => { setAgentPrompt(m); patchFrame({ leftRail: false }); }}
+                      onFix={(m) => { setAgentPrompt(m); patchFrame({ leftRail: false }); }}
+                      waivers={waivers}
+                      onWaive={onWaive}
+                      onUnwaive={onUnwaive}
+                    />
                   ) : (
                     <p className="dock-note">Loading board…</p>
                   )}
@@ -629,7 +736,9 @@ export default function Workspace({ id }: { id: string }) {
             Focus mode · ⌘\ to exit
           </button>
         )}
-        <span className="chip ws-opt" title="Checks land in P4d">DRC · n/a</span>
+        <button type="button" className={`chip ws-opt${drcText.includes('err') ? ' drc-err' : drcText.includes('warn') ? ' drc-warn' : ''}`} title="Design checks — open the Checks panel"
+          aria-label={`Design check status: ${drcText}`}
+          onClick={() => patchFrame({ panel: 'checks', rightRail: false })}>{drcText}</button>
         <span className="ws-conn" title="Live connection">
           <span className={`ws-conn-dot${online ? '' : ' off'}`} aria-hidden="true" />
           <span className="mono">{online ? 'online' : 'offline'}</span>
@@ -653,6 +762,8 @@ export default function Workspace({ id }: { id: string }) {
             <span className="mono">Del</span><span>Delete the selection — arrows nudge (⇧ = big step)</span>
             <span className="mono">F2 / Del</span><span>Objects panel — rename / delete the active row (H hides, L locks)</span>
             <span className="mono">⌘L</span><span>Open Library and focus its search</span>
+            <span className="mono">Checks tab</span><span>ERC-style findings — click one to focus the part; Explain / Fix with the agent / Waive with a reason</span>
+            <span className="mono">Agent dock</span><span>Prompt → plan card (steer with ↑, Stop anytime) → approve the diff → applied</span>
           </div>
         </Dialog>
       )}
