@@ -20,8 +20,10 @@
 html, body, #root { height: 100%; margin: 0; }
 body {
   font-family: 'DM Sans', system-ui, sans-serif;
-  background: var(--zs-canvas);
-  color: var(--zs-ink);
+  /* Token-aware so night (data-theme) repaints the page canvas — the P0
+     --zs-canvas fallback is day-only and used to pin the light background. */
+  background: var(--canvas, var(--zs-canvas));
+  color: var(--text, var(--zs-ink));
   font-size: 13px;
   line-height: 20px;
   -webkit-font-smoothing: antialiased;
