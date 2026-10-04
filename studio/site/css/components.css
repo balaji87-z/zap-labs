@@ -105,8 +105,10 @@
 }
 .input::placeholder, .textarea::placeholder { color: var(--text-3); }
 .input:hover, .textarea:hover, .select:hover { border-color: var(--border-strong); }
+/* background-color (not the `background` shorthand) so the .select chevron's
+   background-image survives focus — the shorthand reset wiped it on click. */
 .input:focus, .textarea:focus, .select:focus {
-  outline: none; background: var(--surface);
+  outline: none; background-color: var(--surface);
   border-color: var(--focus); box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 55%, transparent);
 }
 .input:disabled { opacity: .5; cursor: not-allowed; }
