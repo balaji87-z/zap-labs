@@ -4,7 +4,9 @@
 // (260–480) collapsing to rails, canvas, 28px status bar (coords, units,
 // layer, grid/snap, zoom, DRC, connection, collaborators). Focus mode
 // Ctrl+\. Under 1280×720 the frame becomes a read-only viewer.
-// Canvas itself lands in P4b, panels in P4c, agent/checks content in P4d.
+// P4b: the canvas column hosts the interactive CanvasStage (tool pill, zoom,
+// marquee, snapping, cross-probe, §10.9 context menu); panels in P4c,
+// agent/checks content in P4d.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import type { Project } from '../api';
@@ -13,7 +15,8 @@ import { navigate } from '../router';
 import { relTime, modeLabel } from '../util';
 import { loadFrame, saveFrame } from '../prefs';
 import type { FramePrefs } from '../prefs';
-import DesignThumb from '../thumb';
+import CanvasStage from '../canvas/CanvasStage';
+import type { Design } from '../canvas/model';
 import OverflowMenu from '../components/OverflowMenu';
 import Resizer from '../components/Resizer';
 import Dialog from '../components/Dialog';
@@ -43,10 +46,13 @@ export default function Workspace({ id }: { id: string }) {
     () => window.innerWidth < EDIT_W || window.innerHeight < EDIT_H,
   );
   const [coords, setCoords] = useState('0.0, 0.0');
+  const [zoomPct, setZoomPct] = useState(100);
+  const [agentPrompt, setAgentPrompt] = useState('');
   const [online, setOnline] = useState(() => navigator.onLine);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const canvasRef = useRef<HTMLElement>(null);
   const frameRef = useRef<FramePrefs>(frame);   // sync mirror: keeps handlers pure (no side effects in updaters)
+  const saveSeq = useRef(0);                    // only the newest PATCH may apply its response
 
   // Frame layout is per-user — re-key once identity resolves (edits happen
   // long after boot, so the anon→user swap can't clobber a live drag).
@@ -119,12 +125,28 @@ export default function Workspace({ id }: { id: string }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [patchFrame, toast]);
 
-  const save = useCallback(async (patch: { name?: string; description?: string }, fallback: string) => {
+  // `?` opens the shortcuts sheet (spec §9.10), unless typing in a field.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '?') return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      setShowShortcuts(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const save = useCallback(async (
+    patch: { name?: string; description?: string; design?: Design },
+    fallback: string,
+  ) => {
+    const seq = ++saveSeq.current;
     setSaveState('saving');
     setSaveError('');
     try {
       const { project } = await api.patch(id, patch);
-      setProject(project);
+      if (seq === saveSeq.current) setProject(project);
       setSaveState('saved');
       return true;
     } catch (e: any) {
@@ -134,6 +156,22 @@ export default function Workspace({ id }: { id: string }) {
       return false;
     }
   }, [id, toast]);
+
+  // Canvas mutations (P4b): apply optimistically so drags feel immediate,
+  // then persist — the response reconciles once no newer save has started.
+  const applyDesign = useCallback((next: Design) => {
+    setProject((p) => (p ? { ...p, design: next } : p));
+    void save({ design: next }, 'Could not save the canvas');
+  }, [save]);
+
+  const handleCoords = useCallback((x: number, y: number) => {
+    setCoords(`${x.toFixed(1)}, ${y.toFixed(1)}`);
+  }, []);
+
+  const handlePrompt = useCallback((prompt: string) => {
+    setAgentPrompt(prompt);
+    toast('Sent to the Agent — replies stream in P4d');
+  }, [toast]);
 
   const commitName = async () => {
     const name = draft.trim();
@@ -291,7 +329,14 @@ export default function Workspace({ id }: { id: string }) {
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
                 </button>
               </div>
-              <p className="dock-note">The agent dock lands in P4d — prompt, plan, steer, approve. Drag this edge to size it (300–560&nbsp;px).</p>
+              {agentPrompt ? (
+                <div className="agent-scaffold" aria-live="polite">
+                  <div className="agent-bubble user">{agentPrompt}</div>
+                  <p className="dock-note">Queued for the agent — streamed replies land in P4d.</p>
+                </div>
+              ) : (
+                <p className="dock-note">The agent dock lands in P4d — prompt, plan, steer, approve. Drag this edge to size it (300–560&nbsp;px).</p>
+              )}
             </>
           )}
         </aside>
@@ -314,12 +359,8 @@ export default function Workspace({ id }: { id: string }) {
           className={`canvas-area${frame.grid ? ' grid-on' : ''}`}
           aria-label="Board canvas"
           style={{ gridColumn: 3 }}
-          onPointerMove={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            setCoords(`${((e.clientX - rect.left) / 10).toFixed(1)}, ${((e.clientY - rect.top) / 10).toFixed(1)}`);
-          }}
         >
-          {small && (
+          {small && state !== 'ok' && (
             <p className="ws-ro-banner" role="status">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16.5v.01" />
@@ -348,45 +389,26 @@ export default function Workspace({ id }: { id: string }) {
             </div>
           )}
           {state === 'ok' && project && (
-            <div className="ws-canvas-inner">
-              <div className="ws-preview">
-                <DesignThumb design={project.design} seed={project.id} />
+            <>
+              <CanvasStage
+                projectId={project.id}
+                design={project.design}
+                snap={frame.snap}
+                readOnly={small}
+                onCoords={handleCoords}
+                onZoom={setZoomPct}
+                onPrompt={handlePrompt}
+                onChange={applyDesign}
+              />
+              <div className="ws-stats-float">
+                <div className="ws-stats mono" aria-label="Board stats">
+                  <span>{comps} part{comps === 1 ? '' : 's'}</span>
+                  <span>{nets} net{nets === 1 ? '' : 's'}</span>
+                  <span>rev {project.revision}</span>
+                  <span>edited {relTime(project.updatedAt)}</span>
+                </div>
               </div>
-              <div className="ws-stats mono" aria-label="Board stats">
-                <span>{comps} part{comps === 1 ? '' : 's'}</span>
-                <span>{nets} net{nets === 1 ? '' : 's'}</span>
-                <span>rev {project.revision}</span>
-                <span>edited {relTime(project.updatedAt)}</span>
-              </div>
-              <p className="ws-note">
-                The interactive canvas lands in P4b. For now this sheet: rename from the top bar,
-                keep notes below, and it all saves to the board.
-              </p>
-              <label className="field ws-notes">
-                <span className="field-label">Design notes</span>
-                <textarea
-                  className="textarea"
-                  rows={4}
-                  value={notes}
-                  disabled={small}
-                  placeholder="Constraints, fab target, that thing you must not forget…"
-                  onChange={(e) => setNotes(e.target.value)}
-                />
-              </label>
-              <div className="ws-notes-actions">
-                <button
-                  className="btn btn-primary"
-                  type="button"
-                  disabled={small || saveState === 'saving' || notes === (project.description || '')}
-                  onClick={async () => { const ok = await save({ description: notes }, 'Could not save notes'); if (ok) toast('Notes saved'); }}
-                >
-                  {saveState === 'saving' ? 'Saving…' : 'Save notes'}
-                </button>
-                {notes !== (project.description || '') && (
-                  <span className="mono ws-dirty">unsaved changes</span>
-                )}
-              </div>
-            </div>
+            </>
           )}
         </main>
 
@@ -421,6 +443,34 @@ export default function Workspace({ id }: { id: string }) {
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
                 </button>
               </div>
+              {project && (
+                <div className="ws-dock-notes">
+                  <label className="field ws-notes">
+                    <span className="field-label">Design notes</span>
+                    <textarea
+                      className="textarea"
+                      rows={4}
+                      value={notes}
+                      disabled={small}
+                      placeholder="Constraints, fab target, that thing you must not forget…"
+                      onChange={(e) => setNotes(e.target.value)}
+                    />
+                  </label>
+                  <div className="ws-notes-actions">
+                    <button
+                      className="btn btn-primary"
+                      type="button"
+                      disabled={small || saveState === 'saving' || notes === (project.description || '')}
+                      onClick={async () => { const ok = await save({ description: notes }, 'Could not save notes'); if (ok) toast('Notes saved'); }}
+                    >
+                      {saveState === 'saving' ? 'Saving…' : 'Save notes'}
+                    </button>
+                    {notes !== (project.description || '') && (
+                      <span className="mono ws-dirty">unsaved changes</span>
+                    )}
+                  </div>
+                </div>
+              )}
               <p className="dock-note">Objects tree, Inspector and Library land in P4c (260–480&nbsp;px, resizable).</p>
             </>
           )}
@@ -431,11 +481,11 @@ export default function Workspace({ id }: { id: string }) {
         <span className="mono ws-coords" aria-label="Cursor position">{coords}</span>
         <button type="button" className="chip" aria-pressed={frame.grid} title="Dot grid on the canvas"
           onClick={() => patchFrame({ grid: !frame.grid })}>Grid</button>
-        <button type="button" className="chip" aria-pressed={frame.snap} title="Snapping applies once components land (P4b)"
+        <button type="button" className="chip" aria-pressed={frame.snap} title="Snaps parts and wires to the grid (green guides line parts up)"
           onClick={() => patchFrame({ snap: !frame.snap })}>Snap</button>
         <span className="chip ws-opt" title="Units toggle lands with the PCB view (P7)">mm</span>
         <span className="chip ws-opt">Schematic</span>
-        <span className="chip ws-opt" title="Zoom lands in P4b">100%</span>
+        <span className="chip ws-opt" title="Zoom — scroll to zoom at the cursor, 0 fits, 1 is 100%">{zoomPct}%</span>
         <span className="spacer" />
         {frame.focus && (
           <button type="button" className="chip ws-focus-pill" onClick={() => patchFrame({ focus: false })}
@@ -460,7 +510,11 @@ export default function Workspace({ id }: { id: string }) {
             <span className="mono">Esc</span><span>Cancel rename / close dialogs</span>
             <span className="mono">← →</span><span>Nudge the dock edge you’re on (Shift = big step)</span>
             <span className="mono">?</span><span>This list</span>
-            <span className="mono ws-soon">P4b+</span><span className="ws-soon">Tools (S/W/P), zoom ⌘±, fit, pan</span>
+            <span className="mono">V W P C M T</span><span>Tools — Select, Wire, Place, Comment, Measure, Text (Esc → Select)</span>
+            <span className="mono">Space+drag</span><span>Pan the canvas — middle-drag or two fingers work too</span>
+            <span className="mono">Scroll</span><span>Zoom at the cursor (⌘± steps); pinch on touch</span>
+            <span className="mono">0 / 1</span><span>Fit the board / real size 1:1</span>
+            <span className="mono">Del</span><span>Delete the selection — arrows nudge (⇧ = big step)</span>
             <span className="mono ws-soon">P4c+</span><span className="ws-soon">Panel and inspector keys</span>
           </div>
         </Dialog>

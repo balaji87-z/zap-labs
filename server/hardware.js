@@ -156,15 +156,16 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
   r.post('/projects', mutationLimiter, async (req, res) => {
     const userId = await auth(req, res);
     if (!userId) return;
-    const { name, description, mode, targetPlatform, powerSource } = req.body || {};
+    const { name, description, mode, targetPlatform, powerSource, design } = req.body || {};
     if (!name || typeof name !== 'string' || !name.trim()) {
       return res.status(400).json({ ok: false, error: 'Name is required' });
     }
+    const designErr = validateDesign(design);
     const modeErr = validateEnum(mode, VALID_MODES, 'mode');
     const platformErr = validateEnum(targetPlatform, VALID_PLATFORMS, 'targetPlatform');
     const powerErr = validateEnum(powerSource, VALID_POWER, 'powerSource');
-    if (modeErr || platformErr || powerErr) {
-      return res.status(400).json({ ok: false, error: modeErr || platformErr || powerErr });
+    if (designErr || modeErr || platformErr || powerErr) {
+      return res.status(400).json({ ok: false, error: designErr || modeErr || platformErr || powerErr });
     }
     try {
       const resp = await fetch(
@@ -179,7 +180,7 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
             mode: mode || 'manual',
             target_platform: targetPlatform || 'esp32',
             power_source: powerSource || 'usb',
-            design: {},
+            design: design !== undefined ? design : {},
             revision: 1,
           }),
         },
