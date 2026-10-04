@@ -5,9 +5,10 @@
 // layer, grid/snap, zoom, DRC, connection, collaborators). Focus mode
 // Ctrl+\. Under 1280×720 the frame becomes a read-only viewer.
 // P4b: the canvas column hosts the interactive CanvasStage (tool pill, zoom,
-// marquee, snapping, cross-probe, §10.9 context menu); panels in P4c,
-// agent/checks content in P4d.
-import { useCallback, useEffect, useRef, useState } from 'react';
+// marquee, snapping, cross-probe, §10.9 context menu).
+// P4c: the panels dock holds Library + Objects tabs with the Inspector
+// beside/below them (§10.1, §10.5–10.8); agent/checks content in P4d.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import type { Project } from '../api';
 import { useSession } from '../session';
@@ -16,7 +17,12 @@ import { relTime, modeLabel } from '../util';
 import { loadFrame, saveFrame } from '../prefs';
 import type { FramePrefs } from '../prefs';
 import CanvasStage from '../canvas/CanvasStage';
+import { listComps, refdesMap } from '../canvas/model';
 import type { Design } from '../canvas/model';
+import { onSelect, selectFrom } from '../selectbus';
+import ObjectsTree from '../panels/ObjectsTree';
+import Inspector from '../panels/Inspector';
+import LibraryPanel from '../panels/LibraryPanel';
 import OverflowMenu from '../components/OverflowMenu';
 import Resizer from '../components/Resizer';
 import Dialog from '../components/Dialog';
@@ -28,6 +34,7 @@ type SaveState = 'idle' | 'saving' | 'saved';
 const RAIL = 48;
 const LEFT = { min: 300, max: 560 };
 const RIGHT = { min: 260, max: 480 };
+const LIB_MAX = 640;      // Library's temporary widen (§10.1)
 const EDIT_W = 1280;
 const EDIT_H = 720;
 
@@ -45,6 +52,9 @@ export default function Workspace({ id }: { id: string }) {
   const [small, setSmall] = useState(
     () => window.innerWidth < EDIT_W || window.innerHeight < EDIT_H,
   );
+  const [vw, setVw] = useState(() => window.innerWidth);   // split-layout breakpoint
+  const [panelSel, setPanelSel] = useState<string[]>([]);  // selection mirrored from the canvas (P4c)
+  const [inspFocus, setInspFocus] = useState(0);           // Enter in Objects → focus the Inspector
   const [coords, setCoords] = useState('0.0, 0.0');
   const [zoomPct, setZoomPct] = useState(100);
   const [agentPrompt, setAgentPrompt] = useState('');
@@ -79,6 +89,28 @@ export default function Workspace({ id }: { id: string }) {
   }, []);
   const commitFrame = useCallback(() => saveFrame(user?.id, frameRef.current), [user?.id]);
 
+  // Library may temporarily widen the dock to 640 px by dragging (§10.1);
+  // it snaps back to the 480 max on dock blur, on rail collapse and when
+  // another panel tab opens.
+  const clampWide = useCallback(() => {
+    if (frameRef.current.rightW > RIGHT.max) patchFrame({ rightW: RIGHT.max });
+  }, [patchFrame]);
+  useEffect(() => {
+    if (frame.rightW > RIGHT.max && (frame.panel !== 'library' || frame.rightRail)) clampWide();
+  }, [frame.rightW, frame.panel, frame.rightRail, clampWide]);
+  // …and on focusout: focus landing outside the dock (or its resizer) means
+  // the widen was a temporary Library look-around — snap it back (§10.1).
+  useEffect(() => {
+    const onOut = (e: FocusEvent) => {
+      const next = e.relatedTarget as HTMLElement | null;
+      if (!next || !next.closest) return;
+      if (next.closest('.dock-right') || next.closest('.ws-resizer[aria-label="Resize panels dock"]')) return;
+      clampWide();
+    };
+    document.addEventListener('focusout', onOut);
+    return () => document.removeEventListener('focusout', onOut);
+  }, [clampWide]);
+
   const load = useCallback(async () => {
     setState('loading');
     try {
@@ -97,7 +129,10 @@ export default function Workspace({ id }: { id: string }) {
 
   // Viewport guard: editing wants ≥1280×720 — smaller becomes read-only.
   useEffect(() => {
-    const onResize = () => setSmall(window.innerWidth < EDIT_W || window.innerHeight < EDIT_H);
+    const onResize = () => {
+      setSmall(window.innerWidth < EDIT_W || window.innerHeight < EDIT_H);
+      setVw(window.innerWidth);
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
@@ -164,6 +199,60 @@ export default function Workspace({ id }: { id: string }) {
     void save({ design: next }, 'Could not save the canvas');
   }, [save]);
 
+  // ── Panel ↔ canvas selection sync (P4c) ─────────────────────────────────
+  // Panels dispatch 'panel' events; the canvas echoes with 'canvas' and we
+  // mirror that. CanvasStage owns the real selection.
+  useEffect(() => onSelect((d) => {
+    if (d.source === 'canvas') setPanelSel(d.ids);
+  }), []);
+
+  const refdes = useMemo(
+    () => refdesMap(listComps(project?.design)),
+    [project?.design],
+  );
+
+  const selectFromPanel = useCallback((ids: string[], focus = false) => {
+    setPanelSel(ids);
+    selectFrom(ids, 'panel', focus);
+    if (focus) {
+      if (!frameRef.current.inspector) patchFrame({ inspector: true });
+      setInspFocus((n) => n + 1);
+    }
+  }, [patchFrame]);
+
+  // A fresh selection opens the Inspector (unless the user closed it for
+  // this exact selection — the key comparison below catches that).
+  const selKey = panelSel.join(',');
+  const prevSelKey = useRef('');
+  useEffect(() => {
+    if (selKey && selKey !== prevSelKey.current && !frameRef.current.inspector) {
+      patchFrame({ inspector: true });
+    }
+    prevSelKey.current = selKey;
+  }, [selKey, patchFrame]);
+
+  // Enter in the Objects tree focuses the Inspector itself (§10.5).
+  useEffect(() => {
+    if (!inspFocus) return;
+    const t = window.setTimeout(() => document.getElementById('ws-inspector')?.focus(), 60);
+    return () => window.clearTimeout(t);
+  }, [inspFocus]);
+
+  // Ctrl+L — open Library and focus its search (§10.17).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'l') return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      e.preventDefault();
+      if (frameRef.current.rightRail) patchFrame({ rightRail: false });
+      if (frameRef.current.panel !== 'library') patchFrame({ panel: 'library' });
+      window.setTimeout(() => document.querySelector<HTMLInputElement>('.lib-search')?.focus(), 60);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [patchFrame]);
+
   const handleCoords = useCallback((x: number, y: number) => {
     setCoords(`${x.toFixed(1)}, ${y.toFixed(1)}`);
   }, []);
@@ -219,6 +308,9 @@ export default function Workspace({ id }: { id: string }) {
   const colR = hideDocks ? 0 : (frame.rightRail ? RAIL : frame.rightW);
   const colT = hideDocks ? 0 : 5;
   const cols = `${colL}px ${colT}px minmax(0, 1fr) ${colT}px ${colR}px`;
+  // §10.1: Inspector sits beside the panel at ≥1440px and a ≥400px dock.
+  const split = !hideDocks && !frame.rightRail && frame.inspector
+    && vw >= 1440 && frame.rightW >= 400;
 
   const projectItems = [
     { key: 'undo', label: 'Undo', hint: '⌘Z', disabled: true },
@@ -418,14 +510,14 @@ export default function Workspace({ id }: { id: string }) {
             slot={4}
             width={frame.rightW}
             min={RIGHT.min}
-            max={RIGHT.max}
+            max={frame.panel === 'library' && !frame.rightRail ? LIB_MAX : RIGHT.max}
             onChange={(w) => setDockWidth('right', w)}
             onCommit={commitFrame}
             label="Resize panels dock"
           />
         )}
 
-        <aside className={`dock dock-right${frame.rightRail ? ' rail' : ''}`} aria-label="Panels dock" style={{ gridColumn: 5, display: hideDocks ? 'none' : undefined }}>
+        <aside className={`dock dock-right${frame.rightRail ? ' rail' : ''}${split ? ' split' : ''}`} aria-label="Panels dock" style={{ gridColumn: 5, display: hideDocks ? 'none' : undefined }}>
           {frame.rightRail ? (
             <>
               <button className="btn btn-ghost btn-icon rail-expand" type="button" aria-label="Expand panels dock" title="Expand panels dock"
@@ -435,7 +527,7 @@ export default function Workspace({ id }: { id: string }) {
               <span className="rail-label">Panels</span>
             </>
           ) : (
-            <>
+            <div className="dock-body">
               <div className="dock-head">
                 <h2 className="dock-title">Panels</h2>
                 <button className="btn btn-ghost btn-icon" type="button" aria-label="Collapse panels dock to rail" title="Collapse (drag the edge to resize)"
@@ -443,6 +535,51 @@ export default function Workspace({ id }: { id: string }) {
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
                 </button>
               </div>
+
+              {/* §10.1: Library | Objects tablist; Inspector collapses (opens on selection). */}
+              <div className="panel-tabs" role="tablist" aria-label="Panel"
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    patchFrame({ panel: frame.panel === 'library' ? 'objects' : 'library' });
+                  }
+                }}>
+                <button type="button" role="tab" id="ptab-library" aria-controls="ppanel-library"
+                  aria-selected={frame.panel === 'library'} tabIndex={frame.panel === 'library' ? 0 : -1}
+                  className="panel-tab" title="Catalog — drag parts onto the canvas (⌘L)"
+                  onClick={() => patchFrame({ panel: 'library' })}>Library</button>
+                <button type="button" role="tab" id="ptab-objects" aria-controls="ppanel-objects"
+                  aria-selected={frame.panel === 'objects'} tabIndex={frame.panel === 'objects' ? 0 : -1}
+                  className="panel-tab" title="Everything on the board — click to select, F2 renames"
+                  onClick={() => patchFrame({ panel: 'objects' })}>Objects</button>
+                <button type="button" className="btn btn-ghost btn-icon panel-insp-toggle"
+                  aria-label={frame.inspector ? 'Collapse Inspector' : 'Expand Inspector'}
+                  aria-expanded={frame.inspector} aria-controls="ws-inspector"
+                  title="Inspector — opens automatically when you select something"
+                  onClick={() => patchFrame({ inspector: !frame.inspector })}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+                    style={{ transform: frame.inspector ? 'rotate(180deg)' : 'none' }}><path d="m6 15 6-6 6 6" /></svg>
+                </button>
+              </div>
+
+              <div className="dock-panels">
+                <div className="dock-panel" role="tabpanel" id={`ppanel-${frame.panel}`} aria-labelledby={`ptab-${frame.panel}`} tabIndex={0}>
+                  {frame.panel === 'library' ? (
+                    <LibraryPanel design={project?.design} sel={panelSel} readOnly={small} onChange={applyDesign} />
+                  ) : project ? (
+                    <ObjectsTree design={project.design} sel={panelSel} readOnly={small} onSelect={selectFromPanel} onChange={applyDesign} />
+                  ) : (
+                    <p className="dock-note">Loading board…</p>
+                  )}
+                </div>
+                <div className="insp-wrap" hidden={!frame.inspector}>
+                  {project && (
+                    <Inspector design={project.design} sel={panelSel} project={project}
+                      readOnly={small} refdes={refdes} onChange={applyDesign} onSelect={selectFromPanel} />
+                  )}
+                </div>
+              </div>
+
               {project && (
                 <div className="ws-dock-notes">
                   <label className="field ws-notes">
@@ -471,8 +608,7 @@ export default function Workspace({ id }: { id: string }) {
                   </div>
                 </div>
               )}
-              <p className="dock-note">Objects tree, Inspector and Library land in P4c (260–480&nbsp;px, resizable).</p>
-            </>
+            </div>
           )}
         </aside>
       </div>
@@ -515,7 +651,8 @@ export default function Workspace({ id }: { id: string }) {
             <span className="mono">Scroll</span><span>Zoom at the cursor (⌘± steps); pinch on touch</span>
             <span className="mono">0 / 1</span><span>Fit the board / real size 1:1</span>
             <span className="mono">Del</span><span>Delete the selection — arrows nudge (⇧ = big step)</span>
-            <span className="mono ws-soon">P4c+</span><span className="ws-soon">Panel and inspector keys</span>
+            <span className="mono">F2 / Del</span><span>Objects panel — rename / delete the active row (H hides, L locks)</span>
+            <span className="mono">⌘L</span><span>Open Library and focus its search</span>
           </div>
         </Dialog>
       )}

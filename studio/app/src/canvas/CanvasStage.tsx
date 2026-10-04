@@ -15,6 +15,8 @@ import {
 } from './model';
 import type { CComp, Design, Guide } from './model';
 import { crossProbe, onCrossProbe } from './crossprobe';
+import { onPlace, onSelect, selectFrom } from '../selectbus';
+import type { PlaceSpec } from '../selectbus';
 import ContextMenu from './ContextMenu';
 import Dialog from '../components/Dialog';
 
@@ -106,6 +108,7 @@ function CanvasStage({
   const textsL = listTexts(design);
   const refdes = useMemo(() => refdesMap(compsL), [design]); // eslint-disable-line react-hooks/exhaustive-deps
   const netGeo = useMemo(() => netGeometry(design), [design]);
+  const hiddenNetIds = useMemo(() => new Set(netsL.filter((n) => n.hidden).map((n) => n.id)), [design]);
 
   const local = (e: { clientX: number; clientY: number }) => {
     const r = stageRef.current!.getBoundingClientRect();
@@ -180,6 +183,60 @@ function CanvasStage({
     window.clearTimeout(pulseTimer.current);
     pulseTimer.current = window.setTimeout(() => setPulse([]), 600);
   }), [design]);
+
+  // ── Objects/Inspector/Library selection sync (P4c) ──────────────────────
+  // The canvas echoes every selection change with source 'canvas'; panels
+  // dispatch 'panel' events that we apply here, so the canvas stays the one
+  // source of truth for what is selected.
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
+  useEffect(() => onSelect((d) => {
+    if (d.source !== 'panel') return;
+    setSel(d.ids);
+    if (d.focus && d.ids.length) focusRef.current(d.ids);
+  }), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Centre the view on the given objects (Checks "focus" from P4d, tree Enter).
+  const focusRef = useRef<(ids: string[]) => void>(() => {});
+  function focusSel(ids: string[]) {
+    const el = stageRef.current;
+    const target = listComps(design).find((c) => ids.includes(c.id));
+    if (!el || !target) return;
+    const v = viewRef.current;
+    viewSetter({ ...v, x: el.clientWidth / 2 - target.x * v.k, y: el.clientHeight / 2 - target.y * v.k });
+    setPulse(ids);
+    window.clearTimeout(pulseTimer.current);
+    pulseTimer.current = window.setTimeout(() => setPulse([]), 600);
+  }
+  focusRef.current = focusSel;
+
+  // Echo selection outward (all changes — including clears and replaces).
+  useEffect(() => { selectFrom(sel, 'canvas'); }, [sel]);
+
+  // Library/quick-add → canvas place requests, dropped parts, at view centre
+  // or the drop point.
+  const placeRef = useRef<(spec: PlaceSpec, pos?: { x: number; y: number }) => void>(() => {});
+  placeRef.current = (spec, pos) => {
+    if (readOnlyRef.current) return;
+    const el = stageRef.current;
+    const v = viewRef.current;
+    const raw = pos ?? toWorld(v, el ? el.clientWidth / 2 : 0, el ? el.clientHeight / 2 : 0);
+    const p = snap ? { x: snapGrid(raw.x), y: snapGrid(raw.y) } : raw;
+    const comp: CComp = {
+      id: newId('comp'),
+      type: spec.type || 'generic',
+      name: spec.name || `Component ${compsL.length + 1}`,
+      x: p.x, y: p.y, rotation: 0,
+      ...(spec.value ? { value: spec.value } : {}),
+      ...(spec.footprint ? { footprint: spec.footprint } : {}),
+      ...(spec.partNumber ? { partNumber: spec.partNumber } : {}),
+      ...(spec.manufacturer ? { manufacturer: spec.manufacturer } : {}),
+      ...(spec.datasheet ? { datasheet: spec.datasheet } : {}),
+    };
+    onChange({ ...design, components: [...compsL, comp] });
+    setSel([comp.id]);
+  };
+  useEffect(() => onPlace((spec) => placeRef.current(spec)), []);
 
   // ── a11y summary (§10.20): counts + what's selected, announced live ─────
   const summary = useMemo(() => {
@@ -264,7 +321,7 @@ function CanvasStage({
 
     switch (tool) {
       case 'select': {
-        const pin = commentsL.find((c) => Math.hypot(w.x - c.x, w.y - c.y) < 14 / viewRef.current.k);
+        const pin = commentsL.find((c) => !c.hidden && Math.hypot(w.x - c.x, w.y - c.y) < 14 / viewRef.current.k);
         if (pin) { setDlg({ kind: 'comment', id: pin.id, text: pin.text }); return; }
         const p = hitPart(design, w.x, w.y);
         if (p) {
@@ -391,6 +448,7 @@ function CanvasStage({
       const th = 8 / v.k;
       let netId: string | null = null;
       for (const n of netGeo) {
+        if (hiddenNetIds.has(n.id)) continue;
         if (n.segs.some((s) => distToSeg(w, s) < th)) { netId = n.id; break; }
       }
       if (hot.comp !== null || hot.net !== netId) setHot({ comp: null, net: netId });
@@ -415,6 +473,7 @@ function CanvasStage({
       const minY = Math.min(a.y, b.y); const maxY = Math.max(a.y, b.y);
       const crossing = sx < g.x0 || e.altKey;   // leftward drag = crossing mode
       const hits = listComps(design).filter((c) => {
+        if (c.hidden) return false;   // hidden parts are not canvas-selectable
         const inside = c.x - PART_W / 2 >= minX && c.x + PART_W / 2 <= maxX
           && c.y - PART_H / 2 >= minY && c.y + PART_H / 2 <= maxY;
         const overlap = c.x + PART_W / 2 > minX && c.x - PART_W / 2 < maxX
@@ -566,6 +625,22 @@ function CanvasStage({
       onPointerLeave={() => { hoverRef.current = false; setHovered(false); setGhost(null); setWireCur(null); }}
       onDoubleClick={() => { if (tool === 'wire' && wirePts.length >= 2) finishWire(); }}
       onContextMenu={onContextMenu}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('application/zs-part')) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+        }
+      }}
+      onDrop={(e) => {
+        const raw = e.dataTransfer.getData('application/zs-part');
+        if (!raw) return;
+        e.preventDefault();
+        let spec: PlaceSpec;
+        try { spec = JSON.parse(raw); } catch { return; }
+        const r = stageRef.current!.getBoundingClientRect();
+        const w = toWorld(viewRef.current, e.clientX - r.left, e.clientY - r.top);
+        placeRef.current(spec, w);
+      }}
     >
       <svg
         ref={svgRef}
@@ -577,17 +652,17 @@ function CanvasStage({
       >
         <g transform={`translate(${view.x} ${view.y}) scale(${k})`}>
           {/* Nets (copper polylines through component centers) */}
-          {netGeo.map((n) => (
+          {netGeo.map((n) => (hiddenNetIds.has(n.id) ? null : (
             <g key={n.id} className={`c-net-group${hotNetIds.has(n.id) ? ' hot' : ''}`} role="img" aria-label={`Net ${n.name}`}>
               {n.segs.map((s, i) => (
                 <line key={i} className="c-net" x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} vectorEffect="non-scaling-stroke" />
               ))}
             </g>
-          ))}
+          )))}
           {/* User wires (P4b wire tool) */}
-          {wiresL.map((w) => (
+          {wiresL.map((w) => (w.hidden ? null : (
             <polyline key={w.id} className="c-wire" points={w.points.join(' ')} vectorEffect="non-scaling-stroke" />
-          ))}
+          )))}
           {wirePts.length > 0 && wireCur && (
             <polyline
               className="c-wire c-wire-live"
@@ -612,6 +687,7 @@ function CanvasStage({
           )}
           {/* Parts */}
           {compsL.map((c) => {
+            if (c.hidden) return null;   // Objects-tree visibility toggle (P4c)
             const p = dragPos?.get(c.id) ?? { x: c.x, y: c.y };
             const isSel = sel.includes(c.id);
             const hs = 6 / k;
@@ -649,16 +725,25 @@ function CanvasStage({
             );
           })}
           {/* Comment pins (§10.16) + text labels */}
-          {commentsL.map((c) => (
+          {commentsL.map((c) => (c.hidden ? null : (
             <g key={c.id} className="c-comment" transform={`translate(${c.x} ${c.y})`} role="img" aria-label={`Comment: ${c.text || 'empty'}`}>
               <circle className="c-comment-bubble" r={9} vectorEffect="non-scaling-stroke" />
               <path className="c-comment-tail" d="M-3 7 L0 12.5 L1.5 7.5 Z" />
               <rect className="c-comment-line" x={-4} y={-1.5} width={8} height={3} rx={1.5} />
             </g>
-          ))}
-          {textsL.map((t) => (
-            <text key={t.id} className="c-text" x={t.x} y={t.y} role="img" aria-label={`Text: ${t.text}`}>{t.text}</text>
-          ))}
+          )))}
+          {textsL.map((t) => (t.hidden ? null : (
+            <text
+              key={t.id}
+              className="c-text"
+              x={t.x}
+              y={t.y}
+              fontSize={t.size || undefined}
+              transform={t.rotation ? `rotate(${t.rotation} ${t.x} ${t.y})` : undefined}
+              role="img"
+              aria-label={`Text: ${t.text}`}
+            >{t.text}</text>
+          )))}
           {/* Measure (dimension line + mono readout, §9.4) */}
           {measure && (() => {
             const { a, b } = measure;
@@ -708,7 +793,7 @@ function CanvasStage({
         Press V, W, P, C, M or T to pick a tool — Escape returns to Select.
         Click to select, Shift-click to add, drag on empty space for a marquee;
         arrow keys nudge the selection, Delete removes it, 0 fits the board and 1 is real size.
-        The Objects panel provides the keyboard equivalent (P4c).
+        The Objects panel lists everything with Up/Down/Enter/F2 keyboard editing.
       </p>
       <p className="sr-only" aria-live="polite">{summary}</p>
 

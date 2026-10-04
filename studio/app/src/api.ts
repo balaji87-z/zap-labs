@@ -20,6 +20,25 @@ export interface Me {
   username?: string;
 }
 
+// Public component catalog row (GET /api/studio/components → Supabase).
+export interface CatalogPart {
+  id: string;
+  name: string;
+  category: string;
+  part_number: string | null;
+  manufacturer: string | null;
+  pins?: Array<{ name: string; type: string; number: number; signalType?: string; voltageRange?: string }>;
+  symbol?: string | null;
+  footprint?: string | null;
+  properties?: Record<string, string | number | boolean | null>;
+  datasheet_url?: string | null;
+  source?: string | null;
+  license?: string | null;
+  verification_status?: string | null;
+  version?: string | null;
+  created_at?: string;
+}
+
 class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -61,6 +80,8 @@ export const api = {
     req<{ project: Project }>(`/api/studio/projects/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
   remove: (id: string) =>
     req(`/api/studio/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  catalog: () => req<{ ok: true; components: CatalogPart[] }>('/api/studio/components'),
 };
 
 export { ApiError };

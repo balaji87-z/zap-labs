@@ -46,6 +46,39 @@ export function saveTplStars(s: Record<string, boolean>) {
   } catch { /* best-effort */ }
 }
 
+// ── Library panel (P4c) ───────────────────────────────────────────────────
+// Starred catalog parts and recently placed ids are browser-local: they mark
+// a user's favourites, not shared board data.
+
+export function loadLibStars(): Record<string, boolean> {
+  try {
+    return JSON.parse(localStorage.getItem('zs-lib-stars') || '{}');
+  } catch {
+    return {};
+  }
+}
+
+export function saveLibStars(s: Record<string, boolean>) {
+  try {
+    localStorage.setItem('zs-lib-stars', JSON.stringify(s));
+  } catch { /* best-effort */ }
+}
+
+export function loadLibRecent(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem('zs-lib-recent') || '[]');
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 30) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLibRecent(ids: string[]) {
+  try {
+    localStorage.setItem('zs-lib-recent', JSON.stringify(ids.slice(0, 30)));
+  } catch { /* best-effort */ }
+}
+
 // ── Editor frame layout (P4a) ─────────────────────────────────────────────
 // Dock widths, rail state, focus mode and canvas toggles persist per user.
 
@@ -57,11 +90,13 @@ export interface FramePrefs {
   focus: boolean;   // Ctrl+\ — docks hidden, canvas only
   grid: boolean;    // canvas dot grid
   snap: boolean;    // snapping (applies once components land, P4b)
+  panel: 'library' | 'objects';  // which right-dock tab is open (P4c)
+  inspector: boolean;            // Inspector section expanded (P4c)
 }
 
 export const FRAME_DEFAULTS: FramePrefs = {
   leftW: 360, rightW: 320, leftRail: false, rightRail: false,
-  focus: false, grid: true, snap: true,
+  focus: false, grid: true, snap: true, panel: 'library', inspector: false,
 };
 
 export function loadFrame(userId?: string): FramePrefs {

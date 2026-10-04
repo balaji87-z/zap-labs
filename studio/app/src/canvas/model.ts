@@ -10,12 +10,50 @@ export interface CComp {
   y: number;
   rotation?: number;
   locked?: boolean;
+  hidden?: boolean;         // Objects-tree visibility toggle (P4c)
+  // Inspector-editable part fields (§10.6) — plain strings on the JSONB.
+  value?: string;
+  footprint?: string;
+  partNumber?: string;
+  manufacturer?: string;
+  tolerance?: string;
+  rating?: string;
+  model3d?: string;
+  datasheet?: string;
+  notes?: string;
+  simModel?: string;      // Inspector: Simulation section model link (§10.6)
 }
 export interface CNetConn { componentId: string; pinId?: string }
-export interface CNet { id: string; name: string; connections: CNetConn[] }
-export interface CWire { id: string; points: number[] }              // [x0,y0,x1,y1,…] world units
-export interface CComment { id: string; x: number; y: number; text: string }
-export interface CText { id: string; x: number; y: number; text: string }
+export interface CNet {
+  id: string;
+  name: string;
+  connections: CNetConn[];
+  hidden?: boolean;
+  netClass?: string;        // Inspector: class / width / impedance / colour (§10.6)
+  width?: string;
+  impedance?: string;
+  color?: string;
+}
+export interface CWire {
+  id: string;
+  points: number[];         // [x0,y0,x1,y1,…] world units
+  hidden?: boolean;
+  layer?: string;
+  width?: string;
+  net?: string;
+  curve?: string;
+}
+export interface CComment { id: string; x: number; y: number; text: string; hidden?: boolean }
+export interface CText {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  hidden?: boolean;
+  size?: string;
+  layer?: string;
+  rotation?: number;
+}
 
 export interface Design {
   components?: CComp[];
@@ -90,6 +128,7 @@ export function hitPart(d: Design | undefined, wx: number, wy: number): CComp | 
   const comps = listComps(d);
   for (let i = comps.length - 1; i >= 0; i--) {
     const c = comps[i];
+    if (c.hidden) continue;   // invisible parts can't be clicked (Objects tree still lists them)
     if (Math.abs(wx - c.x) <= PART_W / 2 && Math.abs(wy - c.y) <= PART_H / 2) return c;
   }
   return null;

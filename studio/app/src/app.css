@@ -322,6 +322,273 @@
 }
 .ws-ro-banner svg { flex: none; }
 
+/* ── Panels dock (P4c): tablist, Objects tree, Inspector, Library ────────
+   The dock itself stops scrolling — each panel owns its scroll region so
+   the tab bar, Inspector and Design notes stay pinned (§10.1). */
+.dock-right:not(.rail) {
+  overflow: hidden; display: flex; flex-direction: column;
+  padding: var(--space-3);
+}
+.dock-body { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: var(--space-2); }
+
+/* Tablist: Library | Objects, Inspector toggle pinned right (§10.1). */
+.panel-tabs {
+  display: flex; align-items: center; gap: 2px; flex: none;
+  border-bottom: 1px solid var(--border); margin-bottom: var(--space-1);
+}
+.panel-tab {
+  appearance: none; background: none; border: 0; border-bottom: 2px solid transparent;
+  padding: 6px 10px 5px; font: 500 12.5px var(--font-ui); color: var(--text-3); cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.panel-tab:hover { color: var(--text-2); }
+.panel-tab[aria-selected="true"] { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+.panel-tab:focus-visible { outline: 2px solid var(--info); outline-offset: -2px; }
+.panel-insp-toggle { margin-left: auto; }
+.panel-insp-toggle svg { transition: transform var(--dur-fast) var(--ease-out); }
+
+/* Stack: tab panel over Inspector — side-by-side only at ≥1440px and a
+   ≥400px dock (spec §10.1), so neither column goes unusably narrow. */
+.dock-panels { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: var(--space-2); }
+.dock-panel {
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
+  border: 1px solid var(--border); border-radius: var(--r-input);
+  background: var(--surface); overflow: hidden;
+}
+.insp-wrap {
+  flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column;
+  border: 1px solid var(--border); border-radius: var(--r-input);
+  background: var(--surface); overflow: hidden;
+}
+.insp-wrap[hidden] { display: none; }
+.dock-right.split .dock-panels { flex-direction: row; }
+.dock-right.split .dock-panel { flex: 1 1 54%; min-width: 150px; }
+.dock-right.split .insp-wrap { flex: 0 0 46%; border-left: 1px solid var(--border); }
+/* In the stacked arrangement the Inspector's content height must never
+   squeeze the tab panel (Library/Objects) down to a sliver — floor the
+   panel at half the dock height; the Inspector shrinks and scrolls its own
+   body instead (its basis is content-height, and the panel's inner pane has
+   flex-basis 0, so without this floor the panel absorbs the whole deficit). */
+.dock-right:not(.split) .dock-panel { min-height: 50%; }
+
+/* ── Objects tree (§10.5): 28px rows, keyboard cursor, status toggles ──── */
+.obj { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.obj-toolbar {
+  display: grid; gap: 6px; padding: var(--space-2);
+  border-bottom: 1px solid var(--border); flex: none;
+}
+.obj-search {
+  display: flex; align-items: center; gap: 6px; padding-left: 8px;
+  border: 1px solid var(--border); border-radius: var(--r-input);
+  background: var(--sunken); color: var(--text-3);
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+.obj-search:focus-within { border-color: var(--info); }
+.obj-search-input {
+  border: 0; background: none; height: 26px; padding-left: 0; font-size: 12.5px;
+  box-shadow: none; -webkit-appearance: none; appearance: none;
+}
+.obj-search-input:focus-visible { outline: none; box-shadow: none; }
+.obj-search-input::-webkit-search-cancel-button { opacity: .5; }
+.obj-filters, .lib-sections, .lib-quick-strip { display: flex; flex-wrap: wrap; gap: 4px; }
+.obj-filters .chip, .lib-sections .chip, .lib-quick-strip .chip {
+  height: 21px; padding: 0 8px; font-size: 10.5px; cursor: pointer;
+}
+.obj-filters .chip[aria-pressed="true"],
+.lib-quick-strip .chip[aria-pressed="true"] {
+  background: var(--accent-soft); border-color: transparent; color: var(--accent-press);
+}
+.lib-sections .chip[aria-pressed="true"] {
+  background: var(--sunken); border-color: var(--border-strong); color: var(--text);
+}
+.lib-count { margin-left: 4px; font-size: 10px; color: var(--text-3); }
+
+.obj-scroll { flex: 1; min-height: 0; overflow: auto; }
+.obj-tree { display: flex; flex-direction: column; padding: 4px 0; outline: none; }
+.obj-tree:focus-visible { outline: 2px solid var(--info); outline-offset: -2px; }
+.obj-group, .obj-row {
+  flex: none; display: flex; align-items: center; gap: 6px;
+  height: 28px; box-sizing: border-box; padding: 0 8px;
+  font-size: 12.5px; cursor: default; user-select: none;
+}
+.obj-group { font-weight: 600; color: var(--text-2); }
+.obj-group:hover, .obj-row:hover { background: var(--sunken); }
+.obj-row.active, .obj-group.active { background: var(--sunken); box-shadow: inset 2px 0 0 var(--accent); }
+.obj-row.sel { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.obj-arrow {
+  width: 12px; flex: none; display: grid; place-items: center;
+  color: var(--text-3); transition: transform var(--dur-fast) var(--ease-out);
+}
+.obj-arrow-leaf { visibility: hidden; width: 12px; }
+.obj-type { display: flex; flex: none; color: var(--text-3); }
+.obj-row.sel .obj-type { color: var(--accent); }
+.obj-label { display: flex; align-items: baseline; gap: 6px; min-width: 0; flex: 1; overflow: hidden; }
+.obj-name { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.obj-sub {
+  color: var(--text-3); font-size: 11px; min-width: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.obj-count, .obj-status { margin-left: auto; flex: none; }
+.obj-count { font-size: 11px; color: var(--text-3); }
+.obj-status { display: flex; align-items: center; gap: 2px; }
+.obj-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex: none;
+  background: var(--warning-fill, #C98A2B);
+}
+.obj-toggle {
+  display: grid; place-items: center; width: 20px; height: 20px; padding: 0;
+  border: 0; background: none; border-radius: 4px; color: var(--text-3); cursor: pointer;
+  opacity: 0; transition: opacity var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
+}
+.obj-row:hover .obj-toggle, .obj-row.sel .obj-toggle, .obj-toggle:focus-visible { opacity: 1; }
+.obj-toggle:hover { background: var(--border); color: var(--text); }
+.obj-toggle.off { opacity: .6; }
+.obj-toggle.on { opacity: 1; color: var(--accent); }
+.obj-rename { height: 22px; font-size: 12px; flex: 1; min-width: 0; padding: 0 6px; }
+.obj-spacer { flex: none; }
+.obj-empty { padding: 10px 4px; }
+
+/* ── Inspector (§10.6): header, collapsible sections, key/value fields ── */
+.insp { display: flex; flex-direction: column; flex: 1; min-height: 0; font-size: 12.5px; }
+.insp:focus { outline: none; }
+.insp:focus-visible { outline: 2px solid var(--info); outline-offset: -2px; }
+.insp-head {
+  display: flex; align-items: flex-start; gap: var(--space-2);
+  padding: var(--space-3); border-bottom: 1px solid var(--border); flex: none;
+}
+.insp-titles { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.insp-kind {
+  font: 600 10px var(--font-ui); letter-spacing: .14em;
+  text-transform: uppercase; color: var(--text-3);
+}
+.insp-name {
+  font: 600 13px var(--font-ui); color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.insp-actions { display: flex; gap: 2px; flex: none; }
+.insp-body {
+  flex: 1; min-height: 0; overflow: auto;
+  padding: var(--space-3); display: grid; gap: var(--space-3); align-content: start;
+}
+.insp-sec {
+  border: 1px solid var(--border); border-radius: var(--r-input);
+  background: var(--surface);
+}
+.insp-sec-head {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  padding: 7px 9px; border: 0; background: none; text-align: left; cursor: pointer;
+  font: 600 12px var(--font-ui); color: var(--text-2); border-radius: var(--r-input);
+  transition: color var(--dur-fast) var(--ease-out);
+}
+.insp-sec-head:hover { color: var(--text); }
+.insp-sec-head:focus-visible { outline: 2px solid var(--info); outline-offset: -2px; }
+.insp-chev { flex: none; transition: transform var(--dur-fast) var(--ease-out); }
+.insp-sec.open .insp-chev { transform: rotate(90deg); }
+.insp-sec-body { display: grid; gap: 6px; padding: 4px 9px 10px; }
+.insp-field { display: grid; grid-template-columns: minmax(54px, 38%) 1fr; gap: 8px; align-items: center; }
+.insp-key { font-size: 11.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; }
+.insp-val { display: grid; gap: 3px; min-width: 0; }
+.insp-input { width: 100%; height: 26px; font-size: 12px; padding: 0 7px; }
+.insp-expr { font-size: 11px; color: var(--accent); overflow-wrap: anywhere; }
+.insp-expr.insp-err { color: var(--error); }
+.insp-kv {
+  display: grid; grid-template-columns: minmax(54px, 38%) 1fr;
+  gap: 4px 8px; margin: 0; font-size: 12px;
+}
+.insp-kv dt { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; }
+.insp-kv dd { margin: 0; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+.insp-note { margin: 0; font-size: 11.5px; color: var(--text-3); line-height: 1.55; }
+.insp-docs { margin: 0; padding-left: 16px; display: grid; gap: 4px; font-size: 12px; }
+.insp-notes { font-size: 12px; }
+
+/* ── Library (§10.8): filters, quick-add, 48px rows, detail drawer ─────── */
+.lib { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.lib-toolbar {
+  display: grid; gap: 6px; padding: var(--space-2);
+  border-bottom: 1px solid var(--border); flex: none;
+}
+.lib-filters { display: flex; flex-wrap: wrap; gap: 3px; }
+.lib-filter {
+  width: 24px; height: 24px; display: grid; place-items: center; padding: 0;
+  border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface); color: var(--text-3); cursor: pointer;
+  font: 600 12px var(--font-mono); line-height: 1;
+  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.lib-filter:hover { color: var(--text); border-color: var(--border-strong); }
+.lib-filter[aria-pressed="true"] { background: var(--accent-soft); border-color: transparent; color: var(--accent-press); }
+.lib-filter:focus-visible { outline: 2px solid var(--info); outline-offset: 1px; }
+.lib-quick-card {
+  display: flex; align-items: end; gap: 6px; padding: 8px;
+  border: 1px dashed var(--border-strong); border-radius: var(--r-input);
+  background: var(--sunken);
+}
+.lib-quick-fp { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.lib-quick-fp .insp-input { height: 24px; font-size: 11.5px; }
+.lib-scroll { flex: 1; min-height: 0; overflow: auto; padding: 4px 0; }
+.lib-scroll:focus-visible { outline: 2px solid var(--info); outline-offset: -2px; }
+.lib-row {
+  display: flex; align-items: center; gap: 8px; height: 48px;
+  box-sizing: border-box; padding: 0 10px; cursor: pointer;
+}
+.lib-row:hover { background: var(--sunken); }
+.lib-row.sel { background: var(--accent-soft); }
+.lib-row:focus-visible { outline: 2px solid var(--info); outline-offset: -2px; }
+.lib-thumb {
+  width: 30px; height: 30px; flex: none; display: grid; place-items: center;
+  border-radius: 6px; background: var(--sunken); border: 1px solid var(--border);
+  font: 600 13px var(--font-ui); color: var(--text-2);
+}
+.lib-row.sel .lib-thumb { background: var(--surface); }
+.lib-main { display: grid; gap: 1px; min-width: 0; flex: 1; }
+.lib-name {
+  font: 600 12.5px var(--font-ui); color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.lib-meta {
+  font-size: 11px; color: var(--text-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.lib-specs {
+  font-size: 11px; color: var(--text-2); flex: 0 1 auto; min-width: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right;
+}
+.lib-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--text-3); }
+.lib-dot.ok { background: var(--success); }
+.lib-msg { display: grid; gap: var(--space-2); justify-items: start; padding: var(--space-3); }
+.lib-skeleton { display: grid; gap: 6px; padding: 6px; }
+.lib-skel-row { height: 48px; border-radius: 6px; }
+.lib-drawer {
+  flex: none; display: grid; gap: 7px; padding: var(--space-2);
+  border-top: 1px solid var(--border); background: var(--surface);
+  animation: lib-drawer-in var(--dur-fast) var(--ease-out);
+}
+@keyframes lib-drawer-in { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
+.lib-drawer-tabs { display: flex; gap: 2px; overflow-x: auto; }
+.lib-dtab {
+  border: 0; background: none; border-bottom: 2px solid transparent;
+  padding: 4px 7px; font: 500 11.5px var(--font-ui); color: var(--text-3);
+  cursor: pointer; white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.lib-dtab:hover { color: var(--text-2); }
+.lib-dtab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.lib-dtab:focus-visible { outline: 2px solid var(--info); outline-offset: -2px; }
+.lib-drawer-body {
+  max-height: 152px; overflow: auto; display: grid; gap: 6px;
+  align-content: start; font-size: 12px;
+}
+.lib-drawer-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .lib-drawer { animation: none; }
+  .panel-tab, .panel-insp-toggle svg, .insp-chev, .obj-arrow,
+  .obj-toggle, .obj-search, .lib-dtab, .lib-filter, .lib-quick-strip .chip {
+    transition: none;
+  }
+}
+
+
 /* ── Canvas (P4b): stage, tool pill, zoom control, objects, guides ────────
    World objects live inside one translated/scaled <g>; strokes are
    non-scaling so widths stay screen-constant at every zoom. */
