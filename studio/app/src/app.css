@@ -309,12 +309,16 @@
 .ws-conn-dot.off { background: var(--text-3); }
 .ws-focus-pill { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
 
-/* Read-only banner (viewport below the 1280×720 editing minimum). */
+/* Read-only banner (viewport below the 1280×720 editing minimum).
+   Background is --warning-bg (the surface paired with --warning text):
+   --warning-fill is the saturated yellow, whose night-theme text colour
+   equals the fill → invisible; --warning-bg passes AA in both themes. */
 .ws-ro-banner {
   display: flex; align-items: center; gap: 8px; margin-bottom: var(--space-4);
   padding: 9px 14px; border-radius: var(--r-input);
-  background: var(--warning-fill); color: var(--warning);
-  font-size: 12.5px; font-weight: 500; border: 1px solid rgba(0, 0, 0, .07);
+  background: var(--warning-bg); color: var(--warning);
+  font-size: 12.5px; font-weight: 500;
+  border: 1px solid color-mix(in srgb, var(--warning) 32%, transparent);
 }
 .ws-ro-banner svg { flex: none; }
 
