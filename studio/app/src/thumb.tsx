@@ -59,9 +59,11 @@ export default function DesignThumb({ design, seed }: { design?: any; seed: stri
     );
   } else {
     // Deterministic trace motif: three copper runs spread down the sheet with
-    // hash-seeded bends.
+    // hash-seeded bends. Rows stay in the slice-safe band (y ≈20–54 + pad r):
+    // the tpl (120/60) and workspace (120/54) sheets center-crop the 120/76
+    // viewBox via preserveAspectRatio="slice".
     const h = hashString(seed);
-    const bends = [0, 1, 2].map((i) => PAD + 12 + i * 18 + ((h >> (i * 5)) % 10));
+    const bends = [0, 1, 2].map((i) => PAD + 10 + i * 14 + ((h >> (i * 5)) % 7));
     inner = bends.map((bendY, i) => (
       <g key={i} className="thumb-empty-run">
         <circle cx={PAD - 3} cy={bendY} r="2.2" className="thumb-pad" />

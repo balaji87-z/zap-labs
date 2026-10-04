@@ -45,3 +45,36 @@ export function saveTplStars(s: Record<string, boolean>) {
     localStorage.setItem('zs-tpl-stars', JSON.stringify(s));
   } catch { /* best-effort */ }
 }
+
+// ── Editor frame layout (P4a) ─────────────────────────────────────────────
+// Dock widths, rail state, focus mode and canvas toggles persist per user.
+
+export interface FramePrefs {
+  leftW: number;    // Agent dock, spec range 300–560 (default 360)
+  rightW: number;   // Panels dock, spec range 260–480 (default 320)
+  leftRail: boolean;
+  rightRail: boolean;
+  focus: boolean;   // Ctrl+\ — docks hidden, canvas only
+  grid: boolean;    // canvas dot grid
+  snap: boolean;    // snapping (applies once components land, P4b)
+}
+
+export const FRAME_DEFAULTS: FramePrefs = {
+  leftW: 360, rightW: 320, leftRail: false, rightRail: false,
+  focus: false, grid: true, snap: true,
+};
+
+export function loadFrame(userId?: string): FramePrefs {
+  try {
+    const raw = localStorage.getItem(`zs-app-frame:${userId || 'anon'}`);
+    return { ...FRAME_DEFAULTS, ...(raw ? JSON.parse(raw) : {}) };
+  } catch {
+    return { ...FRAME_DEFAULTS };
+  }
+}
+
+export function saveFrame(userId: string | undefined, f: FramePrefs) {
+  try {
+    localStorage.setItem(`zs-app-frame:${userId || 'anon'}`, JSON.stringify(f));
+  } catch { /* best-effort */ }
+}

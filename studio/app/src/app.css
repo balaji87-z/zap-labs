@@ -27,6 +27,9 @@
 .ovm { position: relative; }
 .ovm-menu {
   position: absolute; top: calc(100% + 6px); right: 0; z-index: var(--z-modal);
+  /* max-content: the containing block (.ovm) is only trigger-wide, so
+     shrink-to-fit would wrap long labels ("Version history…"). */
+  width: max-content; max-width: min(320px, calc(100vw - 24px));
   min-width: 180px; padding: 6px; display: grid; gap: 2px;
   background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--r-card); box-shadow: var(--e3);
@@ -203,7 +206,14 @@
 .signin-actions { display: flex; align-items: center; gap: var(--space-3); }
 
 /* ── Workspace frame (§10.1–§10.4 real shell, content fills in P4) ──────── */
-.shell { display: grid; grid-template-rows: 48px 1fr 28px; height: 100dvh; overflow: hidden; }
+.shell {
+  display: grid;
+  grid-template-rows: 48px 1fr 28px;
+  /* Fixed column: a wide bar can never inflate the shell (its overflow clips
+     to itself instead of stretching every region past small viewports). */
+  grid-template-columns: minmax(0, 1fr);
+  height: 100dvh; overflow: hidden;
+}
 .topbar {
   display: flex; align-items: center; gap: var(--space-4); padding: 0 var(--space-3);
   background: var(--surface); border-bottom: 1px solid var(--border); z-index: 5;
@@ -226,16 +236,37 @@
 .view-tab-active { background: var(--surface); color: var(--text); box-shadow: var(--e1); }
 .view-tab:disabled { cursor: default; opacity: .65; }
 
-.workarea { display: grid; grid-template-columns: 300px 1fr 0px; min-height: 0; }
-.workarea .dock-right { display: none; }
-.canvas-area { overflow: auto; min-width: 0; background: var(--canvas, var(--sunken)); }
+/* ── Editor frame (P4a): columns set inline from per-user frame prefs ──── */
+.workarea { display: grid; min-height: 0; }
+.canvas-area { overflow: auto; min-width: 0; position: relative; background: var(--canvas, var(--sunken)); }
+.canvas-area.grid-on {
+  background-image: radial-gradient(circle at 1px 1px, var(--border) 1px, transparent 1.5px);
+  background-size: 24px 24px;
+}
 .dock {
   padding: var(--space-4); border-right: 1px solid var(--border);
-  background: var(--surface); overflow: auto;
+  background: var(--surface); overflow: auto; min-width: 0;
 }
 .dock-right { border-right: 0; border-left: 1px solid var(--border); }
-.dock-title { margin: 0 0 var(--space-2); font: 600 13px var(--font-ui); color: var(--text); }
+.dock-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-1); }
+.dock-title { margin: 0; font: 600 13px var(--font-ui); color: var(--text); }
 .dock-note { margin: 0; font-size: 12.5px; color: var(--text-3); line-height: 1.5; }
+/* Collapsed rail: 48px strip, vertical label, one expand affordance. */
+.dock.rail {
+  padding: var(--space-2) 0; overflow: hidden;
+  display: flex; flex-direction: column; align-items: center; gap: var(--space-2);
+}
+.rail-label {
+  writing-mode: vertical-rl; text-orientation: mixed;
+  font: 600 11px var(--font-ui); letter-spacing: .14em; text-transform: uppercase;
+  color: var(--text-3);
+}
+/* Separator strip: 5px column, hover/focus paints the edge. */
+.ws-resizer { position: relative; cursor: col-resize; touch-action: none; background: transparent; min-width: 0; }
+.ws-resizer::after { content: ''; position: absolute; inset: 0 1px; background: transparent; transition: background var(--dur-fast) var(--ease-out); }
+.ws-resizer:hover::after, .ws-resizer:focus-visible::after { background: var(--border-strong); }
+.ws-resizer:focus-visible { outline: 2px solid var(--info); outline-offset: -2px; z-index: 3; }
+.ws-proj-menu-inner { display: inline-flex; align-items: center; gap: 5px; }
 
 .ws-loading { display: grid; place-items: center; padding-top: 20vh; }
 .ws-message { display: grid; place-items: center; gap: var(--space-2); padding-top: 18vh; text-align: center; }
@@ -253,11 +284,43 @@
 .ws-dirty { font-size: 11px; color: var(--warning-fill, #C98A2B); }
 
 .statusbar {
-  display: flex; align-items: center; gap: var(--space-4); padding: 0 var(--space-3);
+  display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-3);
   background: var(--surface); border-top: 1px solid var(--border);
-  font-size: 11px; color: var(--text-2);
+  font-size: 11px; color: var(--text-2); overflow: hidden;
 }
 .statusbar .spacer { flex: 1; }
+.statusbar .chip { height: 20px; font-size: 11px; padding: 0 8px; gap: 5px; cursor: pointer; white-space: nowrap; }
+.statusbar .chip[aria-pressed="true"] { background: var(--sunken); border-color: var(--border-strong); color: var(--text); }
+.statusbar .chip[aria-pressed="false"] { opacity: .65; }
+.ws-coords { min-width: 11ch; color: var(--text-2); }
+.ws-conn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ws-conn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+.ws-conn-dot.off { background: var(--text-3); }
+.ws-focus-pill { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+
+/* Read-only banner (viewport below the 1280×720 editing minimum). */
+.ws-ro-banner {
+  display: flex; align-items: center; gap: 8px; margin-bottom: var(--space-4);
+  padding: 9px 14px; border-radius: var(--r-input);
+  background: var(--warning-fill); color: var(--warning);
+  font-size: 12.5px; font-weight: 500; border: 1px solid rgba(0, 0, 0, .07);
+}
+.ws-ro-banner svg { flex: none; }
+
+/* Top-bar stub chips (Checks/agent/presence) land real content in P4c/P4d. */
+.ws-checks .badge-dot { border-radius: 50%; background: var(--border-strong); }
+.ws-presence-face {
+  width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--accent); color: var(--inverse-text);
+  font: 600 8.5px var(--font-ui);
+}
+
+.shortcuts-grid { display: grid; grid-template-columns: auto 1fr; gap: 10px 18px; align-items: baseline; font-size: 13px; }
+.shortcuts-grid .mono {
+  justify-self: end; padding: 2px 7px; font-size: 12px;
+  background: var(--sunken); border: 1px solid var(--border); border-radius: 6px;
+}
+.shortcuts-grid .ws-soon { color: var(--text-3); }
 
 /* ── Profile (§7.8 skeleton) ────────────────────────────────────────────── */
 .profile-hero { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-6) 0; }
@@ -276,15 +339,22 @@
 .profile-boards h2 { margin: 0; font: 600 20px var(--font-display); }
 .profile-boards p { margin: 0; color: var(--text-2); max-width: 52ch; }
 
-/* ── Narrow viewports (dashboard is responsive; workspace is desktop-first
-   until the small-screen read-only viewer lands with the editor) ─────────── */
+/* ── Narrow viewports ───────────────────────────────────────────────────────
+   1280×720 is the editing minimum: below it the frame becomes the read-only
+   viewer (JS). Top-bar/status-bar extras fold away as width drops. */
+@media (max-width: 1365px) {
+  .ws-chip-optional { display: none !important; }   /* mode, Checks, agent, presence */
+}
+@media (max-width: 1279px) {
+  .ws-opt { display: none !important; }             /* status-bar units/layer/zoom/DRC */
+}
+@media (max-width: 1099px) {
+  .view-tabs { display: none; }
+}
 @media (max-width: 900px) {
   .dialog.l .launcher-grid { grid-template-columns: 1fr; }
   .dash-head { flex-wrap: wrap; }
   .empty-composer { flex-direction: column; }
-  .workarea { grid-template-columns: 0 1fr 0; }
-  .workarea .dock { display: none; }
-  .view-tabs { display: none; }
 }
 
 @media (max-width: 620px) {
@@ -292,4 +362,10 @@
   .dash { padding: 0 var(--space-4) var(--space-12); }
   .dash-head-actions .btn kbd { display: none; }
   .tpl-grid { grid-template-columns: 1fr; }
+  .ws-crumbs, .ws-share { display: none; }
+  /* Top bar must fit the viewport itself (the bar is the whole budget here —
+     its min-content stretches the shell otherwise and clips the avatar). */
+  .ws-name { max-width: 8ch; }
+  .chip-save { min-width: 0; padding: 0 8px; font-size: 12px; }
+  .topbar { gap: var(--space-2); padding: 0 var(--space-2); }
 }

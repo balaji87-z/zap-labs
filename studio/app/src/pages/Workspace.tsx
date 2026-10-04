@@ -1,18 +1,32 @@
-// Workspace (P3 scope): the P0 frame becomes real — loads the project, inline
-// name edit with a quiet Saving/Saved indicator, notes field persisting to
-// the design's description, stats card. Canvas, tools and panels land in P4.
-import { useCallback, useEffect, useState } from 'react';
+// Workspace frame (P4a): spec §10.1 regions — 48px top bar (project menu,
+// inline name edit, Saving indicator, tab group, Checks/agent chips,
+// presence, Share, account), resizable Agent dock (300–560) and panels dock
+// (260–480) collapsing to rails, canvas, 28px status bar (coords, units,
+// layer, grid/snap, zoom, DRC, connection, collaborators). Focus mode
+// Ctrl+\. Under 1280×720 the frame becomes a read-only viewer.
+// Canvas itself lands in P4b, panels in P4c, agent/checks content in P4d.
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import type { Project } from '../api';
 import { useSession } from '../session';
 import { navigate } from '../router';
 import { relTime, modeLabel } from '../util';
+import { loadFrame, saveFrame } from '../prefs';
+import type { FramePrefs } from '../prefs';
 import DesignThumb from '../thumb';
 import OverflowMenu from '../components/OverflowMenu';
+import Resizer from '../components/Resizer';
+import Dialog from '../components/Dialog';
 import { useToast } from '../components/Toast';
 
 type LoadState = 'loading' | 'ok' | 'missing' | 'err';
 type SaveState = 'idle' | 'saving' | 'saved';
+
+const RAIL = 48;
+const LEFT = { min: 300, max: 560 };
+const RIGHT = { min: 260, max: 480 };
+const EDIT_W = 1280;
+const EDIT_H = 720;
 
 export default function Workspace({ id }: { id: string }) {
   const { user, signOut } = useSession();
@@ -24,6 +38,40 @@ export default function Workspace({ id }: { id: string }) {
   const [notes, setNotes] = useState('');
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [saveError, setSaveError] = useState('');
+  const [frame, setFrame] = useState<FramePrefs>(() => loadFrame());
+  const [small, setSmall] = useState(
+    () => window.innerWidth < EDIT_W || window.innerHeight < EDIT_H,
+  );
+  const [coords, setCoords] = useState('0.0, 0.0');
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const canvasRef = useRef<HTMLElement>(null);
+  const frameRef = useRef<FramePrefs>(frame);   // sync mirror: keeps handlers pure (no side effects in updaters)
+
+  // Frame layout is per-user — re-key once identity resolves (edits happen
+  // long after boot, so the anon→user swap can't clobber a live drag).
+  useEffect(() => {
+    const f = loadFrame(user?.id);
+    frameRef.current = f;
+    setFrame(f);
+  }, [user?.id]);
+  useEffect(() => { frameRef.current = frame; }, [frame]);
+
+  const patchFrame = useCallback((patch: Partial<FramePrefs>) => {
+    const next = { ...frameRef.current, ...patch };
+    frameRef.current = next;
+    setFrame(next);
+    saveFrame(user?.id, next);
+  }, [user?.id]);
+
+  // Resizer path: ref updates synchronously so a keyboard nudge's immediate
+  // commit saves the NEW width (state alone would still be stale).
+  const setDockWidth = useCallback((side: 'left' | 'right', w: number) => {
+    const next = { ...frameRef.current, [side === 'left' ? 'leftW' : 'rightW']: w } as FramePrefs;
+    frameRef.current = next;
+    setFrame(next);
+  }, []);
+  const commitFrame = useCallback(() => saveFrame(user?.id, frameRef.current), [user?.id]);
 
   const load = useCallback(async () => {
     setState('loading');
@@ -40,6 +88,36 @@ export default function Workspace({ id }: { id: string }) {
   }, [id]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Viewport guard: editing wants ≥1280×720 — smaller becomes read-only.
+  useEffect(() => {
+    const onResize = () => setSmall(window.innerWidth < EDIT_W || window.innerHeight < EDIT_H);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Connection chip.
+  useEffect(() => {
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
+  }, []);
+
+  // Focus mode — Ctrl+\ (also Ctrl+Shift+\ on some layouts).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && (e.key === '\\' || e.key === '|')) {
+        e.preventDefault();
+        const focus = !frameRef.current.focus;
+        patchFrame({ focus });
+        toast(focus ? 'Focus mode on — ⌘\\ to exit' : 'Focus mode off');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [patchFrame, toast]);
 
   const save = useCallback(async (patch: { name?: string; description?: string }, fallback: string) => {
     setSaveState('saving');
@@ -66,6 +144,28 @@ export default function Workspace({ id }: { id: string }) {
     else setDraft(project.name);
   };
 
+  const startRename = () => {
+    if (!project || small) return;
+    setDraft(project.name);
+    setEditingName(true);
+  };
+
+  const duplicate = async () => {
+    if (!project || small) return;
+    try {
+      const { project: copy } = await api.create({
+        name: `${project.name} copy`,
+        description: project.description,
+        mode: project.mode,
+        design: project.design,
+      });
+      toast(`Duplicated as “${copy.name}”`);
+      navigate(`/app/p/${copy.id}`);
+    } catch (e: any) {
+      toast(e?.message || 'Duplicate failed', 'error');
+    }
+  };
+
   const comps = Array.isArray(project?.design?.components) ? project!.design.components.length : 0;
   const nets = Array.isArray(project?.design?.nets) ? project!.design.nets.length : 0;
 
@@ -73,6 +173,26 @@ export default function Workspace({ id }: { id: string }) {
   if (saveState === 'saving') statusText = 'Saving…';
   else if (saveState === 'saved') statusText = `Saved · rev ${project?.revision ?? '—'}`;
   else if (saveError) statusText = 'Save failed';
+
+  // Grid columns: [dock, resizer, canvas, resizer, dock]; explicit placement
+  // on each child so hidden pieces never shift the others.
+  const hideDocks = small || frame.focus;
+  const colL = hideDocks ? 0 : (frame.leftRail ? RAIL : frame.leftW);
+  const colR = hideDocks ? 0 : (frame.rightRail ? RAIL : frame.rightW);
+  const colT = hideDocks ? 0 : 5;
+  const cols = `${colL}px ${colT}px minmax(0, 1fr) ${colT}px ${colR}px`;
+
+  const projectItems = [
+    { key: 'undo', label: 'Undo', hint: '⌘Z', disabled: true },
+    { key: 'redo', label: 'Redo', hint: '⇧⌘Z', disabled: true },
+    { key: 'history', label: 'Version history…', hint: 'ships P6', disabled: true },
+    { key: 'export', label: 'Export…', hint: 'ships P6', disabled: true },
+    { key: 'rename', label: 'Rename…', onPick: startRename, disabled: small, hint: small ? 'read-only' : 'F2' },
+    { key: 'dup', label: 'Duplicate', onPick: () => { void duplicate(); }, disabled: small, hint: small ? 'read-only' : '' },
+    { key: 'settings', label: 'Settings…', hint: 'ships P6', disabled: true },
+    { key: 'keys', label: 'Keyboard shortcuts…', hint: '?', onPick: () => setShowShortcuts(true) },
+    { key: 'help', label: 'Help', hint: 'docs ship P5', disabled: true },
+  ];
 
   return (
     <div className="shell">
@@ -84,6 +204,18 @@ export default function Workspace({ id }: { id: string }) {
               <path d="M30 30 h40 l-26 40 h26" fill="none" stroke="var(--inverse-text)" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </button>
+          <OverflowMenu
+            label="Project menu"
+            align="left"
+            triggerClass="btn btn-ghost btn-xs ws-proj-menu"
+            trigger={
+              <span className="ws-proj-menu-inner">
+                Project
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+              </span>
+            }
+            items={projectItems}
+          />
           <span className="chip c-chip-sm ws-crumbs" aria-hidden="true">boards /</span>
           {editingName ? (
             <input
@@ -102,13 +234,14 @@ export default function Workspace({ id }: { id: string }) {
             <button
               className="chip ws-name"
               type="button"
-              onClick={() => { if (project) { setDraft(project.name); setEditingName(true); } }}
-              title="Rename"
+              onClick={startRename}
+              disabled={small}
+              title={small ? 'Read-only view' : 'Rename'}
             >
               {project?.name || '…'}
             </button>
           )}
-          {project && <span className="chip c-chip-sm mono">{modeLabel(project.mode)}</span>}
+          {project && <span className="chip c-chip-sm mono ws-chip-optional">{modeLabel(project.mode)}</span>}
         </div>
         <nav className="view-tabs" aria-label="Editor views">
           <button className="view-tab view-tab-active" type="button" aria-selected="true" disabled>Schematic</button>
@@ -116,8 +249,16 @@ export default function Workspace({ id }: { id: string }) {
           <button className="view-tab" type="button" aria-selected="false" disabled title="Ships in P7">3D</button>
         </nav>
         <div className="topbar-right">
+          <span className="chip c-chip-sm ws-checks ws-chip-optional" title="Checks panel lands in P4d">
+            <span className="badge-dot" aria-hidden="true" />Checks <b>0</b>
+          </span>
+          <span className="chip c-chip-sm ws-chip-optional" title="The agent run chip fills in with P4d">Agent idle</span>
           <span className="chip chip-save" aria-live="polite" role="status">{statusText}</span>
-          <button className="btn btn-soft" type="button" disabled title="Sharing ships in P6">Share</button>
+          <button className="btn btn-soft ws-share" type="button" disabled title="Sharing ships in P6">Share</button>
+          <span className="chip c-chip-sm ws-presence ws-chip-optional" title="Present: you">
+            <span className="ws-presence-face" aria-hidden="true">{(user?.username || user?.email || '?').slice(0, 1).toUpperCase()}</span>
+            1
+          </span>
           <OverflowMenu
             label="Account menu"
             triggerClass="dash-avatar"
@@ -131,13 +272,61 @@ export default function Workspace({ id }: { id: string }) {
         </div>
       </header>
 
-      <div className="workarea">
-        <aside className="dock dock-left" aria-label="Agent dock">
-          <h2 className="dock-title">Agent</h2>
-          <p className="dock-note">The agent dock lands in P4d — prompt, plan, steer, approve.</p>
+      <div className="workarea" style={{ gridTemplateColumns: cols }}>
+        <aside className={`dock dock-left${frame.leftRail ? ' rail' : ''}`} aria-label="Agent dock" style={{ gridColumn: 1, display: hideDocks ? 'none' : undefined }}>
+          {frame.leftRail ? (
+            <>
+              <button className="btn btn-ghost btn-icon rail-expand" type="button" aria-label="Expand agent dock" title="Expand agent dock"
+                onClick={() => patchFrame({ leftRail: false })}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+              </button>
+              <span className="rail-label">Agent</span>
+            </>
+          ) : (
+            <>
+              <div className="dock-head">
+                <h2 className="dock-title">Agent</h2>
+                <button className="btn btn-ghost btn-icon" type="button" aria-label="Collapse agent dock to rail" title="Collapse (drag the edge to resize)"
+                  onClick={() => patchFrame({ leftRail: true })}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
+                </button>
+              </div>
+              <p className="dock-note">The agent dock lands in P4d — prompt, plan, steer, approve. Drag this edge to size it (300–560&nbsp;px).</p>
+            </>
+          )}
         </aside>
 
-        <main className="canvas-area" aria-label="Board overview">
+        {!hideDocks && (
+          <Resizer
+            side="left"
+            slot={2}
+            width={frame.leftW}
+            min={LEFT.min}
+            max={LEFT.max}
+            onChange={(w) => setDockWidth('left', w)}
+            onCommit={commitFrame}
+            label="Resize agent dock"
+          />
+        )}
+
+        <main
+          ref={canvasRef}
+          className={`canvas-area${frame.grid ? ' grid-on' : ''}`}
+          aria-label="Board canvas"
+          style={{ gridColumn: 3 }}
+          onPointerMove={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            setCoords(`${((e.clientX - rect.left) / 10).toFixed(1)}, ${((e.clientY - rect.top) / 10).toFixed(1)}`);
+          }}
+        >
+          {small && (
+            <p className="ws-ro-banner" role="status">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16.5v.01" />
+              </svg>
+              Read-only view — editing wants a window of at least 1280&nbsp;×&nbsp;720. Resize to edit.
+            </p>
+          )}
           {state === 'loading' && (
             <div className="ws-loading" aria-hidden="true">
               <div className="skeleton" style={{ width: 220, height: 20 }} />
@@ -170,7 +359,7 @@ export default function Workspace({ id }: { id: string }) {
                 <span>edited {relTime(project.updatedAt)}</span>
               </div>
               <p className="ws-note">
-                The interactive canvas lands in P4. For now this sheet: rename from the top bar,
+                The interactive canvas lands in P4b. For now this sheet: rename from the top bar,
                 keep notes below, and it all saves to the board.
               </p>
               <label className="field ws-notes">
@@ -179,6 +368,7 @@ export default function Workspace({ id }: { id: string }) {
                   className="textarea"
                   rows={4}
                   value={notes}
+                  disabled={small}
                   placeholder="Constraints, fab target, that thing you must not forget…"
                   onChange={(e) => setNotes(e.target.value)}
                 />
@@ -187,7 +377,7 @@ export default function Workspace({ id }: { id: string }) {
                 <button
                   className="btn btn-primary"
                   type="button"
-                  disabled={saveState === 'saving' || notes === (project.description || '')}
+                  disabled={small || saveState === 'saving' || notes === (project.description || '')}
                   onClick={async () => { const ok = await save({ description: notes }, 'Could not save notes'); if (ok) toast('Notes saved'); }}
                 >
                   {saveState === 'saving' ? 'Saving…' : 'Save notes'}
@@ -200,19 +390,81 @@ export default function Workspace({ id }: { id: string }) {
           )}
         </main>
 
-        <aside className="dock dock-right" aria-label="Library and inspector">
-          <h2 className="dock-title">Library / Inspector</h2>
-          <p className="dock-note">Library, Objects tree and Inspector land in P4c.</p>
+        {!hideDocks && (
+          <Resizer
+            side="right"
+            slot={4}
+            width={frame.rightW}
+            min={RIGHT.min}
+            max={RIGHT.max}
+            onChange={(w) => setDockWidth('right', w)}
+            onCommit={commitFrame}
+            label="Resize panels dock"
+          />
+        )}
+
+        <aside className={`dock dock-right${frame.rightRail ? ' rail' : ''}`} aria-label="Panels dock" style={{ gridColumn: 5, display: hideDocks ? 'none' : undefined }}>
+          {frame.rightRail ? (
+            <>
+              <button className="btn btn-ghost btn-icon rail-expand" type="button" aria-label="Expand panels dock" title="Expand panels dock"
+                onClick={() => patchFrame({ rightRail: false })}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
+              </button>
+              <span className="rail-label">Panels</span>
+            </>
+          ) : (
+            <>
+              <div className="dock-head">
+                <h2 className="dock-title">Panels</h2>
+                <button className="btn btn-ghost btn-icon" type="button" aria-label="Collapse panels dock to rail" title="Collapse (drag the edge to resize)"
+                  onClick={() => patchFrame({ rightRail: true })}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+                </button>
+              </div>
+              <p className="dock-note">Objects tree, Inspector and Library land in P4c (260–480&nbsp;px, resizable).</p>
+            </>
+          )}
         </aside>
       </div>
 
       <footer className="statusbar">
-        <span className="mono">{project ? `${project.name} · rev ${project.revision}` : '—'}</span>
-        <span className="mono">mm</span>
-        <span className="mono">2-layer</span>
+        <span className="mono ws-coords" aria-label="Cursor position">{coords}</span>
+        <button type="button" className="chip" aria-pressed={frame.grid} title="Dot grid on the canvas"
+          onClick={() => patchFrame({ grid: !frame.grid })}>Grid</button>
+        <button type="button" className="chip" aria-pressed={frame.snap} title="Snapping applies once components land (P4b)"
+          onClick={() => patchFrame({ snap: !frame.snap })}>Snap</button>
+        <span className="chip ws-opt" title="Units toggle lands with the PCB view (P7)">mm</span>
+        <span className="chip ws-opt">Schematic</span>
+        <span className="chip ws-opt" title="Zoom lands in P4b">100%</span>
         <span className="spacer" />
-        <span className="mono">studio shell · P3</span>
+        {frame.focus && (
+          <button type="button" className="chip ws-focus-pill" onClick={() => patchFrame({ focus: false })}
+            title="Exit focus mode">
+            Focus mode · ⌘\ to exit
+          </button>
+        )}
+        <span className="chip ws-opt" title="Checks land in P4d">DRC · n/a</span>
+        <span className="ws-conn" title="Live connection">
+          <span className={`ws-conn-dot${online ? '' : ' off'}`} aria-hidden="true" />
+          <span className="mono">{online ? 'online' : 'offline'}</span>
+        </span>
+        <span className="chip ws-opt" title="Collaborators land with sharing (P6)">1 online</span>
       </footer>
+
+      {showShortcuts && (
+        <Dialog title="Keyboard shortcuts" onClose={() => setShowShortcuts(false)} size="m">
+          <div className="shortcuts-grid">
+            <span className="mono">⌘\</span><span>Focus mode — canvas only</span>
+            <span className="mono">⌘K</span><span>Search your boards (dashboard)</span>
+            <span className="mono">Enter</span><span>Save the inline rename</span>
+            <span className="mono">Esc</span><span>Cancel rename / close dialogs</span>
+            <span className="mono">← →</span><span>Nudge the dock edge you’re on (Shift = big step)</span>
+            <span className="mono">?</span><span>This list</span>
+            <span className="mono ws-soon">P4b+</span><span className="ws-soon">Tools (S/W/P), zoom ⌘±, fit, pan</span>
+            <span className="mono ws-soon">P4c+</span><span className="ws-soon">Panel and inspector keys</span>
+          </div>
+        </Dialog>
+      )}
     </div>
   );
 }
