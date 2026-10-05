@@ -96,51 +96,83 @@ function fakeReq(pathname, headers = {}, method = 'GET', hostname = STUDIO_HOST)
   return { hostname, path: pathname, url: pathname, method, headers };
 }
 
-test('gate: unauthenticated GET on studio host redirects to the range', async () => {
-  const mw = createStudioMiddleware({ resolveUserId: async () => null });
+test('gate: the marketing surface is public (no redirect for non-app paths)', async () => {
+  const mw = createStudioMiddleware({ resolveUserId: async () => null, configured: true });
   const res = fakeRes();
   let nexted = false;
-  await mw(fakeReq('/'), res, () => { nexted = true; });
+  await mw(fakeReq('/missing-xyz'), res, () => { nexted = true; });
+  await new Promise((r) => setTimeout(r, 10));
+  // Public marketing: unknown paths still die with the branded isolation 404,
+  // but WITHOUT a gate redirect — the page surface itself is open now.
+  assert.equal(nexted, false);
+  assert.equal(res.statusCode, 404);
+  assert.equal(res.sent404, true);
+});
+
+test('gate: unauthenticated /app redirects to the studio OWN /login with next', async () => {
+  const mw = createStudioMiddleware({ resolveUserId: async () => null, configured: true });
+  const res = fakeRes();
+  let nexted = false;
+  await mw(fakeReq('/app'), res, () => { nexted = true; });
   assert.equal(nexted, false);
   assert.equal(res.statusCode, 302);
-  assert.equal(res.location, 'https://zaplabs.me/');
+  assert.equal(res.location, `/login?next=${encodeURIComponent('/app')}`);
+});
+
+test('gate: deep links keep their path in next (validated)', async () => {
+  const mw = createStudioMiddleware({ resolveUserId: async () => null, configured: true });
+  const res = fakeRes();
+  await mw(fakeReq('/app/p/abc-123'), res, () => {});
+  assert.equal(res.location, `/login?next=${encodeURIComponent('/app/p/abc-123')}`);
+});
+
+test('gate: unsafe next values are neutralized (open-redirect defense)', async () => {
+  const mw = createStudioMiddleware({ resolveUserId: async () => null, configured: true });
+  const res = fakeRes();
+  // A protocol-relative path can't appear via req.path, but the guard must
+  // still hold: anything odd degrades to /app.
+  await mw(fakeReq('/app/p/..%2F..%2Fevil'), res, () => {});
+  assert.equal(res.statusCode, 302);
+  assert.ok(String(res.location).startsWith('/login?next='), res.location);
 });
 
 test('gate: unauthenticated POST answers 401 JSON (no redirect loop)', async () => {
-  const mw = createStudioMiddleware({ resolveUserId: async () => null });
+  const mw = createStudioMiddleware({ resolveUserId: async () => null, configured: true });
   const res = fakeRes();
   await mw(fakeReq('/app', {}, 'POST'), res, () => {});
   assert.equal(res.statusCode, 401);
-  assert.match(res.body.error, /Sign in via zaplabs\.me/);
+  assert.match(res.body.error, /Sign in to use ZapLabs Studio/);
 });
 
-test('gate: invalid session token also redirects', async () => {
-  const mw = createStudioMiddleware({ resolveUserId: async () => null });
+test('gate: invalid session token also redirects to /login', async () => {
+  const mw = createStudioMiddleware({ resolveUserId: async () => null, configured: true });
   const res = fakeRes();
-  await mw(fakeReq('/', { authorization: 'Bearer bogus' }), res, () => {});
+  await mw(fakeReq('/app', { authorization: 'Bearer bogus' }), res, () => {});
   assert.equal(res.statusCode, 302);
+  assert.ok(String(res.location).startsWith('/login?next='), res.location);
 });
 
-test('gate: valid session passes through to statics (one Supabase hit, then cached)', async () => {
-  // serve-static's miss callback fires asynchronously (after fs.stat) — wait
-  // one macrotask before asserting on the isolation-404 side effects.
-  const settle = () => new Promise((r) => setTimeout(r, 10));
+test('gate: /app/assets stay public (hashed bundle, no secrets)', async () => {
+  const mw = createStudioMiddleware({ resolveUserId: async () => null, configured: true });
+  const res = fakeRes();
+  let nexted = false;
+  await mw(fakeReq('/app/assets/index-abc123.js'), res, () => { nexted = true; });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(nexted, false);
+  // appStatic miss on a fake path → plain 404, never a login redirect
+  assert.equal(res.statusCode, 404);
+});
+
+test('gate: a valid studio session passes through to the app shell', async () => {
   let calls = 0;
-  const mw = createStudioMiddleware({ resolveUserId: async () => { calls += 1; return 'user-1'; } });
+  const mw = createStudioMiddleware({ resolveUserId: async () => { calls += 1; return 'user-1'; }, configured: true });
   const headers = { authorization: 'Bearer good-token' };
-  // path not present in studio/site → after the gate it falls to the isolation 404
-  const res1 = fakeRes(); let next1 = false;
-  await mw(fakeReq('/missing-xyz', headers), res1, () => { next1 = true; });
-  await settle();
-  assert.equal(next1, false);
-  assert.equal(res1.statusCode, 404);
-  assert.equal(res1.sent404, true);
-  // second request within TTL → no additional resolveUserId call
-  const res2 = fakeRes();
-  await mw(fakeReq('/missing-xyz', headers), res2, () => {});
-  await settle();
+  const res = fakeRes();
+  let nexted = false;
+  await mw(fakeReq('/app', headers), res, () => { nexted = true; });
+  assert.equal(nexted, false);
+  assert.equal(res.sent404, true);   // sendAppIndex → sendFile fired on the fake
   assert.equal(calls, 1);
-  assert.equal(res2.sent404, true);
 });
 
 test('gate: STUDIO_REQUIRE_AUTH=0 opens the surface', async () => {

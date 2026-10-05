@@ -1,0 +1,89 @@
+/* =============================================================================
+   ZAP-LABS STUDIO — /login (P5a): the studio subdomain's own sign-in page.
+   Warm Studio tokens (day + night via data-theme), centered card, no chrome.
+   ============================================================================= */
+
+.auth-wrap {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-5);
+  padding: var(--space-6) var(--space-4);
+  background:
+    radial-gradient(1200px 500px at 50% -10%, color-mix(in oklab, var(--accent) 7%, transparent), transparent 70%);
+}
+
+.auth-wordmark {
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text);
+  text-decoration: none;
+}
+.auth-wordmark:hover { color: var(--text); }
+.auth-sub {
+  margin-left: 8px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.auth-card {
+  width: min(420px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-card, 0 12px 32px -18px rgb(28 24 21 / 0.25));
+  padding: var(--space-6) var(--space-5) var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.auth-mascot { align-self: center; }
+
+.auth-tabs { justify-content: center; }
+
+.auth-form { display: grid; gap: var(--space-4); }
+.auth-form .field { display: grid; gap: 6px; }
+.auth-form .field label { font-size: 13px; font-weight: 600; color: var(--text); }
+.auth-form .help { margin: 0; font-size: 12px; color: var(--text-2); }
+
+.auth-submit { width: 100%; justify-content: center; margin-top: 2px; }
+
+.auth-sent { display: grid; gap: var(--space-3); text-align: center; padding: var(--space-2) 0; }
+.auth-sent[hidden] { display: none; }
+.auth-sent-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--text);
+}
+.auth-sent .body-l { margin: 0; color: var(--text-2); }
+.auth-sent strong { color: var(--text); font-weight: 600; }
+.auth-sent .btn { justify-self: center; }
+
+.auth-foot {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-2);
+  text-align: center;
+}
+.auth-foot a { color: var(--accent); text-decoration: none; }
+.auth-foot a:hover { text-decoration: underline; }
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-card, .auth-submit, .auth-mascot { transition: none !important; animation: none !important; }
+}
+
+@media (max-width: 420px) {
+  .auth-wrap { padding: var(--space-5) var(--space-3); }
+  .auth-card { padding: var(--space-5) var(--space-4) var(--space-4); }
+}

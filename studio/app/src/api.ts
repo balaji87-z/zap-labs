@@ -82,16 +82,22 @@ async function req<T = any>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  // GET (not the rate-limited session POST) — cheap identity probe per boot.
+  // GET (not the rate-limited signin POST) — cheap identity probe per boot.
+  // The studio's OWN auth surface (P5a): /api/studio/auth/* + host-only
+  // studio_session cookie; the server does every Supabase call.
   me: async (): Promise<Me | null> => {
-    const r = await fetch('/api/auth/me', { credentials: 'same-origin' });
+    const r = await fetch('/api/studio/auth/me', { credentials: 'same-origin' });
     if (!r.ok) return null;
     const d = await r.json().catch(() => ({}));
     return d?.authenticated && d.user ? d.user as Me : null;
   },
   signIn: (email: string, password: string) =>
-    req('/api/auth/session', { method: 'POST', body: JSON.stringify({ email, password, remember: true }) }),
-  signOut: () => req('/api/auth/logout', { method: 'POST', body: '{}' }),
+    req('/api/studio/auth/signin', { method: 'POST', body: JSON.stringify({ email, password, remember: true }) }),
+  signOut: () => req('/api/studio/auth/logout', { method: 'POST', body: '{}' }),
+  signUp: (email: string, password: string) =>
+    req<{ ok: true; needsConfirmation?: boolean }>('/api/studio/auth/signup', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  magicLink: (email: string) =>
+    req<{ ok: true; sent?: boolean }>('/api/studio/auth/magic', { method: 'POST', body: JSON.stringify({ email }) }),
 
   list: () => req<{ projects: Project[] }>('/api/studio/projects'),
   get: (id: string) => req<{ project: Project }>(`/api/studio/projects/${encodeURIComponent(id)}`),

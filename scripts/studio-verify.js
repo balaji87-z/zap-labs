@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// ZapLabs Studio — host-routing + auth-gate parity check (no browser).
-// Verifies: the studio host is fully gated behind the range login (302
-// unauthenticated → zaplabs.me), APIs stay reachable ungated on both hosts,
+// ZapLabs Studio — host-routing + auth parity check (no browser).
+// Verifies: the studio host is a SELF-CONTAINED product (P5a) — the
+// marketing/docs surface serves publicly, the editor /app gates to the
+// studio's OWN /login (302 unauthenticated → /login?next=…), APIs stay
+// reachable ungated on both hosts,
 // and the main host remains the untouched security range.
 //
 // Authenticated happy-path (302 → 200 with cookie) is covered by unit stubs
@@ -16,7 +18,6 @@ const { URL } = require('url');
 
 const BASE = process.argv[2] || 'http://127.0.0.1:3000';
 const STUDIO = process.env.STUDIO_HOST || 'studio.zaplabs.me';
-const RANGE = 'https://zaplabs.me/';
 const MAIN = 'zaplabs.me';
 
 let pass = 0, fail = 0;
@@ -53,10 +54,24 @@ function fetchHost(pathname, host, opts = {}) {
 (async () => {
   console.log(`── Studio host routing + gate (base ${BASE}, studio ${STUDIO}) ──`);
 
-  // Studio host: everything unauthenticated bounces to the range login.
-  for (const p of ['/', '/favicon.svg', '/hardware-lab.html', '/index.html', '/css/tokens.css', '/styleguide.html', '/contact.html', '/terms.html', '/privacy.html', '/404.html', '/nothing-here', '/app', '/app/assets/x.js']) {
+  // Studio host: the marketing/docs surface is PUBLIC now (P5a) — pages and
+  // assets serve 200; the editor /app alone gates to the studio's OWN /login.
+  for (const p of ['/', '/favicon.svg', '/index.html', '/css/tokens.css', '/styleguide.html', '/contact.html', '/terms.html', '/privacy.html', '/404.html', '/login.html', '/login']) {
     const r = await fetchHost(p, STUDIO);
-    check(`gate: studio ${p} → 302 range`, r.status === 302 && r.location === RANGE, `${r.status} -> ${r.location || '(none)'}`);
+    check(`public: studio ${p} → 200`, r.status === 200, `${r.status} -> ${r.location || '(none)'}`);
+  }
+  for (const p of ['/hardware-lab.html', '/nothing-here']) {
+    const r = await fetchHost(p, STUDIO);
+    check(`isolation: studio ${p} → 404 (range pages never leak)`, r.status === 404, `${r.status}`);
+  }
+  {
+    const r = await fetchHost('/app', STUDIO);
+    const want = '/login?next=' + encodeURIComponent('/app');
+    check('gate: studio /app → 302 own /login?next=', r.status === 302 && r.location === want, `${r.status} -> ${r.location || '(none)'}`);
+    const deep = await fetchHost('/app/p/abc', STUDIO);
+    check('gate: deep link keeps its path in next', deep.status === 302 && deep.location === '/login?next=' + encodeURIComponent('/app/p/abc'), `${deep.status} -> ${deep.location || '(none)'}`);
+    const asset = await fetchHost('/app/assets/x.js', STUDIO);
+    check('assets: /app/assets miss → plain 404 (public, no redirect)', asset.status === 404 && !asset.location, `${asset.status}`);
   }
 
   // P2 contact endpoint: ungated by design (the marketing form must work
@@ -81,7 +96,13 @@ function fetchHost(pathname, host, opts = {}) {
   // POST to the gated surface gets a JSON 401, not a redirect.
   {
     const r = await fetchHost('/app', STUDIO, { method: 'POST' });
-    check('gate: studio POST → 401 JSON', r.status === 401 && r.body.includes('Sign in via zaplabs.me'), `${r.status} ${r.body.slice(0, 60)}`);
+    check('gate: studio POST → 401 JSON', r.status === 401 && r.body.includes('Sign in to use ZapLabs Studio'), `${r.status} ${r.body.slice(0, 60)}`);
+  }
+
+  // The studio's own auth surface (P5a): unauth /me is a cheap JSON probe.
+  {
+    const r = await fetchHost('/api/studio/auth/me', STUDIO);
+    check('studio auth: unauth /me → authenticated:false', r.status === 200 && r.body.includes('"authenticated":false'), `${r.status} ${r.body.slice(0, 50)}`);
   }
 
   // API + health endpoints are shared infrastructure, not part of the gate.

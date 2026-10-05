@@ -38,10 +38,11 @@ function parseCookies(req) {
 }
 
 // Returns { access_token, refresh_token, remember } or null. Shape-checked;
-// oversized values are rejected before any upstream call.
-function readSessionCookie(req) {
+// oversized values are rejected before any upstream call. `name` defaults to
+// the shared range cookie; the studio subdomain passes its own cookie name.
+function readSessionCookie(req, name = SESSION_COOKIE) {
   try {
-    const raw = parseCookies(req)[SESSION_COOKIE];
+    const raw = parseCookies(req)[name];
     if (!raw) return null;
     if (raw.length > 8192) return null;
     const s = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
@@ -56,10 +57,10 @@ function readSessionCookie(req) {
 
 // Bearer header wins when present AND non-empty; otherwise the cookie. Empty
 // `Bearer ` (memory session cleared, cookie alive) must fall through.
-function bearerOrSessionToken(req) {
+function bearerOrSessionToken(req, name = SESSION_COOKIE) {
   const h = req.headers?.authorization || '';
   if (h.startsWith('Bearer ') && h.slice(7).trim()) return h.slice(7).trim();
-  const sess = readSessionCookie(req);
+  const sess = readSessionCookie(req, name);
   return sess ? sess.access_token : '';
 }
 
@@ -75,12 +76,13 @@ function encodeSessionValue(sess) {
 // in THIS request already see refreshed tokens (the response Set-Cookie covers
 // later requests). base64url values never contain ';', so segment surgery is
 // exact and other cookies pass through byte-identical.
-function setRequestSessionValue(req, value) {
+function setRequestSessionValue(req, value, name = SESSION_COOKIE) {
   const raw = req.headers?.cookie || '';
-  if (/zaplabs_session=/.test(raw)) {
-    req.headers.cookie = raw.replace(/zaplabs_session=[^;]*/, `zaplabs_session=${value}`);
+  const seg = new RegExp(`${name}=[^;]*`);
+  if (seg.test(raw)) {
+    req.headers.cookie = raw.replace(new RegExp(`${name}=[^;]*`), `${name}=${value}`);
   } else {
-    req.headers.cookie = raw ? `${raw}; zaplabs_session=${value}` : `zaplabs_session=${value}`;
+    req.headers.cookie = raw ? `${raw}; ${name}=${value}` : `${name}=${value}`;
   }
 }
 
@@ -138,6 +140,7 @@ module.exports = {
   SESSION_COOKIE,
   REMEMBER_MAX_AGE,
   parseCookies,
+  isSecureRequest,
   readSessionCookie,
   bearerOrSessionToken,
   encodeSessionValue,

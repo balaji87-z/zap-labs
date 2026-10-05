@@ -8,28 +8,24 @@
 // (studio/app/dist) with SPA fallback. API paths fall through so the shared
 // routes (/api/auth, /api/hardware, /api/studio) keep working same-origin.
 //
-// AUTH GATE (default ON): the whole studio surface requires a logged-in
-// zaplabs.me session — the studio shares the range's auth via the
-// COOKIE_DOMAIN=.zaplabs.me parent-domain cookie. Unauthenticated page/asset
-// requests redirect to the range (302 → https://zaplabs.me/) rather than
-// serving anything. Set STUDIO_REQUIRE_AUTH=0 later when the public marketing
-// pages (Home/Journal/Tools) should be open; the /app deep-gate stays
-// desirable either way and can be split out then.
+// AUTH (P5a): the studio is a self-contained product. The marketing/docs
+// surface is PUBLIC (Home/Journal/Tools/Docs/legal — indexable, no auth);
+// the editor at /app is gated behind the studio's OWN sign-in — an
+// unauthenticated shell request 302s to /login?next=… (validated same-origin),
+// never to the range. Hashed build assets stay public (client code, no
+// secrets). The studio's auth rides its dedicated Supabase project and the
+// host-only studio_session cookie (see server/studio-auth.js); the range's
+// zaplabs_session + /api/auth/* are untouched.
 //
 // Isolation rule: nothing from the repo-root static surface is ever reachable
 // on the studio host — unknown studio paths die with the branded 404 here
 // instead of falling through to the security range's files.
-//
-// TODO(P3): landing page could deep-link back to studio after range login
-// (login.html next/redirect param — not yet implemented on the main site).
 
 const path = require('path');
 const express = require('express');
-const { bearerOrSessionToken } = require('./session');
 
 const STUDIO_HOST = (process.env.STUDIO_HOST || 'studio.zaplabs.me').trim().toLowerCase();
 const REQUIRE_AUTH = (process.env.STUDIO_REQUIRE_AUTH ?? '1') !== '0';
-const AUTH_REDIRECT = process.env.STUDIO_AUTH_REDIRECT || 'https://zaplabs.me/';
 
 const SITE_ROOT = path.join(__dirname, '..', 'studio', 'site');
 const APP_DIST = path.join(__dirname, '..', 'studio', 'app', 'dist');
@@ -54,30 +50,25 @@ const staticOpts = () => ({
   },
 });
 
+// `next` param safety: same-origin path only. Rejects protocol-relative (//),
+// absolute URLs, backslashes and anything with a scheme, so the redirect can
+// never bounce a visitor off-host (open-redirect defense).
+function safeNext(raw) {
+  const v = String(raw || '');
+  if (!v.startsWith('/') || v.startsWith('//') || v.startsWith('/\\') || v.includes('\\')) return '/app';
+  if (/^[a-z][a-z0-9+.-]*:/i.test(v.slice(1))) return '/app';
+  return v;
+}
+
 function createStudioMiddleware(deps = {}) {
+  // STUDIO resolver (reads the host-only studio_session cookie) + whether the
+  // studio auth can actually resolve (configured keys). When unconfigured the
+  // gate is open — matches the platform's dev mode (fail-open only here, the
+  // API routes stay fail-closed).
   const resolveUserId = deps.resolveUserId || null;
-  const siteStatic = express.static(SITE_ROOT, staticOpts());
+  const configured = deps.configured !== false;
+  const siteStatic = express.static(SITE_ROOT, { ...staticOpts(), extensions: ['html'] });  // /login → login.html, etc.
   const appStatic = express.static(APP_DIST, staticOpts());
-
-  // Session-token → userId cache so per-asset gate checks don't hit Supabase
-  // on every request. 60s TTL = worst-case revocation lag for static reads.
-  const AUTH_CACHE_TTL = 60_000;
-  const authCache = new Map(); // token → { userId: string|null, at: number }
-
-  async function studioUserId(req) {
-    if (!resolveUserId) return null;
-    const token = bearerOrSessionToken(req);
-    if (!token) return null;
-    const hit = authCache.get(token);
-    if (hit && (Date.now() - hit.at) < AUTH_CACHE_TTL) return hit.userId;
-    // allowDev:true → in an unconfigured local dev server the gate is open
-    // (matches the platform's dev mode); in production CONFIGURED=true and an
-    // invalid token resolves to null → redirected. Fail-closed by design.
-    const userId = await resolveUserId(req, { allowDev: true });
-    authCache.set(token, { userId, at: Date.now() });
-    if (authCache.size > 2000) authCache.clear();
-    return userId;
-  }
 
   const sendAppIndex = (res, next) => {
     res.sendFile(path.join(APP_DIST, 'index.html'), (err) => {
@@ -99,14 +90,19 @@ function createStudioMiddleware(deps = {}) {
     // have already answered; unknown /api paths continue to the API JSON 404.
     if (p === '/api' || p.startsWith('/api/')) return next();
 
-    // ── Auth gate ──────────────────────────────────────────────────────────
-    if (REQUIRE_AUTH) {
-      const userId = await studioUserId(req).catch(() => null);
+    // ── The editor: gated behind the studio's OWN sign-in ────────────────────
+    // Shell paths (the SPA entry and its client-side routes) require a studio
+    // session; hashed /app/assets are public. Unauthenticated → 302 to the
+    // studio's own /login carrying a validated next param.
+    const isAppShell = (p === '/app' || p === '/app/')
+      || (p.startsWith('/app/') && !/^\/app\/assets\//.test(p));
+    if (REQUIRE_AUTH && configured && resolveUserId && isAppShell) {
+      const userId = await resolveUserId(req, { allowDev: false }).catch(() => null);
       if (!userId) {
         if (req.method === 'GET' || req.method === 'HEAD') {
-          return res.redirect(302, AUTH_REDIRECT);
+          return res.redirect(302, `/login?next=${encodeURIComponent(safeNext(p))}`);
         }
-        return res.status(401).json({ ok: false, error: 'Sign in via zaplabs.me to use ZapLabs Studio' });
+        return res.status(401).json({ ok: false, error: 'Sign in to use ZapLabs Studio' });
       }
     }
 
@@ -128,7 +124,7 @@ function createStudioMiddleware(deps = {}) {
       });
     }
 
-    // Marketing/docs surface: static files from studio/site only.
+    // Marketing/docs surface (public): static files from studio/site only.
     return siteStatic(req, res, (err) => {
       if (err) return next(err);
       if (req.method !== 'GET') return res.status(404).end();
@@ -143,4 +139,3 @@ function createStudioMiddleware(deps = {}) {
 module.exports = createStudioMiddleware;
 module.exports.STUDIO_HOST = STUDIO_HOST;
 module.exports.REQUIRE_AUTH = REQUIRE_AUTH;
-module.exports.AUTH_REDIRECT = AUTH_REDIRECT;

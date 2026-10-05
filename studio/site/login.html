@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FBF7F2">
+  <script>(function(){try{var t=localStorage.getItem('zs-theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'day';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='night'?'#1C1815':'#FBF7F2';}catch(e){}})();</script>
+  <meta name="color-scheme" content="light dark">
+  <title>Sign in · ZapLabs Studio</title>
+  <meta name="description" content="Sign in to ZapLabs Studio — the AI-assisted PCB design bench. One account, your boards, everywhere.">
+  <meta name="robots" content="noindex">
+  <link rel="canonical" href="https://studio.zaplabs.me/login.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ZapLabs Studio">
+  <meta property="og:title" content="Sign in · ZapLabs Studio">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/fraunces-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/dm-sans-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/pages.css">
+  <link rel="stylesheet" href="/css/auth.css">
+  <script src="/js/pages/login.js" defer></script>
+</head>
+<body data-nav="login">
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <main id="main" tabindex="-1" data-page="login">
+    <div class="auth-wrap">
+      <a class="auth-wordmark" href="/">ZAP&#8209;LABS<span class="auth-sub">Studio</span></a>
+
+      <div class="auth-card">
+        <img class="auth-mascot" src="/img/zap-idle.svg" width="88" alt="" aria-hidden="true">
+
+        <!-- Error line: server ?error= (callback failures) + inline validation -->
+        <div class="inline-alert error form-error" id="auth-error" role="alert"><span></span></div>
+
+        <!-- Mode toggle: Sign in / Create account / Magic link -->
+        <div class="seg auth-tabs" role="tablist" aria-label="Sign-in mode">
+          <button type="button" class="active" data-mode="signin" role="tab" aria-selected="true" aria-controls="auth-form">Sign in</button>
+          <button type="button" data-mode="signup" role="tab" aria-selected="false" aria-controls="auth-form">Create account</button>
+          <button type="button" data-mode="magic" role="tab" aria-selected="false" aria-controls="auth-form">Magic link</button>
+        </div>
+
+        <form class="auth-form" id="auth-form" novalidate>
+          <div class="field">
+            <label for="a-email">Email</label>
+            <input class="input" id="a-email" name="email" type="email" autocomplete="email" maxlength="254" required>
+            <p class="help">One account for ZapLabs Studio — your boards live here.</p>
+          </div>
+
+          <div class="field" id="a-password-field">
+            <label for="a-password" id="a-password-label">Password</label>
+            <input class="input" id="a-password" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required>
+            <p class="help" id="a-password-help">At least 8 characters.</p>
+          </div>
+
+          <button class="btn btn-primary auth-submit" id="auth-submit" type="submit">Sign in</button>
+        </form>
+
+        <!-- Confirmation / magic-link sent state replaces the form -->
+        <div class="auth-sent" id="auth-sent" hidden>
+          <h2 class="auth-sent-title" id="auth-sent-title">Check your email</h2>
+          <p class="body-l" id="auth-sent-lead">We sent a confirmation link to <strong id="auth-sent-email"></strong>. Open it on this device to finish signing in.</p>
+          <button class="btn btn-ghost" type="button" id="auth-back">Back to sign in</button>
+        </div>
+
+        <p class="auth-foot">Runs in your browser. No install. <a href="/">Back to the home page</a></p>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

@@ -32,7 +32,7 @@ export default function SignInSheet({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title="Sign in to save your board" onClose={onClose}>
       <form onSubmit={submit} className="signin-form">
-        <p className="signin-lead">ZapLabs Studio uses your zaplabs.me account — one session everywhere.</p>
+        <p className="signin-lead">One account for ZapLabs Studio — your boards live here.</p>
         <label className="field">
           <span className="field-label">Email</span>
           <input className="input" type="email" autoComplete="email" required value={email}
@@ -48,7 +48,7 @@ export default function SignInSheet({ onClose }: { onClose: () => void }) {
           <button className="btn btn-primary" type="submit" disabled={busy}>
             {busy ? 'Signing in…' : 'Sign in'}
           </button>
-          <a className="btn btn-link" href="https://zaplabs.me/login.html">Open the full sign-in page →</a>
+          <a className="btn btn-link" href="/login.html">Open the full sign-in page →</a>
         </div>
       </form>
     </Dialog>

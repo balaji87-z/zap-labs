@@ -198,6 +198,71 @@ const withClanLock = makeKeyedMutex();
 // Shared auth resolver (Supabase JWT → user id) for the manager + submit routes.
 const resolveUserId = makeAuth({ SUPABASE_URL, SERVICE_KEY, CONFIGURED });
 
+// ── P5a: dedicated studio Supabase project ───────────────────────────────────
+// The studio product is self-contained: its own auth users, data tables and
+// login page live in STUDIO_SUPABASE_* when configured; otherwise the studio
+// rides the shared project (transition fallback — zero downtime until the
+// migration runs). The range's routers keep the shared client untouched.
+const STUDIO_SUPABASE_URL = process.env.STUDIO_SUPABASE_URL || '';
+const STUDIO_SERVICE_KEY = process.env.STUDIO_SUPABASE_SERVICE_KEY || '';
+const STUDIO_CONFIGURED = !!(STUDIO_SUPABASE_URL && STUDIO_SERVICE_KEY && !STUDIO_SERVICE_KEY.startsWith('your_'));
+const STUDIO_DB = {
+  SUPABASE_URL: STUDIO_CONFIGURED ? STUDIO_SUPABASE_URL : SUPABASE_URL,
+  SERVICE_KEY: STUDIO_CONFIGURED ? STUDIO_SERVICE_KEY : SERVICE_KEY,
+};
+const makeStudioAuth = require('./studio-auth');
+const studioAuth = makeStudioAuth({
+  SUPABASE_URL: STUDIO_DB.SUPABASE_URL,
+  SERVICE_KEY: STUDIO_DB.SERVICE_KEY,
+  CONFIGURED: STUDIO_CONFIGURED || CONFIGURED,
+  TURNSTILE_SECRET,
+  TURNSTILE_SITEKEY: process.env.TURNSTILE_SITEKEY || '',
+});
+
+// Transparent session refresh for the studio's OWN cookie (mirrors the shared
+// refresh above): expired/expiring access tokens swap via the stored refresh
+// token before routes run, so remember-me sessions survive past the hour.
+async function refreshStudioSessionIfNeeded(req, res) {
+  if (!STUDIO_DB.SUPABASE_URL || !STUDIO_DB.SERVICE_KEY) return;
+  const sess = studioAuth.readSession(req);
+  if (!sess) return;
+  const exp = jwtExp(sess.access_token);
+  if (exp && exp * 1000 > Date.now() + 60000) return; // fresh — nothing to do
+  try {
+    const r = await fetch(`${STUDIO_DB.SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+      method: 'POST',
+      headers: { apikey: STUDIO_DB.SERVICE_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: sess.refresh_token }),
+    });
+    if (!r.ok) return; // refresh dead (revoked/rotated) — routes will 401
+    const data = await r.json();
+    if (!data || typeof data.access_token !== 'string') return;
+    const fresh = {
+      access_token: data.access_token,
+      refresh_token: typeof data.refresh_token === 'string' ? data.refresh_token : sess.refresh_token,
+      remember: sess.remember,
+    };
+    setRequestSessionValue(req, encodeSessionValue(fresh), studioAuth.cookieName); // this request uses it now
+    res.append('Set-Cookie', studioAuth.cookieHeader(req, fresh, fresh.remember === 1)); // later ones via cookie
+  } catch { /* network down — leave the cookie; routes decide */ }
+}
+app.use('/api', (req, res, next) => {
+  refreshStudioSessionIfNeeded(req, res).then(() => next(), () => next());
+});
+
+// Keep-alive: Supabase pauses free-tier projects after ~7 days of inactivity.
+// A weekly authenticated REST ping counts as activity so the dedicated studio
+// project never quietly pauses (the range project is already active).
+if (STUDIO_CONFIGURED) {
+  const pingStudio = () => {
+    fetch(`${STUDIO_SUPABASE_URL}/rest/v1/hardware_component_catalog?select=id&limit=1`, {
+      headers: { apikey: STUDIO_SERVICE_KEY, Authorization: `Bearer ${STUDIO_SERVICE_KEY}` },
+    }).catch(() => {});
+  };
+  pingStudio();
+  setInterval(pingStudio, 7 * 24 * 60 * 60 * 1000).unref();
+}
+
 // ZAP-coin store (service role). Coins are earned on solve and spent to unlock a
 // lab's full walkthrough — so students practise instead of reading the solution.
 const wallet = makeWallet({ SUPABASE_URL, SERVICE_KEY });
@@ -2581,17 +2646,22 @@ app.use('/api/hardware', hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_K
 // /api/studio so the studio app speaks its own namespace while the legacy
 // lab lives on /api/hardware until retirement. New studio-only routers
 // (library, layers, comments, shares, jobs) mount under this prefix too.
-// Contact must register FIRST — Express matches in order, and a router
-// mounted at /api/studio would otherwise swallow /api/studio/contact.
+// Auth + contact must register FIRST — Express matches in order, and a router
+// mounted at /api/studio would otherwise swallow /api/studio/auth|contact.
+// The studio's own auth (P5a) lives at /api/studio/auth/* with a host-only
+// studio_session cookie; the range's /api/auth/* stays byte-identical.
+app.use('/api/studio/auth', studioAuth.router);
 app.use('/api/studio/contact', createContactRouter({
-  SUPABASE_URL,
-  SERVICE_KEY,
+  SUPABASE_URL: STUDIO_DB.SUPABASE_URL,
+  SERVICE_KEY: STUDIO_DB.SERVICE_KEY,
   RESEND_API_KEY: process.env.RESEND_API_KEY || '',
   EMAIL_FROM: process.env.EMAIL_FROM || '',
   CONTACT_TO: process.env.STUDIO_CONTACT_TO || '',
-  resolveUserId,
+  resolveUserId: studioAuth.resolveStudioUserId,
 }));
-app.use('/api/studio', hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_KEY }));
+// The studio alias rides the DEDICATED project when configured (transition
+// fallback: STUDIO_DB already points at the shared project otherwise).
+app.use('/api/studio', hardwareRoutes(studioAuth.resolveStudioUserId, STUDIO_DB));
 
 // Lab proxy: routes browser requests through the platform to lab containers.
 // This makes labs accessible behind CGNAT/tunnels — the browser hits the tunnel,
@@ -3060,7 +3130,10 @@ app.use((req, res, next) => {
 // range's auth (redirect → https://zaplabs.me/ when signed out). Main-host
 // traffic falls straight through to the security-range static surface below
 // with zero behavior change.
-app.use(createStudioMiddleware({ resolveUserId }));
+app.use(createStudioMiddleware({
+  resolveUserId: studioAuth.resolveStudioUserId,   // studio_session cookie
+  configured: STUDIO_CONFIGURED || CONFIGURED,
+}));
 
 // Static SPA (after the API so /api routes aren't shadowed).
 // Short cache for immutable assets (CSS/JS/images) to avoid re-fetching on every nav.

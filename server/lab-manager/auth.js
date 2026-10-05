@@ -12,10 +12,12 @@
 const crypto = require('crypto');
 const { bearerOrSessionToken } = require('../session');
 
-module.exports = function makeAuth({ SUPABASE_URL, SERVICE_KEY, CONFIGURED }) {
+module.exports = function makeAuth({ SUPABASE_URL, SERVICE_KEY, CONFIGURED, bearerToken = bearerOrSessionToken }) {
   return async function resolveUserId(req, { allowDev = false } = {}) {
     // Bearer header first, httpOnly session cookie second (see server/session.js).
-    const token = bearerOrSessionToken(req);
+    // `bearerToken` is injectable so the studio subdomain resolves its OWN
+    // cookie (studio_session) without touching the range's shared one.
+    const token = bearerToken(req);
 
     if (CONFIGURED && token) {
       try {

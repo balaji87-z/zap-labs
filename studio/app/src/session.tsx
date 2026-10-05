@@ -45,9 +45,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       await api.signOut();
     } finally {
-      // Leaving the studio returns to the range (the studio gate would
-      // redirect a signed-out visitor there anyway).
-      window.location.href = 'https://zaplabs.me/';
+      // The studio is self-contained now (P5a): sign-out lands on its own
+      // sign-in page, never bounced to the range.
+      window.location.href = '/login';
     }
   }, []);
 
