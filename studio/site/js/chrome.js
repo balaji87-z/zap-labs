@@ -11,7 +11,8 @@
   /* P5a: Supabase magic links can land on a public marketing page with the
      session in the URL fragment (Site-URL fallback) — fragments never reach
      the server, so establish the studio session cookie here and carry the
-     visitor into the app before any chrome work runs. */
+     visitor into the app before any chrome work runs. Expired/burned links
+     land with an error fragment instead → surface it via /login?error=…. */
   try {
     var h = new URLSearchParams(location.hash.slice(1));
     var at = h.get('access_token');
@@ -26,6 +27,14 @@
         else location.replace('/login?error=' + encodeURIComponent('That sign-in link is invalid or expired — request a new one.'));
       }).catch(function () { location.replace('/login'); });
       return; // stop chrome init until the redirect resolves
+    }
+    var hashErr = h.get('error_description') || h.get('error');
+    if (hashErr) {
+      location.replace('/login?error=' + encodeURIComponent(
+        /expired|denied/i.test(hashErr)
+          ? 'That sign-in link has expired or was already used — request a new one.'
+          : hashErr.replace(/\+/g, ' ')));
+      return;
     }
   } catch (e) { /* non-fatal */ }
 

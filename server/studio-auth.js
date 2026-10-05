@@ -197,7 +197,10 @@ module.exports = function makeStudioAuth({ SUPABASE_URL, SERVICE_KEY, CONFIGURED
       const r = await fetch(`${SUPABASE_URL}/auth/v1/otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', apikey: SERVICE_KEY },
-        body: JSON.stringify({ email, create_user: true, options: { email_redirect_to: callbackUrl(req) } }),
+        // gotrue only honors redirect_to as a TOP-LEVEL field — verified live
+        // with admin/generate_link variants. The nested options form is kept
+        // as a harmless fallback for any future client-shape change.
+        body: JSON.stringify({ email, create_user: true, redirect_to: callbackUrl(req), options: { email_redirect_to: callbackUrl(req) } }),
       });
       if (!r.ok && r.status !== 429) {
         // Even on upstream rejection answer success-shaped: enumeration-safe.

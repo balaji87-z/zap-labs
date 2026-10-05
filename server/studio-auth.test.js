@@ -108,8 +108,12 @@ test('magic: answers sent:true without echoing account existence', async () => {
   const f = withFetch((url, init) => {
     assert.ok(url.includes('/auth/v1/otp'), url);
     const body = JSON.parse(init.body);
-    assert.ok(String(body.options.email_redirect_to).endsWith('/api/studio/auth/callback')
-      && body.options.email_redirect_to.includes('studio.zaplabs.me'),
+    // gotrue only honors the TOP-LEVEL redirect_to — nested options.* is a
+    // tolerated fallback (proven against the live project's generate_link).
+    assert.ok(String(body.redirect_to).endsWith('/api/studio/auth/callback')
+      && body.redirect_to.includes('studio.zaplabs.me'),
+      body.redirect_to);
+    assert.ok(String(body.options.email_redirect_to).endsWith('/api/studio/auth/callback'),
       body.options.email_redirect_to);
     return { ok: true, json: async () => ({}) };
   });
