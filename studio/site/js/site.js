@@ -90,6 +90,12 @@ const scrollTo = (y) => {
   if (lenis) lenis.scrollTo(y, { immediate: true, force: true });
   else window.scrollTo({ top: y, left: 0, behavior: 'instant' });
 };
+/* P5b: page modules (gallery back-to-top) get a smooth variant without
+   importing lenis. */
+window.zsScrollTo = (y, { smooth } = {}) => {
+  if (smooth && lenis) lenis.scrollTo(y);
+  else scrollTo(y);
+};
 
 /* ── page + motion init ───────────────────────────────────────────────────────
    Element-scoped inits run over a container (first load: document). The custom
@@ -97,6 +103,7 @@ const scrollTo = (y) => {
 const PAGE_MODULES = {
   home: () => import('./pages/home.js'),
   contact: () => import('./pages/contact.js'),
+  projects: () => import('./pages/projects.js'),
 };
 
 function initMotionIn(root) {

@@ -2661,6 +2661,7 @@ app.use('/api/studio/contact', createContactRouter({
 }));
 // The studio alias rides the DEDICATED project when configured (transition
 // fallback: STUDIO_DB already points at the shared project otherwise).
+app.use('/api/studio/public', require('./studio-public')(STUDIO_DB).router);
 app.use('/api/studio', hardwareRoutes(studioAuth.resolveStudioUserId, STUDIO_DB));
 
 // Lab proxy: routes browser requests through the platform to lab containers.

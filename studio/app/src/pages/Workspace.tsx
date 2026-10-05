@@ -21,6 +21,7 @@ import CanvasStage from '../canvas/CanvasStage';
 import { listComps, refdesMap } from '../canvas/model';
 import type { Design } from '../canvas/model';
 import { onSelect, selectFrom } from '../selectbus';
+import { fireBurst } from '../burst';
 import type { ValidationRow } from '../api';
 import AgentDock from '../components/AgentDock';
 import ChecksPanel from '../components/ChecksPanel';
@@ -64,6 +65,7 @@ export default function Workspace({ id }: { id: string }) {
   const [coords, setCoords] = useState('0.0, 0.0');
   const [zoomPct, setZoomPct] = useState(100);
   const [agentPrompt, setAgentPrompt] = useState('');   // seed handed to AgentDock
+  const [publishing, setPublishing] = useState(false);  // P5b gallery toggle
   const [online, setOnline] = useState(() => navigator.onLine);
   // P4d — Checks (§10.11): rows/loading live here so the top-bar counts and
   // the status-bar DRC chip can mirror the panel without prop-drilling up.
@@ -371,6 +373,28 @@ export default function Workspace({ id }: { id: string }) {
     }
   };
 
+  // P5b: publish/unpublish to the public gallery (visibility column).
+  const togglePublish = async () => {
+    if (!project || small || publishing) return;
+    setPublishing(true);
+    try {
+      const next = project.visibility === 'public' ? 'private' : 'public';
+      const { project: saved } = await api.patch(project.id, { visibility: next });
+      setProject(saved);
+      if (saved.visibility === 'public') {
+        toast('Published — now live on the gallery');
+        const r = document.querySelector('.ws-proj-menu')?.getBoundingClientRect();
+        if (r) void fireBurst(r.left + r.width / 2, r.top + r.height / 2);
+      } else {
+        toast('Unpublished — removed from the gallery');
+      }
+    } catch (e: any) {
+      toast(e?.message || 'Publish failed', 'error');
+    } finally {
+      setPublishing(false);
+    }
+  };
+
   const comps = Array.isArray(project?.design?.components) ? project!.design.components.length : 0;
   const nets = Array.isArray(project?.design?.nets) ? project!.design.nets.length : 0;
 
@@ -397,6 +421,7 @@ export default function Workspace({ id }: { id: string }) {
     { key: 'export', label: 'Export…', hint: 'ships P6', disabled: true },
     { key: 'rename', label: 'Rename…', onPick: startRename, disabled: small, hint: small ? 'read-only' : 'F2' },
     { key: 'dup', label: 'Duplicate', onPick: () => { void duplicate(); }, disabled: small, hint: small ? 'read-only' : '' },
+    { key: 'publish', label: project?.visibility === 'public' ? 'Unpublish from gallery' : 'Publish to gallery', hint: project?.visibility === 'public' ? 'live' : '', onPick: () => { void togglePublish(); }, disabled: small || publishing },
     { key: 'settings', label: 'Settings…', hint: 'ships P6', disabled: true },
     { key: 'keys', label: 'Keyboard shortcuts…', hint: '?', onPick: () => setShowShortcuts(true) },
     { key: 'help', label: 'Help', hint: 'docs ship P5', disabled: true },
@@ -450,6 +475,12 @@ export default function Workspace({ id }: { id: string }) {
             </button>
           )}
           {project && <span className="chip c-chip-sm mono ws-chip-optional">{modeLabel(project.mode)}</span>}
+          {project?.visibility === 'public' && (
+            <a className="chip c-chip-sm ws-chip-optional" href="/projects" target="_blank" rel="noreferrer"
+              title="Published on the gallery — open it">
+              <span className="badge-dot" aria-hidden="true" />gallery
+            </a>
+          )}
         </div>
         <nav className="view-tabs" aria-label="Editor views">
           <button className="view-tab view-tab-active" type="button" aria-selected="true" disabled>Schematic</button>

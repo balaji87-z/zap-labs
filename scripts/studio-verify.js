@@ -105,6 +105,21 @@ function fetchHost(pathname, host, opts = {}) {
     check('studio auth: unauth /me → authenticated:false', r.status === 200 && r.body.includes('"authenticated":false'), `${r.status} ${r.body.slice(0, 50)}`);
   }
 
+  // P5b gallery: the public projects surface (page + endpoint) is public on
+  // the studio host; the page must NOT exist on the range (host isolation).
+  {
+    const r = await fetchHost('/projects.html', STUDIO);
+    check('gallery: studio /projects.html → 200 + page hook', r.status === 200 && r.body.includes('data-page="projects"'), `${r.status}`);
+    const r2 = await fetchHost('/projects', STUDIO);
+    check('gallery: extensionless /projects → 200', r2.status === 200, `${r2.status}`);
+    const r3 = await fetchHost('/projects.html', MAIN);
+    check('gallery: range /projects.html → 404 (isolation)', r3.status === 404, `${r3.status}`);
+    const r4 = await fetchHost('/api/studio/public/projects?limit=1', STUDIO);
+    check('public API: projects → 200 {ok,…} unauthenticated', r4.status === 200 && r4.body.includes('"ok":true') && r4.body.includes('"projects"'), `${r4.status} ${r4.body.slice(0, 60)}`);
+    const r5 = await fetchHost('/api/studio/public/projects?limit=999', STUDIO);
+    check('public API: limit capped at 48', r5.status === 200 && r5.body.includes('"limit":48'), `${r5.status}`);
+  }
+
   // API + health endpoints are shared infrastructure, not part of the gate.
   {
     const r = await fetchHost('/healthz', STUDIO);

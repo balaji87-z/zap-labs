@@ -7,12 +7,15 @@ comments stripped to keep them clean):
 | File                   | Package                       | Version | Used via                          |
 | ---------------------- | ----------------------------- | ------- | --------------------------------- |
 | `gsap.min.js`          | gsap                          | 3.15.0  | classic `<script>` (window.gsap)  |
+| `Flip.min.js`          | gsap                          | 3.13.0  | classic `<script>` (projects grid Flip, P5b) |
 | `ScrollTrigger.min.js` | gsap                          | 3.15.0  | classic `<script>` (site pages)   |
 | `SplitText.min.js`     | gsap                          | 3.15.0  | classic `<script>` (site pages)   |
 | `split-type.mjs`       | split-type                    | 0.3.4   | import map → `split-type`         |
 | `lenis.mjs`            | lenis                         | 1.3.26  | import map → `lenis` (P2 smooth)  |
 | `barba-core.mjs`       | @barba/core                   | 2.10.3  | import map → `@barba/core` (P2)   |
 | `barba-prefetch.mjs`   | @barba/prefetch               | 2.2.0   | import map → `@barba/prefetch`    |
+| `motion-mini.mjs`      | motion (mini, esm.sh bundle)  | 12.43.0 | import map → `motion/mini` (P5b springs) |
+| `lottie_light.min.js`  | lottie-web (light player)     | 5.13.0  | lazy `import()` on empty state (P5b) |
 
 Do not edit these by hand — re-copy from `node_modules` when bumping versions:
 

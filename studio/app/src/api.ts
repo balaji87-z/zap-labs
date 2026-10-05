@@ -10,6 +10,7 @@ export interface Project {
   powerSource: string;
   design: any;
   revision: number;
+  visibility: 'private' | 'public';
   createdAt: string;
   updatedAt: string;
 }
@@ -105,7 +106,7 @@ export const api = {
   get: (id: string) => req<{ project: Project }>(`/api/studio/projects/${encodeURIComponent(id)}`),
   create: (body: { name: string; description?: string; mode?: string; design?: any }) =>
     req<{ project: Project }>('/api/studio/projects', { method: 'POST', body: JSON.stringify(body) }),
-  patch: (id: string, body: Partial<Pick<Project, 'name' | 'description'>> & { design?: any }) =>
+  patch: (id: string, body: Partial<Pick<Project, 'name' | 'description' | 'visibility'>> & { design?: any }) =>
     req<{ project: Project }>(`/api/studio/projects/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
   remove: (id: string) =>
     req(`/api/studio/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),

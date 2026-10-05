@@ -24,6 +24,7 @@ function publicView(p) {
     powerSource: p.power_source,
     design: p.design,
     revision: p.revision,
+    visibility: p.visibility || 'private',
     createdAt: p.created_at,
     updatedAt: p.updated_at,
   };
@@ -32,6 +33,7 @@ function publicView(p) {
 const VALID_MODES = ['ai_assisted', 'manual', 'hybrid'];
 const VALID_PLATFORMS = ['esp32', 'arduino', 'generic'];
 const VALID_POWER = ['usb', 'battery', 'external'];
+const VALID_VISIBILITY = ['private', 'public'];   // P5b gallery publish toggle
 
 function validateEnum(value, valid, field) {
   if (value !== undefined && !valid.includes(value)) {
@@ -226,13 +228,14 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
     if (!userId) return;
     const id = safeIdParam(req.params.id);
     if (!id) return res.status(400).json({ ok: false, error: 'Invalid project id' });
-    const { name, description, mode, targetPlatform, powerSource, design } = req.body || {};
+    const { name, description, mode, targetPlatform, powerSource, design, visibility } = req.body || {};
     const designErr = validateDesign(design);
     const modeErr = validateEnum(mode, VALID_MODES, 'mode');
     const platformErr = validateEnum(targetPlatform, VALID_PLATFORMS, 'targetPlatform');
     const powerErr = validateEnum(powerSource, VALID_POWER, 'powerSource');
-    if (designErr || modeErr || platformErr || powerErr) {
-      return res.status(400).json({ ok: false, error: designErr || modeErr || platformErr || powerErr });
+    const visibilityErr = validateEnum(visibility, VALID_VISIBILITY, 'visibility');
+    if (designErr || modeErr || platformErr || powerErr || visibilityErr) {
+      return res.status(400).json({ ok: false, error: designErr || modeErr || platformErr || powerErr || visibilityErr });
     }
     const updates = { updated_at: new Date().toISOString() };
     if (name !== undefined) updates.name = String(name).trim();
@@ -240,6 +243,7 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
     if (mode !== undefined) updates.mode = String(mode);
     if (targetPlatform !== undefined) updates.target_platform = String(targetPlatform);
     if (powerSource !== undefined) updates.power_source = String(powerSource);
+    if (visibility !== undefined) updates.visibility = visibility;
     if (design !== undefined) updates.design = design;
     // Design saves bump the revision and snapshot it (best-effort).
     let nextRev = null;
