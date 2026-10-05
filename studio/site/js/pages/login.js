@@ -5,6 +5,29 @@
 (function () {
   'use strict';
 
+  // Belt-and-braces: some Supabase email templates land ON /login with the
+  // session in the URL fragment (implicit flow) — establish the cookie here
+  // before any mode is rendered (fragments never reach the server).
+  try {
+    var h = new URLSearchParams(location.hash.slice(1));
+    var at = h.get('access_token');
+    var rt = h.get('refresh_token');
+    if (at && rt) {
+      var p0 = new URLSearchParams(location.search);
+      var nx0 = p0.get('next') || '';
+      var safeNext0 = (nx0 && nx0.charAt(0) === '/' && nx0.charAt(1) !== '/' && nx0.indexOf('\\') === -1) ? nx0 : '/app';
+      fetch('/api/studio/auth/session', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ access_token: at, refresh_token: rt, remember: true }),
+      }).then(function (r) { return r.ok ? r.json() : {}; }).then(function (j) {
+        if (j && j.ok) location.replace(safeNext0);
+        else location.replace('/login?error=' + encodeURIComponent('That sign-in link is invalid or expired — request a new one.'));
+      }).catch(function () { location.replace('/login?error=' + encodeURIComponent('Network error — try again.')); });
+      return; // stop rendering until the redirect resolves
+    }
+  } catch (e) { /* fall through to the sign-in form */ }
+ 
   var $ = function (id) { return document.getElementById(id); };
   var errorLine = $('auth-error');
   var errorText = errorLine.querySelector('span');

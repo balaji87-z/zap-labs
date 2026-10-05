@@ -98,6 +98,8 @@ export const api = {
     req<{ ok: true; needsConfirmation?: boolean }>('/api/studio/auth/signup', { method: 'POST', body: JSON.stringify({ email, password }) }),
   magicLink: (email: string) =>
     req<{ ok: true; sent?: boolean }>('/api/studio/auth/magic', { method: 'POST', body: JSON.stringify({ email }) }),
+  establishSession: (access_token: string, refresh_token: string) =>
+    req('/api/studio/auth/session', { method: 'POST', body: JSON.stringify({ access_token, refresh_token, remember: true }) }),
 
   list: () => req<{ projects: Project[] }>('/api/studio/projects'),
   get: (id: string) => req<{ project: Project }>(`/api/studio/projects/${encodeURIComponent(id)}`),

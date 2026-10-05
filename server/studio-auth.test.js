@@ -39,7 +39,7 @@ const auth = makeStudioAuth({
 });
 const drive = (req, res) => new Promise((resolve) => {
   // Express never calls next() once a route handles the request — resolve on
-  // the first terminal response call (json/redirect/end) OR next, whichever.
+  // the first terminal response call (json/redirect/end/send) OR next.
   let settled = false;
   const finish = () => { if (!settled) { settled = true; resolve('done'); } };
   const origJson = res.json.bind(res);
@@ -48,6 +48,10 @@ const drive = (req, res) => new Promise((resolve) => {
   res.redirect = (c, l) => { const r = origRedirect(c, l); finish(); return r; };
   const origEnd = res.end.bind(res);
   res.end = () => { const r = origEnd(); finish(); return r; };
+  if (typeof res.send === 'function') {
+    const origSend = res.send.bind(res);
+    res.send = (b) => { const r = origSend(b); finish(); return r; };
+  }
   auth.router.handle(req, res, finish);
 });
 
@@ -155,6 +159,41 @@ test('callback: expired/bad link → 302 /login with an error param', async () =
   f.restore();
   assert.equal(res.statusCode, 302);
   assert.ok(String(res.location).startsWith('/login?error='), res.location);
+});
+
+test('session: valid tokens → validated against Supabase, host-only cookie set', async () => {
+  const f = withFetch((url, init) => {
+    assert.ok(url.includes('/auth/v1/user'), url);
+    assert.equal(init.headers.Authorization, 'Bearer at-live');
+    return { ok: true, json: async () => ({ id: 'u-9', email: 'me@b.co' }) };
+  });
+  const res = fakeRes();
+  await drive(fakeReq('/session', { method: 'POST', body: { access_token: 'at-live', refresh_token: 'rt-live' } }), res);
+  f.restore();
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body, { ok: true });
+  const c = res.cookies.find((x) => x.startsWith('studio_session='));
+  assert.ok(c && !c.includes('Domain='), 'host-only cookie');
+});
+
+test('session: bogus tokens → 401, no cookie issued', async () => {
+  const f = withFetch(() => ({ ok: false, json: async () => ({}), }));
+  const res = fakeRes();
+  await drive(fakeReq('/session', { method: 'POST', body: { access_token: 'bad', refresh_token: 'bad' } }), res);
+  f.restore();
+  assert.equal(res.statusCode, 401);
+  assert.equal(res.cookies.length, 0);
+});
+
+test('callback: implicit-fragment landing serves the client-side shim', async () => {
+  const res = fakeRes();
+  res.type = () => res; // res.type('text/html...') chain
+  res.send = (b) => { res.body = b; return res; };
+  await drive(fakeReq('/callback', { query: {} }), res);
+  // res.send isn't wired to the driver — the shim is a GET that responds inline;
+  // assert the handler's redirect-free path by looking at what the body holds.
+  // (the fake captures it through the shim's res.send — see drive())
+  assert.ok(String(res.body || '').includes('/api/studio/auth/session'), 'shim POSTs the fragment tokens');
 });
 
 test('me: unauthenticated → authenticated:false (and cheap)', async () => {

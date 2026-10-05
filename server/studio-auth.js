@@ -210,10 +210,72 @@ module.exports = function makeStudioAuth({ SUPABASE_URL, SERVICE_KEY, CONFIGURED
     }
   });
 
+  // ── POST /session — establish a cookie from client-held tokens ─────────────
+  // The magic-link/OAuth flows hand the browser tokens in the URL fragment; the
+  // shim (see /callback) POSTs them here — validate before storing (only
+  // genuinely-issued tokens become a cookie), exactly like /api/auth/session.
+  router.post('/session', authLimiter, async (req, res) => {
+    if (!CONFIGURED) return res.status(503).json({ ok: false, error: 'Server not configured.' });
+    const { access_token, refresh_token, remember } = req.body || {};
+    if (typeof access_token !== 'string' || !access_token ||
+        typeof refresh_token !== 'string' || !refresh_token) {
+      return res.status(400).json({ ok: false, error: 'Missing tokens.' });
+    }
+    if (access_token.length > 8192 || refresh_token.length > 4096) {
+      return res.status(400).json({ ok: false, error: 'Tokens too large.' });
+    }
+    try {
+      const u = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+        headers: { Authorization: `Bearer ${access_token}`, apikey: SERVICE_KEY },
+      });
+      if (!u.ok) return res.status(401).json({ ok: false, error: 'Invalid session.' });
+      await u.json();
+      res.append('Set-Cookie', studioCookieHeader(req, { access_token, refresh_token }, remember !== false));
+      return res.json({ ok: true });
+    } catch {
+      return res.status(502).json({ ok: false, error: 'Upstream error' });
+    }
+  });
+
   // ── GET /callback — Supabase OTP/OAuth landing: verify → cookie → /app ─────
+  // Supabase's default email template redirects with the session in the URL
+  // FRAGMENT (#access_token=…), which servers never receive — when no
+  // token_hash/code query params are present, serve a tiny shim that reads the
+  // fragment client-side and POSTs the tokens to /session for validation.
+  const CALLABCK_SHIM = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Signing you in…</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#FBF7F2;color:#1C1815;font-family:system-ui,sans-serif}p{margin:0;font-size:15px}</style>
+</head><body><p>Signing you in…</p>
+<script>
+(async () => {
+  try {
+    const p = new URLSearchParams(location.hash.slice(1));
+    const at = p.get('access_token');
+    const rt = p.get('refresh_token');
+    if (!at || !rt) { location.replace('/login?error=' + encodeURIComponent('That sign-in link is invalid or expired — request a new one.')); return; }
+    const r = await fetch('/api/studio/auth/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ access_token: at, refresh_token: rt, remember: true }),
+    });
+    const j = await r.json().catch(() => ({}));
+    location.replace(r.ok && j.ok ? '/app' : '/login?error=' + encodeURIComponent(j.error || 'Sign-in failed — request a new link.'));
+  } catch {
+    location.replace('/login?error=' + encodeURIComponent('Network error — try again.'));
+  }
+})();
+<\/script></body></html>`;
+
   router.get('/callback', async (req, res) => {
     if (!CONFIGURED) return res.redirect(302, '/login?error=' + encodeURIComponent('Auth is not configured.'));
     const { token_hash: tokenHash, type = 'email', code } = req.query;
+    if (!tokenHash && !code) {
+      // Implicit-flow fragment landing — hand off to the client-side shim.
+      res.type('text/html; charset=utf-8').send(CALLABCK_SHIM);
+      return;
+    }
     try {
       let session = null;
       if (tokenHash && typeof tokenHash === 'string') {

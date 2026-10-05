@@ -32,6 +32,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     let alive = true;
     (async () => {
       try {
+        // P5a: Supabase magic links land with the session in the URL fragment
+        // (#access_token=…) — fragments never reach the server, so establish
+        // the cookie here and strip the hash before the normal boot.
+        const hash = new URLSearchParams(location.hash.slice(1));
+        const at = hash.get('access_token');
+        const rt = hash.get('refresh_token');
+        if (at && rt) {
+          try { await api.establishSession(at, rt); } catch { /* fall through to the unauth state */ }
+          history.replaceState(null, '', location.pathname + location.search);
+        }
         const u = await api.me();
         if (alive) setUser(u);
       } finally {
