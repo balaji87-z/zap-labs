@@ -8,6 +8,27 @@
 (function () {
   'use strict';
 
+  /* P5a: Supabase magic links can land on a public marketing page with the
+     session in the URL fragment (Site-URL fallback) — fragments never reach
+     the server, so establish the studio session cookie here and carry the
+     visitor into the app before any chrome work runs. */
+  try {
+    var h = new URLSearchParams(location.hash.slice(1));
+    var at = h.get('access_token');
+    var rt = h.get('refresh_token');
+    if (at && rt) {
+      fetch('/api/studio/auth/session', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ access_token: at, refresh_token: rt, remember: true }),
+      }).then(function (r) { return r.ok ? r.json() : {}; }).then(function (j) {
+        if (j && j.ok) location.replace('/app');
+        else location.replace('/login?error=' + encodeURIComponent('That sign-in link is invalid or expired — request a new one.'));
+      }).catch(function () { location.replace('/login'); });
+      return; // stop chrome init until the redirect resolves
+    }
+  } catch (e) { /* non-fatal */ }
+
   var REDUCED = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   /* ── theme (init runs inline in <head> of each page to avoid FOUC) ─────────
