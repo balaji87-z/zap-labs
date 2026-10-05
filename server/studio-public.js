@@ -111,6 +111,57 @@ function topTags(cards, n) {
     .slice(0, n);
 }
 
+// Full design for the public viewer (§7.7) — board data only: components,
+// nets, wires, texts and board dimensions. Comment pins stay private (they're
+// notes/discussion, not silkscreen). Hard caps keep hostile payloads bounded.
+function fullView(p) {
+  const d = p.design && typeof p.design === 'object' && !Array.isArray(p.design) ? p.design : {};
+  const comps = (Array.isArray(d.components) ? d.components : []).slice(0, 300).map((c) => ({
+    id: String(c && c.id || ''),
+    type: String(c && c.type || 'generic'),
+    symbol: c && c.symbol ? String(c.symbol) : undefined,
+    name: String(c && c.name || '').slice(0, 60),
+    value: c && c.value !== undefined ? String(c.value).slice(0, 40) : undefined,
+    footprint: c && c.footprint ? String(c.footprint).slice(0, 60) : undefined,
+    partNumber: c && c.partNumber ? String(c.partNumber).slice(0, 60) : undefined,
+    x: Number(c && c.x) || 0,
+    y: Number(c && c.y) || 0,
+    rotation: Number(c && c.rotation) || 0,
+  }));
+  const nets = (Array.isArray(d.nets) ? d.nets : []).slice(0, 300).map((n) => ({
+    id: String(n && n.id || ''),
+    name: String(n && n.name || '').slice(0, 60),
+    color: n && n.color ? String(n.color).slice(0, 24) : undefined,
+    connections: (Array.isArray(n && n.connections) ? n.connections : []).slice(0, 60)
+      .map((cn) => ({ componentId: String(cn && cn.componentId || ''), pinId: String(cn && cn.pinId || '').slice(0, 40) })),
+  })).filter((n) => n.connections.length || n.name);
+  const wires = (Array.isArray(d.wires) ? d.wires : []).slice(0, 300).map((w) => ({
+    id: String(w && w.id || ''),
+    points: (Array.isArray(w && w.points) ? w.points : []).slice(0, 400).map((v) => Number(v) || 0),
+  })).filter((w) => w.points.length >= 4);
+  const texts = (Array.isArray(d.texts) ? d.texts : []).slice(0, 200).map((t) => ({
+    text: String(t && t.text || '').slice(0, 120),
+    x: Number(t && t.x) || 0,
+    y: Number(t && t.y) || 0,
+  }));
+  const board = d.meta && d.meta.board && typeof d.meta.board === 'object'
+    ? { w: Number(d.meta.board.w) || 0, h: Number(d.meta.board.h) || 0 } : null;
+  return {
+    id: p.id,
+    name: String(p.name || 'Untitled board').slice(0, 120),
+    description: String(p.description || '').slice(0, 280),
+    mode: String(p.mode || 'manual'),
+    targetPlatform: String(p.target_platform || 'generic'),
+    powerSource: String(p.power_source || 'usb'),
+    revision: Number(p.revision) || 1,
+    createdAt: p.created_at,
+    updatedAt: p.updated_at,
+    stats: { parts: comps.length, nets: nets.length },
+    tags: deriveTags(p, comps, nets),
+    design: { components: comps, nets, wires, texts, meta: board ? { board } : undefined },
+  };
+}
+
 module.exports = function studioPublic({ SUPABASE_URL, SERVICE_KEY } = {}) {
   const r = express.Router();
   const sb = () => ({
@@ -162,5 +213,30 @@ module.exports = function studioPublic({ SUPABASE_URL, SERVICE_KEY } = {}) {
     }
   });
 
-  return { router: r, cardView, deriveTags };
+  // ── public board detail (P5c viewer §7.7) ────────────────────────────────
+  r.get('/projects/:id', publicLimiter, async (req, res) => {
+    const id = String(req.params.id || '');
+    if (!/^[0-9a-fA-F-]{36}$/.test(id)) return res.status(400).json({ ok: false, error: 'Invalid project id' });
+    try {
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/hardware_projects?id=eq.${id}&visibility=eq.public&limit=1`
+        + `&select=id,name,description,mode,target_platform,power_source,design,revision,created_at,updated_at`,
+        { headers: sb() },
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        console.error('[studio-public] detail failed:', resp.status, JSON.stringify(data).slice(0, 300));
+        return res.status(502).json({ ok: false, error: `Gallery unavailable (${resp.status})` });
+      }
+      const row = Array.isArray(data) ? data[0] : null;
+      if (!row) return res.status(404).json({ ok: false, error: 'Board not found' });
+      res.setHeader('Cache-Control', 'public, max-age=30');
+      return res.json({ ok: true, project: fullView(row) });
+    } catch (e) {
+      console.error('[studio-public] detail exception:', e.message);
+      return res.status(500).json({ ok: false, error: 'Failed to load the board: ' + e.message });
+    }
+  });
+
+  return { router: r, cardView, fullView, deriveTags };
 };

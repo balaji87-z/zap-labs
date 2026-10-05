@@ -118,6 +118,13 @@ function fetchHost(pathname, host, opts = {}) {
     check('public API: projects → 200 {ok,…} unauthenticated', r4.status === 200 && r4.body.includes('"ok":true') && r4.body.includes('"projects"'), `${r4.status} ${r4.body.slice(0, 60)}`);
     const r5 = await fetchHost('/api/studio/public/projects?limit=999', STUDIO);
     check('public API: limit capped at 48', r5.status === 200 && r5.body.includes('"limit":48'), `${r5.status}`);
+    // P5c viewer: unknown boards 404 before boot; the range never serves it.
+    const r6 = await fetchHost('/projects/00000000-0000-4000-8000-000000000000', STUDIO);
+    check('viewer: unknown board → 404', r6.status === 404, `${r6.status}`);
+    const r7 = await fetchHost('/projects/00000000-0000-4000-8000-000000000000', MAIN);
+    check('viewer: range host → 404 (isolation)', r7.status === 404, `${r7.status}`);
+    const r8 = await fetchHost('/api/studio/public/projects/not-a-uuid', STUDIO);
+    check('public API: malformed board id → 400', r8.status === 400, `${r8.status}`);
   }
 
   // API + health endpoints are shared infrastructure, not part of the gate.

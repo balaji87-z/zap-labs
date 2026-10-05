@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FBF7F2">
+  <script>(function(){try{var t=localStorage.getItem('zs-theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'day';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='night'?'#1C1815':'#FBF7F2';}catch(e){}})();</script>
+  <meta name="color-scheme" content="light dark">
+  <title><!--zs:title-->Board · ZapLabs Studio</title>
+  <meta name="description" content="A board published from the ZapLabs Studio community — inspect the schematic, fork a copy, make it yours.">
+  <!--zs:meta-->
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/fraunces-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/dm-sans-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/chrome.css">
+  <link rel="stylesheet" href="/css/pages.css">
+  <script type="importmap">{ "imports": { "lenis": "/vendor/lenis.mjs", "@barba/core": "/vendor/barba-core.mjs", "@barba/prefetch": "/vendor/barba-prefetch.mjs", "split-type": "/vendor/split-type.mjs", "motion/mini": "/vendor/motion-mini.mjs" } }</script>
+  <script src="/vendor/gsap.min.js"></script>
+  <script src="/vendor/Flip.min.js" defer></script>
+  <script src="/js/chrome.js" defer></script>
+  <script type="module" src="/js/site.js"></script>
+</head>
+<body data-nav="projects">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="progress-ribbon" id="progress-ribbon" aria-hidden="true"></div>
+
+  <div data-chrome="top"></div>
+
+  <div data-barba="wrapper">
+    <main id="main" tabindex="-1" data-barba="container" data-barba-namespace="project" data-page="project">
+
+      <div class="wrap pv-page">
+
+        <nav class="pv-crumbs" aria-label="Breadcrumb">
+          <a href="/projects.html">Projects</a>
+          <span aria-hidden="true">/</span>
+          <span id="pv-crumb" class="mono">…</span>
+        </nav>
+
+        <header class="pv-head">
+          <div class="pv-head-main">
+            <span class="silk">Community board</span>
+            <h1 id="pv-title">Loading board…</h1>
+            <p id="pv-desc" class="body-l" hidden></p>
+            <div class="pv-meta" id="pv-meta" aria-live="polite"></div>
+          </div>
+          <div class="pv-actions">
+            <button class="btn btn-primary" id="pv-fork" type="button" disabled>Open a copy in the studio</button>
+            <p class="pv-fork-note" id="pv-fork-note" aria-live="polite"></p>
+            <a class="btn btn-ghost" href="/projects.html">Back to gallery</a>
+          </div>
+        </header>
+
+        <div class="pv-stage">
+          <section class="pv-canvas-card" aria-label="Board schematic">
+            <div class="pv-preview" id="pv-preview" aria-hidden="true"></div>
+            <svg id="pv-svg" class="pv-svg" role="application" tabindex="0"
+              aria-label="Read-only board schematic — drag to pan, scroll to zoom"
+              aria-describedby="pv-canvas-help" hidden></svg>
+            <div class="pv-canvas-help sr-only" id="pv-canvas-help">Read-only view of the published schematic. Drag to pan, scroll or use the zoom buttons to zoom. Layers and the bill of materials live in the side panel.</div>
+            <div class="pv-loading" id="pv-loading" aria-hidden="true"></div>
+            <p class="pv-status sr-only" id="pv-status" role="status" aria-live="polite"></p>
+            <div class="pv-error" id="pv-error" hidden>
+              <h2>We couldn’t load this board.</h2>
+              <p id="pv-error-msg">It may have been unpublished by its author.</p>
+              <a class="btn btn-soft" href="/projects.html">Browse other boards</a>
+            </div>
+            <div class="pv-zoom" id="pv-zoom" hidden>
+              <button class="pv-zbtn" type="button" data-z="out" aria-label="Zoom out">−</button>
+              <button class="pv-zbtn pv-zpct mono" type="button" data-z="reset" title="Reset to 100%"><span id="pv-pct">100%</span></button>
+              <button class="pv-zbtn" type="button" data-z="in" aria-label="Zoom in">+</button>
+              <button class="pv-zbtn pv-zfit" type="button" data-z="fit">Fit</button>
+            </div>
+          </section>
+
+          <aside class="pv-side" aria-label="Board details">
+            <div class="pv-tabs" role="tablist" aria-label="Board panels">
+              <button class="pv-tab" role="tab" id="pv-tab-bom" aria-controls="pv-panel-bom" aria-selected="true" type="button">BOM</button>
+              <button class="pv-tab" role="tab" id="pv-tab-layers" aria-controls="pv-panel-layers" aria-selected="false" tabindex="-1" type="button">Layers</button>
+              <button class="pv-tab" role="tab" id="pv-tab-details" aria-controls="pv-panel-details" aria-selected="false" tabindex="-1" type="button">Details</button>
+            </div>
+            <div class="pv-panels">
+              <div class="pv-panel" role="tabpanel" id="pv-panel-bom" aria-labelledby="pv-tab-bom">
+                <p class="pv-panel-empty">Waiting for the board…</p>
+              </div>
+              <div class="pv-panel" role="tabpanel" id="pv-panel-layers" aria-labelledby="pv-tab-layers" hidden>
+                <fieldset class="pv-layers">
+                  <legend class="sr-only">Visible layers</legend>
+                  <label class="pv-check"><input type="checkbox" data-layer="symbols" checked> <span>Symbols &amp; pins</span></label>
+                  <label class="pv-check"><input type="checkbox" data-layer="copper" checked> <span>Copper traces</span></label>
+                  <label class="pv-check"><input type="checkbox" data-layer="labels" checked> <span>Reference &amp; net labels</span></label>
+                  <label class="pv-check"><input type="checkbox" data-layer="grid" checked> <span>Grid</span></label>
+                </fieldset>
+                <p class="pv-hint">This is a read-only render — wires leave each pin sideways and bend around parts, the way the board is actually drawn.</p>
+              </div>
+              <div class="pv-panel" role="tabpanel" id="pv-panel-details" aria-labelledby="pv-tab-details" hidden>
+                <dl class="pv-details" id="pv-details"></dl>
+              </div>
+            </div>
+          </aside>
+        </div>
+
+      </div>
+
+    </main>
+  </div>
+
+  <div data-chrome="bottom"></div>
+  <!--zs-board-->
+</body>
+</html>

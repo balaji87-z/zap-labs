@@ -1,0 +1,351 @@
+/* ZapLabs Studio · schematic renderer core (P5c) — pure geometry, no DOM.
+   ONE source of truth for three consumers:
+     · site viewer   (studio/site/js/pages/project.js)  — full schematic
+     · gallery thumbs(studio/site/js/pages/projects.js) — mini mode
+     · editor canvas (studio/app CanvasStage, via schematic.d.ts) — parity
+   Called with plain objects. World units: 10 units = 1 mm (app convention).
+   Symbols live inside the app's PART_W×PART_H (92×44) bounding box so the
+   editor's hit-tests/snapping stay byte-identical; the viewer reuses the same
+   geometry for WYSIWYG. */
+
+export const PART_W = 92;
+export const PART_H = 44;
+
+const SIDE_VEC = { left: [-1, 0], right: [1, 0], top: [0, -1], bottom: [0, 1] };
+
+/* ── symbol library ─────────────────────────────────────────────────────────
+   paths: [{d, fill?}] in local coords centered on the component origin.
+   pins:  known pin name/id → {x, y, side}. Unknown pins auto-place (below). */
+export const SYMBOLS = {
+  resistor: {
+    w: 76, h: 20,
+    paths: [
+      { d: 'M-28,-9 H28 V9 H-28 Z' },
+      { d: 'M-38,0 H-28 M28,0 H38' },
+    ],
+    pins: { Pin1: { x: -38, y: 0, side: 'left' }, Pin2: { x: 38, y: 0, side: 'right' } },
+  },
+  capacitor: {
+    w: 68, h: 28,
+    paths: [
+      { d: 'M-30,0 H-6 M6,0 H30' },
+      { d: 'M-6,-13 V13 M6,-13 V13' },
+    ],
+    pins: { Positive: { x: -30, y: 0, side: 'left' }, Negative: { x: 30, y: 0, side: 'right' } },
+  },
+  led: {
+    w: 56, h: 34,
+    paths: [
+      { d: 'M-26,0 H-8 M8,0 H26' },
+      { d: 'M-8,-9 L8,0 L-8,9 Z', fill: true },
+      { d: 'M8,-9 V9' },
+      { d: 'M-3,-12 L3,-18 M3,-10 L9,-16' },
+    ],
+    pins: { Anode: { x: -26, y: 0, side: 'left' }, Cathode: { x: 26, y: 0, side: 'right' } },
+  },
+  power: {
+    w: 36, h: 44,
+    paths: [
+      { d: 'M0,0 V18' },
+      { d: 'M0,-18 V-6', },
+      { d: 'M-7,-11 L0,-18 L7,-11' },
+    ],
+    pins: { VCC: { x: 0, y: 18, side: 'bottom' } },
+  },
+  ground: {
+    w: 36, h: 40,
+    paths: [
+      { d: 'M0,-16 V-2' },
+      { d: 'M-12,-2 H12 M-7,4 H7 M-3,10 H3' },
+    ],
+    pins: { GND: { x: 0, y: -16, side: 'top' } },
+  },
+  thermo: {
+    w: 48, h: 42,
+    paths: [
+      { d: 'M-16,-15 H16 V15 H-16 Z' },
+      { d: 'M-9,5 q4.5,-9 9,0 q4.5,9 9,0' },
+    ],
+    pins: {
+      VCC: { x: -15, y: 21, side: 'bottom' }, DATA: { x: -5, y: 21, side: 'bottom' },
+      NC: { x: 5, y: 21, side: 'bottom' }, GND: { x: 15, y: 21, side: 'bottom' },
+    },
+  },
+  gauge: {
+    w: 56, h: 40,
+    paths: [
+      { d: 'M-20,-15 H20 V15 H-20 Z' },
+      { d: 'M-11,6 L-4,-5 L3,3 L11,-6' },
+    ],
+    pins: {
+      VCC: { x: -27, y: 7, side: 'left' }, GND: { x: -27, y: -7, side: 'left' },
+      SCL: { x: 27, y: 7, side: 'right' }, SDA: { x: 27, y: -7, side: 'right' },
+    },
+  },
+  display: {
+    w: 58, h: 38,
+    paths: [
+      { d: 'M-22,-15 H22 V15 H-22 Z' },
+      { d: 'M-14,-6 H14 M-14,0 H14 M-14,6 H7' },
+    ],
+    pins: {
+      GND: { x: -27, y: 8, side: 'left' }, VCC: { x: -27, y: -8, side: 'left' },
+      SCL: { x: 27, y: 8, side: 'right' }, SDA: { x: 27, y: -8, side: 'right' },
+    },
+  },
+  cpu: {
+    w: 84, h: 44,
+    // Pin columns are derived from the pin SET (power-ish → left, IO → right).
+    paths: [
+      { d: 'M-36,-20 H36 V20 H-36 Z' },
+      { d: 'M-28,-12 H-6 M6,-12 H28 M-28,-4 H6 M6,-4 H28 M-28,6 H28 M-28,14 H-6' },
+    ],
+    pins: { VCC: { x: -42, y: 8, side: 'left' }, GND: { x: -42, y: 0, side: 'left' } },
+    pinLayout: 'cpu',
+  },
+  button: {
+    w: 68, h: 40,
+    paths: [
+      { d: 'M-30,-10 H-18 M-30,10 H-18 M18,-10 H30 M18,10 H30' },
+      { d: 'M-18,-14 V14 M18,-14 V14' },
+      { d: 'M-20,-2 L14,-12' },
+    ],
+    pins: {
+      Pin1: { x: -30, y: -10, side: 'left' }, Pin3: { x: -30, y: 10, side: 'left' },
+      Pin2: { x: 30, y: -10, side: 'right' }, Pin4: { x: 30, y: 10, side: 'right' },
+    },
+  },
+  speaker: {
+    w: 60, h: 44,
+    paths: [
+      { d: 'M-26,0 H-18 M8,-22 V22' },
+      { d: 'M-18,-12 H-8 L8,-22 V22 L-8,12 H-18 Z' },
+      { d: 'M14,-8 a9 9 0 0 1 0 16 M20,-14 a16 16 0 0 1 0 28' },
+    ],
+    pins: { Positive: { x: -26, y: 0, side: 'left' }, Negative: { x: 26, y: -7, side: 'right' } },
+  },
+  dial: {
+    w: 56, h: 44,
+    paths: [
+      { d: 'M-16,-12 H16 V12 H-16 Z' },
+      { d: 'M-9,-6 L7,8 M7,8 h-6 M7,8 v-6' },
+    ],
+    pins: {
+      Pin1: { x: -24, y: 0, side: 'left' }, Wiper: { x: 24, y: 0, side: 'right' },
+      Pin3: { x: 0, y: 17, side: 'bottom' },
+    },
+  },
+  generic: {
+    w: 64, h: 40,
+    paths: [
+      { d: 'M-28,-17 H28 V17 H-28 Z' },
+      { d: 'M-28,-8 H-14 M-28,8 H-14 M14,-8 H28 M14,8 H28' },
+    ],
+    pins: {},
+    pinLayout: 'cpu',
+  },
+};
+
+const SYMBOL_ALIASES = [
+  [/^(gnd|ground|earth|vss)$/, 'ground'],
+  [/^(vcc|vdd|power|supply|5v|3v3|3\.3v|12v|vin|battery-holder|lipo|battery)$/, 'power'],
+  [/esp32|esp8266|arduino|rp2040|stm32|mcu|microcontroller|cpu|dev-?board/, 'cpu'],
+  [/dht|thermo|temperature|temp-|lm35|ds18|aht|sht/, 'thermo'],
+  [/bmp|bme|gauge|pressure|baro/, 'gauge'],
+  [/oled|lcd|display|screen/, 'display'],
+  [/^led|rgb/, 'led'],
+  [/resistor|^res-|-res$/, 'resistor'],
+  [/capacitor|^cap-|-cap$/, 'capacitor'],
+  [/button|switch|tact/, 'button'],
+  [/buzzer|speaker|beeper|piezo/, 'speaker'],
+  [/potentiometer|trimmer|dial/, 'dial'],
+];
+
+/** Map a component (type and/or symbol field) to a symbol id. */
+export function symbolFor(comp) {
+  const raw = String((comp && (comp.symbol || comp.type)) || '').toLowerCase().trim();
+  if (SYMBOLS[raw]) return raw;
+  for (const [re, id] of SYMBOL_ALIASES) if (re.test(raw)) return id;
+  return 'generic';
+}
+
+/* ── pin placement ───────────────────────────────────────────────────────────
+   Known names come from the symbol def; everything else auto-places
+   deterministically: 'cpu' layout spreads IO down the right edge and power
+   down the left; other symbols cycle right/left edges. */
+const POWER_RE = /^(vcc|vdd|vin|3v3|3\.3v|5v|bat|vbatt|gnd|vss|ground)$/i;
+
+const pinCache = new Map(); // symbolId + '|' + sorted names → pins map
+
+export function pinLayout(symbolId, pinNames) {
+  const def = SYMBOLS[symbolId] || SYMBOLS.generic;
+  const names = [...new Set((pinNames || []).filter(Boolean).map(String))].sort();
+  const key = symbolId + '|' + names.join(',');
+  if (pinCache.has(key)) return pinCache.get(key);
+  const out = {};
+  const auto = [];
+  for (const n of names) {
+    const known = def.pins[n] || def.pins[n.replace(/^\d+$/, 'Pin$&')];
+    if (known) out[n] = { ...known };
+    else auto.push(n);
+  }
+  if (auto.length) {
+    if (def.pinLayout === 'cpu') {
+      const power = auto.filter((n) => POWER_RE.test(n));
+      const io = auto.filter((n) => !POWER_RE.test(n));
+      const place = (list, side) => {
+        const x = side === 'left' ? -42 : 42;
+        const y0 = -16; const span = 32;
+        list.forEach((n, i) => {
+          const y = list.length === 1 ? 0 : y0 + (span * i) / (list.length - 1);
+          const taken = Object.values(out).some((p) => p.side === side && Math.abs(p.y - y) < 3);
+          out[n] = { x, y: taken ? y + 4 : y, side };
+        });
+      };
+      place(power, 'left');
+      place(io, 'right');
+    } else {
+      const y0 = Math.min(20, (def.h || 40) / 2 + 2);
+      auto.forEach((n, i) => {
+        const side = i % 2 === 0 ? 'right' : 'left';
+        const row = Math.floor(i / 2);
+        const y = (row % 2 === 0 ? -1 : 1) * (y0 - row * 6);
+        out[n] = { x: side === 'left' ? -(def.w || 64) / 2 : (def.w || 64) / 2, y, side };
+      });
+    }
+  }
+  pinCache.set(key, out);
+  return out;
+}
+
+/** Local pin point for a component instance ({type|symbol, pins?}).
+    Pass the FULL pin-name list seen for that component (built from the
+    design's net connections) so auto-placed pins land consistently. */
+export function pinLocal(comp, pinId, catalogPins) {
+  const id = symbolFor(comp);
+  const names = (comp && comp.pins) || catalogPins || [];
+  const map = pinLayout(id, names);
+  if (map[pinId]) return map[pinId];
+  // Pin id might be a raw index/name not in the list — place ad hoc.
+  const one = pinLayout(id, [...names, pinId]);
+  return one[pinId];
+}
+
+const rad = (deg) => (Number(deg) || 0) * Math.PI / 180;
+
+/** World point of a pin: rotate the local anchor around the component origin. */
+export function pinWorld(comp, pinId, catalogPins) {
+  const p = pinLocal(comp, pinId, catalogPins);
+  if (!p) return null;
+  const a = rad(comp && comp.rotation);
+  const cos = Math.cos(a); const sin = Math.sin(a);
+  const x = p.x * cos - p.y * sin;
+  const y = p.x * sin + p.y * cos;
+  const v = SIDE_VEC[p.side] || [0, 0];
+  const sv = {
+    x: v[0] * cos - v[1] * sin,
+    y: v[0] * sin + v[1] * cos,
+  };
+  // Side label after rotation (nearest of the four — routers only need a hint).
+  let side = p.side;
+  if (Math.abs(sv.x) >= Math.abs(sv.y)) side = sv.x >= 0 ? 'right' : 'left';
+  else side = sv.y >= 0 ? 'bottom' : 'top';
+  return { x: Number(comp.x || 0) + x, y: Number(comp.y || 0) + y, side };
+}
+
+/* ── routing ─────────────────────────────────────────────────────────────────
+   Pin-to-pin copper: leave along the pin's side, then a Manhattan run with a
+   mid elbow, then into the target. roundedPath() turns any polyline into a
+   path with quadratic corner fillets — the "curved and bent" trace look. */
+const dedupe = (pts) => {
+  const out = [];
+  for (const p of pts) {
+    const last = out[out.length - 1];
+    if (!last || Math.abs(last.x - p.x) > 0.01 || Math.abs(last.y - p.y) > 0.01) out.push(p);
+  }
+  return out;
+};
+
+export function routePair(a, b, stub = 16) {
+  const va = SIDE_VEC[a.side] || [0, 0];
+  const vb = SIDE_VEC[b.side] || [0, 0];
+  const p1 = { x: a.x + va[0] * stub, y: a.y + va[1] * stub };
+  const p2 = { x: b.x + vb[0] * stub, y: b.y + vb[1] * stub };
+  const dx = p2.x - p1.x; const dy = p2.y - p1.y;
+  let mids = [];
+  if (Math.abs(dx) > 1 && Math.abs(dy) > 1) {
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      const mx = (p1.x + p2.x) / 2;
+      mids = [{ x: mx, y: p1.y }, { x: mx, y: p2.y }];
+    } else {
+      const my = (p1.y + p2.y) / 2;
+      mids = [{ x: p1.x, y: my }, { x: p2.x, y: my }];
+    }
+  }
+  // Strip side hints — path points are plain {x,y}.
+  return dedupe([a, p1, ...mids, p2, b].map(({ x, y }) => ({ x, y })));
+}
+
+const round2 = (n) => Math.round(n * 100) / 100;
+
+export function roundedPath(points, r = 7) {
+  const pts = dedupe((points || []).map((p) => ({ x: Number(p.x) || 0, y: Number(p.y) || 0 })));
+  if (pts.length === 0) return '';
+  if (pts.length === 1) return `M${round2(pts[0].x)},${round2(pts[0].y)}`;
+  if (pts.length === 2) return `M${round2(pts[0].x)},${round2(pts[0].y)} L${round2(pts[1].x)},${round2(pts[1].y)}`;
+  let d = `M${round2(pts[0].x)},${round2(pts[0].y)}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const p = pts[i]; const prev = pts[i - 1]; const next = pts[i + 1];
+    const l1 = Math.hypot(p.x - prev.x, p.y - prev.y);
+    const l2 = Math.hypot(next.x - p.x, next.y - p.y);
+    const rr = Math.max(0, Math.min(r, l1 / 2.2, l2 / 2.2));
+    if (rr < 0.5) { d += ` L${round2(p.x)},${round2(p.y)}`; continue; }
+    const a = { x: p.x + (prev.x - p.x) * (rr / l1), y: p.y + (prev.y - p.y) * (rr / l1) };
+    const b = { x: p.x + (next.x - p.x) * (rr / l2), y: p.y + (next.y - p.y) * (rr / l2) };
+    d += ` L${round2(a.x)},${round2(a.y)} Q${round2(p.x)},${round2(p.y)} ${round2(b.x)},${round2(b.y)}`;
+  }
+  const end = pts[pts.length - 1];
+  d += ` L${round2(end.x)},${round2(end.y)}`;
+  return d;
+}
+
+/** Route a whole net through its pin points (sorted deterministically).
+    Returns { d, junctions, pts } — one path + junction dots + the chain. */
+export function routeNet(pins, stub = 16, radius = 7) {
+  const pts = (pins || []).filter(Boolean).slice().sort((a, b) => (a.x - b.x) || (a.y - b.y));
+  if (pts.length < 2) return { d: '', junctions: [], pts: [] };
+  if (pts.length === 2) {
+    const chain = routePair(pts[0], pts[1], stub);
+    return { d: roundedPath(chain, radius), junctions: [], pts: chain };
+  }
+  let d = '';
+  const junctions = [];
+  const chain = [];
+  for (let i = 1; i < pts.length; i++) {
+    const sub = routePair(pts[i - 1], pts[i], stub);
+    d = i === 1 ? roundedPath(sub, radius) : d + roundedPath(sub, radius).replace(/^M/, 'L');
+    chain.push(...(i === 1 ? sub : sub.slice(1)));
+    if (i < pts.length - 1) junctions.push({ x: pts[i].x, y: pts[i].y });
+  }
+  return { d, junctions, pts: chain };
+}
+
+/** Stored wire tool output: flat number array [x1,y1,x2,y2,…] → path. */
+export function wirePath(flat, radius = 7) {
+  const arr = Array.isArray(flat) ? flat : [];
+  const pts = [];
+  for (let i = 0; i + 1 < arr.length; i += 2) pts.push({ x: arr[i], y: arr[i + 1] });
+  return roundedPath(pts, radius);
+}
+
+/** Short pin lead from the anchor toward the body (visual stub with dot). */
+export function pinLead(anchor, len = 6) {
+  const v = SIDE_VEC[anchor.side] || [0, 0];
+  return { x1: anchor.x, y1: anchor.y, x2: anchor.x + v[0] * len, y2: anchor.y + v[1] * len };
+}
+
+/** Fit scale so a symbol's natural size lands inside a mini box. */
+export function miniScale(symbolId, box = 26) {
+  const def = SYMBOLS[symbolId] || SYMBOLS.generic;
+  return Math.min(box / def.w, box / def.h, 0.42);
+}

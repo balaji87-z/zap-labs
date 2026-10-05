@@ -8,6 +8,7 @@
    Both collapse to instant under prefers-reduced-motion. Barba re-inits this
    module on every visit, so init() is idempotent per container. */
 import { animate } from 'motion/mini';
+import { SYMBOLS, symbolFor, miniScale } from '../viewer/schematic.mjs';
 
 const REDUCED = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const ROW_PX = 8;          // matches .proj-grid grid-auto-rows
@@ -60,7 +61,13 @@ function thumbSVG(card) {
     });
     comps.forEach((c) => {
       const p = s(c.x, c.y);
-      inner += `<rect class="thumb-comp" x="${(p.x - 5).toFixed(1)}" y="${(p.y - 4).toFixed(1)}" width="10" height="8" rx="2"/>`;
+      const symId = symbolFor(c);
+      const def = SYMBOLS[symId] || SYMBOLS.generic;
+      const sc = miniScale(symId, 26);
+      const rot = Number(c.rotation) || 0;
+      inner += `<g class="thumb-sym" transform="translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) rotate(${rot}) scale(${sc.toFixed(3)})">`
+        + def.paths.map((pt) => `<path d="${pt.d}" class="${pt.fill ? 'thumb-sym-fill' : 'thumb-sym-line'}"/>`).join('')
+        + '</g>';
     });
   } else {
     const h = hashString(card.id || card.name);
@@ -370,6 +377,22 @@ export function init(container) {
     if (window.zsScrollTo && !REDUCED()) window.zsScrollTo(0, { smooth: true });
     else window.scrollTo({ top: 0, behavior: REDUCED() ? 'instant' : 'smooth' });
     topBtn.blur();
+  });
+
+  /* Card-expand (P5c): capture the thumbnail so the Barba transition can
+     morph it into the viewer hero. */
+  grid.addEventListener('click', (e) => {
+    const link = e.target && e.target.closest ? e.target.closest('.gcard-link') : null;
+    if (!link || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const href = link.getAttribute('href') || '';
+    if (!/^\/projects\/[0-9a-fA-F-]{36}$/.test(href)) return;
+    const thumb = link.querySelector('.gcard-thumb');
+    if (!thumb) return;
+    const r = thumb.getBoundingClientRect();
+    window.__zsExpand = {
+      rect: { left: r.left, top: r.top, width: r.width, height: r.height },
+      html: thumb.innerHTML,
+    };
   });
 
   loadPage({ reset: true });

@@ -22,6 +22,7 @@
 // instead of falling through to the security range's files.
 
 const path = require('path');
+const fsp = require('fs').promises;
 const express = require('express');
 
 const STUDIO_HOST = (process.env.STUDIO_HOST || 'studio.zaplabs.me').trim().toLowerCase();
@@ -67,8 +68,68 @@ function createStudioMiddleware(deps = {}) {
   // API routes stay fail-closed).
   const resolveUserId = deps.resolveUserId || null;
   const configured = deps.configured !== false;
+  const db = deps.studioDb || null;   // dedicated project for SSR board meta
   const siteStatic = express.static(SITE_ROOT, { ...staticOpts(), extensions: ['html'] });  // /login → login.html, etc.
   const appStatic = express.static(APP_DIST, staticOpts());
+
+  const escHtml = (s) => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+  // P5c §7.7: /projects/<uuid> — SSR meta for shareable links + authoritative
+  // 404 for private/unknown boards BEFORE the page boots. The body itself is
+  // client-rendered (fetch /api/studio/public/projects/:id).
+  async function serveBoardPage(res, next, id) {
+    let row; let definitive = false;
+    if (db && db.SUPABASE_URL && db.SERVICE_KEY) {
+      try {
+        const r = await fetch(
+          `${db.SUPABASE_URL}/rest/v1/hardware_projects?id=eq.${id}&visibility=eq.public&limit=1`
+          + '&select=name,description,mode,revision,updated_at',
+          { headers: { apikey: db.SERVICE_KEY, Authorization: `Bearer ${db.SERVICE_KEY}` } },
+        );
+        const rows = await r.json().catch(() => []);
+        if (r.ok) { definitive = true; row = Array.isArray(rows) ? rows[0] : null; }
+      } catch (e) { console.error('[studio] board meta fetch failed:', e.message); }
+    }
+    if (definitive && !row) {
+      return res.status(404).sendFile('404.html', { root: SITE_ROOT }, (err) => {
+        if (err && !res.headersSent) res.type('text/plain; charset=utf-8').send('Not found — ZapLabs Studio');
+      });
+    }
+    let html;
+    try {
+      html = await fsp.readFile(path.join(SITE_ROOT, 'project.html'), 'utf8');
+    } catch (e) { return next(e); }
+    const url = `https://${STUDIO_HOST}/projects/${id}`;
+    const name = row ? String(row.name || 'A community board') : 'Board';
+    const desc = row && row.description
+      ? String(row.description).slice(0, 300)
+      : `${name} — a board published from ZapLabs Studio. Inspect the schematic, fork a copy, make it yours.`;
+    html = html
+      .replace('<!--zs:title-->', escHtml(name))
+      .replace('<!--zs:meta-->', [
+        `<meta name="description" content="${escHtml(desc)}">`,
+        `<link rel="canonical" href="${url}">`,
+        `<meta property="og:type" content="article">`,
+        `<meta property="og:site_name" content="ZapLabs Studio">`,
+        `<meta property="og:title" content="${escHtml(name)} · ZapLabs Studio">`,
+        `<meta property="og:description" content="${escHtml(desc)}">`,
+        `<meta property="og:url" content="${url}">`,
+        `<meta name="twitter:card" content="summary">`,
+        row ? `<script type="application/ld+json">${JSON.stringify({
+          '@context': 'https://schema.org', '@type': 'CreativeWork', name,
+          description: desc, url, dateModified: row.updated_at,
+          creator: { '@type': 'Organization', name: 'ZapLabs Studio community' },
+        }).replace(/</g, '\\u003c')}</script>` : '',
+      ].join('\n    '))
+      .replace('<!--zs-board-->', row
+        ? `<script>window.__ZS_BOARD = ${JSON.stringify({
+          id, name, description: row.description || '', revision: row.revision || 1, updatedAt: row.updated_at,
+        }).replace(/</g, '\\u003c')};</script>`
+        : '');
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    res.type('html').send(html);
+  }
 
   const sendAppIndex = (res, next) => {
     res.sendFile(path.join(APP_DIST, 'index.html'), (err) => {
@@ -122,6 +183,13 @@ function createStudioMiddleware(deps = {}) {
         if (p.startsWith('/app/assets/')) return res.status(404).end();
         sendAppIndex(res, next);
       });
+    }
+
+    // Public board viewer (P5c §7.7): /projects/<uuid> serves project.html
+    // with server-injected meta + authoritative 404s.
+    const boardMatch = /^\/projects\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/.exec(p);
+    if (boardMatch && (req.method === 'GET' || req.method === 'HEAD')) {
+      return serveBoardPage(res, next, boardMatch[1]);
     }
 
     // Marketing/docs surface (public): static files from studio/site only.

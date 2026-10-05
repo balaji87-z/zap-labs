@@ -104,6 +104,7 @@ const PAGE_MODULES = {
   home: () => import('./pages/home.js'),
   contact: () => import('./pages/contact.js'),
   projects: () => import('./pages/projects.js'),
+  project: () => import('./pages/project.js'),
 };
 
 function initMotionIn(root) {
@@ -182,7 +183,30 @@ function bindDelegates() {
 /* ── Barba ────────────────────────────────────────────────────────────────── */
 const curtain = createCurtain();
 const scrollMemory = new Map();
+let morphBob = null;       // card-expand overlay (carries the thumbnail)
+let morphCurtain = false;  // reduced-motion / missing-data fallback used the curtain
 
+function settleAfterEnter(data) {
+  window.ZapChrome?.ribbonOn(false);
+  if (lenis) lenis.start();
+  applyNav(data.next.namespace);
+  const container = data.next.container;
+  if (container) {
+    initMotionIn(container);
+    initPageIn(container);
+    // Focus the NEW main directly. getElementById('main') would find the
+    // OLD container here — barba removes it after afterEnter, detaching
+    // the focus and dropping it on <body>. The container IS the <main>.
+    container.focus({ preventScroll: true });
+  }
+  window.announce?.(document.title);
+}
+
+/* Card-expand (P5c v2 delta): gallery thumbnail morphs into the viewer hero.
+   A fixed overlay carries the captured SVG from the card's rect to the
+   viewer's preview slot (GSAP tween), the page fades in beneath, the live
+   canvas replaces the preview when the board JSON lands. Reduced motion or a
+   missing capture falls back to the trace curtain. */
 function initBarba() {
   if (!document.querySelector('[data-barba="wrapper"]')) return;
   const visited = (url) => scrollMemory.get(url) || 0;
@@ -190,6 +214,68 @@ function initBarba() {
   barba.use(prefetch);
   barba.init({
     transitions: [{
+      name: 'card-expand',
+      from: { namespace: ['projects'] },
+      to: { namespace: ['project'] },
+      async leave(data) {
+        const exp = window.__zsExpand;
+        if (!exp || REDUCED()) {
+          morphCurtain = true;
+          window.ZapChrome?.ribbonOn(true);
+          if (lenis) lenis.stop();
+          scrollMemory.set(data.current.url.href, window.scrollY);
+          await curtain.close();
+          return;
+        }
+        window.ZapChrome?.ribbonOn(true);
+        if (lenis) lenis.stop();
+        scrollMemory.set(data.current.url.href, window.scrollY);
+        morphBob = document.createElement('div');
+        morphBob.className = 'zs-morph';
+        morphBob.innerHTML = exp.html;
+        Object.assign(morphBob.style, {
+          left: `${exp.rect.left}px`, top: `${exp.rect.top}px`,
+          width: `${exp.rect.width}px`, height: `${exp.rect.height}px`,
+        });
+        document.body.appendChild(morphBob);
+        document.documentElement.classList.add('zs-expanding');
+        await new Promise((r) => setTimeout(r, 90));   // let the fade register
+      },
+      async enter(data) {
+        if (morphCurtain) {
+          morphCurtain = false;
+          scrollTo(0);
+          await curtain.open();
+          return;
+        }
+        const exp = window.__zsExpand;
+        const target = data.next.container && data.next.container.querySelector('#pv-preview');
+        scrollTo(0);
+        if (morphBob && target && exp) {
+          target.innerHTML = exp.html;
+          target.hidden = false;
+          const t = target.getBoundingClientRect();
+          await new Promise((resolve) => {
+            gsap.to(morphBob, {
+              left: t.left, top: t.top, width: t.width, height: t.height,
+              duration: 0.46, ease: 'power3.inOut', onComplete: resolve,
+            });
+          });
+          gsap.to(morphBob, { opacity: 0, duration: 0.16, onComplete: () => { morphBob.remove(); morphBob = null; } });
+        } else if (morphBob) {
+          morphBob.remove(); morphBob = null;
+        }
+        const container = data.next.container;
+        if (container) {
+          gsap.set(container, { opacity: 1 });
+        }
+        document.documentElement.classList.remove('zs-expanding');
+      },
+      afterEnter(data) {
+        window.__zsExpand = null;
+        settleAfterEnter(data);
+      },
+    }, {
       name: 'trace-curtain',
       async leave(data) {
         window.ZapChrome?.ribbonOn(true);
@@ -204,21 +290,7 @@ function initBarba() {
         scrollTo(y);
         await curtain.open();
       },
-      afterEnter(data) {
-        window.ZapChrome?.ribbonOn(false);
-        if (lenis) lenis.start();
-        applyNav(data.next.namespace);
-        const container = data.next.container;
-        if (container) {
-          initMotionIn(container);
-          initPageIn(container);
-          // Focus the NEW main directly. getElementById('main') would find the
-          // OLD container here — barba removes it after afterEnter, detaching
-          // the focus and dropping it on <body>. The container IS the <main>.
-          container.focus({ preventScroll: true });
-        }
-        window.announce?.(document.title);
-      },
+      afterEnter: settleAfterEnter,
     }],
   });
 }

@@ -3134,6 +3134,7 @@ app.use((req, res, next) => {
 app.use(createStudioMiddleware({
   resolveUserId: studioAuth.resolveStudioUserId,   // studio_session cookie
   configured: STUDIO_CONFIGURED || CONFIGURED,
+  studioDb: STUDIO_DB,                             // SSR meta for /projects/:id
 }));
 
 // Static SPA (after the API so /api routes aren't shadowed).

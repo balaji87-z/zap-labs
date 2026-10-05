@@ -173,6 +173,78 @@ test('public: supabase error surfaces as ok:false (never an empty 200)', async (
   assert.equal(res.body.ok, false);
 });
 
+// ── public detail endpoint (P5c viewer) ─────────────────────────────────────
+
+const U1 = '11111111-1111-4111-8111-111111111111';
+const U9 = '99999999-9999-4999-8999-999999999999';
+
+test('detail: public board returns full viewer design, comments stripped', async () => {
+  const f = withFetch((url) => {
+    assert.ok(url.includes('id=eq.' + U1) && url.includes('visibility=eq.public'), url);
+    return { ok: true, json: async () => [ROWS[0]] };
+  });
+  const res = fakeRes();
+  await drive(pub.router, fakeReq('/projects/' + U1), res);
+  f.restore();
+  assert.equal(res.statusCode, 200);
+  const p = res.body.project;
+  assert.equal(p.id, 'pub-1');
+  assert.equal(p.design.components.length, 3);
+  assert.equal(p.design.components[0].type, 'esp32');
+  assert.equal(p.design.nets[0].name, 'VCC');
+  assert.deepEqual(p.design.nets[0].connections[0], { componentId: 'c1', pinId: 'VCC' });
+  const json = JSON.stringify(p);
+  // Texts + wires are board content → public in the viewer; notes/comments/
+  // owner identity never are.
+  for (const secret of ['OWNER-SECRET', 'SECRET-TODO', 'private note']) {
+    assert.ok(!json.includes(secret), 'leaked: ' + secret);
+  }
+  // Board-only payload: comments never serialized.
+  assert.equal(p.design.comments, undefined);
+  assert.deepEqual(p.tags, ['battery', 'climate', 'esp32', 'i2c', 'led', 'sensor', 'wifi']);
+});
+
+test('detail: private or missing board → 404 (no existence oracle)', async () => {
+  const f = withFetch(() => ({ ok: true, json: async () => [] }));
+  const res = fakeRes();
+  await drive(pub.router, fakeReq('/projects/' + U1), res);
+  f.restore();
+  assert.equal(res.statusCode, 404);
+  assert.equal(res.body.ok, false);
+});
+
+test('detail: malformed id → 400 without touching Supabase', async () => {
+  const f = withFetch(() => { assert.fail('must not fetch'); });
+  const res = fakeRes();
+  await drive(pub.router, fakeReq('/projects/..%2Fetc'), res);
+  f.restore();
+  assert.equal(res.statusCode, 400);
+});
+
+test('detail: array caps bound hostile designs', async () => {
+  const big = {
+    ...ROWS[0], id: 'pub-9',
+    design: {
+      components: Array.from({ length: 500 }, (_, i) => ({ id: `c${i}`, type: 'led', x: i, y: i })),
+      nets: Array.from({ length: 500 }, (_, i) => ({ id: `n${i}`, name: `N${i}`, connections: [{ componentId: 'c0', pinId: 'A' }] })),
+      wires: Array.from({ length: 500 }, (_, i) => ({ id: `w${i}`, points: Array.from({ length: 900 }, (_, k) => k) })),
+      texts: Array.from({ length: 400 }, (_, i) => ({ text: 'x'.repeat(400), x: i, y: i })),
+    },
+  };
+  const f = withFetch(() => ({ ok: true, json: async () => [big] }));
+  const res = fakeRes();
+  await drive(pub.router, fakeReq('/projects/' + U9), res);
+  f.restore();
+  const d = res.body.project.design;
+  assert.equal(d.components.length, 300);
+  assert.equal(d.nets.length, 300);
+  assert.equal(d.wires.length, 300);
+  assert.equal(d.wires[0].points.length, 400);
+  assert.equal(d.texts.length, 200);
+  assert.equal(d.texts[0].text.length, 120);
+});
+
+
 // ── hardware PATCH visibility (publish toggle) ──────────────────────────────
 
 const hw = hardwareRoutes(async () => 'user-1', { SUPABASE_URL: 'https://stub.supabase.co', SERVICE_KEY: 'service-key' });
