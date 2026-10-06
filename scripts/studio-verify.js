@@ -133,6 +133,19 @@ function fetchHost(pathname, host, opts = {}) {
     check('journal: article → 200 + Article/FAQ schema', r10.status === 200 && r10.body.includes('"@type":"Article"') && r10.body.includes('"@type":"FAQPage"'), `${r10.status}`);
     const r11 = await fetchHost('/journal.html', MAIN);
     check('journal: range host → 404 (isolation)', r11.status === 404, `${r11.status}`);
+    // P5e tools: index (pretty + .html) and both calculators are public on the
+    // studio host; the range still 404s.
+    const r12 = await fetchHost('/tools', STUDIO);
+    check('tools: pretty /tools → 200', r12.status === 200, `${r12.status}`);
+    const r13 = await fetchHost('/tools.html', STUDIO);
+    check('tools: /tools.html → 200', r13.status === 200 && r13.body.includes('data-nav="tools"'), `${r13.status}`);
+    const r14 = await fetchHost('/tools/trace-width.html', STUDIO);
+    const r15 = await fetchHost('/tools/voltage-divider.html', STUDIO);
+    check('tools: both calculators → 200 + page hooks', r14.status === 200 && r15.status === 200
+      && r14.body.includes('data-page="trace-width"') && r15.body.includes('data-page="voltage-divider"'),
+      `${r14.status}/${r15.status}`);
+    const r16 = await fetchHost('/tools.html', MAIN);
+    check('tools: range host → 404 (isolation)', r16.status === 404, `${r16.status}`);
   }
 
   // API + health endpoints are shared infrastructure, not part of the gate.

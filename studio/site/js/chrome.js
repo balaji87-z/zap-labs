@@ -115,6 +115,7 @@
     '      <a class="nav-link" href="/" data-nav="home">Home</a>',
     '      <a class="nav-link" href="/projects.html" data-nav="projects">Projects</a>',
     '      <a class="nav-link" href="/journal.html" data-nav="journal">Journal</a>',
+    '      <a class="nav-link" href="/tools" data-nav="tools">Tools</a>',
     '      <a class="nav-link" href="/contact.html" data-nav="contact">Contact</a>',
     '    </nav>',
     '    <div class="header-actions">',
@@ -136,6 +137,7 @@
     '  <a class="nav-link" href="/">Home</a>',
     '  <a class="nav-link" href="/projects.html">Projects</a>',
     '  <a class="nav-link" href="/journal.html">Journal</a>',
+    '  <a class="nav-link" href="/tools">Tools</a>',
     '  <a class="nav-link" href="/contact.html">Contact</a>',
     '  <a class="btn btn-primary btn-l" href="/app" data-studio-link data-barba-prevent>Open the studio →</a>',
     '</div>',
@@ -149,9 +151,9 @@
       '  <div class="inner">',
       '    <p class="big-mark" aria-hidden="true">ZapLabs<span style="color:var(--accent)">.</span></p>',
       /* Nav/footer only list pages that EXIST right now. Projects P5b;
-         Journal P5d; Tools/Docs return in their own P5x phases. */
+         Journal P5d; Tools P5e; Docs return in P5f. */
       '    <div class="cols">',
-      '      <div><h4>Product</h4><ul><li><a href="/projects.html">Projects</a></li><li><a href="/journal.html">Journal</a></li><li><a href="/app" data-studio-link data-barba-prevent data-track="footer_open">Open the studio</a></li><li><a href="/">Home</a></li></ul></div>',
+      '      <div><h4>Product</h4><ul><li><a href="/projects.html">Projects</a></li><li><a href="/journal.html">Journal</a></li><li><a href="/tools">Tools</a></li><li><a href="/app" data-studio-link data-barba-prevent data-track="footer_open">Open the studio</a></li><li><a href="/">Home</a></li></ul></div>',
       '      <div><h4>Company</h4><ul><li><a href="/contact.html">Contact</a></li></ul></div>',
       '      <div><h4>Legal</h4><ul><li><a href="/terms.html">Terms</a></li><li><a href="/privacy.html">Privacy</a></li></ul></div>',
       '    </div>',

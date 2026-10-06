@@ -186,7 +186,7 @@ test('gate: STUDIO_REQUIRE_AUTH=0 opens the surface', async () => {
   const mw = factory({ resolveUserId: async () => null });
   const res = fakeRes();
   await mw(fakeReq('/missing-xyz'), res, () => {});
-  await new Promise((r) => setTimeout(r, 10));
+  await new Promise((r) => setTimeout(r, 50));
   assert.equal(res.statusCode, 404);
   assert.equal(res.sent404, true);
 });

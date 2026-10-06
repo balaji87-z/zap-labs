@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FBF7F2">
+  <script>(function(){try{var t=localStorage.getItem('zs-theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'day';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='night'?'#1C1815':'#FBF7F2';}catch(e){}})();</script>
+  <meta name="color-scheme" content="light dark">
+  <title>Trace width calculator · ZapLabs Studio Tools</title>
+  <meta name="description" content="Current, temperature rise and copper weight → the trace width that keeps your board in spec. IPC-2221-style estimate, mm/mil, animated schematic.">
+  <link rel="canonical" href="https://studio.zaplabs.me/tools/trace-width.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ZapLabs Studio">
+  <meta property="og:title" content="Trace width calculator · ZapLabs Studio">
+  <meta property="og:description" content="How wide does the trace need to be? Current, ΔT and copper weight in, width out.">
+  <meta property="og:url" content="https://studio.zaplabs.me/tools/trace-width.html">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/fraunces-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/dm-sans-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/chrome.css">
+  <link rel="stylesheet" href="/css/pages.css">
+  <script type="importmap">{ "imports": { "lenis": "/vendor/lenis.mjs", "@barba/core": "/vendor/barba-core.mjs", "@barba/prefetch": "/vendor/barba-prefetch.mjs", "split-type": "/vendor/split-type.mjs", "motion/mini": "/vendor/motion-mini.mjs" } }</script>
+  <script src="/vendor/gsap.min.js"></script>
+  <script src="/vendor/Flip.min.js" defer></script>
+  <script src="/js/chrome.js" defer></script>
+  <script type="module" src="/js/site.js"></script>
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"WebApplication","name":"Trace width calculator","applicationCategory":"EngineeringApplication","operatingSystem":"Web","url":"https://studio.zaplabs.me/tools/trace-width.html","isPartOf":{"@type":"WebSite","name":"ZapLabs Studio","url":"https://studio.zaplabs.me/"}}
+  </script>
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"HowTo","name":"Size a PCB trace for a given current","step":[
+    {"@type":"HowToStep","position":1,"name":"Set the target current","text":"How much current the trace must carry continuously."},
+    {"@type":"HowToStep","position":2,"name":"Pick a temperature rise","text":"The acceptable ΔT above ambient for that run."},
+    {"@type":"HowToStep","position":3,"name":"Choose the layer and copper weight","text":"External traces dissipate heat better than internal ones; heavier copper carries more."},
+    {"@type":"HowToStep","position":4,"name":"Read the width","text":"The required trace cross-section is solved from the IPC estimate and expressed as a width for your copper thickness."}
+  ]}
+  </script>
+</head>
+<body data-nav="tools">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="progress-ribbon" id="progress-ribbon" aria-hidden="true"></div>
+
+  <div data-chrome="top"></div>
+
+  <div data-barba="wrapper">
+    <main id="main" tabindex="-1" data-barba="container" data-barba-namespace="trace-width" data-page="trace-width">
+
+      <div class="wrap pv-page">
+        <nav class="pv-crumbs" aria-label="Breadcrumb">
+          <a href="/tools.html">Tools</a>
+          <span aria-hidden="true">/</span>
+          <span class="mono">Trace width</span>
+        </nav>
+
+        <header class="pv-head">
+          <div class="pv-head-main">
+            <span class="silk">Calculator · current handling</span>
+            <h1>How wide does the trace need to be?</h1>
+            <p class="body-l" style="color:var(--text-2);max-width:64ch;margin:0">Set the current, the temperature rise you'll tolerate and your copper weight. The width lands live, with the board preview bending plastic as the numbers move.</p>
+          </div>
+        </header>
+
+        <div class="vt-stage">
+          <section class="vt-canvas-card" aria-label="Animated trace schematic">
+            <svg id="vt-svg" viewBox="0 0 640 260" role="img" aria-label="Animated PCB trace width preview">
+              <defs>
+                <linearGradient id="vt-heat" x1="0" x2="1">
+                  <stop offset="0%" stop-color="#D94F3D" stop-opacity=".18"/>
+                  <stop offset="100%" stop-color="#C2410C" stop-opacity=".55"/>
+                </linearGradient>
+              </defs>
+              <rect x="8" y="8" width="624" height="244" rx="14" fill="none" class="pv-gridline"/>
+              <circle class="pv-pin" cx="70" cy="130" r="16" />
+              <circle class="pv-pin" cx="570" cy="130" r="16" />
+              <path class="vt-trace-glow" id="vt-trace-glow" d="M70,130 H570" fill="none" stroke="url(#vt-heat)" stroke-linecap="round"/>
+              <path class="vt-trace" id="vt-trace" d="M70,130 H570" fill="none" stroke-linecap="round"/>
+              <path class="vt-trace-pulses" id="vt-pulses" d="M70,130 H570" fill="none" stroke-linecap="round" stroke-dasharray="10 26"/>
+              <text class="vt-svg-label mono" id="vt-w-label" x="320" y="112" text-anchor="middle">trace width</text>
+              <text class="vt-svg-label mono" id="vt-i-label" x="340" y="162" text-anchor="middle">current</text>
+              <line class="vt-tick" x1="70" y1="58" x2="70" y2="74"/><line class="vt-tick" x1="570" y1="58" x2="570" y2="74"/>
+              <line class="vt-tick" x1="70" y1="66" x2="570" y2="66"/>
+              <text class="vt-svg-label mono" x="320" y="54" text-anchor="middle">run length</text>
+            </svg>
+            <div class="vt-outputs" aria-live="polite" aria-atomic="true">
+              <span class="chip c-chip-sm mono">Width: <b id="vt-out-mm">—</b></span>
+              <span class="chip c-chip-sm mono">≈ <b id="vt-out-mil">—</b> mil</span>
+              <span class="chip c-chip-sm mono">Area: <b id="vt-out-area">—</b> mil²</span>
+              <span class="chip c-chip-sm mono" id="vt-out-warn-chip">Headroom: <b id="vt-out-head">ok</b></span>
+            </div>
+          </section>
+
+          <aside class="vt-panel" aria-label="Inputs and steps">
+            <ol class="vt-steps">
+              <li class="vt-step">
+                <div class="vt-step-n mono">1</div>
+                <div class="vt-step-b">
+                  <label class="vt-label" for="vt-i">Target current — continuous</label>
+                  <div class="vt-unit-row">
+                    <input class="input" id="vt-i" type="number" min="0.05" max="15" step="0.1" value="2" inputmode="decimal">
+                    <span class="vt-unit mono">A</span>
+                  </div>
+                  <p class="help">What this run must really carry, not the startup spike.</p>
+                </div>
+              </li>
+              <li class="vt-step">
+                <div class="vt-step-n mono">2</div>
+                <div class="vt-step-b">
+                  <span class="vt-label" id="vt-dt-label">Acceptable temperature rise</span>
+                  <div class="seg" role="group" aria-labelledby="vt-dt-label">
+                    <button class="seg-btn active" data-dt="10" type="button">10 °C</button>
+                    <button class="seg-btn" data-dt="20" type="button">20 °C</button>
+                    <button class="seg-btn" data-dt="40" type="button">40 °C</button>
+                  </div>
+                  <p class="help">10 °C if it's near the battery or the user touches the board; 40 °C if the space is closing in on copper anyway.</p>
+                </div>
+              </li>
+              <li class="vt-step">
+                <div class="vt-step-n mono">3</div>
+                <div class="vt-step-b">
+                  <span class="vt-label" id="vt-oz-label">Copper weight + layer</span>
+                  <div class="seg" role="group" aria-label="Copper weight">
+                    <button class="seg-btn" data-oz="0.5" type="button">0.5 oz</button>
+                    <button class="seg-btn active" data-oz="1" type="button">1 oz</button>
+                    <button class="seg-btn" data-oz="2" type="button">2 oz</button>
+                  </div>
+                  <div class="seg" role="group" aria-label="Layer" style="margin-top:8px">
+                    <button class="seg-btn active" data-layer="ext" type="button">External</button>
+                    <button class="seg-btn" data-layer="int" type="button">Internal</button>
+                  </div>
+                </div>
+              </li>
+              <li class="vt-step">
+                <div class="vt-step-n mono">4</div>
+                <div class="vt-step-b">
+                  <span class="vt-label">Unit + result</span>
+                  <div class="seg" role="group" aria-label="Units">
+                    <button class="seg-btn active" data-unit="mm" type="button">mm</button>
+                    <button class="seg-btn" data-unit="mil" type="button">mil</button>
+                  </div>
+                  <p class="vt-result mono" id="vt-result">—</p>
+                  <button class="btn btn-soft btn-s" id="vt-copy" type="button">Copy result</button>
+                </div>
+              </li>
+            </ol>
+          </aside>
+        </div>
+
+        <div class="vt-note" role="note">
+          <strong>Estimate, not a guarantee.</strong> Numbers follow the classic IPC-2221 current-density estimate — fine for sanity and bring-up, but the last word lives in your fab's impedance stack-up, your plating, and the IPO test article. Treat anything this tool says as a starting point you then verify.
+        </div>
+
+        <aside class="vt-chat" aria-label="Example agent conversation">
+          <p class="prompt-cta-label mono vt-ask">Ask the agent instead</p>
+          <div class="vt-chat-thread">
+            <p class="vt-msg vt-msg-user">route 2 A to the motor driver on the top layer, 1 oz copper</p>
+            <p class="vt-msg vt-msg-agent">Got it — that's a 0.55 mm trace at a 10 °C rise. Want me to place the route and mark the clearance check on it?</p>
+          </div>
+          <a class="btn btn-primary btn-s" href="/app/new?prompt=Route%202%20A%20to%20the%20motor%20driver%20on%20the%20top%20layer%2C%201%20oz%20copper" data-studio-link data-barba-prevent data-track="tool_prompt">Continue in the studio →</a>
+        </aside>
+
+        <section class="art-sec art-faq" style="margin-top:var(--space-10,40px)">
+          <h2 class="vt-faq-h">Trace width questions</h2>
+          <div class="accordion">
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>Which IPC formula does this use?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><p>The classic IPC-2221 current-density estimate: cross-sectional area A ≥ (I / (K·ΔT^0.44))^(1/0.725), with K = 0.048 for external layers and 0.024 for internal, then width = A / copper thickness (1.378 mil per ounce). IPC-2152 owes more but needs thermal modeling beyond a quick web calculator — the estimate intentionally stays conservative.</p></div></div>
+            </div>
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>Why does an internal trace need to be wider?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><p>External traces shed heat to air; internal ones sit between dielectric layers and can only conduct into the laminate. The estimate reflects that with a smaller K.</p></div></div>
+            </div>
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>What about pulse or short bursts?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><p>Use the continuous worst case here. High duty-cycle bursts average out over the trace's thermal time constant — but a single-fault case (stalled motor, short) is your real sizing current.</p></div></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+    </main>
+  </div>
+
+  <div data-chrome="bottom"></div>
+</body>
+</html>

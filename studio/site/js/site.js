@@ -107,6 +107,8 @@ const PAGE_MODULES = {
   project: () => import('./pages/project.js'),
   journal: () => import('./pages/journal.js'),
   article: () => import('./pages/article.js'),
+  'trace-width': () => import('./pages/trace-width.js'),
+  'voltage-divider': () => import('./pages/voltage-divider.js'),
 };
 
 function initMotionIn(root) {

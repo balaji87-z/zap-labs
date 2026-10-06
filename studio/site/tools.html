@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FBF7F2">
+  <script>(function(){try{var t=localStorage.getItem('zs-theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'day';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='night'?'#1C1815':'#FBF7F2';}catch(e){}})();</script>
+  <meta name="color-scheme" content="light dark">
+  <title>Tools · ZapLabs Studio</title>
+  <meta name="description" content="Bench-side calculators for bring-up: trace width (current vs copper), voltage dividers with E-series snap — animated schematics that update as you type. Decoder, LED-resistor, converter and Ohm's wheel ship later.">
+  <link rel="canonical" href="https://studio.zaplabs.me/tools.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ZapLabs Studio">
+  <meta property="og:title" content="Tools · ZapLabs Studio">
+  <meta property="og:description" content="Bench-side calculators: trace width and voltage divider, with animated schematics.">
+  <meta property="og:url" content="https://studio.zaplabs.me/tools.html">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/fraunces-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/dm-sans-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/chrome.css">
+  <link rel="stylesheet" href="/css/pages.css">
+  <script type="importmap">{ "imports": { "lenis": "/vendor/lenis.mjs", "@barba/core": "/vendor/barba-core.mjs", "@barba/prefetch": "/vendor/barba-prefetch.mjs", "split-type": "/vendor/split-type.mjs", "motion/mini": "/vendor/motion-mini.mjs" } }</script>
+  <script src="/vendor/gsap.min.js"></script>
+  <script src="/vendor/Flip.min.js" defer></script>
+  <script src="/js/chrome.js" defer></script>
+  <script type="module" src="/js/site.js"></script>
+</head>
+<body data-nav="tools">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="progress-ribbon" id="progress-ribbon" aria-hidden="true"></div>
+
+  <div data-chrome="top"></div>
+
+  <div data-barba="wrapper">
+    <main id="main" tabindex="-1" data-barba="container" data-barba-namespace="tools" data-page="tools">
+
+      <div class="wrap jn-hero">
+        <span class="silk" data-scramble>Tools · of the bench</span>
+        <h1 data-split>Numbers board-side <em class="em">instants</em>.</h1>
+        <p class="body-l" style="color:var(--text-2);max-width:58ch;margin:0">The two calculations you actually run when a design starts moving: how wide a trace has to be, and how two resistors make a reading. Animated, unit-safe, and honest about what an online calculator can't promise.</p>
+      </div>
+
+      <div class="wrap">
+        <div class="vt-grid">
+          <a class="vt-card" href="/tools/trace-width.html" data-track="tools_trace_width">
+            <span class="vt-thumb" aria-hidden="true">
+              <svg viewBox="0 0 240 120">
+                <path class="motif-trace" d="M12,90 H60 L80,60 H160" fill="none" stroke-width="9" stroke-linecap="round" />
+                <path class="motif-trace vt-amber" d="M80,92 H138 L166,60 H228" fill="none" stroke-width="4" stroke-linecap="round" />
+                <circle class="motif-fill" cx="12" cy="90" r="5" />
+                <circle class="motif-fill" cx="228" cy="60" r="5" />
+                <text class="vt-txt mono" x="100" y="38">A → mm</text>
+              </svg>
+            </span>
+            <span class="vt-body">
+              <span class="vt-name">Trace width</span>
+              <span class="vt-desc">Current + temperature rise + copper weight → the width that keeps your board cool. IPC-style estimates, mm/mil.</span>
+              <span class="vt-go mono">Open the calculator →</span>
+            </span>
+          </a>
+          <a class="vt-card" href="/tools/voltage-divider.html" data-track="tools_divider">
+            <span class="vt-thumb" aria-hidden="true">
+              <svg viewBox="0 0 240 120">
+                <path class="motif-line" d="M120,16 V38" stroke-width="2" />
+                <path class="motif-line" d="M106,38 H134 V58 H106 Z M106,66 H134 V86 H106 Z M120,58 V66 M120,86 V104" stroke-width="2" fill="none" />
+                <path class="motif-line" d="M120,104 V108 M106,108 H134 M110,112 H130 M116,116 H124" stroke-width="2" />
+                <path class="motif-trace" d="M120,62 H168" fill="none" stroke-width="2.4" />
+                <circle class="motif-fill" cx="120" cy="62" r="4" />
+                <path class="motif-line" d="M168,52 v20 M164,56 l8,-4 M164,68 l8,4" stroke-width="2" />
+                <text class="vt-txt mono" x="78" y="44">Vout tap</text>
+              </svg>
+            </span>
+            <span class="vt-body">
+              <span class="vt-name">Voltage divider</span>
+              <span class="vt-desc">Vin + two resistors → the tap voltage, with E-series snap, dissipation warnings, and presets that are actually right.</span>
+              <span class="vt-go mono">Open the calculator →</span>
+            </span>
+          </a>
+        </div>
+
+        <h2 class="vt-later">Further down the bench</h2>
+        <div class="vt-grid vt-grid-later">
+          <div class="vt-card vt-later-card" aria-disabled="true">
+            <span class="vt-badge mono">Ships later</span>
+            <span class="vt-name">Resistor colour decoder</span>
+            <span class="vt-desc">Bands → value, tolerance and tempco, with the band diagram drawn as you pick.</span>
+          </div>
+          <div class="vt-card vt-later-card" aria-disabled="true">
+            <span class="vt-badge mono">Ships later</span>
+            <span class="vt-name">LED resistor</span>
+            <span class="vt-desc">Forward voltage + target current → the smallest standard resistor that keeps it safe.</span>
+          </div>
+          <div class="vt-card vt-later-card" aria-disabled="true">
+            <span class="vt-badge mono">Ships later</span>
+            <span class="vt-name">Unit converter</span>
+            <span class="vt-desc">mm↔mil, Ω↔kΩ, mW↔dBm — with the field office memory of which one YOU last used.</span>
+          </div>
+          <div class="vt-card vt-later-card" aria-disabled="true">
+            <span class="vt-badge mono">Ships later</span>
+            <span class="vt-name">Ohm's wheel</span>
+            <span class="vt-desc">Any two of V, I, R, P — four quadrants, twelve formulas, zero fear.</span>
+          </div>
+        </div>
+      </div>
+
+    </main>
+  </div>
+
+  <div data-chrome="bottom"></div>
+</body>
+</html>
