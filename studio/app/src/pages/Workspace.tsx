@@ -8,7 +8,7 @@
 // marquee, snapping, cross-probe, §10.9 context menu).
 // P4c: the panels dock holds Library + Objects tabs with the Inspector
 // beside/below them (§10.1, §10.5–10.8); agent/checks content in P4d.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../api';
 import { api } from '../api';
 import type { Project } from '../api';
@@ -18,6 +18,9 @@ import { relTime, modeLabel } from '../util';
 import { loadFrame, saveFrame } from '../prefs';
 import type { FramePrefs } from '../prefs';
 import CanvasStage from '../canvas/CanvasStage';
+// P7: the PCB stage ships in its own chunk — the main bundle stays under the
+// 120 kB gz budget and the stage only loads when the tab is opened.
+const PcbStage = lazy(() => import('../canvas/PcbStage'));
 import { listComps, refdesMap } from '../canvas/model';
 import type { Design } from '../canvas/model';
 import { onSelect, selectFrom } from '../selectbus';
@@ -66,6 +69,7 @@ export default function Workspace({ id }: { id: string }) {
   const [zoomPct, setZoomPct] = useState(100);
   const [agentPrompt, setAgentPrompt] = useState('');   // seed handed to AgentDock
   const [publishing, setPublishing] = useState(false);  // P5b gallery toggle
+  const [view, setView] = useState<'schematic' | 'pcb'>('schematic');   // P7 tabs
   const [online, setOnline] = useState(() => navigator.onLine);
   // P4d — Checks (§10.11): rows/loading live here so the top-bar counts and
   // the status-bar DRC chip can mirror the panel without prop-drilling up.
@@ -397,6 +401,9 @@ export default function Workspace({ id }: { id: string }) {
 
   const comps = Array.isArray(project?.design?.components) ? project!.design.components.length : 0;
   const nets = Array.isArray(project?.design?.nets) ? project!.design.nets.length : 0;
+  // The PCB tab needs the stage mounted once (its own fit-to-view runs on
+  // entry); enable switching as soon as real design data exists.
+  const allowSwitch = comps > 0 || nets > 0 || Boolean(project?.design?.pcb);
 
   // P6: Share — the public link for a published board, with copy + deep links.
   const shareUrl = project?.visibility === 'public'
@@ -404,22 +411,10 @@ export default function Workspace({ id }: { id: string }) {
     : '';
   const copyShare = async () => {
     try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(shareUrl);
-      } else {
-        // http/dev contexts: hidden-textarea fallback
-        const ta = document.createElement('textarea');
-        ta.value = shareUrl;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        ta.remove();
-      }
+      await navigator.clipboard.writeText(shareUrl);
       toast('Link copied — anyone with it can view and fork');
     } catch {
-      toast('Copy failed — select the address bar instead', 'error');
+      toast('Copy blocked by the browser — copy the link from the gallery chip', 'error');
     }
   };
 
@@ -509,9 +504,9 @@ export default function Workspace({ id }: { id: string }) {
           )}
         </div>
         <nav className="view-tabs" aria-label="Editor views">
-          <button className="view-tab view-tab-active" type="button" aria-selected="true" disabled>Schematic</button>
-          <button className="view-tab" type="button" aria-selected="false" disabled title="Ships in P7">PCB</button>
-          <button className="view-tab" type="button" aria-selected="false" disabled title="Ships in P7">3D</button>
+          <button className={`view-tab${view === 'schematic' ? ' view-tab-active' : ''}`} type="button" aria-selected={view === 'schematic'} disabled={view !== 'schematic' && !allowSwitch} title={view !== 'schematic' && !allowSwitch ? 'Loading…' : undefined} onClick={() => setView('schematic')}>Schematic</button>
+          <button className={`view-tab${view === 'pcb' ? ' view-tab-active' : ''}`} type="button" aria-selected={view === 'pcb'} disabled={!allowSwitch} title={!allowSwitch ? 'Loading…' : undefined} onClick={() => setView('pcb')}>PCB</button>
+          <button className="view-tab" type="button" aria-selected="false" disabled title="Ships later">3D</button>
         </nav>
         <div className="topbar-right">
           <a className="chip c-chip-sm ws-tools-chip ws-chip-optional" href="/tools" target="_blank" rel="noopener"
@@ -633,16 +628,29 @@ export default function Workspace({ id }: { id: string }) {
           )}
           {state === 'ok' && project && (
             <>
-              <CanvasStage
-                projectId={project.id}
-                design={project.design}
-                snap={frame.snap}
-                readOnly={small}
-                onCoords={handleCoords}
-                onZoom={setZoomPct}
-                onPrompt={handlePrompt}
-                onChange={applyDesign}
-              />
+              {view === 'pcb'
+                ? (
+                  <Suspense fallback={<div className="pcb-stage" aria-busy="true" />}>
+                    <PcbStage
+                      design={project.design}
+                      readOnly={small}
+                      dirty={project.revision}
+                      onChange={applyDesign}
+                    />
+                  </Suspense>
+                )
+                : (
+                  <CanvasStage
+                    projectId={project.id}
+                    design={project.design}
+                    snap={frame.snap}
+                    readOnly={small}
+                    onCoords={handleCoords}
+                    onZoom={setZoomPct}
+                    onPrompt={handlePrompt}
+                    onChange={applyDesign}
+                  />
+                )}
               <div className="ws-stats-float">
                 <div className="ws-stats mono" aria-label="Board stats">
                   <span>{comps} part{comps === 1 ? '' : 's'}</span>
