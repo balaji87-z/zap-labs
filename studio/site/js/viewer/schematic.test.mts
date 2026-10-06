@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  SYMBOLS, symbolFor, pinLayout, pinWorld, routePair, roundedPath, routeNet, wirePath, PART_W, PART_H,
+  SYMBOLS, symbolFor, pinLayout, pinWorld, routePair, roundedPath, routeNet, wirePath, wireSplinePath, PART_W, PART_H,
 } from './schematic.mjs';
 
 test('symbolFor maps design types and symbol names to the library', () => {
@@ -74,6 +74,20 @@ test('roundedPath fillets corners with quadratic curves and dedupes points', () 
   assert.equal(roundedPath([{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 10, y: 0 }]), 'M0,0 L10,0');
   assert.equal(roundedPath([]), '');
 });
+
+test('wireSplinePath curves between bends and hugs the pins at the ends', () => {
+  const { d, pts } = wireSplinePath([0, 0, 100, 10, 50, 80]);
+  assert.ok(d.startsWith('M0,0'), 'starts at the first point');
+  assert.ok(d.endsWith('L50,80'), 'ends at the last point');
+  assert.ok(d.includes(' L'), 'densified polyline, not just corners');
+  const mid = pts[Math.floor(pts.length / 2)];
+  assert.ok(mid.y > 0, `curve sags between endpoints (mid y=${round2ish(mid.y)})`);
+  assert.ok(pts[0].x === 0 && pts[0].y === 0, 'polyline starts on the pin');
+  const straight = wireSplinePath([0, 0, 50, 0]);
+  assert.ok(straight.d.includes('L50,0'), 'two-point wires fall back to the straight span');
+});
+
+const round2ish = (n: number) => Math.round(n * 100) / 100;
 
 test('routeNet chains multi-pin nets with junction dots', () => {
   const pins = [

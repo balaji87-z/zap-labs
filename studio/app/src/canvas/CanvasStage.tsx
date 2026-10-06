@@ -15,14 +15,14 @@ import {
 } from './model';
 import type { CComp, CWire, Design, Guide } from './model';
 import { netRoutes, pinNamesByComp } from './netroute';
-import { SYMBOLS, symbolFor, pinLayout, roundedPath } from '../../../site/js/viewer/schematic.mjs';
+import { SYMBOLS, symbolFor, pinLayout, wireSplinePath } from '../../../site/js/viewer/schematic.mjs';
 import { crossProbe, onCrossProbe } from './crossprobe';
 import { onPlace, onSelect, selectFrom } from '../selectbus';
 import type { PlaceSpec } from '../selectbus';
 import ContextMenu from './ContextMenu';
 import Dialog from '../components/Dialog';
 
-type Tool = 'select' | 'wire' | 'place' | 'comment' | 'measure' | 'text';
+type Tool = 'select' | 'wire' | 'place' | 'comment' | 'measure' | 'text' | 'pan';
 interface View { x: number; y: number; k: number }
 
 type Gesture =
@@ -55,6 +55,7 @@ const zoomAround = (v: View, f: number, sx: number, sy: number): View => {
 
 const TOOL_BTN: Array<{ tool: Tool; key: string; label: string; icon: React.ReactNode }> = [
   { tool: 'select', key: 'V', label: 'Select', icon: <><path d="M5 3l14 8-6 1.6L10.6 19z" /></> },
+  { tool: 'pan', key: 'H', label: 'Pan', icon: <><path d="M18 11V8a2 2 0 0 0-4 0v3m0-4V5a2 2 0 0 0-4 0v4m0-1.5A2 2 0 0 0 8 7.5V13m-2-3.5a1.9 1.9 0 0 0-2 1.9V15a6.5 6.5 0 0 0 13 0v-1.5" /></> },
   { tool: 'wire', key: 'W', label: 'Wire', icon: <><path d="M4 18h6l6-12h4" /><circle cx="4" cy="18" r="1.6" /><circle cx="20" cy="6" r="1.6" /></> },
   { tool: 'place', key: 'P', label: 'Place part', icon: <><rect x="5" y="7" width="14" height="10" rx="2" /><path d="M2 12h3m14 0h3" /></> },
   { tool: 'comment', key: 'C', label: 'Comment', icon: <><path d="M20 12a7 7 0 0 1-7 7H6l-2 2v-9a7 7 0 0 1 7-7h2a7 7 0 0 1 7 7z" /></> },
@@ -344,7 +345,7 @@ function CanvasStage({
     const w = toWorld(viewRef.current, sx, sy);
     svgRef.current?.focus({ preventScroll: true });
 
-    if (e.button === 1 || space) {
+    if (e.button === 1 || space || tool === 'pan') {
       const v = viewRef.current;
       gestureRef.current = { kind: 'pan', sx, sy, vx: v.x, vy: v.y };
       setPanning(true);
@@ -644,7 +645,7 @@ function CanvasStage({
         return;
       }
       if (e.altKey) return;
-      const map: Record<string, Tool> = { v: 'select', w: 'wire', p: 'place', c: 'comment', m: 'measure', t: 'text' };
+      const map: Record<string, Tool> = { v: 'select', h: 'pan', w: 'wire', p: 'place', c: 'comment', m: 'measure', t: 'text' };
       const next = map[e.key.toLowerCase()];
       if (next) setTool(readOnly && next !== 'select' ? 'select' : next);
     };
@@ -746,17 +747,26 @@ function CanvasStage({
               ))}
             </g>
           )))}
-          {/* User wires (P4b wire tool; bendable in P5c-2) */}
+          {/* User wires (P4b wire tool) — drawn as a physical strand: a
+              spline through the bend points with a sheath under-stroke and
+              solder pads at the ends; bend handles (P5c-2) still win. */}
           {wiresL.map((w) => {
             if (w.hidden) return null;
             const pts = wirePtsOf(w);
             if (wireDrag && wireDrag.id === w.id && pts[wireDrag.index]) {
               pts[wireDrag.index] = { x: wireDrag.x, y: wireDrag.y };
             }
+            const flat = flatPts(pts);
+            const spline = wireSplinePath(flat);
             const selW = selWire === w.id;
+            const pins = pts.length ? [pts[0], pts[pts.length - 1]] : [];
             return (
               <g key={w.id} className={`c-wire-group${selW ? ' sel' : ''}${hot.wire === w.id ? ' hot' : ''}`}>
-                <path className="c-wire" d={roundedPath(pts)} vectorEffect="non-scaling-stroke" />
+                <path className="c-wire-sheath" d={spline.d} vectorEffect="non-scaling-stroke" />
+                <path className="c-wire" d={spline.d} vectorEffect="non-scaling-stroke" />
+                {pins.map((p, i) => (
+                  <circle key={i} className="c-wire-pad" cx={p.x} cy={p.y} r="2.6" vectorEffect="non-scaling-stroke" />
+                ))}
                 {selW && pts.map((p, i) => (
                   <circle key={i} className="c-bend" cx={p.x} cy={p.y} r={4.5 / view.k} vectorEffect="non-scaling-stroke" />
                 ))}
@@ -766,7 +776,7 @@ function CanvasStage({
           {wirePts.length > 0 && wireCur && (
             <path
               className="c-wire c-wire-live"
-              d={roundedPath([...arrayPts(wirePts), wireCur])}
+              d={wireSplinePath(flatPts([...arrayPts(wirePts), wireCur])).d}
               vectorEffect="non-scaling-stroke"
             />
           )}

@@ -786,8 +786,8 @@ export default function Workspace({ id }: { id: string }) {
             <span className="mono">Esc</span><span>Cancel rename / close dialogs</span>
             <span className="mono">← →</span><span>Nudge the dock edge you’re on (Shift = big step)</span>
             <span className="mono">?</span><span>This list</span>
-            <span className="mono">V W P C M T</span><span>Tools — Select, Wire, Place, Comment, Measure, Text (Esc → Select)</span>
-            <span className="mono">Space+drag</span><span>Pan the canvas — middle-drag or two fingers work too</span>
+            <span className="mono">V H W P C M T</span><span>Tools — Select, Pan, Wire, Place, Comment, Measure, Text (Esc → Select)</span>
+            <span className="mono">H-drag / Space+drag</span><span>Pan the canvas — middle-drag or two fingers work too</span>
             <span className="mono">Scroll</span><span>Zoom at the cursor (⌘± steps); pinch on touch</span>
             <span className="mono">0 / 1</span><span>Fit the board / real size 1:1</span>
             <span className="mono">Del</span><span>Delete the selection — arrows nudge (⇧ = big step)</span>

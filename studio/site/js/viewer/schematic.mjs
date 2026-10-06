@@ -341,6 +341,43 @@ export function wirePath(flat, radius = 7) {
   return roundedPath(pts, radius);
 }
 
+const crPoint = (p0, p1, p2, p3, t) => {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return {
+    x: 0.5 * ((2 * p1.x) + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+    y: 0.5 * ((2 * p1.y) + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3),
+  };
+};
+
+/** User wires as a physical strand: a Catmull-Rom spline through the bend
+    points — droops and hangs between handles like real hookup wire instead
+    of snapping to Manhattan corners. Endpoint tangents come from the first
+    interior segment so pins leave along the same direction the wire runs.
+    Falls back to the plain rounded path for 2-point wires (a straight span
+    needs no sag). Returns { d, pts } — pts is the densified polyline so hit
+    tests and measurement can follow the visible curve. */
+export function wireSplinePath(flat, radius = 7, samplesPerSpan = 12) {
+  const arr = Array.isArray(flat) ? flat : [];
+  const pts = [];
+  for (let i = 0; i + 1 < arr.length; i += 2) pts.push({ x: arr[i], y: arr[i + 1] });
+  if (pts.length < 3) return { d: roundedPath(pts, radius), pts: dedupe(pts) };
+  let d = `M${round2(pts[0].x)},${round2(pts[0].y)}`;
+  const dense = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const p0 = i === 1 ? pts[0] : pts[i - 2];
+    const p1 = pts[i - 1];
+    const p2 = pts[i];
+    const p3 = i === pts.length - 1 ? pts[pts.length - 1] : pts[i + 1];
+    for (let s = 1; s <= samplesPerSpan; s++) {
+      const q = crPoint(p0, p1, p2, p3, s / samplesPerSpan);
+      d += ` L${round2(q.x)},${round2(q.y)}`;
+      dense.push(q);
+    }
+  }
+  return { d, pts: dedupe(dense) };
+}
+
 /** Short pin lead from the anchor toward the body (visual stub with dot). */
 export function pinLead(anchor, len = 6) {
   const v = SIDE_VEC[anchor.side] || [0, 0];

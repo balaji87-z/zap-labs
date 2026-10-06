@@ -24,5 +24,6 @@ export declare function routePair(a: RPin, b: RPin, stub?: number): Pt[];
 export declare function roundedPath(points: Pt[], r?: number): string;
 export declare function routeNet(pins: (RPin | null | undefined)[], stub?: number, radius?: number): { d: string; junctions: Pt[]; pts: Pt[] };
 export declare function wirePath(flat: number[], radius?: number): string;
+export declare function wireSplinePath(flat: number[], radius?: number, samplesPerSpan?: number): { d: string; pts: Pt[] };
 export declare function pinLead(anchor: SymPin, len?: number): { x1: number; y1: number; x2: number; y2: number };
 export declare function miniScale(symbolId: string, box?: number): number;

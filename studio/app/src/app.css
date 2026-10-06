@@ -604,6 +604,8 @@
 .stage.tool-text .stage-svg { cursor: crosshair; }
 .stage.tool-place .stage-svg { cursor: copy; }
 .stage.tool-select .c-part { cursor: move; }
+.stage.tool-pan .stage-svg { cursor: grab; }
+.stage.tool-pan.is-panning .stage-svg { cursor: grabbing; }
 .stage.is-space .stage-svg { cursor: grab; }
 .stage.is-panning .stage-svg { cursor: grabbing; }
 .stage .ws-ro-banner {
@@ -655,6 +657,8 @@
 .c-junction { fill: var(--pcb-top-copper); stroke: var(--surface); stroke-width: 1; opacity: .7; }
 .c-net-group.hot .c-junction { opacity: 1; }
 .c-wire { stroke: var(--pcb-top-copper); stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
+.c-wire-sheath { stroke: var(--surface); stroke-width: 4.5; fill: none; stroke-linecap: round; stroke-linejoin: round; opacity: .9; pointer-events: none; }
+.c-wire-pad { fill: var(--pcb-top-copper); stroke: var(--surface); stroke-width: .8; }
 .c-wire-live { opacity: .6; stroke-dasharray: 7 5; }
 .c-wire-group.hot .c-wire { opacity: 1; stroke-width: 2.6; }
 .c-wire-group.sel .c-wire { opacity: 1; stroke-width: 2.6; }
