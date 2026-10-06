@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FBF7F2">
+  <script>(function(){try{var t=localStorage.getItem('zs-theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'day';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='night'?'#1C1815':'#FBF7F2';}catch(e){}})();</script>
+  <meta name="color-scheme" content="light dark">
+  <title>LED resistor calculator · ZapLabs Studio Tools</title>
+  <meta name="description" content="Supply voltage, LED forward voltage and target current → the smallest standard resistor that keeps the LED safe, with dissipation and E24 rounding.">
+  <link rel="canonical" href="https://studio.zaplabs.me/tools/led-resistor.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ZapLabs Studio">
+  <meta property="og:title" content="LED resistor calculator · ZapLabs Studio">
+  <meta property="og:description" content="Forward voltage + target current → the smallest standard resistor that keeps it safe.">
+  <meta property="og:url" content="https://studio.zaplabs.me/tools/led-resistor.html">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/fraunces-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/dm-sans-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/chrome.css">
+  <link rel="stylesheet" href="/css/pages.css">
+  <script type="importmap">{ "imports": { "lenis": "/vendor/lenis.mjs", "@barba/core": "/vendor/barba-core.mjs", "@barba/prefetch": "/vendor/barba-prefetch.mjs", "split-type": "/vendor/split-type.mjs", "motion/mini": "/vendor/motion-mini.mjs" } }</script>
+  <script src="/vendor/gsap.min.js"></script>
+  <script src="/vendor/Flip.min.js" defer></script>
+  <script src="/js/chrome.js" defer></script>
+  <script type="module" src="/js/site.js"></script>
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"WebApplication","name":"LED resistor calculator","applicationCategory":"EngineeringApplication","operatingSystem":"Web","url":"https://studio.zaplabs.me/tools/led-resistor.html","isPartOf":{"@type":"WebSite","name":"ZapLabs Studio","url":"https://studio.zaplabs.me/"}}
+  </script>
+</head>
+<body data-nav="tools">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="progress-ribbon" id="progress-ribbon" aria-hidden="true"></div>
+
+  <div data-chrome="top"></div>
+
+  <div data-barba="wrapper">
+    <main id="main" tabindex="-1" data-barba="container" data-barba-namespace="led-resistor" data-page="led-resistor">
+
+      <div class="wrap pv-page">
+        <nav class="pv-crumbs" aria-label="Breadcrumb">
+          <a href="/tools.html">Tools</a>
+          <span aria-hidden="true">/</span>
+          <span class="mono">LED resistor</span>
+        </nav>
+
+        <header class="pv-head">
+          <div class="pv-head-main">
+            <span class="silk">Calculator · keep the magic smoke in</span>
+            <h1>How small can that resistor be?</h1>
+            <p class="body-l" style="color:var(--text-2);max-width:64ch;margin:0">Supply, forward voltage, target current — the answer lands in a value you can actually buy from the E24 series, with the wattage it must survive.</p>
+          </div>
+        </header>
+
+        <div class="vt-stage">
+          <section class="vt-canvas-card" aria-label="LED circuit diagram">
+            <svg id="lr-svg" viewBox="0 0 640 240" role="img" aria-label="LED with series resistor">
+              <rect x="8" y="8" width="624" height="224" rx="14" fill="none" class="pv-gridline"/>
+              <text class="vt-svg-label mono" id="lr-vs-text" x="90" y="40" text-anchor="middle">5.0 V</text>
+              <path class="motif-line" d="M90,52 V78" stroke-width="2"/>
+              <rect class="motif-line" x="76" y="78" width="28" height="46" rx="4" fill="none" stroke-width="2"/>
+              <text class="vt-svg-label mono" id="lr-r-text" x="52" y="106" text-anchor="middle">150 Ω</text>
+              <text class="vt-svg-label mono" x="52" y="120" text-anchor="middle" fill="var(--text-3)">R</text>
+              <path class="motif-line" d="M90,124 V150" stroke-width="2"/>
+              <!-- LED: triangle + cathode bar -->
+              <path id="lr-tri" class="lr-led" d="M76,150 L104,150 L90,172 Z" stroke-width="2"/>
+              <path id="lr-bar" class="lr-led" d="M104,150 V172" stroke-width="2.4"/>
+              <path class="motif-line" d="M90,172 V196" stroke-width="2"/>
+              <path class="motif-line" d="M78,196 H102 M82,202 H98 M86,208 H94" stroke-width="2"/>
+              <!-- glow rays scale with current -->
+              <g id="lr-rays" stroke="var(--accent)" stroke-width="2" stroke-linecap="round">
+                <path d="M112,144 L124,132"/><path d="M90,176 L90,190" opacity="0"/><path d="M68,144 L56,132"/><path d="M118,164 L134,164"/><path d="M62,164 L46,164"/>
+              </g>
+              <text class="vt-svg-label mono" id="lr-i-text" x="200" y="120" text-anchor="middle">13.3 mA</text>
+              <path class="motif-trace" d="M90,60 H240" fill="none" stroke-width="0" id="lr-flow"/>
+            </svg>
+            <div class="vt-outputs" aria-live="polite" aria-atomic="true">
+              <span class="chip c-chip-sm mono">R: <b id="lr-out">—</b></span>
+              <span class="chip c-chip-sm mono">Nearest E24: <b id="lr-out-e24">—</b></span>
+              <span class="chip c-chip-sm mono">I actual: <b id="lr-out-i">—</b></span>
+              <span class="chip c-chip-sm mono">P: <b id="lr-out-p">—</b></span>
+            </div>
+          </section>
+
+          <aside class="vt-panel" aria-label="Inputs and result">
+            <ol class="vt-steps">
+              <li class="vt-step">
+                <div class="vt-step-n mono">1</div>
+                <div class="vt-step-b">
+                  <span class="vt-label">The circuit</span>
+                  <div class="vt-unit-row"><input class="input" id="lr-vs" type="number" min="0.5" max="60" step="0.1" value="5" inputmode="decimal" aria-label="Supply voltage (V)"><span class="vt-unit mono">Vs V</span></div>
+                  <div class="vt-unit-row"><input class="input" id="lr-vf" type="number" min="1" max="12" step="0.05" value="2" inputmode="decimal" aria-label="LED forward voltage (V)"><span class="vt-unit mono">Vf V</span></div>
+                  <div class="vt-unit-row"><input class="input" id="lr-i" type="number" min="0.1" max="50" step="0.5" value="10" inputmode="decimal" aria-label="Target current (mA)"><span class="vt-unit mono">I mA</span></div>
+                </div>
+              </li>
+              <li class="vt-step">
+                <div class="vt-step-n mono">2</div>
+                <div class="vt-step-b">
+                  <span class="vt-label" id="lr-color-label">LED colour (fills Vf)</span>
+                  <div class="jn-chips" role="group" aria-labelledby="lr-color-label">
+                    <button class="chip chip-filter" type="button" data-vf="1.8">IR</button>
+                    <button class="chip chip-filter" type="button" data-vf="2.0">Red</button>
+                    <button class="chip chip-filter" type="button" data-vf="2.1">Amber</button>
+                    <button class="chip chip-filter" type="button" data-vf="2.2">Yellow</button>
+                    <button class="chip chip-filter" type="button" data-vf="2.9">Green</button>
+                    <button class="chip chip-filter" type="button" data-vf="3.2">Blue</button>
+                    <button class="chip chip-filter" type="button" data-vf="3.2">White</button>
+                    <button class="chip chip-filter" type="button" data-vf="3.5">UV</button>
+                  </div>
+                  <p class="help">Typical Vf at the working point — your datasheet wins if it disagrees.</p>
+                </div>
+              </li>
+              <li class="vt-step">
+                <div class="vt-step-n mono">3</div>
+                <div class="vt-step-b">
+                  <span class="vt-label">Result + copy</span>
+                  <p class="vt-result mono" id="lr-warn"></p>
+                  <p class="vt-result mono" id="lr-result"></p>
+                  <button class="btn btn-soft btn-s" id="lr-copy" type="button">Copy result</button>
+                </div>
+              </li>
+            </ol>
+          </aside>
+        </div>
+
+        <div class="vt-note" role="note">
+          <strong>One resistor, one LED, one loop.</strong> R = (Vs − Vf) / I, then round <em>up</em> to the next E24 value — rounding down overdrives the LED. The actual current lands a little under target; that's the safety margin working. For strings, Vf is the sum of the LEDs in series.
+        </div>
+
+        <aside class="vt-chat" aria-label="Example agent conversation">
+          <p class="prompt-cta-label mono vt-ask">Ask the agent instead</p>
+          <div class="vt-chat-thread">
+            <p class="vt-msg vt-msg-user">power a green status LED from the 3.3 V rail at 5 mA</p>
+            <p class="vt-msg vt-msg-agent">Green Vf ≈ 2.9 V → 0.4 V across the resistor → 80 Ω, so the stock answer is 82 Ω E24 at ~4.9 mA and 2 mW — any 0402 package survives. Place it and I'll flag it in the checks.</p>
+          </div>
+          <a class="btn btn-primary btn-s" href="/app/new?prompt=Power%20a%20green%20status%20LED%20from%20the%203.3%20V%20rail%20at%205%20mA" data-studio-link data-barba-prevent data-track="tool_prompt">Continue in the studio →</a>
+        </aside>
+
+        <section class="art-sec art-faq" style="margin-top:var(--space-10,40px)">
+          <h2 class="vt-faq-h">LED resistor questions</h2>
+          <div class="accordion">
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>Why round up instead of nearest?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><p>Rounding down buys more current than you asked for — maybe fine, maybe the LED's maximum. The up-round is the smallest resistor that still keeps the current at or under target, which is what "safe" means here.</p></div></div>
+            </div>
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>Can one resistor drive several LEDs?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><p>In series, yes — add the Vf values, keep the same current. In parallel, no: Vf mismatch sends the current unevenly and one LED hogs it. Give each parallel branch its own resistor.</p></div></div>
+            </div>
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>What if Vs is barely above Vf?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><p>The resistor stops regulating — small Vs changes become big current changes. Leave at least a few hundred millivolts of headroom, or use a proper constant-current driver.</p></div></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+    </main>
+  </div>
+
+  <div data-chrome="bottom"></div>
+</body>
+</html>

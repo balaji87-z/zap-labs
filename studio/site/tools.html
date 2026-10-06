@@ -7,12 +7,12 @@
   <script>(function(){try{var t=localStorage.getItem('zs-theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'day';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='night'?'#1C1815':'#FBF7F2';}catch(e){}})();</script>
   <meta name="color-scheme" content="light dark">
   <title>Tools · ZapLabs Studio</title>
-  <meta name="description" content="Bench-side calculators for bring-up: trace width (current vs copper), voltage dividers with E-series snap — animated schematics that update as you type. Decoder, LED-resistor, converter and Ohm's wheel ship later.">
+  <meta name="description" content="Bench-side calculators for bring-up: trace width, voltage dividers, resistor colour codes, LED resistors, unit conversion and Ohm's wheel — animated schematics that update as you type.">
   <link rel="canonical" href="https://studio.zaplabs.me/tools.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="ZapLabs Studio">
   <meta property="og:title" content="Tools · ZapLabs Studio">
-  <meta property="og:description" content="Bench-side calculators: trace width and voltage divider, with animated schematics.">
+  <meta property="og:description" content="Bench-side calculators: trace width, divider, colour codes, LED resistors, units and Ohm's wheel.">
   <meta property="og:url" content="https://studio.zaplabs.me/tools.html">
   <meta name="twitter:card" content="summary">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -42,7 +42,7 @@
       <div class="wrap jn-hero">
         <span class="silk" data-scramble>Tools · of the bench</span>
         <h1 data-split>Numbers board-side <em class="em">instants</em>.</h1>
-        <p class="body-l" style="color:var(--text-2);max-width:58ch;margin:0">The two calculations you actually run when a design starts moving: how wide a trace has to be, and how two resistors make a reading. Animated, unit-safe, and honest about what an online calculator can't promise.</p>
+        <p class="body-l" style="color:var(--text-2);max-width:58ch;margin:0">The calculations you actually run when a design starts moving: how wide a trace has to be, how two resistors make a reading, what that banded resistor says, how small an LED's resistor can be — plus the unit wheel. Animated, unit-safe, and honest about what an online calculator can't promise.</p>
       </div>
 
       <div class="wrap">
@@ -81,29 +81,101 @@
               <span class="vt-go mono">Open the calculator →</span>
             </span>
           </a>
+          <a class="vt-card" href="/tools/resistor-color.html" data-track="tools_resistor_color">
+            <span class="vt-thumb" aria-hidden="true">
+              <svg viewBox="0 0 240 120">
+                <path class="rc-leads" d="M24,60 H52 M188,60 H216" stroke-width="3" />
+                <rect x="52" y="38" width="136" height="44" rx="22" class="rc-body" />
+                <rect x="66" y="38" width="10" height="44" fill="#7A4A21" />
+                <rect x="82" y="38" width="10" height="44" fill="#1A1A1A" />
+                <rect x="98" y="38" width="10" height="44" fill="#C43A31" />
+                <rect x="130" y="38" width="10" height="44" fill="#C9A227" />
+                <text class="vt-txt mono" x="120" y="104" text-anchor="middle">bands → Ω</text>
+              </svg>
+            </span>
+            <span class="vt-body">
+              <span class="vt-name">Resistor colour decoder</span>
+              <span class="vt-desc">Bands → value, tolerance and tempco, with the band diagram painted exactly as you pick. 4, 5 and 6-band.</span>
+              <span class="vt-go mono">Open the calculator →</span>
+            </span>
+          </a>
+          <a class="vt-card" href="/tools/led-resistor.html" data-track="tools_led">
+            <span class="vt-thumb" aria-hidden="true">
+              <svg viewBox="0 0 240 120">
+                <path class="motif-line" d="M60,16 V30" stroke-width="2" />
+                <rect x="50" y="30" width="20" height="30" rx="3" fill="none" class="motif-line" stroke-width="2" />
+                <path class="motif-line" d="M60,60 V74" stroke-width="2" />
+                <path d="M50,74 L70,74 L60,90 Z" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="2" />
+                <path d="M70,74 V90" stroke="var(--accent)" stroke-width="2.4" />
+                <path class="motif-line" d="M60,90 V100 M52,100 H68 M55,105 H65" stroke-width="2" />
+                <path d="M76,68 L86,58 M44,68 L34,58 M78,80 L92,80" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" />
+                <text class="vt-txt mono" x="150" y="62">R = (Vs−Vf)/I</text>
+              </svg>
+            </span>
+            <span class="vt-body">
+              <span class="vt-name">LED resistor</span>
+              <span class="vt-desc">Forward voltage + target current → the smallest standard resistor that keeps it safe, E24-rounded up.</span>
+              <span class="vt-go mono">Open the calculator →</span>
+            </span>
+          </a>
+          <a class="vt-card" href="/tools/unit-converter.html" data-track="tools_converter">
+            <span class="vt-thumb" aria-hidden="true">
+              <svg viewBox="0 0 240 120">
+                <path class="motif-line" d="M60,44 H180" stroke-width="2" />
+                <path class="motif-line" d="M60,44 l10,-7 M60,44 l10,7 M180,44 l-10,-7 M180,44 l-10,7" stroke-width="2" />
+                <text class="vt-txt mono" x="120" y="34" text-anchor="middle">mm ↔ mil</text>
+                <path class="motif-line" d="M60,80 H180" stroke-width="2" />
+                <path class="motif-line" d="M60,80 l10,-7 M60,80 l10,7 M180,80 l-10,-7 M180,80 l-10,7" stroke-width="2" />
+                <text class="vt-txt mono" x="120" y="70" text-anchor="middle">mW ↔ dBm</text>
+                <text class="vt-txt mono" x="120" y="106" text-anchor="middle">five families, both ways</text>
+              </svg>
+            </span>
+            <span class="vt-body">
+              <span class="vt-name">Unit converter</span>
+              <span class="vt-desc">mm↔mil, Ω↔kΩ↔MΩ, V↔mV, A↔mA, W↔mW↔dBm — type in either field, the other follows.</span>
+              <span class="vt-go mono">Open the calculator →</span>
+            </span>
+          </a>
+          <a class="vt-card" href="/tools/ohms-wheel.html" data-track="tools_ohms">
+            <span class="vt-thumb" aria-hidden="true">
+              <svg viewBox="0 0 240 120">
+                <circle cx="120" cy="58" r="34" fill="none" class="motif-line" stroke-width="2" />
+                <text class="vt-txt mono" x="120" y="46" text-anchor="middle">V</text>
+                <text class="vt-txt mono" x="146" y="66" text-anchor="middle">I</text>
+                <text class="vt-txt mono" x="94" y="66" text-anchor="middle">R</text>
+                <text class="vt-txt mono" x="120" y="88" text-anchor="middle">P</text>
+                <text class="vt-txt mono" x="120" y="112" text-anchor="middle">any two → the rest</text>
+              </svg>
+            </span>
+            <span class="vt-body">
+              <span class="vt-name">Ohm's wheel</span>
+              <span class="vt-desc">Type any two of V, I, R, P — the other two land live, with the formula the wheel used shown.</span>
+              <span class="vt-go mono">Open the calculator →</span>
+            </span>
+          </a>
         </div>
 
-        <h2 class="vt-later">Further down the bench</h2>
+        <h2 class="vt-later">More coming</h2>
         <div class="vt-grid vt-grid-later">
           <div class="vt-card vt-later-card" aria-disabled="true">
             <span class="vt-badge mono">Ships later</span>
-            <span class="vt-name">Resistor colour decoder</span>
-            <span class="vt-desc">Bands → value, tolerance and tempco, with the band diagram drawn as you pick.</span>
+            <span class="vt-name">RC time constant</span>
+            <span class="vt-desc">R × C → the charge curve, with the 63%/37% marks drawn where they belong.</span>
           </div>
           <div class="vt-card vt-later-card" aria-disabled="true">
             <span class="vt-badge mono">Ships later</span>
-            <span class="vt-name">LED resistor</span>
-            <span class="vt-desc">Forward voltage + target current → the smallest standard resistor that keeps it safe.</span>
+            <span class="vt-name">555 timer</span>
+            <span class="vt-desc">Astable and monostable periods from your R's and C, with the duty-cycle warning.</span>
           </div>
           <div class="vt-card vt-later-card" aria-disabled="true">
             <span class="vt-badge mono">Ships later</span>
-            <span class="vt-name">Unit converter</span>
-            <span class="vt-desc">mm↔mil, Ω↔kΩ, mW↔dBm — with the field office memory of which one YOU last used.</span>
+            <span class="vt-name">Buck converter</span>
+            <span class="vt-desc">Duty cycle, ripple and inductor choice for the everyday step-down.</span>
           </div>
           <div class="vt-card vt-later-card" aria-disabled="true">
             <span class="vt-badge mono">Ships later</span>
-            <span class="vt-name">Ohm's wheel</span>
-            <span class="vt-desc">Any two of V, I, R, P — four quadrants, twelve formulas, zero fear.</span>
+            <span class="vt-name">Battery life</span>
+            <span class="vt-desc">Capacity, average draw and the honest multiplier the datasheet hides.</span>
           </div>
         </div>
       </div>

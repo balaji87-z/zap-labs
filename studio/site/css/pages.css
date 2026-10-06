@@ -665,6 +665,18 @@ a.vt-card:hover { border-color: var(--border-strong); box-shadow: var(--e1); tra
 .vt-ask { margin: 0; }
 .vt-faq-h { margin-bottom: var(--space-4); }
 
+/* ── P6 tools — resistor decoder ── */
+.rc-body { fill: var(--surface); stroke: var(--border-strong); stroke-width: 1.5; }
+.rc-leads { stroke: var(--text-3, #8A7F74); stroke-linecap: round; }
+.rc-band { stroke: var(--surface); stroke-width: .6; transition: opacity var(--dur-fast) var(--ease-out); }
+.rc-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1px solid rgba(0,0,0,.25); margin-right: 4px; vertical-align: -1px; }
+
+/* ── P6 tools — LED + Ohm's wheel ── */
+.lr-led { fill: var(--accent-soft); stroke: var(--accent); }
+.ow-ring { fill: none; stroke: var(--border-strong); stroke-width: 1.5; }
+.ow-q { font-size: 26px; font-weight: 700; fill: var(--text-3); transition: fill var(--dur-fast), opacity var(--dur-fast); }
+.ow-q.ow-on { fill: var(--accent); }
+
 /* animated trace preview */
 .vt-trace { stroke: var(--pcb-top-copper); stroke-width: 8; }
 .vt-trace-glow { }

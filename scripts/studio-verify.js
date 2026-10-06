@@ -146,6 +146,20 @@ function fetchHost(pathname, host, opts = {}) {
       `${r14.status}/${r15.status}`);
     const r16 = await fetchHost('/tools.html', MAIN);
     check('tools: range host → 404 (isolation)', r16.status === 404, `${r16.status}`);
+    // P6 bench completion: four more calculators, same hooks.
+    const t1 = await fetchHost('/tools/resistor-color.html', STUDIO);
+    const t2 = await fetchHost('/tools/led-resistor.html', STUDIO);
+    const t3 = await fetchHost('/tools/unit-converter.html', STUDIO);
+    const t4 = await fetchHost('/tools/ohms-wheel.html', STUDIO);
+    check('tools: P6 calculators → 200 + page hooks', t1.status === 200 && t2.status === 200 && t3.status === 200 && t4.status === 200
+      && t1.body.includes('data-page="resistor-color"') && t2.body.includes('data-page="led-resistor"')
+      && t3.body.includes('data-page="unit-converter"') && t4.body.includes('data-page="ohms-wheel"'),
+      `${t1.status}/${t2.status}/${t3.status}/${t4.status}`);
+    check('tools: hub lists six calculators', (() => {
+      const hits = ['trace-width.html', 'voltage-divider.html', 'resistor-color.html', 'led-resistor.html', 'unit-converter.html', 'ohms-wheel.html']
+        .filter((s) => r13.body.includes(s)).length;
+      return hits === 6;
+    })(), `${['trace-width', 'voltage-divider', 'resistor-color', 'led-resistor', 'unit-converter', 'ohms-wheel'].filter((s) => r13.body.includes(s + '.html')).length}/6`);
     // P5f docs: hub (pretty + .html) and both guides are public on the studio
     // host; the range still 404s. Articles reuse the generic article module.
     const r17 = await fetchHost('/docs', STUDIO);

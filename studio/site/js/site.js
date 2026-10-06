@@ -109,6 +109,10 @@ const PAGE_MODULES = {
   article: () => import('./pages/article.js'),
   'trace-width': () => import('./pages/trace-width.js'),
   'voltage-divider': () => import('./pages/voltage-divider.js'),
+  'resistor-color': () => import('./pages/resistor-color.js'),
+  'led-resistor': () => import('./pages/led-resistor.js'),
+  'unit-converter': () => import('./pages/unit-converter.js'),
+  'ohms-wheel': () => import('./pages/ohms-wheel.js'),
 };
 
 function initMotionIn(root) {

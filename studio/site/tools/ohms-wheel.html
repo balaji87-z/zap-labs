@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FBF7F2">
+  <script>(function(){try{var t=localStorage.getItem('zs-theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'day';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='night'?'#1C1815':'#FBF7F2';}catch(e){}})();</script>
+  <meta name="color-scheme" content="light dark">
+  <title>Ohm's wheel · ZapLabs Studio Tools</title>
+  <meta name="description" content="Any two of V, I, R, P — the other two land live, with the formula the wheel used.">
+  <link rel="canonical" href="https://studio.zaplabs.me/tools/ohms-wheel.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ZapLabs Studio">
+  <meta property="og:title" content="Ohm's wheel · ZapLabs Studio">
+  <meta property="og:description" content="Any two of V, I, R, P — four quadrants, twelve formulas, zero fear.">
+  <meta property="og:url" content="https://studio.zaplabs.me/tools/ohms-wheel.html">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/fraunces-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/dm-sans-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/chrome.css">
+  <link rel="stylesheet" href="/css/pages.css">
+  <script type="importmap">{ "imports": { "lenis": "/vendor/lenis.mjs", "@barba/core": "/vendor/barba-core.mjs", "@barba/prefetch": "/vendor/barba-prefetch.mjs", "split-type": "/vendor/split-type.mjs", "motion/mini": "/vendor/motion-mini.mjs" } }</script>
+  <script src="/vendor/gsap.min.js"></script>
+  <script src="/vendor/Flip.min.js" defer></script>
+  <script src="/js/chrome.js" defer></script>
+  <script type="module" src="/js/site.js"></script>
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"WebApplication","name":"Ohm's wheel","applicationCategory":"EngineeringApplication","operatingSystem":"Web","url":"https://studio.zaplabs.me/tools/ohms-wheel.html","isPartOf":{"@type":"WebSite","name":"ZapLabs Studio","url":"https://studio.zaplabs.me/"}}
+  </script>
+</head>
+<body data-nav="tools">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="progress-ribbon" id="progress-ribbon" aria-hidden="true"></div>
+
+  <div data-chrome="top"></div>
+
+  <div data-barba="wrapper">
+    <main id="main" tabindex="-1" data-barba="container" data-barba-namespace="ohms-wheel" data-page="ohms-wheel">
+
+      <div class="wrap pv-page">
+        <nav class="pv-crumbs" aria-label="Breadcrumb">
+          <a href="/tools.html">Tools</a>
+          <span aria-hidden="true">/</span>
+          <span class="mono">Ohm's wheel</span>
+        </nav>
+
+        <header class="pv-head">
+          <div class="pv-head-main">
+            <span class="silk">Calculator · any two will do</span>
+            <h1>Two knowns, two answers.</h1>
+            <p class="body-l" style="color:var(--text-2);max-width:64ch;margin:0">Type any two of voltage, current, resistance and power — the wheel fills in the rest and shows which formula it used, so the answer never arrives on faith.</p>
+          </div>
+        </header>
+
+        <div class="vt-stage">
+          <section class="vt-canvas-card" aria-label="Ohm's wheel diagram">
+            <svg id="ow-svg" viewBox="0 0 640 240" role="img" aria-label="Ohm's wheel">
+              <rect x="8" y="8" width="624" height="224" rx="14" fill="none" class="pv-gridline"/>
+              <circle cx="320" cy="120" r="78" class="ow-ring"/>
+              <text class="ow-q mono" id="ow-qv" x="320" y="92" text-anchor="middle">V</text>
+              <text class="ow-q mono" id="ow-qi" x="392" y="140" text-anchor="middle">I</text>
+              <text class="ow-q mono" id="ow-qr" x="248" y="140" text-anchor="middle">R</text>
+              <text class="ow-q mono" id="ow-qp" x="320" y="182" text-anchor="middle">P</text>
+              <text class="vt-svg-label mono" id="ow-used" x="320" y="52" text-anchor="middle">V = I · R</text>
+              <text class="vt-svg-label mono" id="ow-given" x="320" y="216" text-anchor="middle" fill="var(--text-3)">known: I, R</text>
+            </svg>
+            <div class="vt-outputs" aria-live="polite" aria-atomic="true">
+              <span class="chip c-chip-sm mono">V: <b id="ow-out-v">—</b></span>
+              <span class="chip c-chip-sm mono">I: <b id="ow-out-i">—</b></span>
+              <span class="chip c-chip-sm mono">R: <b id="ow-out-r">—</b></span>
+              <span class="chip c-chip-sm mono">P: <b id="ow-out-p">—</b></span>
+            </div>
+          </section>
+
+          <aside class="vt-panel" aria-label="Inputs and result">
+            <ol class="vt-steps">
+              <li class="vt-step">
+                <div class="vt-step-n mono">1</div>
+                <div class="vt-step-b">
+                  <span class="vt-label">Fill any two</span>
+                  <div class="vt-unit-row"><input class="input" id="ow-v" type="number" min="0" step="any" placeholder="—" inputmode="decimal" aria-label="Voltage (V)"><span class="vt-unit mono">V</span></div>
+                  <div class="vt-unit-row"><input class="input" id="ow-i" type="number" min="0" step="any" value="0.02" inputmode="decimal" aria-label="Current (A)"><span class="vt-unit mono">A</span></div>
+                  <div class="vt-unit-row"><input class="input" id="ow-r" type="number" min="0" step="any" value="150" inputmode="decimal" aria-label="Resistance (Ω)"><span class="vt-unit mono">Ω</span></div>
+                  <div class="vt-unit-row"><input class="input" id="ow-p" type="number" min="0" step="any" placeholder="—" inputmode="decimal" aria-label="Power (W)"><span class="vt-unit mono">W</span></div>
+                  <p class="help">Leave exactly two empty — they're the answers. Type a third and the oldest one steps aside.</p>
+                </div>
+              </li>
+              <li class="vt-step">
+                <div class="vt-step-n mono">2</div>
+                <div class="vt-step-b">
+                  <span class="vt-label">Result + copy</span>
+                  <p class="vt-result mono" id="ow-warn"></p>
+                  <p class="vt-result mono" id="ow-result"></p>
+                  <button class="btn btn-soft btn-s" id="ow-copy" type="button">Copy result</button>
+                </div>
+              </li>
+            </ol>
+          </aside>
+        </div>
+
+        <div class="vt-note" role="note">
+          <strong>The wheel is four formulas wearing one coat.</strong> V = IR, P = VI, and their rearrangements — every entry here is derived from those, so a 20 mA LED at 3 V and a 150 Ω resistor always agree with each other. Power in the <em>resistor</em> is I²R; power in the LED is Vf·I — the wheel gives both when you ask for the pair.
+        </div>
+
+        <aside class="vt-chat" aria-label="Example agent conversation">
+          <p class="prompt-cta-label mono vt-ask">Ask the agent instead</p>
+          <div class="vt-chat-thread">
+            <p class="vt-msg vt-msg-user">what current does a 150 Ω resistor pull from 3.3 V?</p>
+            <p class="vt-msg vt-msg-agent">I = V/R = 22 mA, and the resistor burns P = V²/R ≈ 72.6 mW — fine for any package. Want it as an LED dropper or a load?</p>
+          </div>
+          <a class="btn btn-primary btn-s" href="/app/new?prompt=Check%20the%20current%20and%20power%20for%20a%20150%20Ohm%20resistor%20on%203.3%20V" data-studio-link data-barba-prevent data-track="tool_prompt">Continue in the studio →</a>
+        </aside>
+
+        <section class="art-sec art-faq" style="margin-top:var(--space-10,40px)">
+          <h2 class="vt-faq-h">Wheel questions</h2>
+          <div class="accordion">
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>Why only two inputs?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><p>Because only two are independent. A third typed value either agrees (redundant) or disagrees (contradiction) — the wheel refuses to guess which one you meant, so the oldest input yields.</p></div></div>
+            </div>
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>Is this valid for AC?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><p>For resistive loads with RMS values, yes. Reactance (L, C) needs impedance phasors — this wheel stays honestly DC.</p></div></div>
+            </div>
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>Which power does it report?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><p>Total loop power, P = V·I. When your two knowns are I and R, that's the resistor's I²R — exactly what a datasheet wattage rating is about.</p></div></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+    </main>
+  </div>
+
+  <div data-chrome="bottom"></div>
+</body>
+</html>

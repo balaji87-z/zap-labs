@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FBF7F2">
+  <script>(function(){try{var t=localStorage.getItem('zs-theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'day';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='night'?'#1C1815':'#FBF7F2';}catch(e){}})();</script>
+  <meta name="color-scheme" content="light dark">
+  <title>Unit converter · ZapLabs Studio Tools</title>
+  <meta name="description" content="mm↔mil, Ω↔kΩ↔MΩ, V↔mV, A↔mA, W↔mW↔dBm — bench units converted both ways, live.">
+  <link rel="canonical" href="https://studio.zaplabs.me/tools/unit-converter.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ZapLabs Studio">
+  <meta property="og:title" content="Unit converter · ZapLabs Studio">
+  <meta property="og:description" content="mm↔mil, Ω↔kΩ, mW↔dBm — the bench units, both ways, live.">
+  <meta property="og:url" content="https://studio.zaplabs.me/tools/unit-converter.html">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/fraunces-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/dm-sans-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/chrome.css">
+  <link rel="stylesheet" href="/css/pages.css">
+  <script type="importmap">{ "imports": { "lenis": "/vendor/lenis.mjs", "@barba/core": "/vendor/barba-core.mjs", "@barba/prefetch": "/vendor/barba-prefetch.mjs", "split-type": "/vendor/split-type.mjs", "motion/mini": "/vendor/motion-mini.mjs" } }</script>
+  <script src="/vendor/gsap.min.js"></script>
+  <script src="/vendor/Flip.min.js" defer></script>
+  <script src="/js/chrome.js" defer></script>
+  <script type="module" src="/js/site.js"></script>
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"WebApplication","name":"Unit converter","applicationCategory":"EngineeringApplication","operatingSystem":"Web","url":"https://studio.zaplabs.me/tools/unit-converter.html","isPartOf":{"@type":"WebSite","name":"ZapLabs Studio","url":"https://studio.zaplabs.me/"}}
+  </script>
+</head>
+<body data-nav="tools">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="progress-ribbon" id="progress-ribbon" aria-hidden="true"></div>
+
+  <div data-chrome="top"></div>
+
+  <div data-barba="wrapper">
+    <main id="main" tabindex="-1" data-barba="container" data-barba-namespace="unit-converter" data-page="unit-converter">
+
+      <div class="wrap pv-page">
+        <nav class="pv-crumbs" aria-label="Breadcrumb">
+          <a href="/tools.html">Tools</a>
+          <span aria-hidden="true">/</span>
+          <span class="mono">Unit converter</span>
+        </nav>
+
+        <header class="pv-head">
+          <div class="pv-head-main">
+            <span class="silk">Calculator · speak both languages</span>
+            <h1>Every unit, both directions.</h1>
+            <p class="body-l" style="color:var(--text-2);max-width:64ch;margin:0">The conversions the bench actually runs — lengths, resistance, voltage, current, power with dBm — typed in either field, answered live.</p>
+          </div>
+        </header>
+
+        <div class="vt-stage">
+          <section class="vt-canvas-card" aria-label="Conversion wheel">
+            <svg id="uc-svg" viewBox="0 0 640 240" role="img" aria-label="Conversion illustration">
+              <rect x="8" y="8" width="624" height="224" rx="14" fill="none" class="pv-gridline"/>
+              <text class="vt-svg-label mono" id="uc-lab" x="320" y="66" text-anchor="middle">1.000 mm</text>
+              <path class="motif-line" d="M250,86 H390" stroke-width="2"/>
+              <path class="motif-line" d="M250,86 l12,-8 M250,86 l12,8 M390,86 l-12,-8 M390,86 l-12,8" stroke-width="2"/>
+              <text class="vt-svg-label mono" id="uc-rab" x="320" y="126" text-anchor="middle">39.37 mil</text>
+              <path id="uc-scale" class="motif-trace" d="M200,170 C280,150 360,190 440,170" fill="none" stroke-width="4"/>
+              <text class="vt-svg-label mono" x="320" y="212" text-anchor="middle" fill="var(--text-3)">type in either box — the arrow stays honest</text>
+            </svg>
+            <div class="vt-outputs" aria-live="polite" aria-atomic="true">
+              <span class="chip c-chip-sm mono" id="uc-chip-a">A: —</span>
+              <span class="chip c-chip-sm mono" id="uc-chip-b">B: —</span>
+              <span class="chip c-chip-sm mono" id="uc-chip-f">×1</span>
+            </div>
+          </section>
+
+          <aside class="vt-panel" aria-label="Converter inputs">
+            <ol class="vt-steps">
+              <li class="vt-step">
+                <div class="vt-step-n mono">1</div>
+                <div class="vt-step-b">
+                  <span class="vt-label" id="uc-cat-label">Category</span>
+                  <div class="seg" role="group" aria-labelledby="uc-cat-label">
+                    <button class="seg-btn active" data-cat="length" type="button">Length</button>
+                    <button class="seg-btn" data-cat="res" type="button">Resistance</button>
+                    <button class="seg-btn" data-cat="volt" type="button">Voltage</button>
+                    <button class="seg-btn" data-cat="curr" type="button">Current</button>
+                    <button class="seg-btn" data-cat="power" type="button">Power</button>
+                  </div>
+                </div>
+              </li>
+              <li class="vt-step">
+                <div class="vt-step-n mono">2</div>
+                <div class="vt-step-b">
+                  <span class="vt-label">The two fields</span>
+                  <div class="vt-unit-row">
+                    <input class="input" id="uc-a" type="number" step="any" value="1" inputmode="decimal" aria-label="Value in unit A">
+                    <span class="vt-unit mono" id="uc-a-unit">mm</span>
+                  </div>
+                  <div class="vt-unit-row">
+                    <input class="input" id="uc-b" type="number" step="any" value="39.37" inputmode="decimal" aria-label="Value in unit B">
+                    <span class="vt-unit mono" id="uc-b-unit">mil</span>
+                  </div>
+                  <p class="help">Edit either side; the other follows. Units switch per category below.</p>
+                </div>
+              </li>
+              <li class="vt-step">
+                <div class="vt-step-n mono">3</div>
+                <div class="vt-step-b">
+                  <span class="vt-label" id="uc-pair-label">Pair (length)</span>
+                  <div class="jn-chips" role="group" aria-labelledby="uc-pair-label" id="uc-pairs"></div>
+                </div>
+              </li>
+              <li class="vt-step">
+                <div class="vt-step-n mono">4</div>
+                <div class="vt-step-b">
+                  <span class="vt-label">Result + copy</span>
+                  <p class="vt-result mono" id="uc-result"></p>
+                  <button class="btn btn-soft btn-s" id="uc-copy" type="button">Copy result</button>
+                </div>
+              </li>
+            </ol>
+          </aside>
+        </div>
+
+        <div class="vt-note" role="note">
+          <strong>dBm is referenced to 1 mW</strong> in a 50 Ω system for RF work — the math here is the pure power ratio, so a 0 dBm sine is 1 mW whatever the impedance. Length uses 1 mil = 25.4 µm exactly; everything else is plain SI prefixes.
+        </div>
+
+        <aside class="vt-chat" aria-label="Example agent conversation">
+          <p class="prompt-cta-label mono vt-ask">Ask the agent instead</p>
+          <div class="vt-chat-thread">
+            <p class="vt-msg vt-msg-user">my fab quotes 3 mil clearance — is that the 0.25 mm in my rules?</p>
+            <p class="vt-msg vt-msg-agent">3 mil = 0.0762 mm, so your 0.25 mm rule is ~9.8 mil — five times more conservative. Loosen it in the design rules and the router will thank you.</p>
+          </div>
+          <a class="btn btn-primary btn-s" href="/app/new?prompt=Set%20clearance%20rules%20to%203%20mil%20and%20re-route" data-studio-link data-barba-prevent data-track="tool_prompt">Continue in the studio →</a>
+        </aside>
+
+        <section class="art-sec art-faq" style="margin-top:var(--space-10,40px)">
+          <h2 class="vt-faq-h">Converter questions</h2>
+          <div class="accordion">
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>Why dBm instead of watts?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><p>RF chains span orders of magnitude, and gains/losses in dB simply add along the chain. 0 dBm = 1 mW; every −3 dB halves the power.</p></div></div>
+            </div>
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>Is a mil the same as an angular minute?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><p>Not here — a PCB mil is a milli-inch (25.4 µm exactly). The angular mil is a gunnery unit; it never appears on a fab drawing.</p></div></div>
+            </div>
+            <div class="accordion-item">
+              <button class="accordion-trigger" type="button" aria-expanded="false"><span>Does the converter round?</span><span class="chev-plus" aria-hidden="true"></span></button>
+              <div class="accordion-panel"><div><p>Only for display — six significant digits, and the copy button writes the same strings you see. The internal math is plain IEEE double.</p></div></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+    </main>
+  </div>
+
+  <div data-chrome="bottom"></div>
+</body>
+</html>
