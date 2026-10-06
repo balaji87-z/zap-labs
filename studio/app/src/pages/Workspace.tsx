@@ -398,6 +398,31 @@ export default function Workspace({ id }: { id: string }) {
   const comps = Array.isArray(project?.design?.components) ? project!.design.components.length : 0;
   const nets = Array.isArray(project?.design?.nets) ? project!.design.nets.length : 0;
 
+  // P6: Share — the public link for a published board, with copy + deep links.
+  const shareUrl = project?.visibility === 'public'
+    ? `${location.origin}/projects/${project.id}`
+    : '';
+  const copyShare = async () => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(shareUrl);
+      } else {
+        // http/dev contexts: hidden-textarea fallback
+        const ta = document.createElement('textarea');
+        ta.value = shareUrl;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      toast('Link copied — anyone with it can view and fork');
+    } catch {
+      toast('Copy failed — select the address bar instead', 'error');
+    }
+  };
+
   let statusText = 'Ready';
   if (saveState === 'saving') statusText = 'Saving…';
   else if (saveState === 'saved') statusText = `Saved · rev ${project?.revision ?? '—'}`;
@@ -417,14 +442,15 @@ export default function Workspace({ id }: { id: string }) {
   const projectItems = [
     { key: 'undo', label: 'Undo', hint: '⌘Z', disabled: true },
     { key: 'redo', label: 'Redo', hint: '⇧⌘Z', disabled: true },
-    { key: 'history', label: 'Version history…', hint: 'ships P6', disabled: true },
-    { key: 'export', label: 'Export…', hint: 'ships P6', disabled: true },
+    { key: 'history', label: 'Version history…', hint: 'ships later', disabled: true },
+    { key: 'export', label: 'Export…', hint: 'ships later', disabled: true },
     { key: 'rename', label: 'Rename…', onPick: startRename, disabled: small, hint: small ? 'read-only' : 'F2' },
     { key: 'dup', label: 'Duplicate', onPick: () => { void duplicate(); }, disabled: small, hint: small ? 'read-only' : '' },
     { key: 'publish', label: project?.visibility === 'public' ? 'Unpublish from gallery' : 'Publish to gallery', hint: project?.visibility === 'public' ? 'live' : '', onPick: () => { void togglePublish(); }, disabled: small || publishing },
-    { key: 'settings', label: 'Settings…', hint: 'ships P6', disabled: true },
+    { key: 'share', label: shareUrl ? 'Copy public link' : 'Publish to share', hint: shareUrl ? 'copies the board link' : 'share needs publish', disabled: !shareUrl, onPick: () => { void copyShare(); } },
+    { key: 'settings', label: 'Settings…', hint: 'ships later', disabled: true },
     { key: 'keys', label: 'Keyboard shortcuts…', hint: '?', onPick: () => setShowShortcuts(true) },
-    { key: 'help', label: 'Help', hint: 'docs ship P5', disabled: true },
+    { key: 'help', label: 'Help & docs', href: '/docs', hint: 'site' },
   ];
 
   return (
@@ -488,6 +514,10 @@ export default function Workspace({ id }: { id: string }) {
           <button className="view-tab" type="button" aria-selected="false" disabled title="Ships in P7">3D</button>
         </nav>
         <div className="topbar-right">
+          <a className="chip c-chip-sm ws-tools-chip ws-chip-optional" href="/tools" target="_blank" rel="noopener"
+            title="Bench calculators — trace width, divider, colour codes, LED, units, Ohm's wheel (opens in a new tab)">
+            Tools ↗
+          </a>
           <button type="button" className={`chip c-chip-sm ws-checks ws-chip-optional${checkCounts.error ? ' has-errors' : ''}`}
             title="Design checks — findings by severity"
             onClick={() => patchFrame({ panel: 'checks', rightRail: false })}>
@@ -497,7 +527,13 @@ export default function Workspace({ id }: { id: string }) {
             {agentPrompt ? 'Agent · queued' : 'Agent idle'}
           </span>
           <span className="chip chip-save" aria-live="polite" role="status">{statusText}</span>
-          <button className="btn btn-soft ws-share" type="button" disabled title="Sharing ships in P6">Share</button>
+          <button
+            className="btn btn-soft ws-share"
+            type="button"
+            disabled={!shareUrl}
+            title={shareUrl ? 'Copy the public link — view and fork' : 'Publish to the gallery first, then share the public link'}
+            onClick={() => { void copyShare(); }}
+          >Share</button>
           <span className="chip c-chip-sm ws-presence ws-chip-optional" title="Present: you">
             <span className="ws-presence-face" aria-hidden="true">{(user?.username || user?.email || '?').slice(0, 1).toUpperCase()}</span>
             1

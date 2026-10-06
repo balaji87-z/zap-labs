@@ -186,7 +186,9 @@ test('gate: STUDIO_REQUIRE_AUTH=0 opens the surface', async () => {
   const mw = factory({ resolveUserId: async () => null });
   const res = fakeRes();
   await mw(fakeReq('/missing-xyz'), res, () => {});
-  await new Promise((r) => setTimeout(r, 50));
+  // sendFile completes asynchronously — poll instead of a fixed sleep so the
+  // assertion can't race the fs callback under full-suite load.
+  for (let i = 0; i < 100 && !res.sent404; i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(res.statusCode, 404);
   assert.equal(res.sent404, true);
 });

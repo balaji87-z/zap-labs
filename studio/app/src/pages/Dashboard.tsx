@@ -190,6 +190,9 @@ export default function Dashboard({ initialPrompt }: { initialPrompt?: string })
             Search
             <kbd className="mono">⌘K</kbd>
           </button>
+          <a className="btn btn-soft" href="/tools" target="_blank" rel="noopener" title="Bench calculators — trace width, divider, colour codes, LED, units, Ohm's wheel">
+            Tools
+          </a>
           <button className="btn btn-primary" type="button" onClick={() => setLauncherOpen(true)}>New project</button>
           <OverflowMenu
             label="Account menu"
