@@ -105,6 +105,8 @@ const PAGE_MODULES = {
   contact: () => import('./pages/contact.js'),
   projects: () => import('./pages/projects.js'),
   project: () => import('./pages/project.js'),
+  journal: () => import('./pages/journal.js'),
+  article: () => import('./pages/article.js'),
 };
 
 function initMotionIn(root) {

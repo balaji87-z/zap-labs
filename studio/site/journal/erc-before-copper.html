@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FBF7F2">
+  <script>(function(){try{var t=localStorage.getItem('zs-theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'day';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='night'?'#1C1815':'#FBF7F2';}catch(e){}})();</script>
+  <meta name="color-scheme" content="light dark">
+  <title>ERC before copper: the checks that save a respin · ZapLabs Studio Journal</title>
+  <meta name="description" content="A ten-cent part on the wrong pin is a $200 respin and two weeks of waiting. The checks ZapLabs runs on every change — and how to read them without drowning in noise.">
+  <link rel="canonical" href="https://studio.zaplabs.me/journal/erc-before-copper.html">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="ZapLabs Studio">
+  <meta property="og:title" content="ERC before copper: the checks that save a respin">
+  <meta property="og:description" content="A ten-cent part on the wrong pin is a $200 respin and two weeks of waiting. The checks ZapLabs runs on every change — and how to read them without drowning in noise.">
+  <meta property="og:url" content="https://studio.zaplabs.me/journal/erc-before-copper.html">
+  <meta property="article:published_time" content="2026-09-28">
+  <meta property="article:section" content="Checks">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/fraunces-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/dm-sans-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/chrome.css">
+  <link rel="stylesheet" href="/css/pages.css">
+  <script type="importmap">{ "imports": { "lenis": "/vendor/lenis.mjs", "@barba/core": "/vendor/barba-core.mjs", "@barba/prefetch": "/vendor/barba-prefetch.mjs", "split-type": "/vendor/split-type.mjs", "motion/mini": "/vendor/motion-mini.mjs" } }</script>
+  <script src="/vendor/gsap.min.js"></script>
+  <script src="/vendor/Flip.min.js" defer></script>
+  <script src="/js/chrome.js" defer></script>
+  <script type="module" src="/js/site.js"></script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"ERC before copper: the checks that save a respin","description":"A ten-cent part on the wrong pin is a $200 respin and two weeks of waiting. The checks ZapLabs runs on every change — and how to read them without drowning in noise.","url":"https://studio.zaplabs.me/journal/erc-before-copper.html","datePublished":"2026-09-28","dateModified":"2026-09-28","author":{"@type":"Person","name":"Kavin Harish"},"publisher":{"@type":"Organization","name":"ZapLabs Studio","url":"https://studio.zaplabs.me/"},"about":"Checks"}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"When do the checks run?","acceptedAnswer":{"@type":"Answer","text":"On every save, automatically, plus once when a board first loads. There is no separate “run validation” button to forget."}},{"@type":"Question","name":"Do I have to fix every warning before exporting?","acceptedAnswer":{"@type":"Answer","text":"No — warnings are advisory. Errors gate the status chip, warnings inform. Every finding can be waived with a written reason, and the reason travels with the board."}},{"@type":"Question","name":"Are the checks electrical simulations?","acceptedAnswer":{"@type":"Answer","text":"No — they are deterministic rule checks over the netlist: connectivity, pin reuse, protection parts, protocol pairings. They catch structural mistakes instantly and never claim to replace SPICE."}}]}</script>
+</head>
+<body data-nav="journal">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="progress-ribbon" id="progress-ribbon" aria-hidden="true"></div>
+
+  <div data-chrome="top"></div>
+
+  <div data-barba="wrapper">
+    <main id="main" tabindex="-1" data-barba="container" data-barba-namespace="article" data-page="article">
+
+      <div class="wrap art-head">
+        <nav class="pv-crumbs" aria-label="Breadcrumb">
+          <a href="/journal.html">Journal</a>
+          <span aria-hidden="true">/</span>
+          <a href="/journal.html?cat=checks">Checks</a>
+        </nav>
+        <h1>ERC before copper: the checks that save a respin</h1>
+        <p class="body-l art-excerpt">A ten-cent part on the wrong pin is a $200 respin and two weeks of waiting. The checks ZapLabs runs on every change — and how to read them without drowning in noise.</p>
+        <div class="art-byline">
+          <span class="art-ava" aria-hidden="true">KH</span>
+          <span class="art-byline-text">
+            <strong>Kavin Harish</strong>
+            <span class="mono">September 28, 2026 · 5 min read · #checks</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="wrap art-grid">
+        <aside class="art-toc" aria-label="On this page">
+          <p class="art-toc-label mono">On this page</p>
+          <ol><li><a href="#why" data-toc="why">Cheap feedback, early</a></li><li><a href="#levels" data-toc="levels">Errors, warnings, and the noise budget</a></li><li><a href="#classic" data-toc="classic">The LED-without-resistor classic</a></li><li><a href="#waive" data-toc="waive">Waiving with a reason</a></li><li><a href="#try" data-toc="try">Try it on a real board</a></li></ol>
+        </aside>
+        <article class="art-col">
+          <figure class="art-hero" aria-hidden="true"><svg viewBox="0 0 720 260" class="motif" role="img" aria-label="Checks illustration" preserveAspectRatio="xMidYMid meet">
+    <path class="motif-trace" d="M8,78 H52 L64,66 H120 M120,66 H150" fill="none"/>
+    <g transform="translate(36 34) rotate(0) scale(0.55)"><path d="M-22,-15 H22 V15 H-22 Z" class="motif-line"/><path d="M-14,-6 H14 M-14,0 H14 M-14,6 H7" class="motif-line"/></g><g transform="translate(110 34) rotate(0) scale(0.62)"><path d="M-16,-15 H16 V15 H-16 Z" class="motif-line"/><path d="M-9,5 q4.5,-9 9,0 q4.5,9 9,0" class="motif-line"/></g><g transform="translate(176 30) rotate(0) scale(0.6)"><path d="M-26,0 H-8 M8,0 H26" class="motif-line"/><path d="M-8,-9 L8,0 L-8,9 Z" class="motif-fill"/><path d="M8,-9 V9" class="motif-line"/><path d="M-3,-12 L3,-18 M3,-10 L9,-16" class="motif-line"/></g><g transform="translate(168 70) rotate(0) scale(0.5)"><path d="M-28,-9 H28 V9 H-28 Z" class="motif-line"/><path d="M-38,0 H-28 M28,0 H38" class="motif-line"/></g>
+  </svg></figure>
+          <section class="art-sec" id="why">
+        <h2>Cheap feedback, early</h2>
+        <p>Fabrication is where mistakes get expensive. A missing ground, an LED with no series resistor, a controller pin shared by two nets — each of them is a five-second fix at the schematic stage and a scrapped board after copper. The validation pass exists to move every one of those findings to the moment they cost nothing.</p>
+        <p>Every save runs the checks automatically. You do not “request validation”; the Checks panel simply always describes the board on screen.</p>
+      </section>
+      <section class="art-sec" id="levels">
+        <h2>Errors, warnings, and the noise budget</h2>
+        <p>Three severities, and they mean specific things:</p>
+        <ul class="art-list"><li><strong>Error</strong> — the board will very likely not work as drawn. Example: a controller pin appearing on two different nets (short risk).</li><li><strong>Warning</strong> — it can work, but you are relying on luck or an external guarantee. Example: an LED directly on a controller pin with no current-limiting resistor.</li><li><strong>Info</strong> — observations worth a glance: “sensor is present but not wired to any net yet”, or the all-clear summary.</li></ul>
+        <p>The ordering is deliberate. Errors gate the status bar into “DRC · n err”; warnings are visible but do not scream. Noise is how checkers die.</p>
+      </section>
+      <section class="art-sec" id="classic">
+        <h2>The LED-without-resistor classic</h2>
+        <p>Wire an LED straight from GPIO to ground and the checker flags it the moment the net exists: the net contains an LED and a controller pin, and no resistor. The finding carries the component ids, so clicking it selects the exact LED on the canvas and cross-probes to the Checks panel.</p>
+        <figure class="code-block"><pre><code>{
+  &quot;severity&quot;: &quot;warning&quot;,
+  &quot;category&quot;: &quot;protection&quot;,
+  &quot;message&quot;: &quot;LED on net \&quot;LED_A\&quot; has no series resistor — add one to limit current.&quot;,
+  &quot;componentIds&quot;: [&quot;comp-led-1&quot;]
+}</code></pre><button class="code-copy" type="button" data-copy aria-label="Copy code">Copy</button></figure>
+        <p>The Fix button hands the finding to the agent with the repair pre-scoped — place a resistor, put it in series, pick a sane value — and you approve the diff as usual.</p>
+      </section>
+      <section class="art-sec" id="waive">
+        <h2>Waiving with a reason</h2>
+        <p>Sometimes a warning is wrong for your design: the display module really does have an integrated pull-up, the pin really is current-limited by an external driver. Waive the finding and write why. Waivers survive re-runs by keying on the finding itself, not on a row id — and they are local to your browser until you publish the board.</p>
+        <aside class="callout"><strong>A waiver is a sentence to your future self</strong><p>“Protected by the 5 V rail's polyfuse” is useful in six months. “ok” is not. The box asks because the reason is the product.</p></aside>
+      </section>
+      <section class="art-sec" id="try">
+        <h2>Try it on a real board</h2>
+        <p>Open any board in the gallery and hit Fit: the checks panel lists what its author fixed, ignored and waived. Fork the board and introduce a fault on purpose — a second LED without its resistor — and watch the panel catch it before you ever think about copper.</p>
+      </section>
+
+          <aside class="prompt-cta">
+            <p class="mono prompt-cta-label">Try this prompt</p>
+            <p class="prompt-cta-text">“Review the design for risks”</p>
+            <a class="btn btn-primary" href="/app/new?prompt=Review%20the%20design%20for%20risks" data-studio-link data-barba-prevent data-track="journal_prompt">
+              Open it in the studio →
+            </a>
+          </aside>
+
+          <section class="art-sec art-faq" id="faq">
+            <h2>Questions, answered</h2>
+            <div class="accordion">
+          <div class="accordion-item">
+            <button class="accordion-trigger" type="button" aria-expanded="false"><span>When do the checks run?</span><span class="chev-plus" aria-hidden="true"></span></button>
+            <div class="accordion-panel"><div><p>On every save, automatically, plus once when a board first loads. There is no separate “run validation” button to forget.</p></div></div>
+          </div>
+          <div class="accordion-item">
+            <button class="accordion-trigger" type="button" aria-expanded="false"><span>Do I have to fix every warning before exporting?</span><span class="chev-plus" aria-hidden="true"></span></button>
+            <div class="accordion-panel"><div><p>No — warnings are advisory. Errors gate the status chip, warnings inform. Every finding can be waived with a written reason, and the reason travels with the board.</p></div></div>
+          </div>
+          <div class="accordion-item">
+            <button class="accordion-trigger" type="button" aria-expanded="false"><span>Are the checks electrical simulations?</span><span class="chev-plus" aria-hidden="true"></span></button>
+            <div class="accordion-panel"><div><p>No — they are deterministic rule checks over the netlist: connectivity, pin reuse, protection parts, protocol pairings. They catch structural mistakes instantly and never claim to replace SPICE.</p></div></div>
+          </div>
+            </div>
+          </section>
+
+          <div class="share-row" aria-label="Share this article">
+            <span class="mono share-label">Share</span>
+            <button class="btn btn-ghost btn-s" type="button" data-share="copy">Copy link</button>
+            <a class="btn btn-ghost btn-s" href="https://x.com/intent/post?text=ERC%20before%20copper%3A%20the%20checks%20that%20save%20a%20respin&url=https%3A%2F%2Fstudio.zaplabs.me%2Fjournal%2Ferc-before-copper.html" target="_blank" rel="noopener">Post on X</a>
+            <a class="btn btn-ghost btn-s" href="https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fstudio.zaplabs.me%2Fjournal%2Ferc-before-copper.html" target="_blank" rel="noopener">LinkedIn</a>
+            <span class="share-status mono" data-share-status role="status" aria-live="polite"></span>
+          </div>
+
+          <section class="art-sec art-related" aria-label="Related reading">
+            <h2>Keep reading</h2>
+            <div class="rel-grid">
+        <a class="rel-card" href="/journal/pin-accurate-schematics.html">
+          <span class="rel-thumb"><svg viewBox="0 0 220 100" class="motif" role="img" aria-label="Engineering illustration" preserveAspectRatio="xMidYMid meet">
+    <path class="motif-trace" d="M8,78 H52 L64,66 H120 M120,66 H150" fill="none"/>
+    <g transform="translate(34 44) rotate(0) scale(0.5)"><path d="M-36,-20 H36 V20 H-36 Z" class="motif-line"/><path d="M-28,-12 H-6 M6,-12 H28 M-28,-4 H6 M6,-4 H28 M-28,6 H28 M-28,14 H-6" class="motif-line"/></g><g transform="translate(108 26) rotate(0) scale(0.52)"><path d="M-28,-9 H28 V9 H-28 Z" class="motif-line"/><path d="M-38,0 H-28 M28,0 H38" class="motif-line"/></g><g transform="translate(170 26) rotate(0) scale(0.6)"><path d="M-26,0 H-8 M8,0 H26" class="motif-line"/><path d="M-8,-9 L8,0 L-8,9 Z" class="motif-fill"/><path d="M8,-9 V9" class="motif-line"/><path d="M-3,-12 L3,-18 M3,-10 L9,-16" class="motif-line"/></g><g transform="translate(108 74) rotate(0) scale(0.62)"><path d="M0,-16 V-2" class="motif-line"/><path d="M-12,-2 H12 M-7,4 H7 M-3,10 H3" class="motif-line"/></g>
+  </svg></span>
+          <span class="rel-cat mono">Engineering</span>
+          <span class="rel-title">Why our wires bend: pin-to-pin schematics in the browser</span>
+        </a>
+        <a class="rel-card" href="/journal/agent-drafts-you-steer.html">
+          <span class="rel-thumb"><svg viewBox="0 0 220 100" class="motif" role="img" aria-label="Workflow illustration" preserveAspectRatio="xMidYMid meet">
+    <path class="motif-trace" d="M8,78 H52 L64,66 H120 M120,66 H150" fill="none"/>
+    <g transform="translate(40 40) rotate(0) scale(0.62)"><path d="M-36,-20 H36 V20 H-36 Z" class="motif-line"/><path d="M-28,-12 H-6 M6,-12 H28 M-28,-4 H6 M6,-4 H28 M-28,6 H28 M-28,14 H-6" class="motif-line"/></g><g transform="translate(120 30) rotate(0) scale(0.6)"><path d="M-20,-15 H20 V15 H-20 Z" class="motif-line"/><path d="M-11,6 L-4,-5 L3,3 L11,-6" class="motif-line"/></g><g transform="translate(170 62) rotate(0) scale(0.6)"><path d="M-22,-15 H22 V15 H-22 Z" class="motif-line"/><path d="M-14,-6 H14 M-14,0 H14 M-14,6 H7" class="motif-line"/></g><g transform="translate(40 78) rotate(0) scale(0.6)"><path d="M0,0 V18" class="motif-line"/><path d="M0,-18 V-6" class="motif-line"/><path d="M-7,-11 L0,-18 L7,-11" class="motif-line"/></g>
+  </svg></span>
+          <span class="rel-cat mono">Workflow</span>
+          <span class="rel-title">The agent drafts, you steer</span>
+        </a>
+        <a class="rel-card rel-promo" href="/projects.html">
+          <span class="rel-thumb rel-thumb-promo" aria-hidden="true">#</span>
+          <span class="rel-cat mono">Gallery</span>
+          <span class="rel-title">Browse boards people actually built</span>
+        </a>
+            </div>
+          </section>
+        </article>
+      </div>
+
+    </main>
+  </div>
+
+  <div data-chrome="bottom"></div>
+</body>
+</html>

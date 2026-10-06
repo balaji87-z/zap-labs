@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FBF7F2">
+  <script>(function(){try{var t=localStorage.getItem('zs-theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'day';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='night'?'#1C1815':'#FBF7F2';}catch(e){}})();</script>
+  <meta name="color-scheme" content="light dark">
+  <title>The agent drafts, you steer · ZapLabs Studio Journal</title>
+  <meta name="description" content="Describe a board in a sentence; review a plan; approve a diff; watch the checks re-run. A walk through the ZapLabs workflow, and the design decisions that keep the agent a draftsman instead of a black box.">
+  <link rel="canonical" href="https://studio.zaplabs.me/journal/agent-drafts-you-steer.html">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="ZapLabs Studio">
+  <meta property="og:title" content="The agent drafts, you steer">
+  <meta property="og:description" content="Describe a board in a sentence; review a plan; approve a diff; watch the checks re-run. A walk through the ZapLabs workflow, and the design decisions that keep the agent a draftsman instead of a black box.">
+  <meta property="og:url" content="https://studio.zaplabs.me/journal/agent-drafts-you-steer.html">
+  <meta property="article:published_time" content="2026-10-02">
+  <meta property="article:section" content="Workflow">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/fraunces-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/dm-sans-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/chrome.css">
+  <link rel="stylesheet" href="/css/pages.css">
+  <script type="importmap">{ "imports": { "lenis": "/vendor/lenis.mjs", "@barba/core": "/vendor/barba-core.mjs", "@barba/prefetch": "/vendor/barba-prefetch.mjs", "split-type": "/vendor/split-type.mjs", "motion/mini": "/vendor/motion-mini.mjs" } }</script>
+  <script src="/vendor/gsap.min.js"></script>
+  <script src="/vendor/Flip.min.js" defer></script>
+  <script src="/js/chrome.js" defer></script>
+  <script type="module" src="/js/site.js"></script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"The agent drafts, you steer","description":"Describe a board in a sentence; review a plan; approve a diff; watch the checks re-run. A walk through the ZapLabs workflow, and the design decisions that keep the agent a draftsman instead of a black box.","url":"https://studio.zaplabs.me/journal/agent-drafts-you-steer.html","datePublished":"2026-10-02","dateModified":"2026-10-02","author":{"@type":"Person","name":"Kavin Harish"},"publisher":{"@type":"Organization","name":"ZapLabs Studio","url":"https://studio.zaplabs.me/"},"about":"Workflow"}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Does the agent change my board without asking?","acceptedAnswer":{"@type":"Answer","text":"No. Proposals arrive as diffs with an explicit Apply. Until you apply, the design document is untouched — discarding a proposal leaves zero trace."}},{"@type":"Question","name":"Can I use the editor without the agent at all?","acceptedAnswer":{"@type":"Answer","text":"Yes — Manual mode is a full place-and-wire editor. The agent is a dock you can ignore, and its edits obey the same rules and checks as your own."}},{"@type":"Question","name":"What happens to a run if I give new instructions halfway through?","acceptedAnswer":{"@type":"Answer","text":"The remaining steps reorder around your instruction; completed steps are locked. The run finishes with your new direction baked into the rest of the plan."}}]}</script>
+</head>
+<body data-nav="journal">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="progress-ribbon" id="progress-ribbon" aria-hidden="true"></div>
+
+  <div data-chrome="top"></div>
+
+  <div data-barba="wrapper">
+    <main id="main" tabindex="-1" data-barba="container" data-barba-namespace="article" data-page="article">
+
+      <div class="wrap art-head">
+        <nav class="pv-crumbs" aria-label="Breadcrumb">
+          <a href="/journal.html">Journal</a>
+          <span aria-hidden="true">/</span>
+          <a href="/journal.html?cat=workflow">Workflow</a>
+        </nav>
+        <h1>The agent drafts, you steer</h1>
+        <p class="body-l art-excerpt">Describe a board in a sentence; review a plan; approve a diff; watch the checks re-run. A walk through the ZapLabs workflow, and the design decisions that keep the agent a draftsman instead of a black box.</p>
+        <div class="art-byline">
+          <span class="art-ava" aria-hidden="true">KH</span>
+          <span class="art-byline-text">
+            <strong>Kavin Harish</strong>
+            <span class="mono">October 2, 2026 · 6 min read · #workflow</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="wrap art-grid">
+        <aside class="art-toc" aria-label="On this page">
+          <p class="art-toc-label mono">On this page</p>
+          <ol><li><a href="#describe" data-toc="describe">Start from a sentence</a></li><li><a href="#plan" data-toc="plan">A plan before a change</a></li><li><a href="#diff" data-toc="diff">Approve a diff, not a black box</a></li><li><a href="#checks" data-toc="checks">The checks are the second reviewer</a></li></ol>
+        </aside>
+        <article class="art-col">
+          <figure class="art-hero" aria-hidden="true"><svg viewBox="0 0 720 260" class="motif" role="img" aria-label="Workflow illustration" preserveAspectRatio="xMidYMid meet">
+    <path class="motif-trace" d="M8,78 H52 L64,66 H120 M120,66 H150" fill="none"/>
+    <g transform="translate(40 40) rotate(0) scale(0.62)"><path d="M-36,-20 H36 V20 H-36 Z" class="motif-line"/><path d="M-28,-12 H-6 M6,-12 H28 M-28,-4 H6 M6,-4 H28 M-28,6 H28 M-28,14 H-6" class="motif-line"/></g><g transform="translate(120 30) rotate(0) scale(0.6)"><path d="M-20,-15 H20 V15 H-20 Z" class="motif-line"/><path d="M-11,6 L-4,-5 L3,3 L11,-6" class="motif-line"/></g><g transform="translate(170 62) rotate(0) scale(0.6)"><path d="M-22,-15 H22 V15 H-22 Z" class="motif-line"/><path d="M-14,-6 H14 M-14,0 H14 M-14,6 H7" class="motif-line"/></g><g transform="translate(40 78) rotate(0) scale(0.6)"><path d="M0,0 V18" class="motif-line"/><path d="M0,-18 V-6" class="motif-line"/><path d="M-7,-11 L0,-18 L7,-11" class="motif-line"/></g>
+  </svg></figure>
+          <section class="art-sec" id="describe">
+        <h2>Start from a sentence</h2>
+        <p>The blank canvas is the hardest screen in any design tool. So the first interaction is a sentence: “temperature logger that pings Wi-Fi every ten minutes”, “blink an LED on a free pin”, “add a sensor and decouple the power rail”. The launcher turns it into a board; the agent dock turns it into edits.</p>
+        <figure class="code-block"><pre><code>you › add a DHT22 temperature sensor with a 10k pull-up
+      and wire it to a free GPIO</code></pre><button class="code-copy" type="button" data-copy aria-label="Copy code">Copy</button></figure>
+      </section>
+      <section class="art-sec" id="plan">
+        <h2>A plan before a change</h2>
+        <p>Ask for an edit and the first thing you get is not a mutation — it is a plan. Four to five steps, each labelled by kind: analyse the current sheet, fetch the part from the catalog, place it, wire it, run the checks. The plan card is live: the current step highlights, done steps stay visible, and you can reorder what has not run yet.</p>
+        <p>This is deliberate. A plan is the cheapest place to catch a misunderstanding. “Wire it” is ambiguous until you see the agent intends to pick GPIO2 because GPIO4 is already taken — at which point you can say “use GPIO18 instead” before anything moves.</p>
+        <aside class="callout"><strong>Steer, do not restart</strong><p>New instructions mid-run reorder the remaining steps. Finished work is locked; everything not yet executed follows your redirection. You rarely need to stop and start over.</p></aside>
+      </section>
+      <section class="art-sec" id="diff">
+        <h2>Approve a diff, not a black box</h2>
+        <p>When the plan reaches an edit step, the proposal lands as a readable diff: what gets added, what changes, where new parts will be placed, and the wires that will connect them. Nothing touches your sheet until you press Apply. Discard costs nothing.</p>
+        <figure class="code-block"><pre><code>+ place  DHT22 “S1” at (42, 18) mm
++ place  R  “R1”  10 kΩ at (42, 30) mm
+~ wire   S1.DATA ↔ U1.GPIO2
++ wire   R1.Pin1 → VCC · R1.Pin2 → S1.DATA</code></pre><button class="code-copy" type="button" data-copy aria-label="Copy code">Copy</button></figure>
+        <p>Apply commits the change as one revision: the design saves, the activity trail records it, and the checks re-run against the new sheet — not a stale copy.</p>
+      </section>
+      <section class="art-sec" id="checks">
+        <h2>The checks are the second reviewer</h2>
+        <p>Every applied proposal goes straight through the validation pass: power rails present, no controller pin on two nets, LEDs have series resistors, I²C devices sit near an SDA/SCL pair. Findings land in the Checks panel with severity, a category and a fix path — some open the agent with the repair prompt pre-written.</p>
+        <p>Waiving is allowed, but a reason is required. Five minutes later, nobody remembers why the rule was skipped; the waiver text is for that person.</p>
+      </section>
+
+          <aside class="prompt-cta">
+            <p class="mono prompt-cta-label">Try this prompt</p>
+            <p class="prompt-cta-text">“Add a DHT22 temperature sensor with a 10k pull-up and wire it to a free GPIO”</p>
+            <a class="btn btn-primary" href="/app/new?prompt=Add%20a%20DHT22%20temperature%20sensor%20with%20a%2010k%20pull-up%20and%20wire%20it%20to%20a%20free%20GPIO" data-studio-link data-barba-prevent data-track="journal_prompt">
+              Open it in the studio →
+            </a>
+          </aside>
+
+          <section class="art-sec art-faq" id="faq">
+            <h2>Questions, answered</h2>
+            <div class="accordion">
+          <div class="accordion-item">
+            <button class="accordion-trigger" type="button" aria-expanded="false"><span>Does the agent change my board without asking?</span><span class="chev-plus" aria-hidden="true"></span></button>
+            <div class="accordion-panel"><div><p>No. Proposals arrive as diffs with an explicit Apply. Until you apply, the design document is untouched — discarding a proposal leaves zero trace.</p></div></div>
+          </div>
+          <div class="accordion-item">
+            <button class="accordion-trigger" type="button" aria-expanded="false"><span>Can I use the editor without the agent at all?</span><span class="chev-plus" aria-hidden="true"></span></button>
+            <div class="accordion-panel"><div><p>Yes — Manual mode is a full place-and-wire editor. The agent is a dock you can ignore, and its edits obey the same rules and checks as your own.</p></div></div>
+          </div>
+          <div class="accordion-item">
+            <button class="accordion-trigger" type="button" aria-expanded="false"><span>What happens to a run if I give new instructions halfway through?</span><span class="chev-plus" aria-hidden="true"></span></button>
+            <div class="accordion-panel"><div><p>The remaining steps reorder around your instruction; completed steps are locked. The run finishes with your new direction baked into the rest of the plan.</p></div></div>
+          </div>
+            </div>
+          </section>
+
+          <div class="share-row" aria-label="Share this article">
+            <span class="mono share-label">Share</span>
+            <button class="btn btn-ghost btn-s" type="button" data-share="copy">Copy link</button>
+            <a class="btn btn-ghost btn-s" href="https://x.com/intent/post?text=The%20agent%20drafts%2C%20you%20steer&url=https%3A%2F%2Fstudio.zaplabs.me%2Fjournal%2Fagent-drafts-you-steer.html" target="_blank" rel="noopener">Post on X</a>
+            <a class="btn btn-ghost btn-s" href="https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fstudio.zaplabs.me%2Fjournal%2Fagent-drafts-you-steer.html" target="_blank" rel="noopener">LinkedIn</a>
+            <span class="share-status mono" data-share-status role="status" aria-live="polite"></span>
+          </div>
+
+          <section class="art-sec art-related" aria-label="Related reading">
+            <h2>Keep reading</h2>
+            <div class="rel-grid">
+        <a class="rel-card" href="/journal/pin-accurate-schematics.html">
+          <span class="rel-thumb"><svg viewBox="0 0 220 100" class="motif" role="img" aria-label="Engineering illustration" preserveAspectRatio="xMidYMid meet">
+    <path class="motif-trace" d="M8,78 H52 L64,66 H120 M120,66 H150" fill="none"/>
+    <g transform="translate(34 44) rotate(0) scale(0.5)"><path d="M-36,-20 H36 V20 H-36 Z" class="motif-line"/><path d="M-28,-12 H-6 M6,-12 H28 M-28,-4 H6 M6,-4 H28 M-28,6 H28 M-28,14 H-6" class="motif-line"/></g><g transform="translate(108 26) rotate(0) scale(0.52)"><path d="M-28,-9 H28 V9 H-28 Z" class="motif-line"/><path d="M-38,0 H-28 M28,0 H38" class="motif-line"/></g><g transform="translate(170 26) rotate(0) scale(0.6)"><path d="M-26,0 H-8 M8,0 H26" class="motif-line"/><path d="M-8,-9 L8,0 L-8,9 Z" class="motif-fill"/><path d="M8,-9 V9" class="motif-line"/><path d="M-3,-12 L3,-18 M3,-10 L9,-16" class="motif-line"/></g><g transform="translate(108 74) rotate(0) scale(0.62)"><path d="M0,-16 V-2" class="motif-line"/><path d="M-12,-2 H12 M-7,4 H7 M-3,10 H3" class="motif-line"/></g>
+  </svg></span>
+          <span class="rel-cat mono">Engineering</span>
+          <span class="rel-title">Why our wires bend: pin-to-pin schematics in the browser</span>
+        </a>
+        <a class="rel-card" href="/journal/erc-before-copper.html">
+          <span class="rel-thumb"><svg viewBox="0 0 220 100" class="motif" role="img" aria-label="Checks illustration" preserveAspectRatio="xMidYMid meet">
+    <path class="motif-trace" d="M8,78 H52 L64,66 H120 M120,66 H150" fill="none"/>
+    <g transform="translate(36 34) rotate(0) scale(0.55)"><path d="M-22,-15 H22 V15 H-22 Z" class="motif-line"/><path d="M-14,-6 H14 M-14,0 H14 M-14,6 H7" class="motif-line"/></g><g transform="translate(110 34) rotate(0) scale(0.62)"><path d="M-16,-15 H16 V15 H-16 Z" class="motif-line"/><path d="M-9,5 q4.5,-9 9,0 q4.5,9 9,0" class="motif-line"/></g><g transform="translate(176 30) rotate(0) scale(0.6)"><path d="M-26,0 H-8 M8,0 H26" class="motif-line"/><path d="M-8,-9 L8,0 L-8,9 Z" class="motif-fill"/><path d="M8,-9 V9" class="motif-line"/><path d="M-3,-12 L3,-18 M3,-10 L9,-16" class="motif-line"/></g><g transform="translate(168 70) rotate(0) scale(0.5)"><path d="M-28,-9 H28 V9 H-28 Z" class="motif-line"/><path d="M-38,0 H-28 M28,0 H38" class="motif-line"/></g>
+  </svg></span>
+          <span class="rel-cat mono">Checks</span>
+          <span class="rel-title">ERC before copper: the checks that save a respin</span>
+        </a>
+        <a class="rel-card rel-promo" href="/projects.html">
+          <span class="rel-thumb rel-thumb-promo" aria-hidden="true">#</span>
+          <span class="rel-cat mono">Gallery</span>
+          <span class="rel-title">Browse boards people actually built</span>
+        </a>
+            </div>
+          </section>
+        </article>
+      </div>
+
+    </main>
+  </div>
+
+  <div data-chrome="bottom"></div>
+</body>
+</html>

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FBF7F2">
+  <script>(function(){try{var t=localStorage.getItem('zs-theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'day';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='night'?'#1C1815':'#FBF7F2';}catch(e){}})();</script>
+  <meta name="color-scheme" content="light dark">
+  <title>Journal · ZapLabs Studio</title>
+  <meta name="description" content="Field notes from the ZapLabs bench — how the renderer draws pin-accurate schematics, how the agent drafts and you steer, and the checks that save a respin.">
+  <link rel="canonical" href="https://studio.zaplabs.me/journal.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ZapLabs Studio">
+  <meta property="og:title" content="Journal · ZapLabs Studio">
+  <meta property="og:description" content="Notes from the bench: rendering, the agent workflow, and checks.">
+  <meta property="og:url" content="https://studio.zaplabs.me/journal.html">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/fraunces-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/dm-sans-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/chrome.css">
+  <link rel="stylesheet" href="/css/pages.css">
+  <script type="importmap">{ "imports": { "lenis": "/vendor/lenis.mjs", "@barba/core": "/vendor/barba-core.mjs", "@barba/prefetch": "/vendor/barba-prefetch.mjs", "split-type": "/vendor/split-type.mjs", "motion/mini": "/vendor/motion-mini.mjs" } }</script>
+  <script src="/vendor/gsap.min.js"></script>
+  <script src="/vendor/Flip.min.js" defer></script>
+  <script src="/js/chrome.js" defer></script>
+  <script type="module" src="/js/site.js"></script>
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"Blog","name":"ZapLabs Studio Journal","url":"https://studio.zaplabs.me/journal.html","description":"Field notes from the ZapLabs bench.","publisher":{"@type":"Organization","name":"ZapLabs Studio"}}
+  </script>
+</head>
+<body data-nav="journal">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="progress-ribbon" id="progress-ribbon" aria-hidden="true"></div>
+
+  <div data-chrome="top"></div>
+
+  <div data-barba="wrapper">
+    <main id="main" tabindex="-1" data-barba="container" data-barba-namespace="journal" data-page="journal">
+
+      <div class="wrap jn-hero">
+        <span class="silk" data-scramble>Journal · notes from the bench</span>
+        <h1 data-split>Field notes from the <em class="em">bench</em>.</h1>
+        <p class="body-l" style="color:var(--text-2);max-width:58ch;margin:0">How the renderer thinks, how the agent works, and what actually saves a board from a respin. Written between builds, with real snippets.</p>
+
+        <div class="jn-controls">
+          <div class="proj-search jn-search" role="search">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="jn-q" type="search" placeholder="Search the journal…" aria-label="Search journal posts" autocomplete="off">
+          </div>
+          <div class="jn-sort" role="group" aria-label="Sort posts">
+            <button class="chip chip-filter" type="button" data-sort="new" aria-pressed="true">Newest</button>
+            <button class="chip chip-filter" type="button" data-sort="old" aria-pressed="false">Oldest</button>
+          </div>
+        </div>
+        <div class="jn-chips" id="jn-chips" role="group" aria-label="Filter by category"></div>
+      </div>
+
+      <div class="wrap">
+        <article class="jn-featured" id="jn-featured" aria-label="Featured post"></article>
+        <div class="jn-list" id="jn-list" role="list"></div>
+        <p class="jn-empty" id="jn-empty" hidden>Nothing matches that. <button class="btn-link" type="button" id="jn-empty-reset">Clear filters</button></p>
+        <div class="jn-more"><button class="btn btn-soft" type="button" id="jn-more" hidden>Load more posts</button></div>
+      </div>
+
+      <div class="jn-float" id="jn-float" hidden aria-hidden="true"></div>
+
+    </main>
+  </div>
+
+  <div data-chrome="bottom"></div>
+</body>
+</html>

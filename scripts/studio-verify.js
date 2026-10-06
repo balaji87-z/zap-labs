@@ -125,6 +125,14 @@ function fetchHost(pathname, host, opts = {}) {
     check('viewer: range host → 404 (isolation)', r7.status === 404, `${r7.status}`);
     const r8 = await fetchHost('/api/studio/public/projects/not-a-uuid', STUDIO);
     check('public API: malformed board id → 400', r8.status === 400, `${r8.status}`);
+    // P5d journal: index + generated article are public on the studio host,
+    // never on the range.
+    const r9 = await fetchHost('/journal.html', STUDIO);
+    check('journal: studio /journal.html → 200 + page hook', r9.status === 200 && r9.body.includes('data-page="journal"'), `${r9.status}`);
+    const r10 = await fetchHost('/journal/pin-accurate-schematics.html', STUDIO);
+    check('journal: article → 200 + Article/FAQ schema', r10.status === 200 && r10.body.includes('"@type":"Article"') && r10.body.includes('"@type":"FAQPage"'), `${r10.status}`);
+    const r11 = await fetchHost('/journal.html', MAIN);
+    check('journal: range host → 404 (isolation)', r11.status === 404, `${r11.status}`);
   }
 
   // API + health endpoints are shared infrastructure, not part of the gate.

@@ -192,6 +192,12 @@ function createStudioMiddleware(deps = {}) {
       return serveBoardPage(res, next, boardMatch[1]);
     }
 
+    // /journal collides with the generated journal/<slug>.html directory:
+    // static would 301 to /journal/ and 404. Serve the index directly.
+    if ((p === '/journal' || p === '/journal/') && (req.method === 'GET' || req.method === 'HEAD')) {
+      return res.sendFile('journal.html', { root: SITE_ROOT }, (err) => { if (err) next(err); });
+    }
+
     // Marketing/docs surface (public): static files from studio/site only.
     return siteStatic(req, res, (err) => {
       if (err) return next(err);

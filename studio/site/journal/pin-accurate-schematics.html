@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FBF7F2">
+  <script>(function(){try{var t=localStorage.getItem('zs-theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'day';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='night'?'#1C1815':'#FBF7F2';}catch(e){}})();</script>
+  <meta name="color-scheme" content="light dark">
+  <title>Why our wires bend: pin-to-pin schematics in the browser · ZapLabs Studio Journal</title>
+  <meta name="description" content="Straight lines between boxes are easy to draw and awful to read. Here is how the ZapLabs renderer connects real pins with routed, rounded copper — the same drawing everywhere you see a board.">
+  <link rel="canonical" href="https://studio.zaplabs.me/journal/pin-accurate-schematics.html">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="ZapLabs Studio">
+  <meta property="og:title" content="Why our wires bend: pin-to-pin schematics in the browser">
+  <meta property="og:description" content="Straight lines between boxes are easy to draw and awful to read. Here is how the ZapLabs renderer connects real pins with routed, rounded copper — the same drawing everywhere you see a board.">
+  <meta property="og:url" content="https://studio.zaplabs.me/journal/pin-accurate-schematics.html">
+  <meta property="article:published_time" content="2026-10-06">
+  <meta property="article:section" content="Engineering">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/fraunces-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/dm-sans-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/chrome.css">
+  <link rel="stylesheet" href="/css/pages.css">
+  <script type="importmap">{ "imports": { "lenis": "/vendor/lenis.mjs", "@barba/core": "/vendor/barba-core.mjs", "@barba/prefetch": "/vendor/barba-prefetch.mjs", "split-type": "/vendor/split-type.mjs", "motion/mini": "/vendor/motion-mini.mjs" } }</script>
+  <script src="/vendor/gsap.min.js"></script>
+  <script src="/vendor/Flip.min.js" defer></script>
+  <script src="/js/chrome.js" defer></script>
+  <script type="module" src="/js/site.js"></script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"Why our wires bend: pin-to-pin schematics in the browser","description":"Straight lines between boxes are easy to draw and awful to read. Here is how the ZapLabs renderer connects real pins with routed, rounded copper — the same drawing everywhere you see a board.","url":"https://studio.zaplabs.me/journal/pin-accurate-schematics.html","datePublished":"2026-10-06","dateModified":"2026-10-06","author":{"@type":"Person","name":"Kavin Harish"},"publisher":{"@type":"Organization","name":"ZapLabs Studio","url":"https://studio.zaplabs.me/"},"about":"Engineering"}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Why does a wire not go in a straight line between two parts?","acceptedAnswer":{"@type":"Answer","text":"Because it connects pins, not parts. The route exits each pin along its side and takes orthogonal segments with rounded corners — the shortest straight line would often cut through a symbol or obscure which pin it lands on."}},{"@type":"Question","name":"What happens with a component type you have no symbol for?","acceptedAnswer":{"@type":"Answer","text":"It falls back to a generic IC symbol with auto-placed pins. The renderer is deterministic — the same board always draws the same way — and unknown parts never break the canvas."}},{"@type":"Question","name":"Can I still draw a wire exactly where I want it?","acceptedAnswer":{"@type":"Answer","text":"Yes. The wire tool stores hand-drawn polylines with real bend points; you can drag, insert and remove bends in the editor, and they render with the same rounded corners as routed nets."}}]}</script>
+</head>
+<body data-nav="journal">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="progress-ribbon" id="progress-ribbon" aria-hidden="true"></div>
+
+  <div data-chrome="top"></div>
+
+  <div data-barba="wrapper">
+    <main id="main" tabindex="-1" data-barba="container" data-barba-namespace="article" data-page="article">
+
+      <div class="wrap art-head">
+        <nav class="pv-crumbs" aria-label="Breadcrumb">
+          <a href="/journal.html">Journal</a>
+          <span aria-hidden="true">/</span>
+          <a href="/journal.html?cat=engineering">Engineering</a>
+        </nav>
+        <h1>Why our wires bend: pin-to-pin schematics in the browser</h1>
+        <p class="body-l art-excerpt">Straight lines between boxes are easy to draw and awful to read. Here is how the ZapLabs renderer connects real pins with routed, rounded copper — the same drawing everywhere you see a board.</p>
+        <div class="art-byline">
+          <span class="art-ava" aria-hidden="true">KH</span>
+          <span class="art-byline-text">
+            <strong>Kavin Harish</strong>
+            <span class="mono">October 6, 2026 · 7 min read · #engineering</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="wrap art-grid">
+        <aside class="art-toc" aria-label="On this page">
+          <p class="art-toc-label mono">On this page</p>
+          <ol><li><a href="#boxes" data-toc="boxes">The box problem</a></li><li><a href="#symbols" data-toc="symbols">Symbols, not boxes</a></li><li><a href="#routing" data-toc="routing">Routing that reads like a board</a></li><li><a href="#bending" data-toc="bending">Bending by hand</a></li><li><a href="#verify" data-toc="verify">What this buys you</a></li></ol>
+        </aside>
+        <article class="art-col">
+          <figure class="art-hero" aria-hidden="true"><svg viewBox="0 0 720 260" class="motif" role="img" aria-label="Engineering illustration" preserveAspectRatio="xMidYMid meet">
+    <path class="motif-trace" d="M8,78 H52 L64,66 H120 M120,66 H150" fill="none"/>
+    <g transform="translate(34 44) rotate(0) scale(0.5)"><path d="M-36,-20 H36 V20 H-36 Z" class="motif-line"/><path d="M-28,-12 H-6 M6,-12 H28 M-28,-4 H6 M6,-4 H28 M-28,6 H28 M-28,14 H-6" class="motif-line"/></g><g transform="translate(108 26) rotate(0) scale(0.52)"><path d="M-28,-9 H28 V9 H-28 Z" class="motif-line"/><path d="M-38,0 H-28 M28,0 H38" class="motif-line"/></g><g transform="translate(170 26) rotate(0) scale(0.6)"><path d="M-26,0 H-8 M8,0 H26" class="motif-line"/><path d="M-8,-9 L8,0 L-8,9 Z" class="motif-fill"/><path d="M8,-9 V9" class="motif-line"/><path d="M-3,-12 L3,-18 M3,-10 L9,-16" class="motif-line"/></g><g transform="translate(108 74) rotate(0) scale(0.62)"><path d="M0,-16 V-2" class="motif-line"/><path d="M-12,-2 H12 M-7,4 H7 M-3,10 H3" class="motif-line"/></g>
+  </svg></figure>
+          <section class="art-sec" id="boxes">
+        <h2>The box problem</h2>
+        <p>Most browser PCB tools draw a component as a rounded rectangle with two pads, then connect the rectangles centre to centre. It is honest about the data model — a component has a position, a net is a list of components — but it lies about the circuit. A wire that ends in the middle of an IC tells you nothing about which pin it lands on. Two nets that cross in space look connected. A part with thirty pins looks like a part with one.</p>
+        <p>We rebuilt the renderer around a simple rule: <strong>a wire connects pins, so it should start and end on pins</strong>. Everything below follows from that.</p>
+      </section>
+      <section class="art-sec" id="symbols">
+        <h2>Symbols, not boxes</h2>
+        <p>Every part carries a symbol class — the component catalog has had one since our first schema, because footprints alone never told the whole story. We hand-drew thirteen of them: a CPU module, a thermistor-style sensor body, a gauge, an OLED, an LED, a resistor, a capacitor, a button, a speaker, a trimmer, power, ground, and a generic IC for everything else.</p>
+        <p>Each symbol declares where its known pins sit. A resistor knows <code>Pin1</code> and <code>Pin2</code> live on its left and right edges. An OLED knows its I²C four-pack. When a net references a pin name the symbol has never heard of, the renderer auto-places it deterministically — power-ish names down the left edge, I/O down the right — so an unknown part never crashes, it just draws.</p>
+        <aside class="callout"><strong>One renderer, no drift</strong><p>The same module draws the editor canvas, the gallery thumbnails and the public board viewer. If a symbol or a bend changes, it changes everywhere — the site and the app literally import the same file.</p></aside>
+      </section>
+      <section class="art-sec" id="routing">
+        <h2>Routing that reads like a board</h2>
+        <p>A route leaves a pin along the pin's own side — never through the symbol — runs an orthogonal path with a mid elbow, and bends into the target pin the same way. Corners get a quadratic fillet, so traces look like copper, not a CAD grid exercise.</p>
+        <div class="formula mono">rounded(points, r) → M a L b Q corner c … with r = min(7, ½·min(segment lengths))</div>
+        <p>Multi-pin nets chain pin to pin and drop a junction dot where three or more segments meet. Nets keep their own colour when one is set; otherwise they ride the copper red. Old boards that only recorded component-level connections still draw: the route anchors at the body centre and exits toward the rest of the net.</p>
+        <blockquote class="art-quote"><p>The schematic should be readable by a person who has never seen the tool — and match what the editor shows while you are actually designing.</p><cite>Renderer notes, ZapLabs</cite></blockquote>
+      </section>
+      <section class="art-sec" id="bending">
+        <h2>Bending by hand</h2>
+        <p>Auto-routing covers the logical connections, but real intent sometimes needs a human bend. In the editor, click a wire and its bend points become handles: drag to move one (grid-snapped), double-click a segment to add a bend, alt-click a handle to remove it. The stored geometry is what you see — the same rounded path renders in the viewer after you publish.</p>
+        <p>Hand-drawn wires and pin-routed nets coexist: nets describe <em>what</em> is connected, wires describe <em>how</em> you want it drawn. A fork of a published board keeps both.</p>
+      </section>
+      <section class="art-sec" id="verify">
+        <h2>What this buys you</h2>
+        <p>Pin-accurate drawing makes the checks legible: when the ERC says “controller pin GPIO4 is on multiple nets”, you can see both traces land on the same pin. It makes forks faithful: a copy re-renders identically. And it makes the gallery worth browsing — a board's thumbnail is recognisably <em>that board</em>, not five boxes and three lines.</p>
+        <p>Grab any published board and zoom in: every trace ends on a copper dot at a real pin.</p>
+      </section>
+
+          <aside class="prompt-cta">
+            <p class="mono prompt-cta-label">Try this prompt</p>
+            <p class="prompt-cta-text">“Add an LED with a series resistor on a free GPIO”</p>
+            <a class="btn btn-primary" href="/app/new?prompt=Add%20an%20LED%20with%20a%20series%20resistor%20on%20a%20free%20GPIO" data-studio-link data-barba-prevent data-track="journal_prompt">
+              Open it in the studio →
+            </a>
+          </aside>
+
+          <section class="art-sec art-faq" id="faq">
+            <h2>Questions, answered</h2>
+            <div class="accordion">
+          <div class="accordion-item">
+            <button class="accordion-trigger" type="button" aria-expanded="false"><span>Why does a wire not go in a straight line between two parts?</span><span class="chev-plus" aria-hidden="true"></span></button>
+            <div class="accordion-panel"><div><p>Because it connects pins, not parts. The route exits each pin along its side and takes orthogonal segments with rounded corners — the shortest straight line would often cut through a symbol or obscure which pin it lands on.</p></div></div>
+          </div>
+          <div class="accordion-item">
+            <button class="accordion-trigger" type="button" aria-expanded="false"><span>What happens with a component type you have no symbol for?</span><span class="chev-plus" aria-hidden="true"></span></button>
+            <div class="accordion-panel"><div><p>It falls back to a generic IC symbol with auto-placed pins. The renderer is deterministic — the same board always draws the same way — and unknown parts never break the canvas.</p></div></div>
+          </div>
+          <div class="accordion-item">
+            <button class="accordion-trigger" type="button" aria-expanded="false"><span>Can I still draw a wire exactly where I want it?</span><span class="chev-plus" aria-hidden="true"></span></button>
+            <div class="accordion-panel"><div><p>Yes. The wire tool stores hand-drawn polylines with real bend points; you can drag, insert and remove bends in the editor, and they render with the same rounded corners as routed nets.</p></div></div>
+          </div>
+            </div>
+          </section>
+
+          <div class="share-row" aria-label="Share this article">
+            <span class="mono share-label">Share</span>
+            <button class="btn btn-ghost btn-s" type="button" data-share="copy">Copy link</button>
+            <a class="btn btn-ghost btn-s" href="https://x.com/intent/post?text=Why%20our%20wires%20bend%3A%20pin-to-pin%20schematics%20in%20the%20browser&url=https%3A%2F%2Fstudio.zaplabs.me%2Fjournal%2Fpin-accurate-schematics.html" target="_blank" rel="noopener">Post on X</a>
+            <a class="btn btn-ghost btn-s" href="https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fstudio.zaplabs.me%2Fjournal%2Fpin-accurate-schematics.html" target="_blank" rel="noopener">LinkedIn</a>
+            <span class="share-status mono" data-share-status role="status" aria-live="polite"></span>
+          </div>
+
+          <section class="art-sec art-related" aria-label="Related reading">
+            <h2>Keep reading</h2>
+            <div class="rel-grid">
+        <a class="rel-card" href="/journal/agent-drafts-you-steer.html">
+          <span class="rel-thumb"><svg viewBox="0 0 220 100" class="motif" role="img" aria-label="Workflow illustration" preserveAspectRatio="xMidYMid meet">
+    <path class="motif-trace" d="M8,78 H52 L64,66 H120 M120,66 H150" fill="none"/>
+    <g transform="translate(40 40) rotate(0) scale(0.62)"><path d="M-36,-20 H36 V20 H-36 Z" class="motif-line"/><path d="M-28,-12 H-6 M6,-12 H28 M-28,-4 H6 M6,-4 H28 M-28,6 H28 M-28,14 H-6" class="motif-line"/></g><g transform="translate(120 30) rotate(0) scale(0.6)"><path d="M-20,-15 H20 V15 H-20 Z" class="motif-line"/><path d="M-11,6 L-4,-5 L3,3 L11,-6" class="motif-line"/></g><g transform="translate(170 62) rotate(0) scale(0.6)"><path d="M-22,-15 H22 V15 H-22 Z" class="motif-line"/><path d="M-14,-6 H14 M-14,0 H14 M-14,6 H7" class="motif-line"/></g><g transform="translate(40 78) rotate(0) scale(0.6)"><path d="M0,0 V18" class="motif-line"/><path d="M0,-18 V-6" class="motif-line"/><path d="M-7,-11 L0,-18 L7,-11" class="motif-line"/></g>
+  </svg></span>
+          <span class="rel-cat mono">Workflow</span>
+          <span class="rel-title">The agent drafts, you steer</span>
+        </a>
+        <a class="rel-card" href="/journal/erc-before-copper.html">
+          <span class="rel-thumb"><svg viewBox="0 0 220 100" class="motif" role="img" aria-label="Checks illustration" preserveAspectRatio="xMidYMid meet">
+    <path class="motif-trace" d="M8,78 H52 L64,66 H120 M120,66 H150" fill="none"/>
+    <g transform="translate(36 34) rotate(0) scale(0.55)"><path d="M-22,-15 H22 V15 H-22 Z" class="motif-line"/><path d="M-14,-6 H14 M-14,0 H14 M-14,6 H7" class="motif-line"/></g><g transform="translate(110 34) rotate(0) scale(0.62)"><path d="M-16,-15 H16 V15 H-16 Z" class="motif-line"/><path d="M-9,5 q4.5,-9 9,0 q4.5,9 9,0" class="motif-line"/></g><g transform="translate(176 30) rotate(0) scale(0.6)"><path d="M-26,0 H-8 M8,0 H26" class="motif-line"/><path d="M-8,-9 L8,0 L-8,9 Z" class="motif-fill"/><path d="M8,-9 V9" class="motif-line"/><path d="M-3,-12 L3,-18 M3,-10 L9,-16" class="motif-line"/></g><g transform="translate(168 70) rotate(0) scale(0.5)"><path d="M-28,-9 H28 V9 H-28 Z" class="motif-line"/><path d="M-38,0 H-28 M28,0 H38" class="motif-line"/></g>
+  </svg></span>
+          <span class="rel-cat mono">Checks</span>
+          <span class="rel-title">ERC before copper: the checks that save a respin</span>
+        </a>
+        <a class="rel-card rel-promo" href="/projects.html">
+          <span class="rel-thumb rel-thumb-promo" aria-hidden="true">#</span>
+          <span class="rel-cat mono">Gallery</span>
+          <span class="rel-title">Browse boards people actually built</span>
+        </a>
+            </div>
+          </section>
+        </article>
+      </div>
+
+    </main>
+  </div>
+
+  <div data-chrome="bottom"></div>
+</body>
+</html>

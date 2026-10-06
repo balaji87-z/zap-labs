@@ -114,6 +114,7 @@
     '    <nav class="site-nav" aria-label="Primary">',
     '      <a class="nav-link" href="/" data-nav="home">Home</a>',
     '      <a class="nav-link" href="/projects.html" data-nav="projects">Projects</a>',
+    '      <a class="nav-link" href="/journal.html" data-nav="journal">Journal</a>',
     '      <a class="nav-link" href="/contact.html" data-nav="contact">Contact</a>',
     '    </nav>',
     '    <div class="header-actions">',
@@ -134,6 +135,7 @@
     '  </button>',
     '  <a class="nav-link" href="/">Home</a>',
     '  <a class="nav-link" href="/projects.html">Projects</a>',
+    '  <a class="nav-link" href="/journal.html">Journal</a>',
     '  <a class="nav-link" href="/contact.html">Contact</a>',
     '  <a class="btn btn-primary btn-l" href="/app" data-studio-link data-barba-prevent>Open the studio →</a>',
     '</div>',
@@ -146,10 +148,10 @@
       '  <svg class="footer-trace" viewBox="0 0 1200 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 12 H 420 l 18 -0 M 570 12 l 24 -12 l 12 0 M 900 12 H 1200" fill="none"/></svg>',
       '  <div class="inner">',
       '    <p class="big-mark" aria-hidden="true">ZapLabs<span style="color:var(--accent)">.</span></p>',
-      /* Nav/footer only list pages that EXIST right now. Projects landed P5b;
-         Journal/Tools/Docs return in their own P5x phases. */
+      /* Nav/footer only list pages that EXIST right now. Projects P5b;
+         Journal P5d; Tools/Docs return in their own P5x phases. */
       '    <div class="cols">',
-      '      <div><h4>Product</h4><ul><li><a href="/projects.html">Projects</a></li><li><a href="/app" data-studio-link data-barba-prevent data-track="footer_open">Open the studio</a></li><li><a href="/">Home</a></li></ul></div>',
+      '      <div><h4>Product</h4><ul><li><a href="/projects.html">Projects</a></li><li><a href="/journal.html">Journal</a></li><li><a href="/app" data-studio-link data-barba-prevent data-track="footer_open">Open the studio</a></li><li><a href="/">Home</a></li></ul></div>',
       '      <div><h4>Company</h4><ul><li><a href="/contact.html">Contact</a></li></ul></div>',
       '      <div><h4>Legal</h4><ul><li><a href="/terms.html">Terms</a></li><li><a href="/privacy.html">Privacy</a></li></ul></div>',
       '    </div>',

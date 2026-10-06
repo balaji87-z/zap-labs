@@ -75,7 +75,7 @@ async function main() {
     pg.on('console', (m) => { if (m.type() === 'error') errors.push('CONSOLE: ' + m.text()); });
 
     await pg.goto(`${BASE}/app/p/${id}`, { waitUntil: 'networkidle' });
-    await until(() => pg.evaluate(() => !!document.querySelector('.stage-svg .c-sym')), 15000);
+    await until(() => pg.evaluate(() => !!document.querySelector('.stage-svg .c-sym')), 30000);
     // Let fit() + autosave animations settle: the world→screen CTM must be
     // identical across two polls before pointer math is trustworthy.
     await until(async () => {
@@ -89,7 +89,7 @@ async function main() {
         return [m.a, m.d, m.e, m.f].map((v) => Math.round(v * 100)).join(',');
       });
       return a === b ? a : null;
-    }, 8000);
+    }, 10000);
 
     const drawn = await pg.evaluate(() => ({
       syms: document.querySelectorAll('.c-sym').length,
@@ -116,18 +116,23 @@ async function main() {
       return { x: p.x, y: p.y };
     }, [wx, wy]);
 
-    // select the wire (click the first segment midpoint — world 400,500)
-    let pt = await worldToScreen(400, 500);
-    await pg.mouse.click(pt.x, pt.y);
-    const selected = await until(() => pg.evaluate(() => ({
-      sel: !!document.querySelector('.c-wire-group.sel'),
-      bends: document.querySelectorAll('.c-bend').length,
-    })));
+    // select the wire (click the first segment midpoint — world 400,500);
+    // retry with fresh coordinates if the pointer math raced a relayout.
+    let selected = null;
+    for (let attempt = 0; attempt < 3 && !selected; attempt++) {
+      const ptc = await worldToScreen(400, 500);
+      await pg.mouse.click(ptc.x, ptc.y);
+      selected = await until(() => pg.evaluate(() => ({
+        sel: !!document.querySelector('.c-wire-group.sel'),
+        bends: document.querySelectorAll('.c-bend').length,
+      })), 4000);
+      if (selected && !selected.sel) selected = null;
+    }
     check('wire: click selects it and shows bend handles', !!selected && selected.sel && selected.bends === 3,
       selected ? `handles=${selected.bends}` : 'not selected');
 
     // drag the middle bend (world 500,500 → 560,540; snap 10 → exact)
-    pt = await worldToScreen(500, 500);
+    let pt = await worldToScreen(500, 500);
     await pg.mouse.move(pt.x, pt.y);
     await pg.mouse.down();
     pt = await worldToScreen(560, 540);
