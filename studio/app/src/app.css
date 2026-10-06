@@ -652,15 +652,25 @@
 /* Board objects */
 .c-net { stroke: var(--pcb-top-copper); stroke-width: 1.6; fill: none; opacity: .6; transition: opacity var(--dur-fast) var(--ease-out); }
 .c-net-group.hot .c-net { opacity: 1; stroke-width: 2.4; }
+.c-junction { fill: var(--pcb-top-copper); stroke: var(--surface); stroke-width: 1; opacity: .7; }
+.c-net-group.hot .c-junction { opacity: 1; }
 .c-wire { stroke: var(--pcb-top-copper); stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
 .c-wire-live { opacity: .6; stroke-dasharray: 7 5; }
-.c-part-box { fill: var(--surface); stroke: var(--border-strong); stroke-width: 1.4; transition: stroke var(--dur-fast) var(--ease-out); }
-.c-part:hover .c-part-box { stroke: var(--text-3); }
-.c-part.sel .c-part-box { stroke: var(--info); stroke-width: 2; }
-.c-part.locked .c-part-box { stroke-dasharray: 5 3; }
+.c-wire-group.hot .c-wire { opacity: 1; stroke-width: 2.6; }
+.c-wire-group.sel .c-wire { opacity: 1; stroke-width: 2.6; }
+.c-bend { fill: var(--surface); stroke: var(--accent); stroke-width: 2; cursor: grab; }
+.c-bend:hover { fill: var(--accent); }
+.stage-svg.wire-hover { cursor: pointer; }
+.c-part-box { fill: none; stroke: var(--border-strong); stroke-width: 1; opacity: 0; pointer-events: all; transition: opacity var(--dur-fast) var(--ease-out), stroke var(--dur-fast) var(--ease-out); }
+.c-part:hover .c-part-box { opacity: .4; }
+.c-part.sel .c-part-box { opacity: .85; stroke: var(--info); stroke-width: 2; }
+.c-part.locked .c-part-box { opacity: .5; stroke-dasharray: 5 3; }
+.c-sym { fill: none; stroke: var(--pcb-silk, var(--text)); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.c-sym-fill { fill: var(--pcb-silk, var(--text)); stroke: none; }
+.c-pin { fill: var(--pcb-top-copper); stroke: var(--surface); stroke-width: .8; }
 .c-pad { fill: var(--pcb-top-copper); }
-.c-part-ref { font: 600 11px var(--font-mono); fill: var(--text); }
-.c-part-name { font: 500 10.5px var(--font-ui); fill: var(--text-3); }
+.c-part-ref { font: 600 11px var(--font-mono); fill: var(--text); text-anchor: middle; }
+.c-part-name { font: 500 10.5px var(--font-ui); fill: var(--text-3); text-anchor: middle; }
 .c-lock { color: var(--text-3); fill: currentColor; }
 .c-handle { fill: var(--surface); stroke: var(--info); stroke-width: 1; }
 .c-guide { stroke: var(--success); stroke-width: 1; stroke-dasharray: 5 4; fill: none; }

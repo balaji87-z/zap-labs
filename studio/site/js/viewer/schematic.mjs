@@ -182,7 +182,10 @@ export function pinLayout(symbolId, pinNames) {
   const names = [...new Set((pinNames || []).filter(Boolean).map(String))].sort();
   const key = symbolId + '|' + names.join(',');
   if (pinCache.has(key)) return pinCache.get(key);
+  // Curated def pins always render (a DHT reads as a DHT even with 2 wires);
+  // auto pins appear only when a net names them.
   const out = {};
+  for (const [n, p] of Object.entries(def.pins)) out[n] = { ...p };
   const auto = [];
   for (const n of names) {
     const known = def.pins[n] || def.pins[n.replace(/^\d+$/, 'Pin$&')];

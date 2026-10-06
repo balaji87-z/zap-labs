@@ -11,9 +11,11 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as RMouseEvent, PointerEvent as RPointerEvent } from 'react';
 import {
   alignPart, bboxOf, GRID, hitPart, listComments, listComps, listNets, listTexts, listWires,
-  MAX_K, MIN_K, netGeometry, netsTouching, newId, PART_H, PART_W, refdesMap, snapGrid, UNIT,
+  MAX_K, MIN_K, netsTouching, newId, PART_H, PART_W, refdesMap, snapGrid, UNIT,
 } from './model';
-import type { CComp, Design, Guide } from './model';
+import type { CComp, CWire, Design, Guide } from './model';
+import { netRoutes, pinNamesByComp } from './netroute';
+import { SYMBOLS, symbolFor, pinLayout, roundedPath } from '../../../site/js/viewer/schematic.mjs';
 import { crossProbe, onCrossProbe } from './crossprobe';
 import { onPlace, onSelect, selectFrom } from '../selectbus';
 import type { PlaceSpec } from '../selectbus';
@@ -27,6 +29,7 @@ type Gesture =
   | { kind: 'pan'; sx: number; sy: number; vx: number; vy: number }
   | { kind: 'marquee'; x0: number; y0: number; baseline: string[]; add: boolean }
   | { kind: 'move'; w0: { x: number; y: number }; orig: Map<string, { x: number; y: number }>; moved: boolean }
+  | { kind: 'bend'; id: string; index: number; moved: boolean }
   | { kind: 'measure'; a: { x: number; y: number } }
   | null;
 
@@ -74,7 +77,9 @@ function CanvasStage({
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });
   const [tool, setToolState] = useState<Tool>('select');
   const [sel, setSel] = useState<string[]>([]);
-  const [hot, setHot] = useState<{ comp: string | null; net: string | null }>({ comp: null, net: null });
+  const [hot, setHot] = useState<{ comp: string | null; net: string | null; wire: string | null }>({ comp: null, net: null, wire: null });
+  const [selWire, setSelWire] = useState<string | null>(null);
+  const [wireDrag, setWireDrag] = useState<{ id: string; index: number; x: number; y: number } | null>(null);
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [dragPos, setDragPos] = useState<Map<string, { x: number; y: number }> | null>(null);
   const [guides, setGuides] = useState<Guide[]>([]);
@@ -107,7 +112,8 @@ function CanvasStage({
   const commentsL = listComments(design);
   const textsL = listTexts(design);
   const refdes = useMemo(() => refdesMap(compsL), [design]); // eslint-disable-line react-hooks/exhaustive-deps
-  const netGeo = useMemo(() => netGeometry(design), [design]);
+  const netGeo = useMemo(() => netRoutes(design), [design]);
+  const pinNames = useMemo(() => pinNamesByComp(design), [design]);
   const hiddenNetIds = useMemo(() => new Set(netsL.filter((n) => n.hidden).map((n) => n.id)), [design]);
 
   const local = (e: { clientX: number; clientY: number }) => {
@@ -273,6 +279,33 @@ function CanvasStage({
     setWirePts([]); setWireCur(null); setSnapPt(null);
   }, [design, wirePts, onChange]);
 
+  // Wire bending (P5c-2): double-click a wire (or the selected one) inserts a
+  // bend point on the nearest segment; Alt-click a handle removes one.
+  const insertBend = useCallback((w: { x: number; y: number }) => {
+    if (readOnly) return;
+    const target = (selWire && wiresL.find((x) => x.id === selWire))
+      || hitWire(wiresL, w, 12 / viewRef.current.k);
+    if (!target) return;
+    const pts = wirePtsOf(target);
+    if (pts.length < 2) return;
+    let best = { i: 1, dist: Infinity, pt: { x: 0, y: 0 } };
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1]; const b = pts[i];
+      const dx = b.x - a.x; const dy = b.y - a.y;
+      const len2 = dx * dx + dy * dy || 1;
+      let t = ((w.x - a.x) * dx + (w.y - a.y) * dy) / len2;
+      t = Math.max(0, Math.min(1, t));
+      const pt = { x: a.x + t * dx, y: a.y + t * dy };
+      const dist = Math.hypot(w.x - pt.x, w.y - pt.y);
+      if (dist < best.dist) best = { i, dist, pt };
+    }
+    const inserted = snap ? { x: snapGrid(best.pt.x), y: snapGrid(best.pt.y) } : best.pt;
+    const next = [...pts.slice(0, best.i), inserted, ...pts.slice(best.i)];
+    setSelWire(target.id);
+    setSel([]);
+    onChange({ ...design, wires: wiresL.map((x) => (x.id === target.id ? { ...x, points: flatPts(next) } : x)) });
+  }, [readOnly, selWire, wiresL, snap, design, onChange]);
+
   const snapWire = useCallback((w: { x: number; y: number }) => {
     const th = 16 / viewRef.current.k;
     let best: CComp | null = null;
@@ -338,6 +371,31 @@ function CanvasStage({
           }
           return;
         }
+        // Wire bending (P5c-2): bend handles win over the wire body.
+        if (selWire) {
+          const wire = wiresL.find((x) => x.id === selWire);
+          const wpts = wirePtsOf(wire);
+          const bi = wpts.findIndex((pt) => Math.hypot(w.x - pt.x, w.y - pt.y) < 10 / viewRef.current.k);
+          if (bi >= 0) {
+            if (e.altKey && wpts.length > 2) {
+              const next = wpts.filter((_, i) => i !== bi);
+              onChange({ ...design, wires: wiresL.map((x) => (x.id === selWire ? { ...x, points: flatPts(next) } : x)) });
+              return;
+            }
+            if (!readOnly) {
+              gestureRef.current = { kind: 'bend', id: selWire, index: bi, moved: false };
+              setWireDrag({ id: selWire, index: bi, x: wpts[bi].x, y: wpts[bi].y });
+              return;
+            }
+          }
+        }
+        const hitW = hitWire(wiresL, w, 8 / viewRef.current.k);
+        if (hitW) {
+          setSelWire(hitW.id);
+          setSel([]);
+          return;
+        }
+        if (selWire) setSelWire(null);
         gestureRef.current = { kind: 'marquee', x0: sx, y0: sy, baseline: sel, add: e.shiftKey };
         setMarquee({ x0: sx, y0: sy, x1: sx, y1: sy });
         return;
@@ -406,6 +464,12 @@ function CanvasStage({
     if (g?.kind === 'pan') { viewSetter({ x: g.vx + (sx - g.sx), y: g.vy + (sy - g.sy), k: v.k }); return; }
     if (g?.kind === 'marquee') { setMarquee({ x0: g.x0, y0: g.y0, x1: sx, y1: sy }); return; }
     if (g?.kind === 'measure') { setMeasure({ a: g.a, b: w }); return; }
+    if (g?.kind === 'bend') {
+      const pos = snap ? { x: snapGrid(w.x), y: snapGrid(w.y) } : w;
+      if (!g.moved && Math.hypot(pos.x - wireDrag!.x, pos.y - wireDrag!.y) * v.k > 2) g.moved = true;
+      if (g.moved) setWireDrag({ id: g.id, index: g.index, x: pos.x, y: pos.y });
+      return;
+    }
     if (g?.kind === 'move') {
       const dw = { x: w.x - g.w0.x, y: w.y - g.w0.y };
       if (!g.moved && Math.hypot(dw.x, dw.y) * v.k > 3) g.moved = true;
@@ -442,17 +506,22 @@ function CanvasStage({
     if (tool === 'select' && !space) {
       const p = hitPart(design, w.x, w.y);
       if (p) {
-        if (hot.comp !== p.id) setHot({ comp: p.id, net: null });
+        if (hot.comp !== p.id || hot.net || hot.wire) setHot({ comp: p.id, net: null, wire: null });
         return;
       }
       const th = 8 / v.k;
+      const hitW = hitWire(wiresL, w, th);
+      if (hitW) {
+        if (hot.wire !== hitW.id || hot.comp || hot.net) setHot({ comp: null, net: null, wire: hitW.id });
+        return;
+      }
       let netId: string | null = null;
       for (const n of netGeo) {
         if (hiddenNetIds.has(n.id)) continue;
         if (n.segs.some((s) => distToSeg(w, s) < th)) { netId = n.id; break; }
       }
-      if (hot.comp !== null || hot.net !== netId) setHot({ comp: null, net: netId });
-    } else if (hot.comp || hot.net) setHot({ comp: null, net: null });
+      if (hot.comp !== null || hot.net !== netId || hot.wire) setHot({ comp: null, net: netId, wire: null });
+    } else if (hot.comp || hot.net || hot.wire) setHot({ comp: null, net: null, wire: null });
   };
 
   const endGesture = (e: RPointerEvent<HTMLDivElement>) => {
@@ -499,6 +568,16 @@ function CanvasStage({
       setDragPos(null); setGuides([]); setSnapPt(null);
       return;
     }
+    if (g.kind === 'bend') {
+      if (g.moved && wireDrag) {
+        const wire = wiresL.find((x) => x.id === g.id);
+        const pts = wirePtsOf(wire);
+        pts[g.index] = { x: wireDrag.x, y: wireDrag.y };
+        onChange({ ...design, wires: wiresL.map((x) => (x.id === g.id ? { ...x, points: flatPts(pts) } : x)) });
+      }
+      setWireDrag(null);
+      return;
+    }
     if (g.kind === 'measure') {
       if (measure && Math.hypot(measure.b.x - measure.a.x, measure.b.y - measure.a.y) < 3 / viewRef.current.k) {
         setMeasure(null);
@@ -535,6 +614,7 @@ function CanvasStage({
         if (menu) { setMenu(null); return; }
         if (wirePts.length) { setWirePts([]); setWireCur(null); setSnapPt(null); return; }
         if (measure) { setMeasure(null); return; }
+        if (selWire) { setSelWire(null); setWireDrag(null); return; }
         setTool('select');
         return;
       }
@@ -623,7 +703,13 @@ function CanvasStage({
       onPointerCancel={endGesture}
       onPointerEnter={() => { hoverRef.current = true; setHovered(true); }}
       onPointerLeave={() => { hoverRef.current = false; setHovered(false); setGhost(null); setWireCur(null); }}
-      onDoubleClick={() => { if (tool === 'wire' && wirePts.length >= 2) finishWire(); }}
+      onDoubleClick={(e) => {
+        if (tool === 'wire' && wirePts.length >= 2) { finishWire(); return; }
+        if (tool === 'select' && !readOnly && !space) {
+          const { sx, sy } = local(e);
+          insertBend(toWorld(viewRef.current, sx, sy));
+        }
+      }}
       onContextMenu={onContextMenu}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('application/zs-part')) {
@@ -651,22 +737,36 @@ function CanvasStage({
         tabIndex={0}
       >
         <g transform={`translate(${view.x} ${view.y}) scale(${k})`}>
-          {/* Nets (copper polylines through component centers) */}
+          {/* Nets (pin-accurate routed copper, shared schematic core) */}
           {netGeo.map((n) => (hiddenNetIds.has(n.id) ? null : (
             <g key={n.id} className={`c-net-group${hotNetIds.has(n.id) ? ' hot' : ''}`} role="img" aria-label={`Net ${n.name}`}>
-              {n.segs.map((s, i) => (
-                <line key={i} className="c-net" x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} vectorEffect="non-scaling-stroke" />
+              <path className="c-net" d={n.d} vectorEffect="non-scaling-stroke" />
+              {n.junctions.map((j, i) => (
+                <circle key={i} className="c-junction" cx={j.x} cy={j.y} r="3.2" vectorEffect="non-scaling-stroke" />
               ))}
             </g>
           )))}
-          {/* User wires (P4b wire tool) */}
-          {wiresL.map((w) => (w.hidden ? null : (
-            <polyline key={w.id} className="c-wire" points={w.points.join(' ')} vectorEffect="non-scaling-stroke" />
-          )))}
+          {/* User wires (P4b wire tool; bendable in P5c-2) */}
+          {wiresL.map((w) => {
+            if (w.hidden) return null;
+            const pts = wirePtsOf(w);
+            if (wireDrag && wireDrag.id === w.id && pts[wireDrag.index]) {
+              pts[wireDrag.index] = { x: wireDrag.x, y: wireDrag.y };
+            }
+            const selW = selWire === w.id;
+            return (
+              <g key={w.id} className={`c-wire-group${selW ? ' sel' : ''}${hot.wire === w.id ? ' hot' : ''}`}>
+                <path className="c-wire" d={roundedPath(pts)} vectorEffect="non-scaling-stroke" />
+                {selW && pts.map((p, i) => (
+                  <circle key={i} className="c-bend" cx={p.x} cy={p.y} r={4.5 / view.k} vectorEffect="non-scaling-stroke" />
+                ))}
+              </g>
+            );
+          })}
           {wirePts.length > 0 && wireCur && (
-            <polyline
+            <path
               className="c-wire c-wire-live"
-              points={[...wirePts, wireCur.x, wireCur.y].join(' ')}
+              d={roundedPath([...arrayPts(wirePts), wireCur])}
               vectorEffect="non-scaling-stroke"
             />
           )}
@@ -701,10 +801,16 @@ function CanvasStage({
                 aria-label={label}
               >
                 <rect className="c-part-box" x={-PART_W / 2} y={-PART_H / 2} width={PART_W} height={PART_H} rx={4} vectorEffect="non-scaling-stroke" />
-                <rect className="c-pad" x={-PART_W / 2 - 3} y={-3} width={6} height={6} />
-                <rect className="c-pad" x={PART_W / 2 - 3} y={-3} width={6} height={6} />
-                <text className="c-part-ref" x={-PART_W / 2 + 8} y={-4}>{refdes.get(c.id)}</text>
-                <text className="c-part-name" x={-PART_W / 2 + 8} y={12}>{trunc(c.name, 13)}</text>
+                <g className="c-part-glyph" transform={c.rotation ? `rotate(${Number(c.rotation) || 0})` : undefined}>
+                  {(SYMBOLS[symbolFor(c)] || SYMBOLS.generic).paths.map((pth, pi) => (
+                    <path key={pi} className={pth.fill ? 'c-sym-fill' : 'c-sym'} d={pth.d} vectorEffect="non-scaling-stroke" />
+                  ))}
+                  {Object.entries(pinLayout(symbolFor(c), pinNames.get(c.id) || [])).map(([pn, pin]) => (
+                    <circle key={pn} className="c-pin" cx={pin.x} cy={pin.y} r="2.2" vectorEffect="non-scaling-stroke" />
+                  ))}
+                </g>
+                <text className="c-part-ref" x={0} y={-PART_H / 2 - 5}>{refdes.get(c.id)}</text>
+                <text className="c-part-name" x={0} y={PART_H / 2 + 14}>{trunc(c.name, 13)}</text>
                 {c.locked && (
                   <g className="c-lock" transform={`translate(${PART_W / 2 - 15} ${-PART_H / 2 + 5})`}>
                     <path d="M1 4h8v6H1z" />
@@ -908,6 +1014,31 @@ function CanvasStage({
       )}
     </div>
   );
+}
+
+const wirePtsOf = (w: CWire | undefined): Array<{ x: number; y: number }> => {
+  if (!w || !Array.isArray(w.points)) return [];
+  const out: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i + 1 < w.points.length; i += 2) out.push({ x: w.points[i], y: w.points[i + 1] });
+  return out;
+};
+const arrayPts = (flat: number[]): Array<{ x: number; y: number }> => {
+  const out: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i + 1 < flat.length; i += 2) out.push({ x: flat[i], y: flat[i + 1] });
+  return out;
+};
+const flatPts = (pts: Array<{ x: number; y: number }>): number[] => pts.flatMap((p) => [p.x, p.y]);
+
+function hitWire(wires: CWire[], w: { x: number; y: number }, th: number): CWire | null {
+  for (let i = wires.length - 1; i >= 0; i--) {
+    const wire = wires[i];
+    if (wire.hidden) continue;
+    const pts = wirePtsOf(wire);
+    for (let k = 1; k < pts.length; k++) {
+      if (distToSeg(w, { x1: pts[k - 1].x, y1: pts[k - 1].y, x2: pts[k].x, y2: pts[k].y }) < th) return wire;
+    }
+  }
+  return null;
 }
 
 function distToSeg(w: { x: number; y: number }, s: { x1: number; y1: number; x2: number; y2: number }): number {

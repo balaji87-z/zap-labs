@@ -160,8 +160,18 @@ export function init(container) {
     const pinPts = new Map(); // compId → [{x,y}…] for hover
     for (const net of d.nets) {
       const pts = net.connections
-        .map((cn) => pinWorld(compById(cn.componentId), cn.pinId, state.pinNames.get(cn.componentId) || []))
+        .map((cn) => {
+          const c = compById(cn.componentId);
+          if (!c) return null;
+          if (cn.pinId) return pinWorld(c, cn.pinId, state.pinNames.get(cn.componentId) || []);
+          // Component-level (pinless) connection: body center, side resolved below.
+          return { x: c.x, y: c.y, side: 'left', loose: true };
+        })
         .filter(Boolean);
+      if (pts.length) {
+        const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
+        for (const p of pts) if (p.loose) p.side = p.x <= cx ? 'right' : 'left';
+      }
       if (pts.length < 2) continue;
       const { d: path, junctions, pts: chain } = routeNet(pts);
       const g = el('g', { class: 'pv-net' });
@@ -198,8 +208,8 @@ export function init(container) {
       for (const pth of def.paths) {
         g.appendChild(el('path', { d: pth.d, class: pth.fill ? 'pv-sym-fill' : 'pv-sym', 'vector-effect': 'non-scaling-stroke' }));
       }
-      // pins: every pin connected by a net gets a dot + tiny lead; unconnected
-      // def pins stay as faint dots so the symbol reads whole.
+      // pins: curated def pins always draw (symbol reads whole); auto pins
+      // appear when a net names them.
       const map = pinLayout(symId, state.pinNames.get(c.id) || []);
       for (const [name, pin] of Object.entries(map)) {
         const v = { left: [-1, 0], right: [1, 0], top: [0, -1], bottom: [0, 1] }[pin.side] || [0, 0];

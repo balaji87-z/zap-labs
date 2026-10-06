@@ -38,7 +38,10 @@ const PW = 'MagicProbe_Pass_1!';
     await page.goto('http://studio.zaplabs.me:3000/' + frag, { waitUntil: 'domcontentloaded', timeout: 15000 });
     const t0 = Date.now();
     while (Date.now() - t0 < 15000) {
-      ok = await page.evaluate(() => location.pathname.startsWith('/app') && !!document.querySelector('.dash-head'));
+      // Navigation (fragment self-heal → /app) can destroy the context mid-poll.
+      try {
+        ok = await page.evaluate(() => location.pathname.startsWith('/app') && !!document.querySelector('.dash-head'));
+      } catch { ok = false; }
       if (ok) break;
       await new Promise((r) => setTimeout(r, 250));
     }
