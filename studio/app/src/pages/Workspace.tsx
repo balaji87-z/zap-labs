@@ -18,15 +18,18 @@ import { relTime, modeLabel } from '../util';
 import { loadFrame, saveFrame } from '../prefs';
 import type { FramePrefs } from '../prefs';
 import CanvasStage from '../canvas/CanvasStage';
-// P7: the PCB stage ships in its own chunk — the main bundle stays under the
-// 120 kB gz budget and the stage only loads when the tab is opened.
+// P7: the PCB + 3D stages ship in their own chunks — the main bundle stays
+// under the 120 kB gz budget and they only load when their tab opens.
 const PcbStage = lazy(() => import('../canvas/PcbStage'));
+const ThreeView = lazy(() => import('../canvas/ThreeView'));
 import { listComps, refdesMap } from '../canvas/model';
 import type { Design } from '../canvas/model';
 import { onSelect, selectFrom } from '../selectbus';
 import { fireBurst } from '../burst';
 import type { ValidationRow } from '../api';
-import AgentDock from '../components/AgentDock';
+// P7 code-split: the agent dock is 22 kB of source — it joins the PCB/3D
+// stages outside the index chunk so the main bundle fits its 120 kB gz cap.
+const AgentDock = lazy(() => import('../components/AgentDock'));
 import ChecksPanel from '../components/ChecksPanel';
 import { checkKey } from '../components/ChecksPanel';
 import type { Waiver } from '../components/ChecksPanel';
@@ -69,7 +72,7 @@ export default function Workspace({ id }: { id: string }) {
   const [zoomPct, setZoomPct] = useState(100);
   const [agentPrompt, setAgentPrompt] = useState('');   // seed handed to AgentDock
   const [publishing, setPublishing] = useState(false);  // P5b gallery toggle
-  const [view, setView] = useState<'schematic' | 'pcb'>('schematic');   // P7 tabs
+  const [view, setView] = useState<'schematic' | 'pcb' | '3d'>('schematic');   // P7 tabs
   const [online, setOnline] = useState(() => navigator.onLine);
   // P4d — Checks (§10.11): rows/loading live here so the top-bar counts and
   // the status-bar DRC chip can mirror the panel without prop-drilling up.
@@ -129,6 +132,11 @@ export default function Workspace({ id }: { id: string }) {
     return () => document.removeEventListener('focusout', onOut);
   }, [clampWide]);
 
+  // Design history (P7) — full-snapshot undo/redo. Declared above `load`
+  // because every project fetch resets the stack.
+  const hist = useRef<{ stack: Design[]; index: number }>({ stack: [], index: -1 });
+  const [histInfo, setHistInfo] = useState({ undo: false, redo: false });
+
   const load = useCallback(async () => {
     setState('loading');
     try {
@@ -136,6 +144,8 @@ export default function Workspace({ id }: { id: string }) {
       setProject(project);
       setDraft(project.name);
       setNotes(project.description || '');
+      hist.current = { stack: [project.design], index: 0 };
+      setHistInfo({ undo: false, redo: false });
       setState('ok');
     } catch (e: any) {
       if (e instanceof ApiError && (e.status === 404 || e.status === 400)) setState('missing');
@@ -210,23 +220,67 @@ export default function Workspace({ id }: { id: string }) {
     }
   }, [id, toast]);
 
+  // Design history (P7): every canvas/agent application pushes one snapshot;
+  // undo/redo walks the stack and persists WITHOUT pushing, so history never
+  // forks silently. Capped at 50 steps.
+  const pushHistory = useCallback((next: Design) => {
+    const h = hist.current;
+    h.stack = [...h.stack.slice(0, h.index + 1), next];
+    if (h.stack.length > 50) h.stack.shift();
+    h.index = h.stack.length - 1;
+    setHistInfo({ undo: h.index > 0, redo: h.index < h.stack.length - 1 });
+  }, []);
+
   // Canvas mutations (P4b): apply optimistically so drags feel immediate,
   // then persist — the response reconciles once no newer save has started.
   const applyDesign = useCallback((next: Design) => {
     setProject((p) => (p ? { ...p, design: next } : p));
+    pushHistory(next);
     void save({ design: next }, 'Could not save the canvas');
-  }, [save]);
+  }, [save, pushHistory]);
 
   // Agent approvals (P4d): apply, AWAIT the save, then refresh the checks —
   // the validate endpoint reads the stored design, so a fire-and-forget save
   // would race it and re-report the pre-apply findings.
   const applyAgentDesign = useCallback((next: Design) => {
     setProject((p) => (p ? { ...p, design: next } : p));
+    pushHistory(next);
     void (async () => {
       const ok = await save({ design: next }, 'Could not save the agent’s changes');
       if (ok) setChecksSeq((n) => n + 1);
     })();
+  }, [save, pushHistory]);
+
+  // Time travel — guarded by `small` (read-only viewport) so an undo can
+  // never fire a PATCH the session wouldn't otherwise make.
+  const timeTravel = useCallback((dir: -1 | 1) => {
+    const h = hist.current;
+    const ni = h.index + dir;
+    if (ni < 0 || ni >= h.stack.length || smallRef.current) return;
+    h.index = ni;
+    const d = h.stack[ni];
+    setProject((p) => (p ? { ...p, design: d } : p));
+    setHistInfo({ undo: h.index > 0, redo: h.index < h.stack.length - 1 });
+    void save({ design: d }, 'Could not save the canvas');
   }, [save]);
+
+  // ⌘Z / Ctrl+Z — undo; ⇧⌘Z, Ctrl+Y or ⌘⇧Z — redo. Skips while typing so
+  // fields keep their native text undo; the stage never claims ⌘Z.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const k = e.key.toLowerCase();
+      const redo = k === 'y' || (k === 'z' && e.shiftKey);
+      const undo = k === 'z' && !e.shiftKey;
+      if (!undo && !redo) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      e.preventDefault();
+      timeTravel(redo ? 1 : -1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [timeTravel]);
 
   // ── Panel ↔ canvas selection sync (P4c) ─────────────────────────────────
   // Panels dispatch 'panel' events; the canvas echoes with 'canvas' and we
@@ -435,8 +489,8 @@ export default function Workspace({ id }: { id: string }) {
     && vw >= 1440 && frame.rightW >= 400;
 
   const projectItems = [
-    { key: 'undo', label: 'Undo', hint: '⌘Z', disabled: true },
-    { key: 'redo', label: 'Redo', hint: '⇧⌘Z', disabled: true },
+    { key: 'undo', label: 'Undo', hint: '⌘Z', disabled: small || !histInfo.undo, onPick: () => timeTravel(-1) },
+    { key: 'redo', label: 'Redo', hint: '⇧⌘Z', disabled: small || !histInfo.redo, onPick: () => timeTravel(1) },
     { key: 'history', label: 'Version history…', hint: 'ships later', disabled: true },
     { key: 'export', label: 'Export…', hint: 'ships later', disabled: true },
     { key: 'rename', label: 'Rename…', onPick: startRename, disabled: small, hint: small ? 'read-only' : 'F2' },
@@ -506,7 +560,7 @@ export default function Workspace({ id }: { id: string }) {
         <nav className="view-tabs" aria-label="Editor views">
           <button className={`view-tab${view === 'schematic' ? ' view-tab-active' : ''}`} type="button" aria-selected={view === 'schematic'} disabled={view !== 'schematic' && !allowSwitch} title={view !== 'schematic' && !allowSwitch ? 'Loading…' : undefined} onClick={() => setView('schematic')}>Schematic</button>
           <button className={`view-tab${view === 'pcb' ? ' view-tab-active' : ''}`} type="button" aria-selected={view === 'pcb'} disabled={!allowSwitch} title={!allowSwitch ? 'Loading…' : undefined} onClick={() => setView('pcb')}>PCB</button>
-          <button className="view-tab" type="button" aria-selected="false" disabled title="Ships later">3D</button>
+          <button className={`view-tab${view === '3d' ? ' view-tab-active' : ''}`} type="button" aria-selected={view === '3d'} disabled={!allowSwitch} title={!allowSwitch ? 'Loading…' : undefined} onClick={() => setView('3d')}>3D</button>
         </nav>
         <div className="topbar-right">
           <a className="chip c-chip-sm ws-tools-chip ws-chip-optional" href="/tools" target="_blank" rel="noopener"
@@ -566,14 +620,16 @@ export default function Workspace({ id }: { id: string }) {
                 </button>
               </div>
               {project && (
-                <AgentDock
-                  projectId={project.id}
-                  design={project.design}
-                  readOnly={small}
-                  seedPrompt={agentPrompt}
-                  onSeedConsumed={() => setAgentPrompt('')}
-                  onApplyDesign={applyAgentDesign}
-                />
+                <Suspense fallback={<div className="ws-loading" aria-hidden="true"><div className="skeleton" style={{ width: 200, height: 16 }} /><div className="skeleton" style={{ width: 240, height: 64, marginTop: 12 }} /></div>}>
+                  <AgentDock
+                    projectId={project.id}
+                    design={project.design}
+                    readOnly={small}
+                    seedPrompt={agentPrompt}
+                    onSeedConsumed={() => setAgentPrompt('')}
+                    onApplyDesign={applyAgentDesign}
+                  />
+                </Suspense>
               )}
             </>
           )}
@@ -628,29 +684,31 @@ export default function Workspace({ id }: { id: string }) {
           )}
           {state === 'ok' && project && (
             <>
-              {view === 'pcb'
-                ? (
-                  <Suspense fallback={<div className="pcb-stage" aria-busy="true" />}>
+              {view !== 'schematic' ? (
+                <Suspense fallback={<div className="pcb-stage" aria-busy="true" />}>
+                  {view === 'pcb' ? (
                     <PcbStage
                       design={project.design}
                       readOnly={small}
                       dirty={project.revision}
                       onChange={applyDesign}
                     />
-                  </Suspense>
-                )
-                : (
-                  <CanvasStage
-                    projectId={project.id}
-                    design={project.design}
-                    snap={frame.snap}
-                    readOnly={small}
-                    onCoords={handleCoords}
-                    onZoom={setZoomPct}
-                    onPrompt={handlePrompt}
-                    onChange={applyDesign}
-                  />
-                )}
+                  ) : (
+                    <ThreeView design={project.design} dirty={project.revision} />
+                  )}
+                </Suspense>
+              ) : (
+                <CanvasStage
+                  projectId={project.id}
+                  design={project.design}
+                  snap={frame.snap}
+                  readOnly={small}
+                  onCoords={handleCoords}
+                  onZoom={setZoomPct}
+                  onPrompt={handlePrompt}
+                  onChange={applyDesign}
+                />
+              )}
               <div className="ws-stats-float">
                 <div className="ws-stats mono" aria-label="Board stats">
                   <span>{comps} part{comps === 1 ? '' : 's'}</span>
@@ -825,6 +883,7 @@ export default function Workspace({ id }: { id: string }) {
         <Dialog title="Keyboard shortcuts" onClose={() => setShowShortcuts(false)} size="m">
           <div className="shortcuts-grid">
             <span className="mono">⌘\</span><span>Focus mode — canvas only</span>
+            <span className="mono">⌘Z / ⇧⌘Z</span><span>Undo / redo canvas edits (Ctrl on Windows)</span>
             <span className="mono">⌘K</span><span>Search your boards (dashboard)</span>
             <span className="mono">Enter</span><span>Save the inline rename</span>
             <span className="mono">Esc</span><span>Cancel rename / close dialogs</span>

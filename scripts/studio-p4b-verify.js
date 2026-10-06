@@ -1,6 +1,6 @@
 // P4b acceptance — interactive canvas (spec §10.3/§9.4/§10.9/§10.16/§10.20).
 // Structure (role=application + instructions + live summary), tool pill
-// (6 tools, Esc→Select, active accent bar), zoom (wheel/buttons/keys 0+1,
+// (7 tools incl. Pan, Esc→Select, active accent bar), zoom (wheel/buttons/keys 0+1,
 // status-chip parity), pan (space+drag), selection (click/Shift/directional
 // marquee), relative snapping (green guides + copper diamond + persistence),
 // wire/place/comment mutations (persist via PATCH), §10.9 context menus
@@ -183,9 +183,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     label: b.getAttribute('aria-label'), pressed: b.getAttribute('aria-pressed'),
     title: b.getAttribute('title'),
   })));
-  const want = ['Select — V', 'Wire — W', 'Place part — P', 'Comment — C', 'Measure — M', 'Text — T'];
-  check('tool pill: 6 tools with shortcut labels, Select active',
-    tools.length === 6 && want.every((w, i) => tools[i].label === w) && tools[0].pressed === 'true',
+  const want = ['Select — V', 'Pan — H', 'Wire — W', 'Place part — P', 'Comment — C', 'Measure — M', 'Text — T'];
+  check('tool pill: 7 tools with shortcut labels, Select active',
+    tools.length === 7 && want.every((w, i) => tools[i].label === w) && tools[0].pressed === 'true',
     tools.map((t) => t.label).join(' | '));
   const bar = await page.evaluate(() => {
     const b = document.querySelector('.tool-btn.active');
@@ -524,7 +524,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.waitForTimeout(400);
   const backTools = await page.evaluate(() => document.querySelectorAll('.tool-btn').length);
-  check('back above the minimum → tools return', backTools === 6, `${backTools} tools`);
+  check('back above the minimum → tools return', backTools === 7, `${backTools} tools`);
 
   /* ── 23. cleanup — only P4b Canvas boards ─────────────────────────────── */
   await page.goto(`${BASE}/app`, { waitUntil: 'networkidle' });

@@ -1,6 +1,6 @@
 // P5c-2 acceptance — editor parity: symbol rendering + wire bending.
 // Browser: the editor canvas draws shared-core symbols (paths + pin dots),
-// nets as pin-routed rounded paths with junctions, wires as rounded paths
+// nets as pin-routed rounded paths with junctions, wires as spline strands
 // that can be selected, bent (drag handle), extended (double-click inserts a
 // bend) and trimmed (Alt-click deletes one) — every edit persisted to the
 // API. Harness boards are prefix-scoped and always deleted.
@@ -106,7 +106,12 @@ async function main() {
       drawn.netPaths.length >= 2 && drawn.netPaths.every((n) => n.tag === 'path' && n.d.includes('Q')) && drawn.junctions >= 1,
       `nets=${drawn.netPaths.length} junctions=${drawn.junctions}`);
     check('editor: refdes labels (R1/D1/U1)', /R1/.test(drawn.refs) && /D1/.test(drawn.refs) && /U1/.test(drawn.refs), drawn.refs);
-    check('editor: wire renders as a rounded path', drawn.wireD.includes('Q'), drawn.wireD.slice(0, 44));
+    const wD = drawn.wireD || '';
+    // The wire is a Catmull-Rom spline strand (c909c81): anchored at both
+    // original points, sampled into many L segments between them.
+    check('editor: wire renders as a spline strand',
+      /^M300,500 L/.test(wD) && (wD.match(/L/g) || []).length >= 8 && wD.endsWith('500,620'),
+      `${(wD.match(/L/g) || []).length} segs · ${wD.slice(0, 44)}…${wD.slice(-10)}`);
 
     // helper: world → screen coords using the live CTM of the canvas <g>
     const worldToScreen = (wx, wy) => pg.evaluate(([x, y]) => {
