@@ -1,10 +1,21 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { SessionProvider } from './session';
 import { ToastProvider } from './components/Toast';
 import { matchRoute, navigate, usePath } from './router';
-import Dashboard from './pages/Dashboard';
-import Workspace from './pages/Workspace';
-import Profile from './pages/Profile';
+
+// Routes ship as their own chunks (P7d budget pass): the shell — react,
+// router, session — stays in the entry chunk, so the app keeps headroom
+// against the ~120 kB gz cap as panels land. Each page resolves in one
+// local request; reduced-motion users get a static "Loading…", no spinner.
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Workspace = lazy(() => import('./pages/Workspace'));
+const Profile = lazy(() => import('./pages/Profile'));
+
+function RouteFallback() {
+  return (
+    <div className="route-fallback" role="status">Loading…</div>
+  );
+}
 
 function RouteView() {
   const path = usePath();
@@ -40,7 +51,9 @@ export default function App() {
   return (
     <SessionProvider>
       <ToastProvider>
-        <RouteView />
+        <Suspense fallback={<RouteFallback />}>
+          <RouteView />
+        </Suspense>
       </ToastProvider>
     </SessionProvider>
   );

@@ -24,7 +24,11 @@ import LayersPanel from '../panels/LayersPanel';
 // under the 120 kB gz budget and they only load when their tab opens.
 const PcbStage = lazy(() => import('../canvas/PcbStage'));
 const ThreeView = lazy(() => import('../canvas/ThreeView'));
+// P7d: the Design rules dialog joins the lazy chunks — it only loads when
+// someone actually opens it.
+const RulesDialog = lazy(() => import('../panels/RulesDialog'));
 import { ALL_LAYER_IDS, listComps, refdesMap, stackOf } from '../canvas/model';
+import { mergeChecks } from '../canvas/rules';
 import type { Design } from '../canvas/model';
 import { onSelect, selectFrom } from '../selectbus';
 import { fireBurst } from '../burst';
@@ -83,6 +87,7 @@ export default function Workspace({ id }: { id: string }) {
   const [checksSeq, setChecksSeq] = useState(0);          // bumps re-run the panel
   const [waivers, setWaivers] = useState<Waiver>({});      // browser-local (P4d)
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [showRules, setShowRules] = useState(false);   // Design rules dialog (P7d §10.7)
   const canvasRef = useRef<HTMLElement>(null);
   const frameRef = useRef<FramePrefs>(frame);   // sync mirror: keeps handlers pure (no side effects in updaters)
   const saveSeq = useRef(0);                    // only the newest PATCH may apply its response
@@ -404,15 +409,21 @@ export default function Workspace({ id }: { id: string }) {
     });
   }, [waiveKey]);
 
+  // P7d: local rule findings (canvas/rules.ts) merge with the server's
+  // validations for the tab badge, the DRC chip and the Checks panel.
+  const checksAll = useMemo(
+    () => mergeChecks(project?.design, checkRows),
+    [project?.design, checkRows],
+  );
   const checkCounts = useMemo(() => {
-    const live = (checkRows || []).filter((r) => !waivers[checkKey(r)]);
+    const live = (checksAll || []).filter((r) => !waivers[checkKey(r)]);
     return {
       error: live.filter((r) => r.severity === 'error').length,
       warning: live.filter((r) => r.severity === 'warning').length,
       total: live.length,
     };
-  }, [checkRows, waivers]);
-  const drcText = small ? 'n/a' : checkRows === null ? 'n/a'
+  }, [checksAll, waivers]);
+  const drcText = small ? 'n/a' : checksAll === null ? 'n/a'
     : checksLoading ? '…' : checkCounts.error ? `DRC · ${checkCounts.error} err` : checkCounts.warning ? `DRC · ${checkCounts.warning} warn` : 'DRC · ok';
 
   const commitName = async () => {
@@ -507,6 +518,7 @@ export default function Workspace({ id }: { id: string }) {
     { key: 'undo', label: 'Undo', hint: '⌘Z', disabled: small || !histInfo.undo, onPick: () => timeTravel(-1) },
     { key: 'redo', label: 'Redo', hint: '⇧⌘Z', disabled: small || !histInfo.redo, onPick: () => timeTravel(1) },
     { key: 'history', label: 'Version history…', hint: 'ships later', disabled: true },
+    { key: 'rules', label: 'Design rules…', hint: '§10.7', onPick: () => setShowRules(true), disabled: small },
     { key: 'export', label: 'Export…', hint: 'ships later', disabled: true },
     { key: 'rename', label: 'Rename…', onPick: startRename, disabled: small, hint: small ? 'read-only' : 'F2' },
     { key: 'dup', label: 'Duplicate', onPick: () => { void duplicate(); }, disabled: small, hint: small ? 'read-only' : '' },
@@ -823,7 +835,7 @@ export default function Workspace({ id }: { id: string }) {
                     <ChecksPanel
                       design={project.design}
                       readOnly={small}
-                      rows={checkRows}
+                      rows={checksAll}
                       loading={checksLoading}
                       onRun={runChecks}
                       onExplain={(m) => { setAgentPrompt(m); patchFrame({ leftRail: false }); }}
@@ -839,7 +851,8 @@ export default function Workspace({ id }: { id: string }) {
                 <div className="insp-wrap" hidden={!frame.inspector}>
                   {project && (
                     <Inspector design={project.design} sel={panelSel} project={project}
-                      readOnly={small} refdes={refdes} onChange={applyDesign} onSelect={selectFromPanel} />
+                      readOnly={small} refdes={refdes} onChange={applyDesign} onSelect={selectFromPanel}
+                      onEditRules={() => setShowRules(true)} />
                   )}
                 </div>
               </div>
@@ -906,6 +919,20 @@ export default function Workspace({ id }: { id: string }) {
         </span>
         <span className="chip ws-opt" title="Collaborators land with sharing (P6)">1 online</span>
       </footer>
+
+      {showRules && project && (
+        <Dialog title="Design rules" onClose={() => setShowRules(false)} size="l">
+          <Suspense fallback={<p className="dock-note">Loading rules…</p>}>
+            <RulesDialog
+              design={project.design}
+              readOnly={small}
+              onChange={applyDesign}
+              onSaved={() => { setShowRules(false); toast('Rules saved'); }}
+              onCancel={() => setShowRules(false)}
+            />
+          </Suspense>
+        </Dialog>
+      )}
 
       {showShortcuts && (
         <Dialog title="Keyboard shortcuts" onClose={() => setShowShortcuts(false)} size="m">

@@ -1001,3 +1001,57 @@
 .lyr-link { font-size: 12.5px; font-weight: 600; color: var(--accent); text-decoration: none; }
 .lyr-link:hover { text-decoration: underline; }
 .lyr-foot-note { font-size: 11.5px; color: var(--text-3); }
+
+/* ── Design rules dialog + cascade chips (P7d §10.7) ─────────────────────── */
+.rules-panel { display: flex; flex-direction: column; gap: var(--space-5); }
+.rules-sec { border: 1px solid var(--border); border-radius: var(--r-card); padding: var(--space-3); background: var(--surface); }
+.rules-sec-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-2); }
+.rules-h { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-3); }
+.rules-custom { font-size: 11px; padding: 2px 8px; border: 1px dashed var(--border-strong); border-radius: 999px; color: var(--text-2); }
+.rules-templates { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--space-3); }
+.rules-templates .chip { cursor: pointer; }
+.rules-templates .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--inverse-text); }
+.rules-templates .chip:disabled { opacity: 0.55; cursor: default; }
+.rules-globals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
+.rules-globals .input { width: 100%; }
+.rules-row { border-top: 1px solid var(--border); padding-top: 6px; margin-top: 6px; }
+.rules-row:first-of-type { border-top: 0; margin-top: 0; padding-top: 0; }
+.rules-row.invalid .rules-sel { border-color: var(--danger, #B3261E); }
+.rules-row-main { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rules-sel { flex: 1 1 170px; min-width: 0; font-size: 12.5px; }
+.rules-prop { flex: 0 0 auto; width: 104px; font-size: 12.5px; }
+.rules-mm { flex: 0 0 auto; width: 72px; font-size: 12.5px; }
+.rules-mm-unit { font-size: 11px; color: var(--text-3); margin-left: -3px; }
+.rules-imp { cursor: pointer; font-weight: 700; min-width: 26px; }
+.rules-imp[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--inverse-text); }
+.rules-imp:disabled { opacity: 0.55; cursor: default; }
+.rules-prev { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; }
+.rules-match { font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
+.rules-move { display: inline-flex; align-items: center; margin-left: auto; }
+.rules-move .btn-icon { padding: 4px; }
+.rules-err { margin: 5px 0 0; font-size: 12px; color: var(--danger, #B3261E); }
+.rules-cascade { margin: 0; }
+.rules-cascade strong { color: var(--text-2); }
+.rules-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.rules-foot-btns { display: inline-flex; gap: 6px; }
+
+/* Cascade chips — shared by the dialog rows and the Inspector's chain */
+.rules-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: var(--space-2) 0; }
+.chain-part { display: inline-flex; align-items: center; gap: 4px; }
+.chain-arrow { color: var(--text-3); font-size: 11px; }
+.chain-step { display: inline-flex; align-items: baseline; gap: 5px; padding: 2px 8px; font-size: 11.5px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--sunken); color: var(--text-2); }
+.chain-step.beaten { text-decoration: line-through; opacity: 0.55; }
+.chain-step.active { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--text); font-weight: 600; }
+.chain-step.imp { border-style: dashed; border-color: var(--accent); }
+.chain-src { font-size: 9.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); }
+
+@media (max-width: 560px) {
+  .rules-globals { grid-template-columns: 1fr; }
+  .rules-prop { width: 92px; }
+  .rules-move { margin-left: 0; }
+}
+
+/* Route chunk fallback — static text, no animation (reduced-motion safe). */
+.route-fallback { display: grid; place-items: center; min-height: 70vh; color: var(--text-3); font-size: 13px; }

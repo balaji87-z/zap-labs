@@ -8,6 +8,8 @@
 import { useMemo, useState } from 'react';
 import type { KeyboardEvent as RKeyboardEvent, ReactNode } from 'react';
 import { bboxOf, listComments, listComps, listNets, listTexts, listWires, stackOf, UNIT } from '../canvas/model';
+import { fmtMm, minClearanceMm, minDrillMm, minTraceMm, rulesOf, widthChain } from '../canvas/rules';
+import type { ChainStep } from '../canvas/rules';
 import type { Design } from '../canvas/model';
 import type { Project } from '../api';
 import { modeLabel } from '../util';
@@ -161,9 +163,10 @@ interface Props {
   refdes: Map<string, string>;
   onChange: (next: Design) => void;
   onSelect: (ids: string[]) => void;   // move the selection (Duplicate → copies)
+  onEditRules: () => void;             // open the Design rules dialog (P7d §10.7)
 }
 
-export default function Inspector({ design, sel, project, readOnly, refdes, onChange, onSelect }: Props) {
+export default function Inspector({ design, sel, project, readOnly, refdes, onChange, onSelect, onEditRules }: Props) {
   const [openSecs, setOpenSecs] = useState<Record<string, boolean>>({
     properties: true, sourcing: false, simulation: false, rules: false, documents: false,
   });
@@ -174,6 +177,26 @@ export default function Inspector({ design, sel, project, readOnly, refdes, onCh
   const nets = useMemo(() => listNets(design).filter((n) => selSet.has(n.id)), [design, selSet]);
   const wires = useMemo(() => listWires(design).filter((w) => selSet.has(w.id)), [design, selSet]);
   const texts = useMemo(() => listTexts(design).filter((t) => selSet.has(t.id)), [design, selSet]);
+  // P7d §10.7 — live rules summary + the selected object's width cascade
+  // (superseded values render struck through in the section below).
+  const rMeta = rulesOf(design);
+  const chain: ChainStep[] | null = useMemo(() => {
+    if (!design) return null;
+    if (wires.length) {
+      const net = wires[0].net ? listNets(design).find((n) => n.name === wires[0].net) : undefined;
+      return widthChain(design, {
+        ownWidth: wires[0].width, ownWidthLabel: 'trace',
+        netName: net?.name ?? wires[0].net, netClass: net?.netClass,
+      });
+    }
+    if (nets.length) {
+      return widthChain(design, {
+        ownWidth: nets[0].width, ownWidthLabel: 'net',
+        netName: nets[0].name, netClass: nets[0].netClass,
+      });
+    }
+    return null;
+  }, [design, wires, nets]);
   const comments = useMemo(() => listComments(design).filter((c) => selSet.has(c.id)), [design, selSet]);
 
   const allComps = useMemo(() => listComps(design), [design]);
@@ -323,7 +346,15 @@ export default function Inspector({ design, sel, project, readOnly, refdes, onCh
       </Section>
       <Section id="rules" title="Layout rules" open={!!openSecs.rules}
         onToggle={() => toggleSec('rules')}>
-        <p className="insp-note">Global rules summary: default clearance and track-width rules apply to every object. Checks run live from the top bar; editable rule sets land with the Rules panel (P7).</p>
+        <dl className="insp-kv">
+          <dt>Fabricator</dt><dd>{rMeta.fab || 'Custom'}</dd>
+          <dt>Min track</dt><dd className="mono">{fmtMm(minTraceMm(rMeta))} mm</dd>
+          <dt>Min clearance</dt><dd className="mono">{fmtMm(minClearanceMm(rMeta))} mm</dd>
+          <dt>Min drill</dt><dd className="mono">{fmtMm(minDrillMm(rMeta))} mm</dd>
+          <dt>Selector rules</dt><dd>{(rMeta.rules || []).length ? `${(rMeta.rules || []).length} active` : 'none'}</dd>
+        </dl>
+        <p className="insp-note">Global minimums apply to every object; selector rows narrow them down. Checks surface rule findings live.</p>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onEditRules}>Edit rules…</button>
       </Section>
       <Section id="documents" title="Documents" open={!!openSecs.documents}
         onToggle={() => toggleSec('documents')}>
@@ -432,7 +463,29 @@ export default function Inspector({ design, sel, project, readOnly, refdes, onCh
           <dt>Lock</dt><dd>{kind === 'part' ? (allLocked ? 'Locked' : 'Unlocked') : '—'}</dd>
           <dt>Visibility</dt><dd>{objects[0]?.hidden ? 'Hidden' : 'Visible'}</dd>
         </dl>
-        <p className="insp-note">Object-specific rules (clearance, track width, layer) land with the Rules panel (P7).</p>
+        {chain && chain.length > 1 ? (
+          <div className="rules-chain" role="img"
+            aria-label={`Width cascade: ${chain.map((s) => `${fmtMm(s.mm)} ${s.beaten ? 'overridden' : 'active'}`).join(' then ')}`}
+            title="Width cascade — superseded values are struck through; last one wins">
+            {chain.map((s, i) => (
+              <span key={`${s.src}-${i}`} className="chain-part">
+                {i > 0 && <span className="chain-arrow" aria-hidden="true">→</span>}
+                <span
+                  className={`chain-step mono${s.beaten ? ' beaten' : ' active'}${s.label.includes('!important') ? ' imp' : ''}`}
+                  title={s.label}
+                >
+                  {fmtMm(s.mm)}
+                  <span className="chain-src">
+                    {s.src === 'global' ? 'min' : s.src === 'rule' ? (s.label.includes('!important') ? 'rule !' : 'rule') : s.label.replace(' value', '')}
+                  </span>
+                </span>
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className="insp-note">Only the global minimum applies here — no selector rule matches this object.</p>
+        )}
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onEditRules}>Edit rules…</button>
       </Section>
       <Section id="documents" title="Documents" open={!!openSecs.documents}
         onToggle={() => toggleSec('documents')}>
