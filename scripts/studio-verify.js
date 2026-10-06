@@ -146,6 +146,19 @@ function fetchHost(pathname, host, opts = {}) {
       `${r14.status}/${r15.status}`);
     const r16 = await fetchHost('/tools.html', MAIN);
     check('tools: range host → 404 (isolation)', r16.status === 404, `${r16.status}`);
+    // P5f docs: hub (pretty + .html) and both guides are public on the studio
+    // host; the range still 404s. Articles reuse the generic article module.
+    const r17 = await fetchHost('/docs', STUDIO);
+    check('docs: pretty /docs → 200', r17.status === 200, `${r17.status}`);
+    const r18 = await fetchHost('/docs.html', STUDIO);
+    check('docs: /docs.html → 200', r18.status === 200 && r18.body.includes('data-nav="docs"'), `${r18.status}`);
+    const r19 = await fetchHost('/docs/getting-started.html', STUDIO);
+    const r20 = await fetchHost('/docs/wires-and-nets.html', STUDIO);
+    check('docs: both guides → 200 + article hooks', r19.status === 200 && r20.status === 200
+      && r19.body.includes('data-page="article"') && r20.body.includes('data-page="article"'),
+      `${r19.status}/${r20.status}`);
+    const r21 = await fetchHost('/docs.html', MAIN);
+    check('docs: range host → 404 (isolation)', r21.status === 404, `${r21.status}`);
   }
 
   // API + health endpoints are shared infrastructure, not part of the gate.

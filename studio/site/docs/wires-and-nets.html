@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FBF7F2">
+  <script>(function(){try{var t=localStorage.getItem('zs-theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'day';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='night'?'#1C1815':'#FBF7F2';}catch(e){}})();</script>
+  <meta name="color-scheme" content="light dark">
+  <title>Wires, nets &amp; bends · ZapLabs Docs</title>
+  <meta name="description" content="Pin-routed nets, hand-drawn wires, bendable strands and every pan/zoom gesture on the ZapLabs canvas — how the copper actually behaves.">
+  <link rel="canonical" href="https://studio.zaplabs.me/docs/wires-and-nets.html">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="ZapLabs Studio">
+  <meta property="og:title" content="Wires, nets &amp; bends · ZapLabs Docs">
+  <meta property="og:description" content="How the copper behaves: nets, wires, bends, pan and zoom.">
+  <meta property="og:url" content="https://studio.zaplabs.me/docs/wires-and-nets.html">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/fraunces-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/dm-sans-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/chrome.css">
+  <link rel="stylesheet" href="/css/pages.css">
+  <script type="importmap">{ "imports": { "lenis": "/vendor/lenis.mjs", "@barba/core": "/vendor/barba-core.mjs", "@barba/prefetch": "/vendor/barba-prefetch.mjs", "split-type": "/vendor/split-type.mjs", "motion/mini": "/vendor/motion-mini.mjs" } }</script>
+  <script src="/vendor/gsap.min.js"></script>
+  <script src="/vendor/Flip.min.js" defer></script>
+  <script src="/js/chrome.js" defer></script>
+  <script type="module" src="/js/site.js"></script>
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"TechArticle","name":"Wires, nets and bends","url":"https://studio.zaplabs.me/docs/wires-and-nets.html","isPartOf":{"@type":"WebSite","name":"ZapLabs Studio","url":"https://studio.zaplabs.me/"}}
+  </script>
+</head>
+<body data-nav="docs">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="progress-ribbon" id="progress-ribbon" aria-hidden="true"></div>
+
+  <div data-chrome="top"></div>
+
+  <div data-barba="wrapper">
+    <main id="main" tabindex="-1" data-barba="container" data-barba-namespace="article" data-page="article">
+
+      <div class="wrap art-head">
+        <nav class="pv-crumbs" aria-label="Breadcrumb">
+          <a href="/docs.html">Docs</a>
+          <span aria-hidden="true">/</span>
+          <span class="mono">Wires, nets &amp; bends</span>
+        </nav>
+        <h1>Wires, nets &amp; bends: how the copper behaves</h1>
+        <p class="body-l art-excerpt">What the agent routes, what you draw by hand, why strands sag between bend points, and every gesture that moves you around the sheet.</p>
+        <div class="art-byline">
+          <span class="art-ava" aria-hidden="true">KH</span>
+          <span class="art-byline-text">
+            <strong>Kavin Harish</strong>
+            <span class="mono">October 6, 2026 · 5 min read · #guide</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="wrap art-grid">
+        <aside class="art-toc" aria-label="On this page">
+          <p class="art-toc-label mono">On this page</p>
+          <ol><li><a href="#nets" data-toc="nets">Nets: what connects</a></li><li><a href="#wires" data-toc="wires">Wires: how it's drawn</a></li><li><a href="#sag" data-toc="sag">Why strands sag</a></li><li><a href="#bends" data-toc="bends">Bend handles</a></li><li><a href="#pan" data-toc="pan">Pan, zoom, fit</a></li></ol>
+        </aside>
+        <article class="art-col">
+          <figure class="art-hero" aria-hidden="true"><svg viewBox="0 0 720 260" class="motif" role="img" aria-label="Wire physics illustration" preserveAspectRatio="xMidYMid meet">
+    <path class="motif-trace" d="M20,70 C120,70 140,180 260,180 S420,60 540,60 S660,150 700,150" fill="none"/>
+    <circle class="motif-fill" cx="20" cy="70" r="5"/><circle class="motif-fill" cx="260" cy="180" r="5"/><circle class="motif-fill" cx="540" cy="60" r="5"/><circle class="motif-fill" cx="700" cy="150" r="5"/>
+  </svg></figure>
+          <section class="art-sec" id="nets">
+        <h2>Nets: what connects</h2>
+        <p>A net is the electrical truth — this pin talks to that pin. When the agent plans a board it writes nets, and the renderer draws each one pin-to-pin: leaving along the pin's own side, an orthogonal run with a mid elbow, a rounded fillet at every corner, and a junction dot where three or more segments meet. You never drag a net; you approve the plan that creates it and the drawing follows deterministically.</p>
+        <p>The same math draws everywhere: editor canvas, gallery thumbnails, the public viewer. One module, no drift between what you designed and what visitors see.</p>
+      </section>
+      <section class="art-sec" id="wires">
+        <h2>Wires: how it's drawn</h2>
+        <p>A wire is yours. Press <code>W</code>, click the start, click through the corners, double-click to finish — and the run lands as a hand-drawn polyline that coexists with the nets. Nets say <em>what</em> is connected; wires say <em>how</em> you want it to look. Forking a board keeps both.</p>
+        <p>The wire tool snaps to the grid as you click (with <code>snap</code> on), and the live segment previews the strand before you commit it.</p>
+      </section>
+      <section class="art-sec" id="sag">
+        <h2>Why strands sag</h2>
+        <p>Hand-drawn wires don't render as rigid polylines — they render as a Catmull-Rom spline through your bend points, so each span hangs between its handles the way a real hookup wire droops between two nails. Straight two-point runs stay straight; add one bend and the curve reads as pulled-taut; add several and the strand settles into the slack you left it.</p>
+        <p>The endpins get solder pads and the strand gets a thin sheath under the copper, so even a chaotic bench of wires stays readable. The stored geometry stays the polyline you drew — the curve is how it's <em>rendered</em>, so hit-testing, length measurement and published boards all agree with what's on screen.</p>
+        <div class="formula mono">spline(points) → Catmull-Rom through every bend, endpoint tangents from the first interior segment</div>
+      </section>
+      <section class="art-sec" id="bends">
+        <h2>Bend handles</h2>
+        <p>Click a wire to select it and every bend point becomes a handle. Drag a handle to reshape the strand — the curve re-solves live under your cursor, grid-snapped like everything else. Double-click a segment to insert a bend where you clicked; <code>Alt</code>-click a handle to remove it (down to two points, which is a straight span).</p>
+        <p>Because the spline passes through the handles themselves, what you grab is exactly what bends — no imaginary control points dragging the copper somewhere you didn't ask for.</p>
+      </section>
+      <section class="art-sec" id="pan">
+        <h2>Pan, zoom, fit</h2>
+        <p>Three ways to move the sheet: the Pan tool (<code>H</code> — grab anywhere and drag, no modifier needed), <code>Space</code>+drag from any tool, or middle-drag. Two fingers pan and pinch on touch. Zoom focuses the cursor with the wheel; <code>⌘</code>/<code>Ctrl</code> <code>±</code> steps it; <code>0</code> fits the board, <code>1</code> returns to real size.</p>
+        <p>Panning is view-only state — the board's coordinates never move, so what you align while panned stays aligned after you fit.</p>
+      </section>
+
+          <aside class="prompt-cta">
+            <p class="mono prompt-cta-label">Try it now</p>
+            <p class="prompt-cta-text">“Route the sensor to the MCU and leave slack in the wire near the connector”</p>
+            <a class="btn btn-primary" href="/app/new?prompt=Route%20the%20sensor%20to%20the%20MCU%20and%20leave%20slack%20in%20the%20wire%20near%20the%20connector" data-studio-link data-barba-prevent data-track="docs_prompt">
+              Open it in the studio →
+            </a>
+          </aside>
+
+          <section class="art-sec art-faq" id="faq">
+            <h2>Questions, answered</h2>
+            <div class="accordion">
+          <div class="accordion-item">
+            <button class="accordion-trigger" type="button" aria-expanded="false"><span>Can I make a wire perfectly Manhattan after all?</span><span class="chev-plus" aria-hidden="true"></span></button>
+            <div class="accordion-panel"><div><p>Keep the bends on grid and the spans will sit axis-aligned between them — the spline through grid-snapped points holds the orthogonal run, with the fillets doing the rounding at corners.</p></div></div>
+          </div>
+          <div class="accordion-item">
+            <button class="accordion-trigger" type="button" aria-expanded="false"><span>Do wires carry electrical meaning?</span><span class="chev-plus" aria-hidden="true"></span></button>
+            <div class="accordion-panel"><div><p>Nets do. A wire is drawing intent; the checks and the agent reason about nets. Draw a wire for readability, but the ERC still watches the netlist.</p></div></div>
+          </div>
+          <div class="accordion-item">
+            <button class="accordion-trigger" type="button" aria-expanded="false"><span>Why does my published board look exactly like my editor?</span><span class="chev-plus" aria-hidden="true"></span></button>
+            <div class="accordion-panel"><div><p>Same renderer, same file, imported by both. Symbols, routes and spline wires are one shared module — the gallery can't drift from the canvas.</p></div></div>
+          </div>
+            </div>
+          </section>
+
+          <div class="share-row" aria-label="Share this guide">
+            <span class="mono share-label">Share</span>
+            <button class="btn btn-ghost btn-s" type="button" data-share="copy">Copy link</button>
+            <a class="btn btn-ghost btn-s" href="https://x.com/intent/post?text=Wires%2C%20nets%20and%20bends%20in%20ZapLabs%20Studio&url=https%3A%2F%2Fstudio.zaplabs.me%2Fdocs%2Fwires-and-nets.html" target="_blank" rel="noopener">Post on X</a>
+            <span class="share-status mono" data-share-status role="status" aria-live="polite"></span>
+          </div>
+
+          <section class="art-sec art-related" aria-label="Related reading">
+            <h2>Keep reading</h2>
+            <div class="rel-grid">
+              <a class="rel-card" href="/docs/getting-started.html">
+                <span class="rel-thumb" aria-hidden="true"><svg viewBox="0 0 220 100" class="motif" role="img" aria-label="Getting started illustration" preserveAspectRatio="xMidYMid meet"><path class="motif-trace" d="M8,78 H52 L64,66 H120 M120,66 H150" fill="none"/><g transform="translate(110 40) rotate(0) scale(0.6)"><path d="M-20,-15 H20 V15 H-20 Z" class="motif-line"/><path d="M-11,6 L-4,-5 L3,3 L11,-6" class="motif-line"/></g></svg></span>
+                <span class="rel-cat mono">Guide</span>
+                <span class="rel-title">Getting started: first prompt to published board</span>
+              </a>
+              <a class="rel-card" href="/journal/pin-accurate-schematics.html">
+                <span class="rel-thumb" aria-hidden="true"><svg viewBox="0 0 220 100" class="motif" role="img" aria-label="Schematic illustration" preserveAspectRatio="xMidYMid meet"><path class="motif-trace" d="M8,78 H52 L64,66 H120 M120,66 H150" fill="none"/><g transform="translate(110 40) rotate(0) scale(0.62)"><path d="M-36,-20 H36 V20 H-36 Z" class="motif-line"/><path d="M-28,-12 H-6 M6,-12 H28 M-28,-4 H6 M6,-4 H28 M-28,6 H28 M-28,14 H-6" class="motif-line"/></g></svg></span>
+                <span class="rel-cat mono">Journal</span>
+                <span class="rel-title">Why our wires bend: pin-to-pin schematics</span>
+              </a>
+              <a class="rel-card rel-promo" href="/tools.html">
+                <span class="rel-thumb rel-thumb-promo" aria-hidden="true">ƒ</span>
+                <span class="rel-cat mono">Tools</span>
+                <span class="rel-title">Trace width &amp; divider calculators</span>
+              </a>
+            </div>
+          </section>
+        </article>
+      </div>
+
+    </main>
+  </div>
+
+  <div data-chrome="bottom"></div>
+</body>
+</html>

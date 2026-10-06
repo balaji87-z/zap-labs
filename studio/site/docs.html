@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FBF7F2">
+  <script>(function(){try{var t=localStorage.getItem('zs-theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'day';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='night'?'#1C1815':'#FBF7F2';}catch(e){}})();</script>
+  <meta name="color-scheme" content="light dark">
+  <title>Docs · ZapLabs Studio</title>
+  <meta name="description" content="ZapLabs Studio documentation — from your first prompt to placed parts, and how wires, nets and bends actually work on the canvas.">
+  <link rel="canonical" href="https://studio.zaplabs.me/docs.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ZapLabs Studio">
+  <meta property="og:title" content="Docs · ZapLabs Studio">
+  <meta property="og:description" content="From first prompt to placed parts — and how wires, nets and bends work.">
+  <meta property="og:url" content="https://studio.zaplabs.me/docs.html">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/fraunces-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/dm-sans-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/chrome.css">
+  <link rel="stylesheet" href="/css/pages.css">
+  <script type="importmap">{ "imports": { "lenis": "/vendor/lenis.mjs", "@barba/core": "/vendor/barba-core.mjs", "@barba/prefetch": "/vendor/barba-prefetch.mjs", "split-type": "/vendor/split-type.mjs", "motion/mini": "/vendor/motion-mini.mjs" } }</script>
+  <script src="/vendor/gsap.min.js"></script>
+  <script src="/vendor/Flip.min.js" defer></script>
+  <script src="/js/chrome.js" defer></script>
+  <script type="module" src="/js/site.js"></script>
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"CollectionPage","name":"ZapLabs Studio Docs","url":"https://studio.zaplabs.me/docs.html","description":"Documentation for ZapLabs Studio."}
+  </script>
+</head>
+<body data-nav="docs">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="progress-ribbon" id="progress-ribbon" aria-hidden="true"></div>
+
+  <div data-chrome="top"></div>
+
+  <div data-barba="wrapper">
+    <main id="main" tabindex="-1" data-barba="container" data-barba-namespace="docs" data-page="docs">
+
+      <div class="wrap jn-hero">
+        <span class="silk" data-scramble>Docs · read before you route</span>
+        <h1 data-split>The manual, <em class="em">bench-side</em>.</h1>
+        <p class="body-l" style="color:var(--text-2);max-width:58ch;margin:0">Short, honest documentation for the parts of the studio you'll touch in the first hour — and the wire physics you'll wonder about in the second.</p>
+      </div>
+
+      <div class="wrap">
+        <div class="vt-grid">
+          <a class="vt-card" href="/docs/getting-started.html" data-track="docs_getting_started">
+            <span class="vt-thumb" aria-hidden="true">
+              <svg viewBox="0 0 240 120">
+                <path class="motif-trace" d="M14,96 H96" fill="none" stroke-width="7" stroke-linecap="round"/>
+                <path class="motif-line" d="M96,84 H210 V30 H120" fill="none" stroke-width="2"/>
+                <path class="motif-line" d="M120,30 l-12,-8 v16 z" fill="none" stroke-width="2"/>
+                <circle class="motif-fill" cx="14" cy="96" r="5"/>
+                <text class="vt-txt mono" x="118" y="62">prompt → parts</text>
+              </svg>
+            </span>
+            <span class="vt-body">
+              <span class="vt-name">Getting started</span>
+              <span class="vt-desc">Prompt the first board, learn the workspace frame, place parts, wire them, run the checks, publish. The whole first hour in one page.</span>
+              <span class="vt-go mono">Read the guide →</span>
+            </span>
+          </a>
+          <a class="vt-card" href="/docs/wires-and-nets.html" data-track="docs_wires">
+            <span class="vt-thumb" aria-hidden="true">
+              <svg viewBox="0 0 240 120">
+                <path class="motif-trace" d="M16,88 C60,88 60,34 110,34 S160,96 224,60" fill="none" stroke-width="5" stroke-linecap="round"/>
+                <circle class="motif-fill" cx="16" cy="88" r="5"/>
+                <circle class="motif-fill" cx="224" cy="60" r="5"/>
+                <circle cx="110" cy="34" r="4" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/>
+                <text class="vt-txt mono" x="88" y="104">nets · wires · bends</text>
+              </svg>
+            </span>
+            <span class="vt-body">
+              <span class="vt-name">Wires, nets &amp; bends</span>
+              <span class="vt-desc">Pin-routed nets vs. hand-drawn wires, why strands sag between bends, and every handle, shortcut and pan gesture on the canvas.</span>
+              <span class="vt-go mono">Read the guide →</span>
+            </span>
+          </a>
+        </div>
+
+        <h2 class="vt-later">More coming</h2>
+        <div class="vt-grid vt-grid-later">
+          <div class="vt-card vt-later-card" aria-disabled="true">
+            <span class="vt-badge mono">In progress</span>
+            <span class="vt-name">Forks &amp; publishing</span>
+            <span class="vt-desc">What a fork keeps, what publish exposes, and how the public gallery treats your board.</span>
+          </div>
+          <div class="vt-card vt-later-card" aria-disabled="true">
+            <span class="vt-badge mono">In progress</span>
+            <span class="vt-name">The agent, in depth</span>
+            <span class="vt-desc">Plans, diffs, approves — steering the dock when the first draft isn't the right one.</span>
+          </div>
+          <div class="vt-card vt-later-card" aria-disabled="true">
+            <span class="vt-badge mono">In progress</span>
+            <span class="vt-name">Checks reference</span>
+            <span class="vt-desc">Every ERC-style finding, what causes it, and what fixing it changes on the board.</span>
+          </div>
+          <div class="vt-card vt-later-card" aria-disabled="true">
+            <span class="vt-badge mono">In progress</span>
+            <span class="vt-name">Keyboard map</span>
+            <span class="vt-desc">The full shortcut sheet, also available any time with ? in the workspace.</span>
+          </div>
+        </div>
+      </div>
+
+    </main>
+  </div>
+
+  <div data-chrome="bottom"></div>
+</body>
+</html>

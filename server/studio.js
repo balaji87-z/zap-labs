@@ -194,12 +194,16 @@ function createStudioMiddleware(deps = {}) {
 
     // /journal collides with the generated journal/<slug>.html directory:
     // static would 301 to /journal/ and 404. Serve the index directly.
-    // Same for /tools + the tools/ calculators directory (P5e).
+    // Same for /tools + the tools/ calculators directory (P5e), and /docs
+    // + the docs/ guides directory (P5f).
     if ((p === '/journal' || p === '/journal/') && (req.method === 'GET' || req.method === 'HEAD')) {
       return res.sendFile('journal.html', { root: SITE_ROOT }, (err) => { if (err) next(err); });
     }
     if ((p === '/tools' || p === '/tools/') && (req.method === 'GET' || req.method === 'HEAD')) {
       return res.sendFile('tools.html', { root: SITE_ROOT }, (err) => { if (err) next(err); });
+    }
+    if ((p === '/docs' || p === '/docs/') && (req.method === 'GET' || req.method === 'HEAD')) {
+      return res.sendFile('docs.html', { root: SITE_ROOT }, (err) => { if (err) next(err); });
     }
 
     // Marketing/docs surface (public): static files from studio/site only.

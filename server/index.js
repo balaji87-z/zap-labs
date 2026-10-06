@@ -3107,6 +3107,12 @@ const STATIC_DENY_FILES = new Set(
    'eslint.config.js', 'opencode.json', 'skills-lock.json'],
 );
 app.use((req, res, next) => {
+  // Studio-host requests are not the main static root — the host-scoped
+  // middleware below owns their rules entirely (its own deny list, its own
+  // gate). Denying here would also kill studio surfaces like /docs (P5f)
+  // that merely share a name with a protected main-host directory.
+  const hostHeader = String((req.headers && req.headers.host) || '').toLowerCase().split(':')[0];
+  if (hostHeader === (createStudioMiddleware.STUDIO_HOST || 'studio.zaplabs.me')) return next();
   const urlPath = String(req.path || '');
   const segs = urlPath.split('/').filter(Boolean);
   const first = (segs[0] || '').toLowerCase();

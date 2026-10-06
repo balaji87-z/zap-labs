@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FBF7F2">
+  <script>(function(){try{var t=localStorage.getItem('zs-theme');if(!t)t=matchMedia('(prefers-color-scheme: dark)').matches?'night':'day';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='night'?'#1C1815':'#FBF7F2';}catch(e){}})();</script>
+  <meta name="color-scheme" content="light dark">
+  <title>Getting started · ZapLabs Docs</title>
+  <meta name="description" content="From your first prompt to a placed, wired, checked and published board — the whole first hour in ZapLabs Studio.">
+  <link rel="canonical" href="https://studio.zaplabs.me/docs/getting-started.html">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="ZapLabs Studio">
+  <meta property="og:title" content="Getting started · ZapLabs Docs">
+  <meta property="og:description" content="First prompt to published board — the whole first hour.">
+  <meta property="og:url" content="https://studio.zaplabs.me/docs/getting-started.html">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/fraunces-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/dm-sans-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/chrome.css">
+  <link rel="stylesheet" href="/css/pages.css">
+  <script type="importmap">{ "imports": { "lenis": "/vendor/lenis.mjs", "@barba/core": "/vendor/barba-core.mjs", "@barba/prefetch": "/vendor/barba-prefetch.mjs", "split-type": "/vendor/split-type.mjs", "motion/mini": "/vendor/motion-mini.mjs" } }</script>
+  <script src="/vendor/gsap.min.js"></script>
+  <script src="/vendor/Flip.min.js" defer></script>
+  <script src="/js/chrome.js" defer></script>
+  <script type="module" src="/js/site.js"></script>
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"TechArticle","name":"Getting started with ZapLabs Studio","url":"https://studio.zaplabs.me/docs/getting-started.html","isPartOf":{"@type":"WebSite","name":"ZapLabs Studio","url":"https://studio.zaplabs.me/"}}
+  </script>
+</head>
+<body data-nav="docs">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="progress-ribbon" id="progress-ribbon" aria-hidden="true"></div>
+
+  <div data-chrome="top"></div>
+
+  <div data-barba="wrapper">
+    <main id="main" tabindex="-1" data-barba="container" data-barba-namespace="article" data-page="article">
+
+      <div class="wrap art-head">
+        <nav class="pv-crumbs" aria-label="Breadcrumb">
+          <a href="/docs.html">Docs</a>
+          <span aria-hidden="true">/</span>
+          <span class="mono">Getting started</span>
+        </nav>
+        <h1>Getting started: first prompt to published board</h1>
+        <p class="body-l art-excerpt">Everything you touch in your first hour: asking for a board, reading the workspace, placing parts by hand, wiring them, running the checks and pressing publish.</p>
+        <div class="art-byline">
+          <span class="art-ava" aria-hidden="true">KH</span>
+          <span class="art-byline-text">
+            <strong>Kavin Harish</strong>
+            <span class="mono">October 6, 2026 · 6 min read · #guide</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="wrap art-grid">
+        <aside class="art-toc" aria-label="On this page">
+          <p class="art-toc-label mono">On this page</p>
+          <ol><li><a href="#ask" data-toc="ask">Ask for a board</a></li><li><a href="#frame" data-toc="frame">The workspace frame</a></li><li><a href="#placing" data-toc="placing">Placing parts</a></li><li><a href="#wiring" data-toc="wiring">Wiring it up</a></li><li><a href="#checks" data-toc="checks">Checks before copper</a></li><li><a href="#publish" data-toc="publish">Publishing</a></li></ol>
+        </aside>
+        <article class="art-col">
+          <figure class="art-hero" aria-hidden="true"><svg viewBox="0 0 720 260" class="motif" role="img" aria-label="Getting started illustration" preserveAspectRatio="xMidYMid meet">
+    <path class="motif-trace" d="M8,78 H52 L64,66 H120 M120,66 H150" fill="none"/>
+    <g transform="translate(40 40) rotate(0) scale(0.62)"><path d="M-36,-20 H36 V20 H-36 Z" class="motif-line"/><path d="M-28,-12 H-6 M6,-12 H28 M-28,-4 H6 M6,-4 H28 M-28,6 H28 M-28,14 H-6" class="motif-line"/></g><g transform="translate(120 30) rotate(0) scale(0.6)"><path d="M-20,-15 H20 V15 H-20 Z" class="motif-line"/><path d="M-11,6 L-4,-5 L3,3 L11,-6" class="motif-line"/></g><g transform="translate(170 62) rotate(0) scale(0.6)"><path d="M-22,-15 H22 V15 H-22 Z" class="motif-line"/><path d="M-14,-6 H14 M-14,0 H14 M-14,6 H7" class="motif-line"/></g>
+  </svg></figure>
+          <section class="art-sec" id="ask">
+        <h2>Ask for a board</h2>
+        <p>The fastest way in is a sentence. From <a href="/app/new">the studio</a>, describe what you want built the way you'd say it out loud: “an ESP32 that logs temperature to an OLED over I²C, battery powered.” The agent answers with a plan card — the parts it intends to place and the nets it intends to draw — and waits for your approval. Steer it before anything lands: reject the plan, reword, or edit the list directly.</p>
+        <p>Nothing reaches the canvas until you approve the diff. When you do, parts drop onto a fresh board and the checks run immediately.</p>
+      </section>
+      <section class="art-sec" id="frame">
+        <h2>The workspace frame</h2>
+        <p>The workspace is three regions: the library rail on the left (catalog search plus your parts), the canvas in the middle, and the inspector rail on the right (properties, objects tree, checks). The edges are draggable; <code>⌘\</code> collapses everything but the canvas when you want to think. The status bar under the canvas tracks cursor position in millimetres, zoom level, and what's selected.</p>
+        <p>Zoom with the scroll wheel at the cursor; fit the board with <code>0</code>, back to real size with <code>1</code>. The bottom-right control has the same buttons if you'd rather click.</p>
+      </section>
+      <section class="art-sec" id="placing">
+        <h2>Placing parts</h2>
+        <p>Drag a part from the library onto the canvas, or press <code>P</code> and click to drop a generic part. Parts snap to the grid by default (toggle in the toolbar), with alignment guides when a part lines up with its neighbours — the green lines are the same relative snapping a real EDA gives you.</p>
+        <p>Selection works the way you expect: click to select, <code>Shift</code>-click to add, drag a marquee for many (drag right for a window select, left for a crossing one). Arrows nudge, <code>Shift</code>-arrows nudge big, and the inspector's lock keeps a part still while everything around it moves.</p>
+      </section>
+      <section class="art-sec" id="wiring">
+        <h2>Wiring it up</h2>
+        <p>Press <code>W</code>, click where the run starts, click through the corners, and double-click to finish — the wire lands as a real strand you can bend later. If the agent placed nets for you, they draw themselves pin-to-pin; your hand-drawn wires and those nets coexist, because nets say <em>what</em> connects and wires say <em>how</em> it's drawn.</p>
+        <p>To move the sheet itself, grab the Pan tool (<code>H</code>) or hold space and drag — middle-drag and two fingers work too. The full canvas gestures, bend handles and shortcuts live in <a href="/docs/wires-and-nets.html">Wires, nets &amp; bends</a>.</p>
+      </section>
+      <section class="art-sec" id="checks">
+        <h2>Checks before copper</h2>
+        <p>The checks tab runs an ERC-style pass over the board: pins on multiple nets, LEDs without a series resistor, I²C buses that never appear. Each finding links to the part in question, can be explained or fixed by the agent with one prompt, or waived with a reason that stays on the record.</p>
+        <p>Checks run again on every change — the count in the rail is the current truth, not a snapshot.</p>
+      </section>
+      <section class="art-sec" id="publish">
+        <h2>Publishing</h2>
+        <p>When the board reads well, flip it public from the workspace header. It appears in <a href="/projects.html">the gallery</a> with a thumbnail drawn by the same renderer as your editor — what you saw while designing is what visitors see. Anyone can open the public board viewer, pan and zoom the real schematic, and fork it into their own workspace to keep building.</p>
+        <div class="code-block"><div class="code-block-head"><span class="mono">the whole loop</span></div><pre><code>prompt → plan card → approve
+→ parts placed, nets routed
+→ wire by hand where it matters
+→ checks green → publish → gallery</code></pre></div>
+      </section>
+
+          <aside class="prompt-cta">
+            <p class="mono prompt-cta-label">Try it now</p>
+            <p class="prompt-cta-text">“An ESP32 that logs temperature to an OLED over I²C, battery powered”</p>
+            <a class="btn btn-primary" href="/app/new?prompt=An%20ESP32%20that%20logs%20temperature%20to%20an%20OLED%20over%20I%C2%B2C%2C%20battery%20powered" data-studio-link data-barba-prevent data-track="docs_prompt">
+              Open it in the studio →
+            </a>
+          </aside>
+
+          <section class="art-sec art-faq" id="faq">
+            <h2>Questions, answered</h2>
+            <div class="accordion">
+          <div class="accordion-item">
+            <button class="accordion-trigger" type="button" aria-expanded="false"><span>Do I have to prompt, or can I build from scratch?</span><span class="chev-plus" aria-hidden="true"></span></button>
+            <div class="accordion-panel"><div><p>From scratch, entirely. New board → empty canvas → place parts yourself. The agent is a shortcut, not a gate.</p></div></div>
+          </div>
+          <div class="accordion-item">
+            <button class="accordion-trigger" type="button" aria-expanded="false"><span>What does publishing expose?</span><span class="chev-plus" aria-hidden="true"></span></button>
+            <div class="accordion-panel"><div><p>The board's design data — components, nets, wires, texts — read-only through the public viewer and gallery. Account details and drafts stay private.</p></div></div>
+          </div>
+          <div class="accordion-item">
+            <button class="accordion-trigger" type="button" aria-expanded="false"><span>Can I unpublish later?</span><span class="chev-plus" aria-hidden="true"></span></button>
+            <div class="accordion-panel"><div><p>Yes — the same toggle, any time. The board leaves the gallery and the public viewer immediately.</p></div></div>
+          </div>
+            </div>
+          </section>
+
+          <div class="share-row" aria-label="Share this guide">
+            <span class="mono share-label">Share</span>
+            <button class="btn btn-ghost btn-s" type="button" data-share="copy">Copy link</button>
+            <a class="btn btn-ghost btn-s" href="https://x.com/intent/post?text=Getting%20started%20with%20ZapLabs%20Studio&url=https%3A%2F%2Fstudio.zaplabs.me%2Fdocs%2Fgetting-started.html" target="_blank" rel="noopener">Post on X</a>
+            <span class="share-status mono" data-share-status role="status" aria-live="polite"></span>
+          </div>
+
+          <section class="art-sec art-related" aria-label="Related reading">
+            <h2>Keep reading</h2>
+            <div class="rel-grid">
+              <a class="rel-card" href="/docs/wires-and-nets.html">
+                <span class="rel-thumb" aria-hidden="true"><svg viewBox="0 0 220 100" class="motif" role="img" aria-label="Wire illustration" preserveAspectRatio="xMidYMid meet"><path class="motif-trace" d="M12,80 C60,80 70,30 110,30 S160,90 208,56" fill="none"/><circle class="motif-fill" cx="12" cy="80" r="4.5"/><circle class="motif-fill" cx="208" cy="56" r="4.5"/></svg></span>
+                <span class="rel-cat mono">Canvas</span>
+                <span class="rel-title">Wires, nets &amp; bends</span>
+              </a>
+              <a class="rel-card" href="/journal/erc-before-copper.html">
+                <span class="rel-thumb" aria-hidden="true"><svg viewBox="0 0 220 100" class="motif" role="img" aria-label="Checks illustration" preserveAspectRatio="xMidYMid meet"><path class="motif-trace" d="M8,78 H52 L64,66 H120 M120,66 H150" fill="none"/><g transform="translate(110 40) rotate(0) scale(0.62)"><path d="M-16,-15 H16 V15 H-16 Z" class="motif-line"/><path d="M-9,5 q4.5,-9 9,0 q4.5,9 9,0" class="motif-line"/></g></svg></span>
+                <span class="rel-cat mono">Journal</span>
+                <span class="rel-title">ERC before copper: the checks that save a respin</span>
+              </a>
+              <a class="rel-card rel-promo" href="/app/new">
+                <span class="rel-thumb rel-thumb-promo" aria-hidden="true">→</span>
+                <span class="rel-cat mono">Studio</span>
+                <span class="rel-title">Start your first board</span>
+              </a>
+            </div>
+          </section>
+        </article>
+      </div>
+
+    </main>
+  </div>
+
+  <div data-chrome="bottom"></div>
+</body>
+</html>
