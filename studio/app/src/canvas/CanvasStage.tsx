@@ -38,6 +38,12 @@ interface Props {
   design: Design;
   snap: boolean;
   readOnly: boolean;
+  // P7c §10.13 — layer state derived from the stackup. Absent = the legacy
+  // behaviour: every layer visible, nothing locked, no layer stamped on new
+  // objects.
+  hiddenLayers?: ReadonlySet<string>;
+  lockedLayers?: ReadonlySet<string>;
+  activeLayer?: string;
   onCoords: (x: number, y: number) => void;
   onZoom: (pct: number) => void;
   onPrompt: (prompt: string) => void;
@@ -64,7 +70,8 @@ const TOOL_BTN: Array<{ tool: Tool; key: string; label: string; icon: React.Reac
 ];
 
 function CanvasStage({
-  projectId, design, snap, readOnly, onCoords, onZoom, onPrompt, onChange,
+  projectId, design, snap, readOnly, hiddenLayers, lockedLayers, activeLayer,
+  onCoords, onZoom, onPrompt, onChange,
 }: Props) {
   const stageRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -106,6 +113,13 @@ function CanvasStage({
     setToolState(t);
     setWirePts([]); setWireCur(null); setGuides([]); setSnapPt(null); setMeasure(null); setGhost(null);
   }, []);
+
+  // Layer state (P7c): hidden layers neither render nor take hits; locked
+  // layers render but refuse selection/editing. Objects with no layer act
+  // as 'top'. Wires/texts stay unfiltered in the lists below because those
+  // doubles are the persistence source — filtering happens per call site.
+  const layerVis = (l?: string) => !hiddenLayers || !hiddenLayers.has(l || 'top');
+  const layerLock = (l?: string) => !!lockedLayers && lockedLayers.has(l || 'top');
 
   const compsL = listComps(design);
   const netsL = listNets(design);
@@ -275,10 +289,10 @@ function CanvasStage({
 
   const finishWire = useCallback(() => {
     if (wirePts.length >= 4) {
-      onChange({ ...design, wires: [...listWires(design), { id: newId('wire'), points: wirePts }] });
+      onChange({ ...design, wires: [...listWires(design), { id: newId('wire'), points: wirePts, ...(activeLayer ? { layer: activeLayer } : {}) }] });
     }
     setWirePts([]); setWireCur(null); setSnapPt(null);
-  }, [design, wirePts, onChange]);
+  }, [design, wirePts, activeLayer, onChange]);
 
   // Wire bending (P5c-2): double-click a wire (or the selected one) inserts a
   // bend point on the nearest segment; Alt-click a handle removes one.
@@ -287,6 +301,7 @@ function CanvasStage({
     const target = (selWire && wiresL.find((x) => x.id === selWire))
       || hitWire(wiresL, w, 12 / viewRef.current.k);
     if (!target) return;
+    if (layerLock(target.layer) || !layerVis(target.layer)) return;   // P7c: locked/hidden layer
     const pts = wirePtsOf(target);
     if (pts.length < 2) return;
     let best = { i: 1, dist: Infinity, pt: { x: 0, y: 0 } };
@@ -375,23 +390,27 @@ function CanvasStage({
         // Wire bending (P5c-2): bend handles win over the wire body.
         if (selWire) {
           const wire = wiresL.find((x) => x.id === selWire);
-          const wpts = wirePtsOf(wire);
-          const bi = wpts.findIndex((pt) => Math.hypot(w.x - pt.x, w.y - pt.y) < 10 / viewRef.current.k);
-          if (bi >= 0) {
-            if (e.altKey && wpts.length > 2) {
-              const next = wpts.filter((_, i) => i !== bi);
-              onChange({ ...design, wires: wiresL.map((x) => (x.id === selWire ? { ...x, points: flatPts(next) } : x)) });
-              return;
-            }
-            if (!readOnly) {
-              gestureRef.current = { kind: 'bend', id: selWire, index: bi, moved: false };
-              setWireDrag({ id: selWire, index: bi, x: wpts[bi].x, y: wpts[bi].y });
-              return;
+          // P7c: a wire whose layer just got hidden or locked can't be bent.
+          if (wire && layerVis(wire.layer) && !layerLock(wire.layer)) {
+            const wpts = wirePtsOf(wire);
+            const bi = wpts.findIndex((pt) => Math.hypot(w.x - pt.x, w.y - pt.y) < 10 / viewRef.current.k);
+            if (bi >= 0) {
+              if (e.altKey && wpts.length > 2) {
+                const next = wpts.filter((_, i) => i !== bi);
+                onChange({ ...design, wires: wiresL.map((x) => (x.id === selWire ? { ...x, points: flatPts(next) } : x)) });
+                return;
+              }
+              if (!readOnly) {
+                gestureRef.current = { kind: 'bend', id: selWire, index: bi, moved: false };
+                setWireDrag({ id: selWire, index: bi, x: wpts[bi].x, y: wpts[bi].y });
+                return;
+              }
             }
           }
         }
         const hitW = hitWire(wiresL, w, 8 / viewRef.current.k);
-        if (hitW) {
+        if (hitW && layerVis(hitW.layer)) {
+          if (layerLock(hitW.layer)) return;   // locked layer: consume, don't select
           setSelWire(hitW.id);
           setSel([]);
           return;
@@ -429,7 +448,7 @@ function CanvasStage({
       }
       case 'text': {
         if (readOnly) return;
-        const hitT = textsL.find((t) => Math.hypot(w.x - t.x, w.y - t.y) < 24 / viewRef.current.k);
+        const hitT = textsL.find((t) => layerVis(t.layer) && !layerLock(t.layer) && Math.hypot(w.x - t.x, w.y - t.y) < 24 / viewRef.current.k);
         if (hitT) { setDlg({ kind: 'text', id: hitT.id, text: hitT.text }); return; }
         const pos = snap ? { x: snapGrid(w.x), y: snapGrid(w.y) } : w;
         setDlg({ kind: 'text', x: pos.x, y: pos.y, text: '' });
@@ -512,7 +531,7 @@ function CanvasStage({
       }
       const th = 8 / v.k;
       const hitW = hitWire(wiresL, w, th);
-      if (hitW) {
+      if (hitW && layerVis(hitW.layer)) {
         if (hot.wire !== hitW.id || hot.comp || hot.net) setHot({ comp: null, net: null, wire: hitW.id });
         return;
       }
@@ -683,7 +702,7 @@ function CanvasStage({
     } else if (dlg.id) {
       onChange({ ...design, texts: textsL.map((t) => (t.id === dlg.id ? { ...t, text: dlg.text } : t)) });
     } else {
-      onChange({ ...design, texts: [...textsL, { id: newId('tx'), x: dlg.x!, y: dlg.y!, text: dlg.text }] });
+      onChange({ ...design, texts: [...textsL, { id: newId('tx'), x: dlg.x!, y: dlg.y!, text: dlg.text, ...(activeLayer ? { layer: activeLayer } : {}) }] });
     }
     setDlg(null);
   };
@@ -751,14 +770,14 @@ function CanvasStage({
               spline through the bend points with a sheath under-stroke and
               solder pads at the ends; bend handles (P5c-2) still win. */}
           {wiresL.map((w) => {
-            if (w.hidden) return null;
+            if (w.hidden || !layerVis(w.layer)) return null;
             const pts = wirePtsOf(w);
             if (wireDrag && wireDrag.id === w.id && pts[wireDrag.index]) {
               pts[wireDrag.index] = { x: wireDrag.x, y: wireDrag.y };
             }
             const flat = flatPts(pts);
             const spline = wireSplinePath(flat);
-            const selW = selWire === w.id;
+            const selW = selWire === w.id && !layerLock(w.layer);
             const pins = pts.length ? [pts[0], pts[pts.length - 1]] : [];
             return (
               <g key={w.id} className={`c-wire-group${selW ? ' sel' : ''}${hot.wire === w.id ? ' hot' : ''}`}>
@@ -848,7 +867,7 @@ function CanvasStage({
               <rect className="c-comment-line" x={-4} y={-1.5} width={8} height={3} rx={1.5} />
             </g>
           )))}
-          {textsL.map((t) => (t.hidden ? null : (
+          {textsL.map((t) => (t.hidden || !layerVis(t.layer) ? null : (
             <text
               key={t.id}
               className="c-text"

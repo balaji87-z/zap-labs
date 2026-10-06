@@ -18,11 +18,13 @@ import { relTime, modeLabel } from '../util';
 import { loadFrame, saveFrame } from '../prefs';
 import type { FramePrefs } from '../prefs';
 import CanvasStage from '../canvas/CanvasStage';
+// P7c: the Layers/Stackup panel joins the dock (§10.13).
+import LayersPanel from '../panels/LayersPanel';
 // P7: the PCB + 3D stages ship in their own chunks — the main bundle stays
 // under the 120 kB gz budget and they only load when their tab opens.
 const PcbStage = lazy(() => import('../canvas/PcbStage'));
 const ThreeView = lazy(() => import('../canvas/ThreeView'));
-import { listComps, refdesMap } from '../canvas/model';
+import { ALL_LAYER_IDS, listComps, refdesMap, stackOf } from '../canvas/model';
 import type { Design } from '../canvas/model';
 import { onSelect, selectFrom } from '../selectbus';
 import { fireBurst } from '../burst';
@@ -293,6 +295,19 @@ export default function Workspace({ id }: { id: string }) {
     () => refdesMap(listComps(project?.design)),
     [project?.design],
   );
+
+  // Stackup → canvas layer state (P7c §10.13). Sets are stable per design
+  // revision; the canvas only re-renders when the design itself changes.
+  // Hidden = any model layer id that the stackup doesn't currently carry as
+  // visible — that covers both an eye-toggle AND an orphan (an object on a
+  // layer a smaller preset dropped), which is exactly what the panel's
+  // warning promises. Ids outside the vocabulary never hide.
+  const stack = useMemo(() => stackOf(project?.design), [project?.design]);
+  const hiddenLayers = useMemo(() => {
+    const vis = new Set(stack.layers.filter((l) => l.visible).map((l) => l.id));
+    return new Set(ALL_LAYER_IDS.filter((id) => !vis.has(id)));
+  }, [stack]);
+  const lockedLayers = useMemo(() => new Set(stack.layers.filter((l) => l.locked).map((l) => l.id)), [stack]);
 
   const selectFromPanel = useCallback((ids: string[], focus = false) => {
     setPanelSel(ids);
@@ -703,6 +718,9 @@ export default function Workspace({ id }: { id: string }) {
                   design={project.design}
                   snap={frame.snap}
                   readOnly={small}
+                  hiddenLayers={hiddenLayers}
+                  lockedLayers={lockedLayers}
+                  activeLayer={stack.active}
                   onCoords={handleCoords}
                   onZoom={setZoomPct}
                   onPrompt={handlePrompt}
@@ -758,7 +776,7 @@ export default function Workspace({ id }: { id: string }) {
                 onKeyDown={(e) => {
                   if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
                     e.preventDefault();
-                    const order: FramePrefs['panel'][] = ['library', 'objects', 'checks'];
+                    const order: FramePrefs['panel'][] = ['library', 'objects', 'layers', 'checks'];
                     const i = order.indexOf(frame.panel);
                     const next = order[(i + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
                     patchFrame({ panel: next });
@@ -772,6 +790,10 @@ export default function Workspace({ id }: { id: string }) {
                   aria-selected={frame.panel === 'objects'} tabIndex={frame.panel === 'objects' ? 0 : -1}
                   className="panel-tab" title="Everything on the board — click to select, F2 renames"
                   onClick={() => patchFrame({ panel: 'objects' })}>Objects</button>
+                <button type="button" role="tab" id="ptab-layers" aria-controls="ppanel-layers"
+                  aria-selected={frame.panel === 'layers'} tabIndex={frame.panel === 'layers' ? 0 : -1}
+                  className="panel-tab" title="Stackup — layer presets, visibility, lock, active layer (§10.13)"
+                  onClick={() => patchFrame({ panel: 'layers' })}>Layers</button>
                 <button type="button" role="tab" id="ptab-checks" aria-controls="ppanel-checks"
                   aria-selected={frame.panel === 'checks'} tabIndex={frame.panel === 'checks' ? 0 : -1}
                   className={`panel-tab${checkCounts.error ? ' has-errors' : ''}`}
@@ -795,7 +817,9 @@ export default function Workspace({ id }: { id: string }) {
                     <ObjectsTree design={project.design} sel={panelSel} readOnly={small} onSelect={selectFromPanel} onChange={applyDesign} />
                   ) : (
                     <p className="dock-note">Loading board…</p>
-                  )) : frame.panel === 'checks' && project ? (
+                  )) : frame.panel === 'layers' && project ? (
+                    <LayersPanel design={project.design} readOnly={small} onChange={applyDesign} />
+                  ) : frame.panel === 'checks' && project ? (
                     <ChecksPanel
                       design={project.design}
                       readOnly={small}
@@ -860,6 +884,10 @@ export default function Workspace({ id }: { id: string }) {
         <button type="button" className="chip" aria-pressed={frame.snap} title="Snaps parts and wires to the grid (green guides line parts up)"
           onClick={() => patchFrame({ snap: !frame.snap })}>Snap</button>
         <span className="chip ws-opt" title="Units toggle lands with the PCB view (P7)">mm</span>
+        <button type="button" className="chip ws-opt ws-layer-chip"
+          title={`Active layer: ${stack.layers.find((l) => l.id === stack.active)?.name || stack.active} — click to manage the stackup`}
+          aria-label={`Active layer ${stack.active} — open the Layers panel`}
+          onClick={() => patchFrame({ panel: 'layers', rightRail: false })}>{stack.active}</button>
         <span className="chip ws-opt">Schematic</span>
         <span className="chip ws-opt" title="Zoom — scroll to zoom at the cursor, 0 fits, 1 is 100%">{zoomPct}%</span>
         <span className="spacer" />

@@ -61,7 +61,69 @@ export interface Design {
   wires?: CWire[];
   comments?: CComment[];
   texts?: CText[];
+  stackup?: Stackup;         // P7c §10.13 — layer stack (absent = 2-layer default)
   meta?: Record<string, any>;
+}
+
+// ── Stackup / layers (P7c, spec §10.13) ────────────────────────────────────
+// Copper layers use the Inspector's existing vocabulary ('top'/'bottom') plus
+// 'in1'…'in4' for the 4- and 6-layer presets; 'silk' is the always-present
+// non-copper row. Objects without a layer behave as 'top'.
+export interface StackLayer {
+  id: string;
+  name: string;
+  kind: 'signal' | 'inner' | 'silk';
+  visible: boolean;
+  locked: boolean;
+}
+export interface Stackup {
+  preset: 2 | 4 | 6;
+  active: string;
+  layers: StackLayer[];
+}
+
+const CU_BY_PRESET: Record<number, string[]> = {
+  2: ['top', 'bottom'],
+  4: ['top', 'in1', 'in2', 'bottom'],
+  6: ['top', 'in1', 'in2', 'in3', 'in4', 'bottom'],
+};
+// Every id the model can name — used to decide which layers are *absent*
+// from a stackup (orphans hide; ids outside this vocabulary stay visible so
+// nothing can strand itself invisibly).
+export const ALL_LAYER_IDS = ['top', 'in1', 'in2', 'in3', 'in4', 'bottom', 'silk'];
+
+export function stackLayers(preset: number): StackLayer[] {
+  const cu = CU_BY_PRESET[preset] || CU_BY_PRESET[2];
+  const rows: StackLayer[] = cu.map((id) => ({
+    id,
+    name: id === 'top' ? 'Top copper' : id === 'bottom' ? 'Bottom copper' : `Inner ${id.slice(2)}`,
+    kind: id === 'top' || id === 'bottom' ? 'signal' : 'inner',
+    visible: true,
+    locked: false,
+  }));
+  rows.push({ id: 'silk', name: 'Silkscreen', kind: 'silk', visible: true, locked: false });
+  return rows;
+}
+
+export function stackOf(d: Design | undefined): Stackup {
+  const s = d?.stackup;
+  if (s && Array.isArray(s.layers) && s.layers.length) {
+    return { preset: s.preset || 2, active: s.active || 'top', layers: s.layers };
+  }
+  return { preset: 2, active: 'top', layers: stackLayers(2) };
+}
+
+// Preset change: rebuild the layer list, carrying visibility/lock state over
+// for layers that survive. Objects on dropped layers keep their saved layer —
+// the panel surfaces them as orphans rather than rewriting the design.
+export function stackSetPreset(cur: Stackup, preset: number): Stackup {
+  const prev = new Map(cur.layers.map((l) => [l.id, l]));
+  const layers = stackLayers(preset).map((l) => {
+    const old = prev.get(l.id);
+    return old ? { ...l, visible: old.visible, locked: old.locked } : l;
+  });
+  const active = layers.some((l) => l.id === cur.active) ? cur.active : 'top';
+  return { preset: preset as 2 | 4 | 6, active, layers };
 }
 
 export const GRID = 10;        // world units per grid step — 10 units = 1 mm

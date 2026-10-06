@@ -7,7 +7,7 @@
 // name, description, board properties and a global rules summary.
 import { useMemo, useState } from 'react';
 import type { KeyboardEvent as RKeyboardEvent, ReactNode } from 'react';
-import { bboxOf, listComments, listComps, listNets, listTexts, listWires, UNIT } from '../canvas/model';
+import { bboxOf, listComments, listComps, listNets, listTexts, listWires, stackOf, UNIT } from '../canvas/model';
 import type { Design } from '../canvas/model';
 import type { Project } from '../api';
 import { modeLabel } from '../util';
@@ -236,6 +236,9 @@ export default function Inspector({ design, sel, project, readOnly, refdes, onCh
     applyTo((o) => ({ ...o, [def.key]: n * scale }));
   };
 
+  // Layer options follow the live stackup (P7c): a 4-layer board offers the
+  // inner rows, the 2-layer default stays top/bottom/silk.
+  const layerOpts = useMemo(() => stackOf(design).layers.map((l) => l.id), [design]);
   const renderField = (def: FieldDef) => (
     <InsField
       key={def.key}
@@ -245,7 +248,7 @@ export default function Inspector({ design, sel, project, readOnly, refdes, onCh
       multi={multi}
       disabled={readOnly}
       type={def.type === 'select' ? 'select' : 'text'}
-      options={def.options}
+      options={def.key === 'layer' ? layerOpts : def.options}
       onCommit={def.type === 'num' ? commitNum(def) : commitText(def.key)}
     />
   );

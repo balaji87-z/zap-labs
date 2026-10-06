@@ -963,3 +963,41 @@
   .chip-save { min-width: 0; padding: 0 8px; font-size: 12px; }
   .topbar { gap: var(--space-2); padding: 0 var(--space-2); }
 }
+
+/* ── Layers / Stackup panel (P7c §10.13) ─────────────────────────────────── */
+.lyr-panel { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); }
+.lyr-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.lyr-preset { display: inline-flex; gap: 4px; }
+.lyr-preset .chip { cursor: pointer; }
+.lyr-preset .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--inverse-text); }
+.lyr-preset .chip:disabled { opacity: 0.55; cursor: default; }
+.lyr-intro { margin: 0; }
+.lyr-warn { margin: 0; padding: 8px 10px; font-size: 12.5px; line-height: 1.5; color: var(--text);
+  background: var(--accent-soft); border-left: 3px solid var(--accent); border-radius: 0 var(--r-input) var(--r-input) 0; }
+.lyr-warn strong { color: var(--accent); }
+.lyr-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.lyr-row { display: flex; align-items: center; gap: 2px; border: 1px solid var(--border);
+  border-radius: var(--r-input); background: var(--surface); padding: 3px 4px 3px 6px; }
+.lyr-row.is-hidden { opacity: 0.55; background: var(--sunken); }
+.lyr-active { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px;
+  background: none; border: 0; font: inherit; font-size: 12.5px; color: var(--text);
+  cursor: pointer; padding: 5px 4px; text-align: left; border-radius: var(--r-input); }
+.lyr-active:disabled { cursor: default; }
+.lyr-active:hover:not(:disabled) { background: var(--sunken); }
+.lyr-active[aria-pressed="true"] { background: var(--accent-soft); }
+.lyr-dot { width: 10px; height: 10px; border-radius: 3px; flex: 0 0 auto; border: 1px solid var(--border-strong); }
+.lyr-dot-signal { background: var(--pcb-top-copper); }
+.lyr-dot-inner { background: color-mix(in srgb, var(--pcb-top-copper) 55%, var(--sunken)); }
+.lyr-dot-silk { background: var(--pcb-silk); }
+.lyr-id { font-size: 11px; color: var(--text-3); min-width: 30px; }
+.lyr-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lyr-count { font-size: 11px; padding: 1px 7px; }
+.lyr-active-tag { font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--accent); font-weight: 700; }
+.lyr-toggle { padding: 6px; }
+.lyr-toggle[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.lyr-foot { margin: 0; display: flex; flex-direction: column; gap: 2px; padding-top: var(--space-2);
+  border-top: 1px solid var(--border); }
+.lyr-link { font-size: 12.5px; font-weight: 600; color: var(--accent); text-decoration: none; }
+.lyr-link:hover { text-decoration: underline; }
+.lyr-foot-note { font-size: 11.5px; color: var(--text-3); }
