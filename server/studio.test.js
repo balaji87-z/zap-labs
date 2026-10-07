@@ -101,7 +101,10 @@ test('gate: the marketing surface is public (no redirect for non-app paths)', as
   const res = fakeRes();
   let nexted = false;
   await mw(fakeReq('/missing-xyz'), res, () => { nexted = true; });
-  await new Promise((r) => setTimeout(r, 10));
+  // siteStatic stats the file asynchronously — poll to the terminal state
+  // instead of a fixed tick (the 10ms sleep raced fs under parallel
+  // full-suite load; see the poll below line 191 for the same lesson).
+  for (let i = 0; i < 200 && res.statusCode !== 404 && !nexted; i++) await new Promise((r) => setTimeout(r, 10));
   // Public marketing: unknown paths still die with the branded isolation 404,
   // but WITHOUT a gate redirect — the page surface itself is open now.
   assert.equal(nexted, false);
@@ -157,7 +160,8 @@ test('gate: /app/assets stay public (hashed bundle, no secrets)', async () => {
   const res = fakeRes();
   let nexted = false;
   await mw(fakeReq('/app/assets/index-abc123.js'), res, () => { nexted = true; });
-  await new Promise((r) => setTimeout(r, 10));
+  // appStatic stats asynchronously too — poll, never a fixed sleep.
+  for (let i = 0; i < 200 && res.statusCode !== 404 && !nexted; i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(nexted, false);
   // appStatic miss on a fake path → plain 404, never a login redirect
   assert.equal(res.statusCode, 404);
