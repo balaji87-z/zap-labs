@@ -30,6 +30,7 @@ const attackerRoutes = require('./attacker/routes');
 const hardwareRoutes = require('./hardware');
 const createStudioMiddleware = require('./studio');
 const createContactRouter = require('./studio-contact');
+const createTrackRouter = require('./studio-track');
 const attackerManager = require('./attacker/manager');
 const mountConsoleProxy = require('./attacker/proxy');
 const { pingDocker } = require('./lab-manager/docker');
@@ -2659,6 +2660,10 @@ app.use('/api/studio/contact', createContactRouter({
   CONTACT_TO: process.env.STUDIO_CONTACT_TO || '',
   resolveUserId: studioAuth.resolveStudioUserId,
 }));
+// Analytics sink (P8e): where the marketing pages' zsTrack beacons land —
+// event name in, 204 out; registered before the /api/studio alias for the
+// same ordering reason as contact.
+app.use('/api/studio/track', createTrackRouter());
 // The studio alias rides the DEDICATED project when configured (transition
 // fallback: STUDIO_DB already points at the shared project otherwise).
 app.use('/api/studio/public', require('./studio-public')(STUDIO_DB).router);

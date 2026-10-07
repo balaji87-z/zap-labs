@@ -18,14 +18,20 @@ import {
 const REDUCED = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const FINE = () => window.matchMedia('(pointer: fine)').matches;
 
-/* ── analytics stub ────────────────────────────────────────────────────────
-   Records events in order for tests/console today; pushes to the Cloudflare
-   beacon (custom event) when one is present. Real sink wiring lands in P8. */
+/* ── analytics ──────────────────────────────────────────────────────────────
+   Records events in order for tests/console, pushes a custom event to the
+   Cloudflare beacon when one is present, and (P8e) fires a first-party
+   beacon of the EVENT NAME ONLY — hrefs/prompts never leave the page.
+   Analytics must never break the page, so every step is guarded. */
 window.zsTrack = function zsTrack(event, detail) {
   try {
     (window.__zsEvents = window.__zsEvents || []).push({ event, ...detail, at: Date.now() });
     if (window.__cfBeacon && typeof window.__cfBeacon.push === 'function') {
       window.__cfBeacon.push({ event });
+    }
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon('/api/studio/track',
+        new Blob([JSON.stringify({ event })], { type: 'application/json' }));
     }
   } catch (e) { /* analytics must never break the page */ }
 };
@@ -131,6 +137,9 @@ async function initPageIn(root) {
     try {
       const mod = await load();
       if (mod && typeof mod.init === 'function') mod.init(root);
+      // Signal that the page module finished init — harnesses (and debugging)
+      // can wait for this instead of guessing at import timing.
+      if (root.setAttribute) root.setAttribute('data-page-ready', page);
     } catch (e) { console.error('[site] page module failed', page, e); }
   }
 }
