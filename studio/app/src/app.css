@@ -1116,3 +1116,22 @@
 .sim-err { margin: 0; font-size: 12.5px; color: var(--danger, #B42318); }
 .sim-foot { margin: 0; }
 .sim-foot-btns { display: flex; justify-content: flex-end; gap: var(--space-2); }
+
+/* ── State matrix (P8a §10.19) ───────────────────────────────────────────── */
+/* Inline alerts (dashboard + sheets) — were unstyled paragraphs. */
+.inline-alert { margin: 0; padding: 9px 12px; font-size: 13px; border-radius: var(--r-sm);
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-2); }
+.inline-alert.danger { border-color: color-mix(in srgb, var(--danger, #B42318) 42%, var(--border));
+  background: color-mix(in srgb, var(--danger, #B42318) 8%, var(--surface));
+  color: var(--danger, #B42318); }
+.inline-alert .btn-link { color: inherit; text-decoration: underline; }
+
+/* Permission-limited / offline messages: paired actions on one row. */
+.ws-msg-btns { display: flex; gap: var(--space-2); justify-content: center; flex-wrap: wrap; }
+
+/* Degraded large project: the notice chip + the actual reduction (stage
+   transitions off — the document carries html[data-board="large"]). */
+.ws-degraded { border-color: color-mix(in srgb, var(--warning, #A16207) 45%, var(--border));
+  background: color-mix(in srgb, var(--warning, #A16207) 8%, transparent);
+  color: var(--warning, #A16207); }
+html[data-board="large"] .c-net { transition: none; }

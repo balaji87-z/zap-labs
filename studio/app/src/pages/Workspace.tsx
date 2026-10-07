@@ -15,6 +15,7 @@ import type { Project } from '../api';
 import { useSession } from '../session';
 import { navigate } from '../router';
 import { relTime, modeLabel } from '../util';
+import { deniedCopy, degradedInfo, loadKind } from '../states';
 import { loadFrame, saveFrame } from '../prefs';
 import type { FramePrefs } from '../prefs';
 import CanvasStage from '../canvas/CanvasStage';
@@ -49,7 +50,7 @@ import Resizer from '../components/Resizer';
 import Dialog from '../components/Dialog';
 import { useToast } from '../components/Toast';
 
-type LoadState = 'loading' | 'ok' | 'missing' | 'err';
+type LoadState = 'loading' | 'ok' | 'missing' | 'denied' | 'offline' | 'err';
 type SaveState = 'idle' | 'saving' | 'saved';
 
 const RAIL = 48;
@@ -63,6 +64,7 @@ export default function Workspace({ id }: { id: string }) {
   const { user, signOut } = useSession();
   const toast = useToast();
   const [state, setState] = useState<LoadState>('loading');
+  const [loadStatus, setLoadStatus] = useState<number | undefined>();   // failing response (P8a)
   const [project, setProject] = useState<Project | null>(null);
   const [editingName, setEditingName] = useState(false);
   const [draft, setDraft] = useState('');
@@ -159,12 +161,24 @@ export default function Workspace({ id }: { id: string }) {
       setHistInfo({ undo: false, redo: false });
       setState('ok');
     } catch (e: any) {
-      if (e instanceof ApiError && (e.status === 404 || e.status === 400)) setState('missing');
-      else setState('err');
+      const status = e instanceof ApiError ? e.status : undefined;
+      setLoadStatus(status);
+      // P8a §10.19: 401/403 → permission-limited, no response → offline,
+      // everything else → the generic error with Retry.
+      if (status) setState(loadKind(status));
+      else setState(navigator.onLine ? 'err' : 'offline');
     }
   }, [id]);
 
   useEffect(() => { load(); }, [load]);
+
+  // A failed load retries itself the moment the connection comes back.
+  useEffect(() => {
+    if (state !== 'err' && state !== 'offline') return;
+    const on = () => load();
+    window.addEventListener('online', on);
+    return () => window.removeEventListener('online', on);
+  }, [state, load]);
 
   // Viewport guard: editing wants ≥1280×720 — smaller becomes read-only.
   useEffect(() => {
@@ -304,6 +318,16 @@ export default function Workspace({ id }: { id: string }) {
     () => refdesMap(listComps(project?.design)),
     [project?.design],
   );
+
+  // P8a §10.19 — degraded large project: past DEGRADED_AT objects the status
+  // bar says so and the document carries a flag CSS uses to cut stage
+  // transitions, so panning a wall of geometry stays smooth.
+  const degraded = useMemo(() => degradedInfo(project?.design), [project?.design]);
+  useEffect(() => {
+    if (degraded.on) document.documentElement.dataset.board = 'large';
+    else delete document.documentElement.dataset.board;
+    return () => { delete document.documentElement.dataset.board; };
+  }, [degraded.on]);
 
   // Stackup → canvas layer state (P7c §10.13). Sets are stable per design
   // revision; the canvas only re-renders when the design itself changes.
@@ -715,6 +739,28 @@ export default function Workspace({ id }: { id: string }) {
               <button className="btn btn-primary" type="button" onClick={load}>Retry</button>
             </div>
           )}
+          {state === 'denied' && (
+            <div className="ws-message">
+              <h1 className="ws-title">{deniedCopy(loadStatus).title}</h1>
+              <p>{deniedCopy(loadStatus).body}</p>
+              <div className="ws-msg-btns">
+                <button className="btn btn-primary" type="button"
+                  onClick={() => location.assign(`/login?next=${encodeURIComponent(location.pathname + location.search)}`)}>
+                  Sign in
+                </button>
+                <button className="btn btn-ghost" type="button" onClick={() => navigate('/app')}>
+                  Back to your boards
+                </button>
+              </div>
+            </div>
+          )}
+          {state === 'offline' && (
+            <div className="ws-message">
+              <h1 className="ws-title">You’re offline</h1>
+              <p>This board can’t reach the server — we’ll reload the moment you reconnect.</p>
+              <button className="btn btn-primary" type="button" onClick={load}>Try again</button>
+            </div>
+          )}
           {state === 'ok' && project && (
             <>
               {view !== 'schematic' ? (
@@ -920,6 +966,11 @@ export default function Workspace({ id }: { id: string }) {
         <button type="button" className={`chip ws-opt${drcText.includes('err') ? ' drc-err' : drcText.includes('warn') ? ' drc-warn' : ''}`} title="Design checks — open the Checks panel"
           aria-label={`Design check status: ${drcText}`}
           onClick={() => patchFrame({ panel: 'checks', rightRail: false })}>{drcText}</button>
+        {degraded.on && (
+          <span className="chip ws-opt ws-degraded" title="Large board — stage transitions are off so panning stays smooth">
+            {degraded.text}
+          </span>
+        )}
         <span className="ws-conn" title="Live connection">
           <span className={`ws-conn-dot${online ? '' : ' off'}`} aria-hidden="true" />
           <span className="mono">{online ? 'online' : 'offline'}</span>

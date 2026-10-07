@@ -4,8 +4,9 @@
 // empty state. Star/archive are client-side prefs for now (server columns
 // land with the lifecycle phase).
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import type { Project } from '../api';
+import { deniedCopy, loadKind } from '../states';
 import { useSession } from '../session';
 import { navigate } from '../router';
 import { loadPrefs, savePrefs } from '../prefs';
@@ -20,13 +21,14 @@ import SearchOverlay from '../components/SearchOverlay';
 import SignInSheet from '../components/SignInSheet';
 import { useToast } from '../components/Toast';
 
-type LoadState = 'loading' | 'ok' | 'err';
+type LoadState = 'loading' | 'ok' | 'denied' | 'offline' | 'err';
 
 export default function Dashboard({ initialPrompt }: { initialPrompt?: string }) {
   const { user, signOut } = useSession();
   const toast = useToast();
   const [projects, setProjects] = useState<Project[]>([]);
   const [loadState, setLoadState] = useState<LoadState>('loading');
+  const [loadStatus, setLoadStatus] = useState<number | undefined>();   // failing response (P8a)
   const [prefs, setPrefs] = useState<Prefs>(() => loadPrefs());
   const [searchOpen, setSearchOpen] = useState(false);
   const [launcherOpen, setLauncherOpen] = useState(initialPrompt !== undefined);
@@ -59,12 +61,26 @@ export default function Dashboard({ initialPrompt }: { initialPrompt?: string })
         updatePrefs({ ...prefs, star, arch });
       }
     } catch (e) {
-      setLoadState('err');
+      // P8a §10.19: lapsed session → permission-limited, no connection →
+      // offline (retries on `online`), anything else → error + Retry.
+      const status = e instanceof ApiError ? e.status : undefined;
+      setLoadStatus(status);
+      if (status && loadKind(status) === 'denied') setLoadState('denied');
+      else if (!navigator.onLine) setLoadState('offline');
+      else setLoadState('err');
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
   useEffect(() => { load(); }, [load]);
+
+  // A failed list load retries itself the moment the connection returns.
+  useEffect(() => {
+    if (loadState !== 'err' && loadState !== 'offline') return;
+    const on = () => load();
+    window.addEventListener('online', on);
+    return () => window.removeEventListener('online', on);
+  }, [loadState, load]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -244,6 +260,18 @@ export default function Dashboard({ initialPrompt }: { initialPrompt?: string })
       {loadState === 'err' && (
         <p className="inline-alert danger" role="alert">
           Couldn’t load your boards.{' '}
+          <button className="btn btn-link" type="button" onClick={load}>Retry</button>
+        </p>
+      )}
+      {loadState === 'denied' && (
+        <p className="inline-alert danger" role="alert">
+          {deniedCopy(loadStatus).title} —{' '}
+          <button className="btn btn-link" type="button" onClick={() => location.assign('/login?next=%2Fapp')}>Sign in again</button>
+        </p>
+      )}
+      {loadState === 'offline' && (
+        <p className="inline-alert danger" role="alert">
+          You’re offline — reconnect to load your boards.{' '}
           <button className="btn btn-link" type="button" onClick={load}>Retry</button>
         </p>
       )}
