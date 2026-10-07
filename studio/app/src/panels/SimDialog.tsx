@@ -3,9 +3,10 @@
 // Simulation section reads, so both stay in step), model coverage across the
 // board's parts with a missing-only agent hand-off, and a deterministic
 // connectivity netlist with a text export (P7f). P9b adds the DC operating
-// point itself (canvas/solver MNA, run locally on the board as shown);
-// AC/transient and waveforms still ship with the full runner — nothing here
-// invents a result.
+// point itself (canvas/solver MNA, run locally on the board as shown), and
+// P10a adds nonlinear junctions: LED/diode forward current + voltage with
+// overcurrent/reverse warnings. AC/transient and waveforms still ship with
+// the full runner — nothing here invents a result.
 import { useState } from 'react';
 import type { Design } from '../canvas/model';
 import {
@@ -160,6 +161,16 @@ export default function SimDialog({ design, refs, name, readOnly, onChange, onSa
                 <tbody>
                   {runResult.sources.map((s) => (
                     <tr key={s.ref}><td className="mono sim-net-name">{s.ref}</td><td className="mono sim-num">{fmtA(s.amps)}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {runResult.devices.length > 0 && (
+              <table className="sim-table">
+                <thead><tr><th>Device</th><th className="sim-num">Forward</th><th className="sim-num">Current</th></tr></thead>
+                <tbody>
+                  {runResult.devices.map((d) => (
+                    <tr key={d.ref}><td className="mono sim-net-name">{d.ref}</td><td className="mono sim-num">{fmtV(d.volts)}</td><td className="mono sim-num">{fmtA(d.amps)}</td></tr>
                   ))}
                 </tbody>
               </table>

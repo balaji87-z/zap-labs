@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Design } from '../src/canvas/model.ts';
 import {
-  parseValue, parseVolts, roleOf, solveDc, fmtV, fmtA,
+  parseValue, parseVolts, roleOf, solveDc, fmtV, fmtA, dioParams, dioCurrent,
 } from '../src/canvas/solver.ts';
 
 const refs = new Map<string, string>([
@@ -60,8 +60,11 @@ test('roleOf classifies catalog-style parts (supplies land as generic+name)', ()
   assert.equal(roleOf({ type: 'generic', name: '3.3V Supply' }), 'supply');
   assert.equal(roleOf({ type: 'generic', name: 'GND' }), 'ground');
   assert.equal(roleOf({ type: 'resistor', name: 'R1' }), 'resistor');
-  assert.equal(roleOf({ type: 'led', name: 'LED' }), 'unsupported');
-  assert.equal(roleOf({ type: 'generic', name: 'Push Button' }), 'unsupported');
+  assert.equal(roleOf({ type: 'led', name: 'LED' }), 'led');
+  assert.equal(roleOf({ type: 'diode', name: 'D2' }), 'diode');
+  assert.equal(roleOf({ type: 'generic', name: '1N4148' }), 'diode');   // guessType-style naming
+  assert.equal(roleOf({ type: 'generic', name: 'Push Button' }), 'switch');
+  assert.equal(roleOf({ type: 'button', name: 'SW1' }), 'switch');
 });
 
 test('voltage divider: V(MID) = V(in) · R2/(R1+R2), supply current = V/(R1+R2)', () => {
@@ -123,13 +126,13 @@ test('no ground → honest no-ground error, never invented numbers', () => {
 
 test('unsupported parts block the solve with their names', () => {
   const d = divider();
-  d.components.push({ id: 'led1', type: 'led', name: 'LED', value: 'red', x: 0, y: 0 });
+  d.components.push({ id: 'q1', type: 'transistor', name: 'Q1', value: '2N2222', x: 0, y: 0 });
   const r = solveDc(d, refs);
   assert.equal(r.ok, false);
   if (r.ok) return;
   assert.equal(r.kind, 'unsupported');
-  assert.match(r.reason, /D1/);
-  assert.ok(r.parts!.some((p) => p.startsWith('D1')));
+  assert.match(r.reason, /Q1/);
+  assert.ok(r.parts!.some((p) => p.startsWith('Q1')));
 });
 
 test('a floating island (no path to ground) makes the system singular, explained honestly', () => {

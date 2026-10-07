@@ -1,10 +1,14 @@
-// Simulation solver (P9b, spec §10.14 beyond readiness): a modified-nodal-
-// analysis DC operating point over the design's own nets. Types that carry
-// real DC behaviour are solved — supplies clamp their net, grounds anchor the
-// reference, resistors stamp conductance, capacitors are open and inductors
-// short (warned). Everything else (ICs, sensors, LEDs, buttons…) BLOCKS the
-// solve with a named list — the solver never invents a number. Pure +
-// deterministic; type-only imports so node --test can run it directly.
+// Simulation solver (P9b/P10a, spec §10.14 beyond readiness): a modified-
+// nodal-analysis DC operating point over the design's own nets. Linear types
+// are stamped directly — supplies clamp their net, grounds anchor the
+// reference, resistors stamp conductance, capacitors are open, inductors
+// short (warned). P10a adds the nonlinear junction: LEDs and diodes solve by
+// Newton–Raphson on the Shockley equation with a pn-junction step limiter
+// (plan §4.2), reporting device current with overcurrent/reverse-bias
+// warnings; buttons/switches conduct only when closed. Everything else (ICs,
+// sensors…) still BLOCKS the solve with a named list — the solver never
+// invents a number. Pure + deterministic; type-only imports so node --test
+// can run it directly.
 import type { CComp, Design } from './model';
 
 // ── Value parsing ───────────────────────────────────────────────────────────
@@ -38,10 +42,84 @@ export function parseVolts(v: string | undefined | null): number | null {
   return m ? parseFloat(m[1]) : null;
 }
 
+// ── Junction model (P10a, plan §4.2) ────────────────────────────────────────
+// Shockley: I = Is·(e^(V/(n·Vt)) − 1), Vt = 25.85 mV. An LED's Is is derived
+// from its nominal Vf@If (n = 2, the plan's choice; Vf from the colour or a
+// "2V" value, If = 20 mA per §3.2); a plain diode from 0.7 V @ 10 mA, n = 1.
+// Newton–Raphson linearises the junction each step into a companion
+// conductance + source; Vd steps through a SPICE pn-junction limiter. gmin
+// bridges the junction only — never node-to-ground, so a floating island
+// with no junction still reports honestly instead of quietly reading 0 V.
+const VT = 0.02585;
+const GMIN = 1e-12;
+const LED_IF = 0.020;
+const DIODE_VF = 0.7;
+const DIODE_IF = 0.010;
+const LED_ABS_MAX = 0.030;   // §3.2: absolute max 20–30 mA
+const LED_VR = 5;            // §3.2: reverse beyond ≈5 V fails the part
+const EXP_CAP = 350;         // e^350 stays finite in doubles; past that the
+                             // current is already absurd — cap it, warn, move on
+
+export interface DioParams { is: number; n: number; vf: number; }
+
+export function dioCurrent(p: DioParams, v: number): number {
+  return p.is * (Math.exp(Math.min(v / (p.n * VT), EXP_CAP)) - 1);
+}
+
+const LED_VF: Array<[RegExp, number]> = [
+  [/infrared|\bir\b/, 1.2], [/red|rgb/, 2.0], [/orange|amber|yellow/, 2.1],
+  [/green/, 2.1], [/blue|cyan|uv|violet|white|pink/, 3.2],
+];
+
+/** Junction parameters for a placed LED/diode, honest about fallbacks. */
+export function dioParams(kind: 'led' | 'diode', value: string | undefined, name: string): { p: DioParams; note?: string } {
+  const v = String(value || '').trim().toLowerCase();
+  const ifA = kind === 'led' ? LED_IF : DIODE_IF;
+  const n = kind === 'led' ? 2 : 1;
+  let vf = kind === 'led' ? NaN : DIODE_VF;
+  let note: string | undefined;
+  const volts = parseVolts(v);
+  if (kind === 'led') {
+    if (volts !== null && volts > 0.5 && volts < 6) vf = volts;
+    else {
+      const hit = LED_VF.find(([re]) => re.test(v))
+        || LED_VF.find(([re]) => re.test(String(name || '').toLowerCase()));
+      if (hit) {
+        vf = hit[1];
+        if (/rgb/.test(v)) note = 'RGB LED modelled on its red die';
+      } else {
+        vf = 2.0;
+        note = `value "${value}" is neither a known colour nor a voltage — modelled as a 2.0 V red`;
+      }
+    }
+  } else if (volts !== null && volts > 0.1 && volts < 3) {
+    vf = volts;
+  } else if (volts !== null) {
+    note = `"${value}" isn't a forward voltage — modelled as a ${DIODE_VF} V silicon junction`;
+  } else if (/zener|shunt/.test(v) || /zener|shunt/.test(String(name || '').toLowerCase())) {
+    note = 'reverse breakdown (zener behaviour) is not modelled — reverse is an open circuit here';
+  }
+  return { p: { is: ifA / (Math.exp(vf / (n * VT)) - 1), n, vf }, note };
+}
+
+/** SPICE pn-junction step limiter — keeps Newton honest when Vd wants to jump. */
+function pnjLimit(vNew: number, vOld: number, vt: number, vcrit: number): number {
+  if (vNew > vcrit && Math.abs(vNew - vOld) > vt + vt) {
+    if (vOld > 0) {
+      const arg = 1 + (vNew - vOld) / vt;
+      vNew = arg > 0 ? vOld + vt * Math.log(arg) : vcrit;
+    } else {
+      vNew = vt * Math.log(vNew / vt);
+    }
+  }
+  return vNew;
+}
+
 // ── Part roles ──────────────────────────────────────────────────────────────
 
 export type PartRole =
   | 'ground' | 'supply' | 'resistor' | 'capacitor' | 'inductor' | 'current'
+  | 'led' | 'diode' | 'switch'
   | 'unsupported';
 
 /** Classify a placed part. Catalog supplies land as type 'generic' + a
@@ -56,6 +134,9 @@ export function roleOf(c: Pick<CComp, 'type' | 'name'>): PartRole {
   if (t === 'resistor' || t === 'resistance') return 'resistor';
   if (t === 'capacitor' || t === 'capacitance') return 'capacitor';
   if (t === 'inductor' || t === 'inductance' || t === 'coil') return 'inductor';
+  if (t === 'led') return 'led';
+  if (t === 'diode' || /diode|zener|rectifier|schottky/.test(n)) return 'diode';
+  if (t === 'button' || t === 'switch' || /button|switch/.test(n)) return 'switch';
   return 'unsupported';
 }
 
@@ -64,9 +145,11 @@ export function roleOf(c: Pick<CComp, 'type' | 'name'>): PartRole {
 export interface NodeVolt { net: string; volts: number; }
 export interface SourceCurrent { ref: string; amps: number; }
 
+export interface DeviceCurrent { ref: string; kind: string; amps: number; volts: number; }
+
 export type SolveResult =
-  | { ok: true; nodes: NodeVolt[]; sources: SourceCurrent[]; warnings: string[] }
-  | { ok: false; kind: 'empty' | 'unsupported' | 'no-ground' | 'singular'; reason: string; parts?: string[] };
+  | { ok: true; nodes: NodeVolt[]; sources: SourceCurrent[]; devices: DeviceCurrent[]; warnings: string[] }
+  | { ok: false; kind: 'empty' | 'unsupported' | 'no-ground' | 'singular' | 'no-converge'; reason: string; parts?: string[] };
 
 const LOW_OHM = 1e-3;          // modelled short/jumper (0Ω resistors, inductors at DC)
 const PIVOT_FLOOR = 1e-11;     // singular detection during elimination
@@ -120,12 +203,16 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
   const refOf = (id: string): string => refs.get(id) || comps.find((c) => c.id === id)?.name || id;
   const netName = new Map(nets.map((n) => [n.id, n.name || n.id]));
 
-  // members: componentId → nets this part connects to
+  // members: componentId → nets this part connects to (with pin labels —
+  // junction orientation must come from anode/cathode, never a silent guess)
   const memberOf = new Map<string, Set<string>>();
+  const pinsOf = new Map<string, Array<{ net: string; pin: string }>>();
   for (const n of nets) for (const cn of Array.isArray(n.connections) ? n.connections : []) {
     if (!cn || !cn.componentId) continue;
     if (!memberOf.has(cn.componentId)) memberOf.set(cn.componentId, new Set());
     memberOf.get(cn.componentId)!.add(n.id);
+    if (!pinsOf.has(cn.componentId)) pinsOf.set(cn.componentId, []);
+    pinsOf.get(cn.componentId)!.push({ net: n.id, pin: String(cn.pinId || '') });
   }
 
   // 1 ▸ classify; anything without DC behaviour blocks with its named refs
@@ -152,6 +239,9 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
   const res: ResElem[] = [];
   const vsrc: VsrcElem[] = [];
   const isrc: IsrcElem[] = [];
+  interface DioElem { a: string; b: string; p: DioParams; ref: string; kind: 'led' | 'diode'; }
+  const dio: DioElem[] = [];
+  const openSw: string[] = [];      // open switches — named in a floating-node failure
 
   for (const { c, role } of roles) {
     const ref = refOf(c.id);
@@ -170,6 +260,34 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
       const amps = parseValue(c.value);
       if (!Number.isFinite(amps) || amps === 0) return { ok: false, kind: 'unsupported', reason: `${ref} has no readable current (value "${c.value}") — set a value like "20mA".`, parts: [ref] };
       isrc.push({ node: ids[0], amps, ref });
+      continue;
+    }
+    if (role === 'led' || role === 'diode') {
+      const { p, note } = dioParams(role, c.value, c.name);
+      if (note) warnings.push(`${ref}: ${note}`);
+      const cs = pinsOf.get(c.id) || [];
+      const pick = (re: RegExp) => cs.find((x) => re.test(x.pin))?.net;
+      let A2 = pick(/anode|^a$|^pin1$/i);
+      let K2 = pick(/cathode|^k$|^pin2$/i);
+      if (!A2 || !K2 || A2 === K2) {
+        const uniq = [...new Set(cs.map((x) => x.net))];
+        if (uniq.length === 2) {
+          A2 = uniq[0]; K2 = uniq[1];
+          warnings.push(`${ref} pins don't label anode/cathode (${cs.map((x) => x.pin || '?').join(', ') || 'unlabelled'}) — orientation assumed from wiring order`);
+        }
+      }
+      if (A2 && K2 && A2 !== K2) dio.push({ a: A2, b: K2, p, ref, kind: role });
+      else warnings.push(`${ref} touches ${ids.length || 'no'} net${ids.length === 1 ? '' : 's'} (needs anode + cathode on two different nets) — ignored`);
+      continue;
+    }
+    if (role === 'switch') {
+      if (/closed|\bon\b|pressed/.test(String(c.value || '').toLowerCase())) {
+        if (ids.length === 2 && ids[0] !== ids[1]) res.push({ a: ids[0], b: ids[1], g: 1 / LOW_OHM });
+        else warnings.push(`${ref} touches ${ids.length || 'no'} net${ids.length === 1 ? '' : 's'} (needs 2 connected pins) — ignored`);
+      } else {
+        warnings.push(`${ref} is open at rest — its branch carries nothing in this result`);
+        openSw.push(ref);
+      }
       continue;
     }
     // resistors + inductors: exactly two distinct nets
@@ -194,6 +312,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
   for (const e of res) { inPlay.add(e.a); inPlay.add(e.b); }
   for (const e of vsrc) inPlay.add(e.node);
   for (const e of isrc) inPlay.add(e.node);
+  for (const e of dio) { inPlay.add(e.a); inPlay.add(e.b); }
   if (!inPlay.size) {
     return { ok: false, kind: 'empty', reason: 'Nothing drives the board — there is no supply or current path to solve.' };
   }
@@ -210,38 +329,84 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
   const nNodes = cursor - 1;
   const nSrc = vsrc.length;
   const size = nNodes + nSrc;
-  const rows: Row[] = Array.from({ length: size }, () => ({ n: size, a: new Float64Array(size), b: 0 }));
 
   const vi = (id: string) => (grounded.has(id) ? 0 : idx.get(id)!);
-  for (const e of res) {
-    const A = vi(e.a), B = vi(e.b);
-    if (A === B) continue;                 // both ends grounded (or same net)
-    const ra = A ? rows[A - 1] : null, rb = B ? rows[B - 1] : null;
-    if (ra) { ra.a[A - 1] += e.g; if (B) ra.a[B - 1] -= e.g; }
-    if (rb) { rb.a[B - 1] += e.g; if (A) rb.a[A - 1] -= e.g; }
-  }
-  vsrc.forEach((e, k) => {
-    const row = rows[nNodes + k];          // KCL-extended branch row
-    const node = vi(e.node);
-    if (!node) {                           // a supply clamped onto the 0 V net
-      if (Math.abs(e.volts) >= 1e-12) row.b = e.volts;   // conflict → elim:null
-      else row.a[nNodes + k] = 1;                        // 0 V onto ground → pin I=0
-      return;
+  // One full MNA assembly: linear stamps + each junction's linearised
+  // companion (Gd, Ieq) at its current operating-point estimate.
+  const assemble = (vd: number[]): Row[] => {
+    const rows: Row[] = Array.from({ length: size }, () => ({ n: size, a: new Float64Array(size), b: 0 }));
+    for (const e of res) {
+      const A = vi(e.a), B = vi(e.b);
+      if (A === B) continue;               // both ends grounded (or same net)
+      const ra = A ? rows[A - 1] : null, rb = B ? rows[B - 1] : null;
+      if (ra) { ra.a[A - 1] += e.g; if (B) ra.a[B - 1] -= e.g; }
+      if (rb) { rb.a[B - 1] += e.g; if (A) rb.a[A - 1] -= e.g; }
     }
-    row.a[node - 1] = 1; row.b = e.volts;  // branch equation: V_node = volts
-    rows[node - 1].a[nNodes + k] += 1;     // branch current leaves the node
-  });
-  isrc.forEach((e) => {
-    const node = vi(e.node);
-    if (!node) return;                     // feeding only ground: nothing to solve
-    rows[node - 1].b += e.amps;            // current source injects into the node
-  });
+    dio.forEach((d, i) => {
+      const A = vi(d.a), B = vi(d.b);
+      if (A === B) return;
+      const v = Math.max(-LED_VR, vd[i]);            // deep reverse is just "off"
+      // Companion conductance, capped: a junction jammed against a hard rail
+      // would otherwise reach ~1e24 S and underflow the elimination's pivot
+      // floor. Real junctions at useful currents are ≪1 S; the REPORTED
+      // current still comes from the device equation, so nothing is hidden.
+      const gd = Math.min(d.p.is * Math.exp(Math.min(v / (d.p.n * VT), EXP_CAP)) / (d.p.n * VT) + GMIN, 1e9);
+      const ieq = dioCurrent(d.p, v) - gd * v;       // companion current source
+      const ra = A ? rows[A - 1] : null, rb = B ? rows[B - 1] : null;
+      if (ra) { ra.a[A - 1] += gd; if (B) ra.a[B - 1] -= gd; ra.b -= ieq; }
+      if (rb) { rb.a[B - 1] += gd; if (A) rb.a[A - 1] -= gd; rb.b += ieq; }
+    });
+    vsrc.forEach((e, k) => {
+      const row = rows[nNodes + k];          // KCL-extended branch row
+      const node = vi(e.node);
+      if (!node) {                           // a supply clamped onto the 0 V net
+        if (Math.abs(e.volts) >= 1e-12) row.b = e.volts;   // conflict → elim:null
+        else row.a[nNodes + k] = 1;                        // 0 V onto ground → pin I=0
+        return;
+      }
+      row.a[node - 1] = 1; row.b = e.volts;  // branch equation: V_node = volts
+      rows[node - 1].a[nNodes + k] += 1;     // branch current leaves the node
+    });
+    isrc.forEach((e) => {
+      const node = vi(e.node);
+      if (!node) return;                     // feeding only ground: nothing to solve
+      rows[node - 1].b += e.amps;            // current source injects into the node
+    });
+    return rows;
+  };
 
-  const x = size ? elim(rows) : new Float64Array(0);
-  if (!x) {
+  // Newton–Raphson on the junctions (plan §4.2: ≤50 iterations, 1e-6 V).
+  const vdEst = dio.map(() => 0);
+  let x: Float64Array | null = null;
+  let settled = false;
+  for (let it = 0; it < 50 && !settled; it++) {
+    const xi = elim(assemble(vdEst));
+    if (!xi) {
+      const open = openSw.length
+        ? ` ${openSw.join(' and ')} ${openSw.length === 1 ? 'is' : 'are'} open at rest, so nodes beyond ${openSw.length === 1 ? 'it' : 'them'} float.`
+        : '';
+      return {
+        ok: false, kind: 'singular',
+        reason: `The circuit does not solve: a node floats without a path to ground, or two supplies fight over one net.${open} Check the wiring, then re-run.`,
+      };
+    }
+    x = xi;
+    let moving = false;
+    dio.forEach((d, i) => {
+      const A = vi(d.a), B = vi(d.b);
+      if (A === B) return;
+      const vcrit = d.p.n * VT * Math.log((d.p.n * VT) / (Math.SQRT2 * d.p.is));
+      const vdNew = (A ? xi[A - 1] : 0) - (B ? xi[B - 1] : 0);   // true estimate; assemble clamps
+      const lim = pnjLimit(vdNew, vdEst[i], d.p.n * VT, vcrit);
+      if (Math.abs(lim - vdEst[i]) > 1e-6) moving = true;
+      vdEst[i] = lim;
+    });
+    if (!moving) settled = true;
+  }
+  if (!x || !settled) {
     return {
-      ok: false, kind: 'singular',
-      reason: 'The circuit does not solve: a node floats without a path to ground, or two supplies fight over one net. Check the wiring, then re-run.',
+      ok: false, kind: 'no-converge',
+      reason: `The nonlinear solve did not settle in 50 steps${dio.length ? ` (${dio.map((d) => d.ref).join(', ')})` : ''} — check for impossible loops (a junction driven past both rails), then re-run.`,
     };
   }
 
@@ -256,7 +421,24 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
     ...isrc.map((e) => ({ ref: e.ref, amps: e.amps })),
   ].sort((a, b) => a.ref.localeCompare(b.ref, undefined, { numeric: true }));
 
-  return { ok: true, nodes, sources, warnings };
+  // Device currents from the settled operating point + honest fault notes
+  // (§5.3.1 language): overcurrent past the absolute max, reverse bias.
+  const devices: DeviceCurrent[] = dio.map((d) => {
+    const A = vi(d.a), B = vi(d.b);
+    const v = (A ? x[A - 1] : 0) - (B ? x[B - 1] : 0);
+    return { ref: d.ref, kind: d.kind, amps: dioCurrent(d.p, v), volts: v };
+  }).sort((a, b) => a.ref.localeCompare(b.ref, undefined, { numeric: true }));
+  for (const d of devices) {
+    if (d.kind === 'led' && d.amps > LED_ABS_MAX) {
+      warnings.push(`${d.ref} conducts ${fmtA(d.amps)} — past its 30 mA absolute max. Add a series resistor sized for ≤20 mA.`);
+    }
+    // Reverse bias is normal for a rectifier; an LED past ≈5 V (§3.2) fails.
+    if (d.kind === 'led' && d.volts <= -(LED_VR - 0.05)) {
+      warnings.push(`${d.ref} is reverse-biased at ${fmtV(-d.volts)} — LEDs fail past ≈5 V reverse. Flip it or add protection.`);
+    }
+  }
+
+  return { ok: true, nodes, sources, devices, warnings };
 }
 
 // ── display formatting (kept here so dialog + tests agree) ─────────────────
