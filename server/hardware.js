@@ -14,6 +14,12 @@ function safeIdParam(v) {
   return /^[A-Za-z0-9_-]{1,64}$/.test(s) ? s : null;
 }
 
+// Revision numbers in a path segment (P9a §9.5): positive integers only.
+function safeRevParam(v) {
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 1 ? n : null;
+}
+
 function publicView(p) {
   if (!p) return null;
   return {
@@ -466,6 +472,117 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
     } catch (e) {
       console.error('[hardware] revisions exception:', e.message);
       res.status(500).json({ ok: false, error: 'Failed to load revisions: ' + e.message });
+    }
+  });
+
+  // ── revision detail + restore (P9a §9.5 — version history) ────────────────
+  // Detail feeds the preview; restore re-applies a snapshot SERVER-side so the
+  // project row updates exactly like any design save (revision bumps, a new
+  // snapshot row records the restore) — the REST API never writes revisions
+  // directly (hardware_revisions stays service-role / server-write only).
+
+  // Ownership probe shared by the two routes below: same id+user_id pattern as
+  // the revisions list, but also selects the current revision for the bump.
+  const ownsProject = async (id, userId) => {
+    const resp = await fetch(
+      `${SUPABASE_URL}/rest/v1/hardware_projects?id=eq.${id}&user_id=eq.${userId}&select=id,revision`,
+      { headers: sb() },
+    );
+    const rows = await resp.json().catch(() => []);
+    if (!resp.ok) return { status: resp.status, error: `Supabase error ${resp.status}` };
+    if (!Array.isArray(rows) || !rows.length) return { status: 404, error: 'Project not found' };
+    return { project: rows[0] };
+  };
+
+  const snapshotRow = async (id, rev) => {
+    const resp = await fetch(
+      `${SUPABASE_URL}/rest/v1/hardware_revisions?project_id=eq.${id}&revision_number=eq.${rev}&limit=1&select=revision_number,change_summary,created_at,design_snapshot`,
+      { headers: sb() },
+    );
+    const rows = await resp.json().catch(() => []);
+    if (!resp.ok) return { status: resp.status, error: `Supabase error ${resp.status}` };
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row) return { status: 404, error: 'Revision not found' };
+    return { row };
+  };
+
+  r.get('/projects/:id/revisions/:rev', async (req, res) => {
+    const userId = await auth(req, res);
+    if (!userId) return;
+    const id = safeIdParam(req.params.id);
+    if (!id) return res.status(400).json({ ok: false, error: 'Invalid project id' });
+    const rev = safeRevParam(req.params.rev);
+    if (!rev) return res.status(400).json({ ok: false, error: 'Invalid revision number' });
+    try {
+      const own = await ownsProject(id, userId);
+      if (own.error) return res.status(own.status).json({ ok: false, error: own.error });
+      const snap = await snapshotRow(id, rev);
+      if (snap.error) return res.status(snap.status).json({ ok: false, error: snap.error });
+      res.json({
+        ok: true,
+        revision: {
+          revisionNumber: snap.row.revision_number,
+          changeSummary: snap.row.change_summary,
+          createdAt: snap.row.created_at,
+          design: snap.row.design_snapshot,
+        },
+      });
+    } catch (e) {
+      console.error('[hardware] revision detail exception:', e.message);
+      res.status(500).json({ ok: false, error: 'Failed to load revision: ' + e.message });
+    }
+  });
+
+  r.post('/projects/:id/revisions/:rev/restore', mutationLimiter, async (req, res) => {
+    const userId = await auth(req, res);
+    if (!userId) return;
+    const id = safeIdParam(req.params.id);
+    if (!id) return res.status(400).json({ ok: false, error: 'Invalid project id' });
+    const rev = safeRevParam(req.params.rev);
+    if (!rev) return res.status(400).json({ ok: false, error: 'Invalid revision number' });
+    try {
+      const own = await ownsProject(id, userId);
+      if (own.error) return res.status(own.status).json({ ok: false, error: own.error });
+      const snap = await snapshotRow(id, rev);
+      if (snap.error) return res.status(snap.status).json({ ok: false, error: snap.error });
+      const nextRev = (own.project.revision || 0) + 1;
+      const resp = await fetch(
+        `${SUPABASE_URL}/rest/v1/hardware_projects?id=eq.${id}&user_id=eq.${userId}`,
+        {
+          method: 'PATCH',
+          headers: { ...sb(), Prefer: 'return=representation' },
+          body: JSON.stringify({
+            design: snap.row.design_snapshot,
+            revision: nextRev,
+            updated_at: new Date().toISOString(),
+          }),
+        },
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        console.error('[hardware] restore failed:', resp.status, JSON.stringify(data).slice(0, 300));
+        return res.status(resp.status).json({ ok: false, error: data.error || `Supabase error ${resp.status}` });
+      }
+      if (!data || !data.length) return res.status(404).json({ ok: false, error: 'Project not found' });
+      // Best-effort snapshot of the restore itself (same pattern as saves) —
+      // the restored design is already safe on the project row either way.
+      try {
+        await fetch(`${SUPABASE_URL}/rest/v1/hardware_revisions`, {
+          method: 'POST',
+          headers: { ...sb(), Prefer: 'return=minimal' },
+          body: JSON.stringify([{
+            project_id: id,
+            revision_number: nextRev,
+            user_id: userId,
+            change_summary: `Restored revision ${rev}`,
+            design_snapshot: snap.row.design_snapshot,
+          }]),
+        });
+      } catch (e) { console.error('[hardware] restore snapshot failed:', e.message); }
+      res.json({ ok: true, project: publicView(data[0]) });
+    } catch (e) {
+      console.error('[hardware] restore exception:', e.message);
+      res.status(500).json({ ok: false, error: 'Failed to restore revision: ' + e.message });
     }
   });
 

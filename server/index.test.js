@@ -1339,3 +1339,27 @@ test('hardware-lab.html is retired — 404 (P8g)', async () => {
   const r = await http('/hardware-lab.html');
   assert.equal(r.status, 404);
 });
+
+// ── P9a: version history — revision detail + restore routes ────────────────
+// Auth gate ordering mirrors the revisions list: without a session cookie the
+// routes answer 401 before any id/revision validation or Supabase work, so
+// these stay deterministic offline. 400/404 shape checks live in the P9a
+// harness, which carries a real session.
+test('revision detail self-gates signed out — 401 (P9a)', async () => {
+  const r = await http('/api/studio/projects/anyid/revisions/2');
+  assert.equal(r.status, 401);
+  const b = await r.json();
+  assert.equal(b.ok, false);
+});
+
+test('revision restore self-gates signed out — 401 (P9a)', async () => {
+  const r = await http('/api/studio/projects/anyid/revisions/2/restore', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+  });
+  assert.equal(r.status, 401);
+});
+
+test('restore is write-only — GET on the restore path has no route (P9a)', async () => {
+  const r = await http('/api/studio/projects/anyid/revisions/2/restore');
+  assert.equal(r.status, 404);   // only POST mounts; the API fallback answers
+});

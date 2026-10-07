@@ -30,6 +30,9 @@ const ThreeView = lazy(() => import('../canvas/ThreeView'));
 const RulesDialog = lazy(() => import('../panels/RulesDialog'));
 const BomDialog = lazy(() => import('../panels/BomDialog'));
 const SimDialog = lazy(() => import('../panels/SimDialog'));
+// P9a: version history (§9.5) + export (§9.6) ride the same lazy-chunk rule.
+const HistoryDialog = lazy(() => import('../panels/VersionHistoryDialog'));
+const ExportDialog = lazy(() => import('../panels/ExportDialog'));
 import { ALL_LAYER_IDS, listComps, refdesMap, stackOf } from '../canvas/model';
 import { mergeChecks } from '../canvas/rules';
 import type { Design } from '../canvas/model';
@@ -94,6 +97,16 @@ export default function Workspace({ id }: { id: string }) {
   const [showRules, setShowRules] = useState(false);   // Design rules dialog (P7d §10.7)
   const [showBom, setShowBom] = useState(false);       // Bill of materials dialog (P7e §10.12)
   const [showSim, setShowSim] = useState(false);       // Simulation dialog (P7f §10.14)
+  const [showHistory, setShowHistory] = useState(false); // Version history dialog (P9a §9.5)
+  const [showExport, setShowExport] = useState(false);   // Export dialog (P9a §9.6)
+  // P9a §9.5: revision preview — while set, every display surface below reads
+  // the snapshot (shownDesign) instead of the saved board; the saved board is
+  // untouched until a restore replaces it properly (server-side, new revision).
+  const [preview, setPreview] = useState<{ rev: number; design: Design } | null>(null);
+  const previewRef = useRef(preview);
+  useEffect(() => { previewRef.current = preview; }, [preview]);
+  const [restoredBanner, setRestoredBanner] = useState<{ rev: number; now: number } | null>(null);
+  const shownDesign = preview ? preview.design : project?.design;
   const canvasRef = useRef<HTMLElement>(null);
   const frameRef = useRef<FramePrefs>(frame);   // sync mirror: keeps handlers pure (no side effects in updaters)
   const saveSeq = useRef(0);                    // only the newest PATCH may apply its response
@@ -159,6 +172,8 @@ export default function Workspace({ id }: { id: string }) {
       setNotes(project.description || '');
       hist.current = { stack: [project.design], index: 0 };
       setHistInfo({ undo: false, redo: false });
+      setPreview(null);          // a fresh board never stays mid-preview (P9a)
+      setRestoredBanner(null);
       setState('ok');
     } catch (e: any) {
       const status = e instanceof ApiError ? e.status : undefined;
@@ -259,15 +274,23 @@ export default function Workspace({ id }: { id: string }) {
   // Canvas mutations (P4b): apply optimistically so drags feel immediate,
   // then persist — the response reconciles once no newer save has started.
   const applyDesign = useCallback((next: Design) => {
+    // P9a backstop: every edit surface is readOnly while previewing a
+    // revision; if a path still lands here, refuse rather than quietly
+    // overwriting the saved board with a snapshot edit.
+    if (previewRef.current) {
+      toast(`Viewing revision ${previewRef.current.rev} — exit the preview to edit`, 'error');
+      return;
+    }
     setProject((p) => (p ? { ...p, design: next } : p));
     pushHistory(next);
     void save({ design: next }, 'Could not save the canvas');
-  }, [save, pushHistory]);
+  }, [save, pushHistory, toast]);
 
   // Agent approvals (P4d): apply, AWAIT the save, then refresh the checks —
   // the validate endpoint reads the stored design, so a fire-and-forget save
   // would race it and re-report the pre-apply findings.
   const applyAgentDesign = useCallback((next: Design) => {
+    if (previewRef.current) return;   // read-only during revision preview (P9a)
     setProject((p) => (p ? { ...p, design: next } : p));
     pushHistory(next);
     void (async () => {
@@ -281,13 +304,31 @@ export default function Workspace({ id }: { id: string }) {
   const timeTravel = useCallback((dir: -1 | 1) => {
     const h = hist.current;
     const ni = h.index + dir;
-    if (ni < 0 || ni >= h.stack.length || smallRef.current) return;
+    if (ni < 0 || ni >= h.stack.length || smallRef.current || previewRef.current) return;
     h.index = ni;
     const d = h.stack[ni];
     setProject((p) => (p ? { ...p, design: d } : p));
     setHistInfo({ undo: h.index > 0, redo: h.index < h.stack.length - 1 });
     void save({ design: d }, 'Could not save the canvas');
   }, [save]);
+
+  // P9a §9.5: server-side restore — the snapshot becomes the design, a new
+  // revision records the restore, and the spec's confirm banner announces it.
+  // Returns '' on success (the dialog then closes itself) or the error text.
+  const restoreRev = useCallback(async (rev: number): Promise<string> => {
+    try {
+      const { project: updated } = await api.restoreRevision(id, rev);
+      setProject(updated);
+      pushHistory(updated.design);
+      setPreview(null);
+      setRestoredBanner({ rev, now: updated.revision });
+      setShowHistory(false);
+      toast(`Restored revision ${rev} — the board is now revision ${updated.revision}`);
+      return '';
+    } catch (e: any) {
+      return e?.message || 'Could not restore that revision.';
+    }
+  }, [id, pushHistory, toast]);
 
   // ⌘Z / Ctrl+Z — undo; ⇧⌘Z, Ctrl+Y or ⌘⇧Z — redo. Skips while typing so
   // fields keep their native text undo; the stage never claims ⌘Z.
@@ -315,14 +356,14 @@ export default function Workspace({ id }: { id: string }) {
   }), []);
 
   const refdes = useMemo(
-    () => refdesMap(listComps(project?.design)),
-    [project?.design],
+    () => refdesMap(listComps(shownDesign)),
+    [shownDesign],
   );
 
   // P8a §10.19 — degraded large project: past DEGRADED_AT objects the status
   // bar says so and the document carries a flag CSS uses to cut stage
   // transitions, so panning a wall of geometry stays smooth.
-  const degraded = useMemo(() => degradedInfo(project?.design), [project?.design]);
+  const degraded = useMemo(() => degradedInfo(shownDesign), [shownDesign]);
   useEffect(() => {
     if (degraded.on) document.documentElement.dataset.board = 'large';
     else delete document.documentElement.dataset.board;
@@ -335,7 +376,7 @@ export default function Workspace({ id }: { id: string }) {
   // visible — that covers both an eye-toggle AND an orphan (an object on a
   // layer a smaller preset dropped), which is exactly what the panel's
   // warning promises. Ids outside the vocabulary never hide.
-  const stack = useMemo(() => stackOf(project?.design), [project?.design]);
+  const stack = useMemo(() => stackOf(shownDesign), [shownDesign]);
   const hiddenLayers = useMemo(() => {
     const vis = new Set(stack.layers.filter((l) => l.visible).map((l) => l.id));
     return new Set(ALL_LAYER_IDS.filter((id) => !vis.has(id)));
@@ -440,8 +481,8 @@ export default function Workspace({ id }: { id: string }) {
   // P7d: local rule findings (canvas/rules.ts) merge with the server's
   // validations for the tab badge, the DRC chip and the Checks panel.
   const checksAll = useMemo(
-    () => mergeChecks(project?.design, checkRows),
-    [project?.design, checkRows],
+    () => mergeChecks(shownDesign, checkRows),
+    [shownDesign, checkRows],
   );
   const checkCounts = useMemo(() => {
     const live = (checksAll || []).filter((r) => !waivers[checkKey(r)]);
@@ -507,8 +548,8 @@ export default function Workspace({ id }: { id: string }) {
     }
   };
 
-  const comps = Array.isArray(project?.design?.components) ? project!.design.components.length : 0;
-  const nets = Array.isArray(project?.design?.nets) ? project!.design.nets.length : 0;
+  const comps = Array.isArray(shownDesign?.components) ? shownDesign!.components.length : 0;
+  const nets = Array.isArray(shownDesign?.nets) ? shownDesign!.nets.length : 0;
   // The PCB tab needs the stage mounted once (its own fit-to-view runs on
   // entry); enable switching as soon as real design data exists.
   const allowSwitch = comps > 0 || nets > 0 || Boolean(project?.design?.pcb);
@@ -543,13 +584,13 @@ export default function Workspace({ id }: { id: string }) {
     && vw >= 1440 && frame.rightW >= 400;
 
   const projectItems = [
-    { key: 'undo', label: 'Undo', hint: '⌘Z', disabled: small || !histInfo.undo, onPick: () => timeTravel(-1) },
-    { key: 'redo', label: 'Redo', hint: '⇧⌘Z', disabled: small || !histInfo.redo, onPick: () => timeTravel(1) },
-    { key: 'history', label: 'Version history…', hint: 'ships later', disabled: true },
+    { key: 'undo', label: 'Undo', hint: '⌘Z', disabled: small || !!preview || !histInfo.undo, onPick: () => timeTravel(-1) },
+    { key: 'redo', label: 'Redo', hint: '⇧⌘Z', disabled: small || !!preview || !histInfo.redo, onPick: () => timeTravel(1) },
+    { key: 'history', label: 'Version history…', hint: '§9.5', onPick: () => setShowHistory(true), disabled: small },
     { key: 'rules', label: 'Design rules…', hint: '§10.7', onPick: () => setShowRules(true), disabled: small },
     { key: 'bom', label: 'Bill of materials…', hint: '§10.12', onPick: () => setShowBom(true), disabled: small },
     { key: 'sim', label: 'Simulation…', hint: '§10.14', onPick: () => setShowSim(true), disabled: small },
-    { key: 'export', label: 'Export…', hint: 'ships later', disabled: true },
+    { key: 'export', label: 'Export…', hint: '§9.6', onPick: () => setShowExport(true), disabled: small || !!preview },
     { key: 'rename', label: 'Rename…', onPick: startRename, disabled: small, hint: small ? 'read-only' : 'F2' },
     { key: 'dup', label: 'Duplicate', onPick: () => { void duplicate(); }, disabled: small, hint: small ? 'read-only' : '' },
     { key: 'publish', label: project?.visibility === 'public' ? 'Unpublish from gallery' : 'Publish to gallery', hint: project?.visibility === 'public' ? 'live' : '', onPick: () => { void togglePublish(); }, disabled: small || publishing },
@@ -657,6 +698,27 @@ export default function Workspace({ id }: { id: string }) {
         </div>
       </header>
 
+      {/* P9a §9.5: revision preview banner — the whole workspace below reads
+          the snapshot (shownDesign); edits are readOnly until exit. */}
+      {preview && (
+        <div className="ws-banner ws-banner-preview" role="status">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" /><circle cx="12" cy="12" r="3" /></svg>
+          <span className="ws-banner-text">
+            Viewing <b className="mono">revision {preview.rev}</b> — the board is read-only until you exit the preview.
+          </span>
+          <button type="button" className="btn btn-soft btn-xs ws-banner-exit" onClick={() => setPreview(null)}>Back to current</button>
+        </div>
+      )}
+      {restoredBanner && (
+        <div className="ws-banner ws-banner-restored" role="status">
+          <span className="ws-banner-text">
+            <b className="mono">r{restoredBanner.rev}</b> restored — the board is now
+            <b className="mono"> revision {restoredBanner.now}</b>; the restore is itself a restore point in history.
+          </span>
+          <button type="button" className="btn btn-ghost btn-xs ws-banner-dismiss" aria-label="Dismiss restore notice" onClick={() => setRestoredBanner(null)}>Dismiss</button>
+        </div>
+      )}
+
       <div className="workarea" style={{ gridTemplateColumns: cols }}>
         <aside className={`dock dock-left${frame.leftRail ? ' rail' : ''}`} aria-label="Agent dock" style={{ gridColumn: 1, display: hideDocks ? 'none' : undefined }}>
           {frame.leftRail ? (
@@ -680,8 +742,8 @@ export default function Workspace({ id }: { id: string }) {
                 <Suspense fallback={<div className="ws-loading" aria-hidden="true"><div className="skeleton" style={{ width: 200, height: 16 }} /><div className="skeleton" style={{ width: 240, height: 64, marginTop: 12 }} /></div>}>
                   <AgentDock
                     projectId={project.id}
-                    design={project.design}
-                    readOnly={small}
+                    design={shownDesign}
+                    readOnly={small || !!preview}
                     seedPrompt={agentPrompt}
                     onSeedConsumed={() => setAgentPrompt('')}
                     onApplyDesign={applyAgentDesign}
@@ -767,21 +829,21 @@ export default function Workspace({ id }: { id: string }) {
                 <Suspense fallback={<div className="pcb-stage" aria-busy="true" />}>
                   {view === 'pcb' ? (
                     <PcbStage
-                      design={project.design}
-                      readOnly={small}
+                      design={shownDesign}
+                      readOnly={small || !!preview}
                       dirty={project.revision}
                       onChange={applyDesign}
                     />
                   ) : (
-                    <ThreeView design={project.design} dirty={project.revision} />
+                    <ThreeView design={shownDesign} dirty={project.revision} />
                   )}
                 </Suspense>
               ) : (
                 <CanvasStage
                   projectId={project.id}
-                  design={project.design}
+                  design={shownDesign}
                   snap={frame.snap}
-                  readOnly={small}
+                  readOnly={small || !!preview}
                   hiddenLayers={hiddenLayers}
                   lockedLayers={lockedLayers}
                   activeLayer={stack.active}
@@ -876,17 +938,17 @@ export default function Workspace({ id }: { id: string }) {
               <div className="dock-panels">
                 <div className="dock-panel" role="tabpanel" id={`ppanel-${frame.panel}`} aria-labelledby={`ptab-${frame.panel}`} tabIndex={0}>
                   {frame.panel === 'library' ? (
-                    <LibraryPanel design={project?.design} sel={panelSel} readOnly={small} onChange={applyDesign} />
+                    <LibraryPanel design={shownDesign} sel={panelSel} readOnly={small || !!preview} onChange={applyDesign} />
                   ) : frame.panel === 'objects' ? (project ? (
-                    <ObjectsTree design={project.design} sel={panelSel} readOnly={small} onSelect={selectFromPanel} onChange={applyDesign} />
+                    <ObjectsTree design={shownDesign} sel={panelSel} readOnly={small || !!preview} onSelect={selectFromPanel} onChange={applyDesign} />
                   ) : (
                     <p className="dock-note">Loading board…</p>
                   )) : frame.panel === 'layers' && project ? (
-                    <LayersPanel design={project.design} readOnly={small} onChange={applyDesign} />
+                    <LayersPanel design={shownDesign} readOnly={small || !!preview} onChange={applyDesign} />
                   ) : frame.panel === 'checks' && project ? (
                     <ChecksPanel
-                      design={project.design}
-                      readOnly={small}
+                      design={shownDesign}
+                      readOnly={small || !!preview}
                       rows={checksAll}
                       loading={checksLoading}
                       onRun={runChecks}
@@ -902,8 +964,8 @@ export default function Workspace({ id }: { id: string }) {
                 </div>
                 <div className="insp-wrap" hidden={!frame.inspector}>
                   {project && (
-                    <Inspector design={project.design} sel={panelSel} project={project}
-                      readOnly={small} refdes={refdes} onChange={applyDesign} onSelect={selectFromPanel}
+                    <Inspector design={shownDesign} sel={panelSel} project={project}
+                      readOnly={small || !!preview} refdes={refdes} onChange={applyDesign} onSelect={selectFromPanel}
                       onEditRules={() => setShowRules(true)}
                       onOpenSim={() => setShowSim(true)} />
                   )}
@@ -982,8 +1044,8 @@ export default function Workspace({ id }: { id: string }) {
         <Dialog title="Design rules" onClose={() => setShowRules(false)} size="l">
           <Suspense fallback={<p className="dock-note">Loading rules…</p>}>
             <RulesDialog
-              design={project.design}
-              readOnly={small}
+              design={shownDesign}
+              readOnly={small || !!preview}
               onChange={applyDesign}
               onSaved={() => { setShowRules(false); toast('Rules saved'); }}
               onCancel={() => setShowRules(false)}
@@ -996,10 +1058,10 @@ export default function Workspace({ id }: { id: string }) {
         <Dialog title="Bill of materials" onClose={() => setShowBom(false)} size="l">
           <Suspense fallback={<p className="dock-note">Loading BOM…</p>}>
             <BomDialog
-              design={project.design}
+              design={shownDesign}
               refs={refdes}
               name={project.name}
-              readOnly={small}
+              readOnly={small || !!preview}
               onFix={(m) => {
                 // Same hand-off as Checks → Fix: queue the prompt and open the dock.
                 setAgentPrompt(m);
@@ -1015,10 +1077,10 @@ export default function Workspace({ id }: { id: string }) {
         <Dialog title="Simulation" onClose={() => setShowSim(false)} size="l">
           <Suspense fallback={<p className="dock-note">Loading simulation…</p>}>
             <SimDialog
-              design={project.design}
+              design={shownDesign}
               refs={refdes}
               name={project.name}
-              readOnly={small}
+              readOnly={small || !!preview}
               onChange={applyDesign}
               onSaved={() => { setShowSim(false); toast('Simulation setup saved'); }}
               onCancel={() => setShowSim(false)}
@@ -1028,6 +1090,32 @@ export default function Workspace({ id }: { id: string }) {
                 patchFrame({ leftRail: false });
                 setShowSim(false);
               }}
+            />
+          </Suspense>
+        </Dialog>
+      )}
+
+      {showHistory && project && (
+        <Dialog title="Version history" onClose={() => setShowHistory(false)} size="l">
+          <Suspense fallback={<p className="dock-note">Loading revision history…</p>}>
+            <HistoryDialog
+              project={project}
+              readOnly={small}
+              onPreview={(rev, d) => { setPreview({ rev, design: d }); setShowHistory(false); }}
+              onRestore={restoreRev}
+            />
+          </Suspense>
+        </Dialog>
+      )}
+
+      {showExport && project && (
+        <Dialog title="Export" onClose={() => setShowExport(false)} size="l">
+          <Suspense fallback={<p className="dock-note">Preparing exports…</p>}>
+            <ExportDialog
+              design={project.design}
+              refs={refdes}
+              name={project.name}
+              revision={project.revision}
             />
           </Suspense>
         </Dialog>

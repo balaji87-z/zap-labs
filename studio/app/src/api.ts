@@ -61,6 +61,16 @@ export interface AiChangeRow {
   created_at?: string;
 }
 
+// Hardware_revisions row (P9a §9.5 · Version history). The list omits the
+// snapshot; the detail route adds it as `design` (what preview/restore read).
+export interface RevisionRow {
+  id: string;
+  revisionNumber: number;
+  changeSummary: string;
+  createdAt: string;
+  design?: any;
+}
+
 class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -110,6 +120,18 @@ export const api = {
     req<{ project: Project }>(`/api/studio/projects/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
   remove: (id: string) =>
     req(`/api/studio/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Version history (P9a §9.5): list → preview snapshot → server-side restore
+  // (restore writes a new `Restored revision N` row; nothing is destructed).
+  revisions: (id: string) =>
+    req<{ revisions: RevisionRow[] }>(`/api/studio/projects/${encodeURIComponent(id)}/revisions`),
+  revision: (id: string, rev: number) =>
+    req<{ revision: RevisionRow & Required<Pick<RevisionRow, 'design'>> }>(
+      `/api/studio/projects/${encodeURIComponent(id)}/revisions/${encodeURIComponent(String(rev))}`),
+  restoreRevision: (id: string, rev: number) =>
+    req<{ project: Project }>(
+      `/api/studio/projects/${encodeURIComponent(id)}/revisions/${encodeURIComponent(String(rev))}/restore`,
+      { method: 'POST', body: '{}' }),
 
   catalog: () => req<{ ok: true; components: CatalogPart[] }>('/api/studio/components'),
 
