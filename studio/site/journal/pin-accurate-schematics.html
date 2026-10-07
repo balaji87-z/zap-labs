@@ -16,7 +16,7 @@
   <meta property="og:url" content="https://studio.zaplabs.me/journal/pin-accurate-schematics.html">
   <meta property="article:published_time" content="2026-10-06">
   <meta property="article:section" content="Engineering">
-  <meta name="twitter:card" content="summary">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preload" href="/fonts/fraunces-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/dm-sans-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -33,6 +33,11 @@
   <script type="module" src="/js/site.js"></script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"Why our wires bend: pin-to-pin schematics in the browser","description":"Straight lines between boxes are easy to draw and awful to read. Here is how the ZapLabs renderer connects real pins with routed, rounded copper — the same drawing everywhere you see a board.","url":"https://studio.zaplabs.me/journal/pin-accurate-schematics.html","datePublished":"2026-10-06","dateModified":"2026-10-06","author":{"@type":"Person","name":"Kavin Harish"},"publisher":{"@type":"Organization","name":"ZapLabs Studio","url":"https://studio.zaplabs.me/"},"about":"Engineering"}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Why does a wire not go in a straight line between two parts?","acceptedAnswer":{"@type":"Answer","text":"Because it connects pins, not parts. The route exits each pin along its side and takes orthogonal segments with rounded corners — the shortest straight line would often cut through a symbol or obscure which pin it lands on."}},{"@type":"Question","name":"What happens with a component type you have no symbol for?","acceptedAnswer":{"@type":"Answer","text":"It falls back to a generic IC symbol with auto-placed pins. The renderer is deterministic — the same board always draws the same way — and unknown parts never break the canvas."}},{"@type":"Question","name":"Can I still draw a wire exactly where I want it?","acceptedAnswer":{"@type":"Answer","text":"Yes. The wire tool stores hand-drawn polylines with real bend points; you can drag, insert and remove bends in the editor, and they render with the same rounded corners as routed nets."}}]}</script>
+  <meta property="og:image" content="https://studio.zaplabs.me/img/og/journal-pin-accurate-schematics.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Why our wires bend: pin-to-pin schematics in the browser">
+  <meta name="twitter:image" content="https://studio.zaplabs.me/img/og/journal-pin-accurate-schematics.jpg">
 </head>
 <body data-nav="journal">
   <a class="skip-link" href="#main">Skip to content</a>
