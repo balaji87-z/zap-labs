@@ -1,10 +1,11 @@
-// Simulation dialog (spec §10.14, P7f — basic): analysis setup buffered
-// locally and saved as ONE undoable design write (same meta.simulation the
-// Inspector's Simulation section reads, so both stay in step), model
-// coverage across the board's parts with a missing-only agent hand-off,
-// and a deterministic connectivity netlist with a text export. The honest
-// scope: readiness + connectivity are derived from the design; the solver
-// and waveform view ship later — nothing here invents a result.
+// Simulation dialog (spec §10.14): analysis setup buffered locally and saved
+// as ONE undoable design write (same meta.simulation the Inspector's
+// Simulation section reads, so both stay in step), model coverage across the
+// board's parts with a missing-only agent hand-off, and a deterministic
+// connectivity netlist with a text export (P7f). P9b adds the DC operating
+// point itself (canvas/solver MNA, run locally on the board as shown);
+// AC/transient and waveforms still ship with the full runner — nothing here
+// invents a result.
 import { useState } from 'react';
 import type { Design } from '../canvas/model';
 import {
@@ -12,6 +13,8 @@ import {
   netlistFilename, netlistOf, simSetup,
 } from '../canvas/sim';
 import type { Analysis } from '../canvas/sim';
+import { solveDc, fmtV, fmtA } from '../canvas/solver';
+import type { SolveResult } from '../canvas/solver';
 
 export default function SimDialog({ design, refs, name, readOnly, onChange, onSaved, onCancel, onFix }: {
   design: Design;
@@ -27,6 +30,7 @@ export default function SimDialog({ design, refs, name, readOnly, onChange, onSa
   const [analysis, setAnalysis] = useState<Analysis>(start.analysis);
   const [temp, setTemp] = useState(start.temp);
   const [err, setErr] = useState('');
+  const [runResult, setRunResult] = useState<SolveResult | null>(null);  // P9b
 
   const cov = coverage(design, refs);
   const missing = missingModels(cov);
@@ -123,9 +127,62 @@ export default function SimDialog({ design, refs, name, readOnly, onChange, onSa
         <pre className="sim-netlist mono" aria-label="Connectivity netlist">{netlist}</pre>
       </section>
 
+      <section className="sim-sec" aria-labelledby="sim-run-h">
+        <div className="sim-sec-head">
+          <h3 id="sim-run-h" className="sim-h">Run</h3>
+          {analysis === 'DC' ? (
+            <button type="button" className="btn btn-soft btn-sm sim-run-dc"
+              disabled={cov.total === 0}
+              title={cov.total === 0 ? 'Place components before solving' : 'Solve the DC operating point of the board as shown'}
+              onClick={() => setRunResult(solveDc(design, refs))}>
+              Run DC operating point
+            </button>
+          ) : (
+            <span className="chip sim-run-later"
+              title="This release solves the DC operating point; AC small-signal and transient ship with the full runner">
+              {analysis} solving ships later
+            </span>
+          )}
+        </div>
+        {analysis === 'DC' && runResult && (runResult.ok ? (
+          <div className="sim-results" aria-live="polite" aria-label="DC operating point">
+            <table className="sim-table">
+              <thead><tr><th>Net</th><th className="sim-num">Voltage</th></tr></thead>
+              <tbody>
+                {runResult.nodes.map((n) => (
+                  <tr key={n.net}><td className="mono sim-net-name">{n.net}</td><td className="mono sim-num">{fmtV(n.volts)}</td></tr>
+                ))}
+              </tbody>
+            </table>
+            {runResult.sources.length > 0 && (
+              <table className="sim-table">
+                <thead><tr><th>Source</th><th className="sim-num">Current delivered</th></tr></thead>
+                <tbody>
+                  {runResult.sources.map((s) => (
+                    <tr key={s.ref}><td className="mono sim-net-name">{s.ref}</td><td className="mono sim-num">{fmtA(s.amps)}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {runResult.warnings.length > 0 && (
+              <ul className="sim-warn" aria-label="Solver warnings">
+                {runResult.warnings.map((w, i) => <li key={i} className="sim-warn-row">⚠ {w}</li>)}
+              </ul>
+            )}
+          </div>
+        ) : (
+          <p className="sim-run-err" role="alert">{runResult.reason}</p>
+        ))}
+        <p className="dock-note sim-run-note">
+          Solving runs locally on the board as shown — re-run after edits.
+          AC, transient and waveforms ship with the full runner; this is never a waveform.
+        </p>
+      </section>
+
       <p className="sim-foot dock-note">
-        Setup saves with the board as one undoable change. Coverage and netlist are derived live
-        from the design — no result is invented; solving and waveforms ship with the full runner.
+        Setup saves with the board as one undoable change. Coverage, netlist and the DC
+        result are derived from the design — nothing is invented; AC/transient and
+        waveforms ship with the full runner.
       </p>
 
       <div className="sim-foot-btns">

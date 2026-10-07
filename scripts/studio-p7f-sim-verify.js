@@ -7,7 +7,8 @@
 // that names just them), and the netlist is a deterministic derivation of
 // the design's own nets with a text export. The Inspector's Simulation
 // section gains an "Open simulation…" entry. No result is ever invented —
-// readiness and connectivity only; the solver ships later.
+// readiness and connectivity only here (P7f scope); the DC operating point
+// itself landed in P9b (canvas/solver.ts) and has its own harness.
 // Harness boards are prefix-scoped and always deleted.
 const http = require('http');
 const fs = require('fs');

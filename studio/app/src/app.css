@@ -1194,3 +1194,14 @@ html[data-board="large"] .c-net { transition: none; }
 .exp-dl, .exp-dl-off { flex: none; }
 .exp-fab-chip { font-size: 10.5px; margin-left: 2px; }
 .exp-foot { margin-top: -6px; }
+
+/* ── P9b: simulation Run section (DC operating point) ─────────────────────── */
+.sim-results { display: flex; flex-direction: column; gap: var(--space-3, 12px); }
+.sim-table { width: 100%; border-collapse: collapse; border: 1px solid var(--border, #E3D9CE); border-radius: 10px; overflow: hidden; font-size: 12.5px; }
+.sim-table th { text-align: left; font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3, #7A6E65); padding: 7px 10px; border-bottom: 1px solid var(--border, #E3D9CE); }
+.sim-table td { padding: 6px 10px; border-top: 1px solid color-mix(in srgb, var(--border, #E3D9CE) 55%, transparent); }
+.sim-table tbody tr:first-child td { border-top: 0; }
+.sim-num { text-align: right; font-variant-numeric: tabular-nums; }
+.sim-warn { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--warning, #8A5A00); }
+.sim-run-err { margin: 0; font-size: 12.5px; color: var(--error, #B3261E); line-height: 1.5; }
+.sim-run-note { margin-top: 2px; }
