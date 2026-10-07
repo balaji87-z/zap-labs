@@ -8,6 +8,8 @@ import type { PointerEvent as RPointerEvent, WheelEvent as RWheelEvent } from 'r
 import { listComps, listNets } from './model';
 import type { CComp, Design } from './model';
 import { pinNamesByComp } from './netroute';
+import { chainCost, computeNetArt, totalPts } from './netart';
+import type { NetArt } from './netart';
 import { SYMBOLS, symbolFor, roundedPath } from '../../../site/js/viewer/schematic.mjs';
 
 interface View { x: number; y: number; k: number }
@@ -44,20 +46,27 @@ export function autoPlacements(comps: CComp[], fpOf: (c: CComp) => Footprint, st
   return out;
 }
 
-/** Nearest-neighbour chain over a net's pads — the ratsnest hairball, tamed. */
-function ratChain(points: Pt[]): Array<[Pt, Pt]> {
-  if (points.length < 2) return [];
-  const pts = [...points];
-  const out: Array<[Pt, Pt]> = [];
-  let cur = pts.shift()!;
-  while (pts.length) {
-    let bi = 0, bd = Infinity;
-    pts.forEach((p, i) => { const d = Math.hypot(p.x - cur.x, p.y - cur.y); if (d < bd) { bd = d; bi = i; } });
-    const nx = pts.splice(bi, 1)[0];
-    out.push([cur, nx]);
-    cur = nx;
-  }
-  return out;
+/** Σ p² ≥ this → chaining moves to the layout worker (bench in netart.ts). */
+const HEAVY_COST = 500_000;
+
+let sharedLayoutWorker: Worker | null = null;
+function layoutWorker(): Worker | null {
+  if (sharedLayoutWorker) return sharedLayoutWorker;
+  try {
+    sharedLayoutWorker = new Worker(new URL('./layout.worker.ts', import.meta.url), { type: 'module' });
+    // A broken chunk (engine can't fetch it) drops us back to the sync path
+    // on the next compute instead of leaving chains permanently empty.
+    sharedLayoutWorker.onerror = () => { sharedLayoutWorker?.terminate(); sharedLayoutWorker = null; };
+  } catch { sharedLayoutWorker = null; }
+  return sharedLayoutWorker;
+}
+
+/** Observability for the perf harness (and debugging): which path ran, cost, ms. */
+function markLayout(mode: string, pts: number, cost: number, ms: number) {
+  const w = window as unknown as {
+    __zsLayout?: { mode: string; pts: number; cost: number; ms: number; computes: number };
+  };
+  w.__zsLayout = { mode, pts, cost, ms, computes: (w.__zsLayout?.computes || 0) + 1 };
 }
 
 interface Props {
@@ -194,20 +203,46 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   const posOf = (c: CComp): Pt => (dragPos && dragPos.id === c.id ? { x: dragPos.x, y: dragPos.y } : place.get(c.id) || { x: 0, y: 0 });
 
   // Ratsnest + estimated copper per net (mm coordinates; the view scales them).
-  const netArt = nets.map((n) => {
-    const pts: Array<{ pin: string; at: Pt }> = [];
-    for (const cn of n.connections || []) {
-      if (!cn || !cn.componentId) continue;
-      const p = place.get(cn.componentId);
-      const fp = fpMap.get(cn.componentId);
-      if (!p || !fp) continue;
-      const pad = fp.pads.find((x) => x.pin === cn.pinId) || fp.pads[0];
-      if (pad) pts.push({ pin: cn.pinId || pad.pin, at: { x: p.x + pad.dx, y: p.y + pad.dy } });
+  // P8f: computed once per input change — it used to recompute on EVERY
+  // render, pan/zoom included. Ordinary boards stay synchronous; heavy ones
+  // (Σ p² ≥ HEAVY_COST — a fat GND net is quadratic) hand the chaining to
+  // the layout worker so edits and interaction keep the frame budget.
+  const pts = useMemo(() => totalPts(nets), [nets]);
+  const cost = useMemo(() => chainCost(nets), [nets]);
+  const heavy = cost >= HEAVY_COST;
+  const syncMs = useRef(0);
+  const syncArt = useMemo(() => {
+    if (heavy) return [];
+    const t0 = performance.now();
+    const out = computeNetArt(nets, place, fpMap, (p, r) => roundedPath(p, r));
+    syncMs.current = performance.now() - t0;
+    return out;
+  }, [heavy, nets, place, fpMap]);
+  const [workerArt, setWorkerArt] = useState<NetArt[] | null>(null);
+  const reqRef = useRef(0);
+  useEffect(() => {
+    if (!heavy) { markLayout('sync', pts, cost, syncMs.current); return; }
+    const w = layoutWorker();
+    if (!w) {   // no worker available → keep the work (and the old behaviour) here
+      const t0 = performance.now();
+      const out = computeNetArt(nets, place, fpMap, (p, r) => roundedPath(p, r));
+      markLayout('fallback', pts, cost, performance.now() - t0);
+      setWorkerArt(out);
+      return;
     }
-    if (pts.length < 2) return null;
-    const chain = ratChain(pts.map((p) => p.at));
-    return { id: n.id, chain, pts };
-  }).filter(Boolean) as Array<{ id: string; chain: Array<[Pt, Pt]>; pts: Array<{ pin: string; at: Pt }> }>;
+    const id = ++reqRef.current;
+    const onMsg = (ev: MessageEvent) => {
+      const d = ev.data as { id?: number; art?: NetArt[]; ms?: number };
+      if (d.id !== id || !d.art) return;
+      setWorkerArt(d.art);                 // previous chains stand until this lands
+      markLayout('worker', pts, cost, d.ms || 0);
+      w.removeEventListener('message', onMsg);
+    };
+    w.addEventListener('message', onMsg);
+    w.postMessage({ id, nets, place, fpMap });
+    return () => w.removeEventListener('message', onMsg);
+  }, [heavy, nets, place, fpMap, pts, cost]);
+  const art = heavy ? (workerArt || []) : syncArt;
 
   const refdes = useMemo(() => {
     const m = new Map<string, string>();
@@ -244,12 +279,12 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
           {[[bounds.minX - m, bounds.minY - m], [bounds.maxX + m, bounds.minY - m], [bounds.minX - m, bounds.maxY + m], [bounds.maxX + m, bounds.maxY + m]].map(([hx, hy], i) => (
             <circle key={i} className="pcb-hole" cx={hx + 3.5} cy={hy + 3.5} r={1.6} />
           ))}
-          {netArt.map((n) => (
+          {art.map((n) => (
             <g key={n.id}>
               {n.chain.map(([a, b], i) => (
                 <line key={`r${i}`} className="pcb-rat" x1={a.x} y1={a.y} x2={b.x} y2={b.y} />
               ))}
-              <path className="pcb-copper" d={roundedPath(n.chain.map(([a]) => a).concat(n.chain.length ? [n.chain[n.chain.length - 1][1]] : []), 1.2)} />
+              <path className="pcb-copper" d={n.d} />
             </g>
           ))}
           {comps.map((c) => {

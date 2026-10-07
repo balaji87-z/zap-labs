@@ -1286,3 +1286,40 @@ test('POST /api/audit stamps the session user, allowlists actions', async () => 
   assert.equal(global.__auditRows[1].user_id, 'user-1');
   assert.equal(global.__auditRows[1].action, 'login');
 });
+
+// ── P8f body-cap policy: large boards save, everything else stays capped ────
+// A degraded-sized board (P8a made ≥1000-object boards first-class — they even
+// get a degraded render mode) serializes past the 64kb global cap, so
+// /api/studio/projects parses with its own still-bounded (2mb) parser
+// registered BEFORE the global one. These requests are unauthenticated on
+// purpose: what's under test is exactly the parse gate — over-cap on projects
+// moves from 413 to the route's own 401, over-cap elsewhere stays 413, and
+// the projects cap itself still rejects at 2mb.
+const overCapBody = () => JSON.stringify({
+  name: 'P8f body-cap',
+  description: 'x'.repeat(60_000),
+  design: { components: [], nets: [], wires: [], texts: [] },
+  _pad: 'x'.repeat(40_000),
+});   // ≈97kb — over the 64kb global cap, comfortably under the 2mb projects cap
+
+test('POST /api/studio/projects parses bodies over the 64kb global cap', async () => {
+  const r = await http('/api/studio/projects', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: overCapBody(),
+  });
+  assert.equal(r.status, 401);   // parsed → the auth gate answers, not the body parser
+});
+
+test('every other route still rejects bodies over 64kb', async () => {
+  const r = await http('/api/studio/track', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: overCapBody(),
+  });
+  assert.equal(r.status, 413);
+});
+
+test('the projects cap stays bounded — over 2mb still 413', async () => {
+  const r = await http('/api/studio/projects', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'P8f oversize', _pad: 'x'.repeat(2_200_000) }),
+  });
+  assert.equal(r.status, 413);
+});

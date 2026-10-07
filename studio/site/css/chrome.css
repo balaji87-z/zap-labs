@@ -41,7 +41,14 @@
 
 .hamburger { display: none; }
 
-@media (max-width: 860px) {
+/* P8f/CLS: chrome.js injects the header into the placeholder after this div —
+   reserve its height before first paint so a late injection never pushes the
+   hero down (§14 CLS < 0.05). The header is 77px at every width (the mobile
+   menu takes over below 940, where the desktop nav no longer fits without
+   wrapping the two-line wordmark). */
+[data-chrome='top']:empty { min-height: 77px; }
+
+@media (max-width: 940px) {
   .site-nav, .header-actions .btn-primary { display: none; }
   .hamburger { display: inline-flex; }
   .header-actions { margin-left: auto; }

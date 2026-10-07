@@ -80,7 +80,13 @@ app.use(compression({
 const consoleProxy = mountConsoleProxy(app, attackerManager);
 
 // Cap request bodies: submit/manager payloads are tiny; a large body is only ever
-// abuse (memory pressure). 64kb is comfortably above any legitimate request.
+// abuse (memory pressure). 64kb is comfortably above any legitimate request —
+// EXCEPT board designs: P8a made ≥1000-object boards first-class (they even get
+// a degraded render mode), and a board that size serializes past 64kb, so the
+// design-bearing projects routes parse with their own still-bounded cap. This
+// scoped parser registers FIRST — body-parser marks the body read, so the
+// global json() below skips those requests and everything else stays at 64kb.
+app.use('/api/studio/projects', express.json({ limit: '2mb' }));
 app.use(express.json({ limit: '64kb' }));
 
 // Baseline security headers from Express itself. Production also sits behind Caddy
