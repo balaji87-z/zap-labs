@@ -166,10 +166,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   /* ── 2. structure: role=application, instructions, live summary ───────── */
   const struct = await page.evaluate(() => {
     const svg = document.querySelector('.stage-svg');
-    const help = svg && document.getElementById(svg.getAttribute('aria-describedby'));
+    // aria-describedby is an IDREF list (P8b added ws-canvas-summary to it) —
+    // resolve every id it names, not the raw attribute as one id.
+    const ids = ((svg && svg.getAttribute('aria-describedby')) || '').split(/\s+/).filter(Boolean);
+    const help = ids.map((i) => document.getElementById(i)).filter(Boolean);
     return {
       role: svg && svg.getAttribute('role'),
-      helpLen: (help && help.textContent || '').trim().length,
+      helpLen: help.map((el) => ((el.textContent || '').trim())).filter(Boolean).join(' ').length,
       live: (document.querySelector('.stage p[aria-live]') || {}).textContent || '',
     };
   });

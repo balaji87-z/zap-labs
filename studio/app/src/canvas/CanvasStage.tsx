@@ -753,7 +753,7 @@ function CanvasStage({
         className="stage-svg"
         role="application"
         aria-label="Board canvas"
-        aria-describedby="ws-canvas-help"
+        aria-describedby="ws-canvas-help ws-canvas-summary"
         tabIndex={0}
       >
         <g transform={`translate(${view.x} ${view.y}) scale(${k})`}>
@@ -930,7 +930,7 @@ function CanvasStage({
         arrow keys nudge the selection, Delete removes it, 0 fits the board and 1 is real size.
         The Objects panel lists everything with Up/Down/Enter/F2 keyboard editing.
       </p>
-      <p className="sr-only" aria-live="polite">{summary}</p>
+      <p id="ws-canvas-summary" className="sr-only" aria-live="polite">{summary}</p>
 
       {readOnly && (
         <p className="ws-ro-banner" role="status" onPointerDown={(e) => e.stopPropagation()}>

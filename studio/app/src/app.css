@@ -388,7 +388,7 @@
   border: 0; background: none; height: 26px; padding-left: 0; font-size: 12.5px;
   box-shadow: none; -webkit-appearance: none; appearance: none;
 }
-.obj-search-input:focus-visible { outline: none; box-shadow: none; }
+.obj-search-input:focus-visible { outline: 2px solid var(--info); outline-offset: 1px; border-radius: 2px; box-shadow: none; }
 .obj-search-input::-webkit-search-cancel-button { opacity: .5; }
 .obj-filters, .lib-sections, .lib-quick-strip { display: flex; flex-wrap: wrap; gap: 4px; }
 .obj-filters .chip, .lib-sections .chip, .lib-quick-strip .chip {
@@ -1135,3 +1135,18 @@
   background: color-mix(in srgb, var(--warning, #A16207) 8%, transparent);
   color: var(--warning, #A16207); }
 html[data-board="large"] .c-net { transition: none; }
+
+/* ── Reduced motion (P8b §14) — the global floor ────────────────────────── */
+/* The fine-grained blocks above document intent; this guarantees the
+   guarantee for every surface the app paints: motion collapses to an
+   instant step, never a stalled entrance or a looping shimmer. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -97,6 +97,13 @@ export default function ChecksPanel({ design, readOnly, rows, loading, onRun, on
       )}
       {loading && <p className="dock-note" role="status">Running design checks…</p>}
 
+      {/* P8b §14 — finished counts announce politely, not just the run/clean states. */}
+      {rows !== null && !loading && (
+        <p className="sr-only" role="status">
+          Design checks: {counts.error} error{counts.error === 1 ? '' : 's'}, {counts.warning} warning{counts.warning === 1 ? '' : 's'}, {counts.info} info{counts.info === 1 ? '' : 's'}.
+        </p>
+      )}
+
       {rows !== null && !loading && counts.total === 0 && (
         <div className="checkspanel-clean" role="status">
           <span className="checkspanel-clean-icon" aria-hidden="true">✓</span>
