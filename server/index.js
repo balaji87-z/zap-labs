@@ -2648,11 +2648,12 @@ app.post('/api/admin/backfill-mastery', async (req, res) => {
 // Lab instance lifecycle (launch/status/extend/terminate). Mounted before the
 // submit route below and before static — all under /api/labs.
 app.use('/api/labs', labManagerRoutes(resolveUserId, { SUPABASE_URL, SERVICE_KEY }));
-app.use('/api/hardware', hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_KEY }));
+// P8g: the legacy lab retired after parity sign-off — hardware-lab.html and
+// the /api/hardware mount are gone, so /api/hardware/* is a plain JSON 404 on
+// every host. The same tested router lives only under /api/studio below.
 // Studio product API namespace: same tested hardware router, aliased under
-// /api/studio so the studio app speaks its own namespace while the legacy
-// lab lives on /api/hardware until retirement. New studio-only routers
-// (library, layers, comments, shares, jobs) mount under this prefix too.
+// /api/studio so the studio app speaks its own namespace. New studio-only
+// routers (library, layers, comments, shares, jobs) mount under this prefix too.
 // Auth + contact must register FIRST — Express matches in order, and a router
 // mounted at /api/studio would otherwise swallow /api/studio/auth|contact.
 // The studio's own auth (P5a) lives at /api/studio/auth/* with a host-only

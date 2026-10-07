@@ -6,7 +6,7 @@
 // host-scoped: when the request Host matches, the static root becomes
 // studio/site/ (marketing/docs) and /app/* maps to the built Vite app
 // (studio/app/dist) with SPA fallback. API paths fall through so the shared
-// routes (/api/auth, /api/hardware, /api/studio) keep working same-origin.
+// routes (/api/auth, /api/studio) keep working same-origin.
 //
 // AUTH (P5a): the studio is a self-contained product. The marketing/docs
 // surface is PUBLIC (Home/Journal/Tools/Docs/legal — indexable, no auth);
@@ -146,7 +146,7 @@ function createStudioMiddleware(deps = {}) {
     if (host !== STUDIO_HOST) return next();
     const p = String(req.path || '/');
 
-    // Same-origin APIs are shared across both hosts (auth, hardware/studio,
+    // Same-origin APIs are shared across both hosts (auth, studio, labs,
     // healthz, …). Defined API routes are registered earlier in the stack and
     // have already answered; unknown /api paths continue to the API JSON 404.
     if (p === '/api' || p.startsWith('/api/')) return next();

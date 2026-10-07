@@ -181,7 +181,7 @@ function fetchHost(pathname, host, opts = {}) {
     check('healthz reachable on studio host', r.status === 200 && r.body.includes('"ok"'), `status ${r.status}`);
     const r2 = await fetchHost('/healthz', MAIN);
     check('healthz reachable on main host', r2.status === 200, `status ${r2.status}`);
-    const r3 = await fetchHost('/api/hardware/projects', STUDIO);
+    const r3 = await fetchHost('/api/studio/projects', STUDIO);
     check('studio API self-gates (401 signed out)', r3.status === 401, `status ${r3.status}`);
   }
 
@@ -194,7 +194,7 @@ function fetchHost(pathname, host, opts = {}) {
     const r3 = await fetchHost('/index.html', MAIN);
     check('main host index.html still reachable', r3.status === 200, `status ${r3.status}`);
     const r4 = await fetchHost('/hardware-lab.html', MAIN);
-    check('legacy hardware lab still reachable on main host (until P8)', r4.status === 200, `status ${r4.status}`);
+    check('legacy hardware lab retired on main host (P8g)', r4.status === 404, `status ${r4.status}`);
   }
 
   console.log(`\n${fail === 0 ? 'ALL PASS' : fail + ' FAILED'} (${pass}/${pass + fail})`);

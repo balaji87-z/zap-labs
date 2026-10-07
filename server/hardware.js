@@ -1,5 +1,6 @@
 // Hardware Lab API — projects CRUD, components, nets, validation, AI.
-// Mounted under /api/hardware. Follows existing ZAP-LABS conventions:
+// Mounted under /api/studio (the legacy /api/hardware alias retired in P8g
+// after parity sign-off). Follows existing ZAP-LABS conventions:
 // {ok,…} responses, safeIdParam, service-role writes, rate-limited mutations.
 const express = require('express');
 const { rateLimiter } = require('./ratelimit');

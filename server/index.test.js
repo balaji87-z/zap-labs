@@ -1323,3 +1323,19 @@ test('the projects cap stays bounded — over 2mb still 413', async () => {
   });
   assert.equal(r.status, 413);
 });
+
+// ── P8g: lab retirement — hardware-lab.html and the /api/hardware mount ─────
+// Parity sign-off: the legacy hardware lab is gone. These run against the
+// REAL app (static + router stack), so they fail if either artifact ever
+// comes back or the mount is re-mounted in front of the JSON 404.
+test('the legacy /api/hardware mount is retired — JSON 404 (P8g)', async () => {
+  const r = await http('/api/hardware/projects');
+  assert.equal(r.status, 404);
+  const b = await r.json();
+  assert.equal(b.ok, false);
+});
+
+test('hardware-lab.html is retired — 404 (P8g)', async () => {
+  const r = await http('/hardware-lab.html');
+  assert.equal(r.status, 404);
+});
