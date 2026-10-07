@@ -165,9 +165,10 @@ interface Props {
   onChange: (next: Design) => void;
   onSelect: (ids: string[]) => void;   // move the selection (Duplicate → copies)
   onEditRules: () => void;             // open the Design rules dialog (P7d §10.7)
+  onOpenSim: () => void;               // open the Simulation dialog (P7f §10.14)
 }
 
-export default function Inspector({ design, sel, project, readOnly, refdes, onChange, onSelect, onEditRules }: Props) {
+export default function Inspector({ design, sel, project, readOnly, refdes, onChange, onSelect, onEditRules, onOpenSim }: Props) {
   const [openSecs, setOpenSecs] = useState<Record<string, boolean>>({
     properties: true, sourcing: false, simulation: false, rules: false, documents: false,
   });
@@ -343,7 +344,8 @@ export default function Inspector({ design, sel, project, readOnly, refdes, onCh
           onCommit={commitSim('analysis')} />
         <InsField label="Temperature" value={sim.temp || '27'} mixed={false} multi={false}
           disabled={readOnly} onCommit={commitSim('temp')} />
-        <p className="insp-note">Saved with the board. Run results and waveforms land with the Simulation panel (P7).</p>
+        <p className="insp-note">Saved with the board — the Simulation dialog holds model coverage and the netlist.</p>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenSim}>Open simulation…</button>
       </Section>
       <Section id="rules" title="Layout rules" open={!!openSecs.rules}
         onToggle={() => toggleSec('rules')}>
@@ -450,13 +452,14 @@ export default function Inspector({ design, sel, project, readOnly, refdes, onCh
           <>
             <InsField label="Model" value={comps[0]?.simModel || ''} mixed={mixed('simModel')} multi={multi}
               disabled={readOnly} onCommit={commitText('simModel')} />
-            <p className="insp-note">{comps[0]?.simModel ? 'Model linked — run results land with P7.' : 'No simulation model linked for this part.'}</p>
+            <p className="insp-note">{comps[0]?.simModel ? 'Model linked — coverage shows it in the Simulation dialog.' : 'No simulation model linked — fill it from the Simulation dialog.'}</p>
           </>
         ) : kind === 'net' ? (
-          <p className="insp-note">Nets are probe points — click nets in the Simulation panel to attach probes (P7).</p>
+          <p className="insp-note">Nets are probe points — the Simulation dialog lists this net’s members.</p>
         ) : (
           <p className="insp-note">Simulation parameters apply to parts and the project.</p>
         )}
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenSim}>Open simulation…</button>
       </Section>
       <Section id="rules" title="Layout rules" open={!!openSecs.rules}
         onToggle={() => toggleSec('rules')}>

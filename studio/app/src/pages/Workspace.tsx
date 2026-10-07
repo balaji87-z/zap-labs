@@ -28,6 +28,7 @@ const ThreeView = lazy(() => import('../canvas/ThreeView'));
 // someone actually opens it.
 const RulesDialog = lazy(() => import('../panels/RulesDialog'));
 const BomDialog = lazy(() => import('../panels/BomDialog'));
+const SimDialog = lazy(() => import('../panels/SimDialog'));
 import { ALL_LAYER_IDS, listComps, refdesMap, stackOf } from '../canvas/model';
 import { mergeChecks } from '../canvas/rules';
 import type { Design } from '../canvas/model';
@@ -90,6 +91,7 @@ export default function Workspace({ id }: { id: string }) {
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showRules, setShowRules] = useState(false);   // Design rules dialog (P7d §10.7)
   const [showBom, setShowBom] = useState(false);       // Bill of materials dialog (P7e §10.12)
+  const [showSim, setShowSim] = useState(false);       // Simulation dialog (P7f §10.14)
   const canvasRef = useRef<HTMLElement>(null);
   const frameRef = useRef<FramePrefs>(frame);   // sync mirror: keeps handlers pure (no side effects in updaters)
   const saveSeq = useRef(0);                    // only the newest PATCH may apply its response
@@ -522,6 +524,7 @@ export default function Workspace({ id }: { id: string }) {
     { key: 'history', label: 'Version history…', hint: 'ships later', disabled: true },
     { key: 'rules', label: 'Design rules…', hint: '§10.7', onPick: () => setShowRules(true), disabled: small },
     { key: 'bom', label: 'Bill of materials…', hint: '§10.12', onPick: () => setShowBom(true), disabled: small },
+    { key: 'sim', label: 'Simulation…', hint: '§10.14', onPick: () => setShowSim(true), disabled: small },
     { key: 'export', label: 'Export…', hint: 'ships later', disabled: true },
     { key: 'rename', label: 'Rename…', onPick: startRename, disabled: small, hint: small ? 'read-only' : 'F2' },
     { key: 'dup', label: 'Duplicate', onPick: () => { void duplicate(); }, disabled: small, hint: small ? 'read-only' : '' },
@@ -855,7 +858,8 @@ export default function Workspace({ id }: { id: string }) {
                   {project && (
                     <Inspector design={project.design} sel={panelSel} project={project}
                       readOnly={small} refdes={refdes} onChange={applyDesign} onSelect={selectFromPanel}
-                      onEditRules={() => setShowRules(true)} />
+                      onEditRules={() => setShowRules(true)}
+                      onOpenSim={() => setShowSim(true)} />
                   )}
                 </div>
               </div>
@@ -950,6 +954,28 @@ export default function Workspace({ id }: { id: string }) {
                 setAgentPrompt(m);
                 patchFrame({ leftRail: false });
                 setShowBom(false);
+              }}
+            />
+          </Suspense>
+        </Dialog>
+      )}
+
+      {showSim && project && (
+        <Dialog title="Simulation" onClose={() => setShowSim(false)} size="l">
+          <Suspense fallback={<p className="dock-note">Loading simulation…</p>}>
+            <SimDialog
+              design={project.design}
+              refs={refdes}
+              name={project.name}
+              readOnly={small}
+              onChange={applyDesign}
+              onSaved={() => { setShowSim(false); toast('Simulation setup saved'); }}
+              onCancel={() => setShowSim(false)}
+              onFix={(m) => {
+                // Same hand-off as Checks → Fix and the BOM dialog: queue + open the dock.
+                setAgentPrompt(m);
+                patchFrame({ leftRail: false });
+                setShowSim(false);
               }}
             />
           </Suspense>
