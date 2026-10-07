@@ -465,7 +465,7 @@ export default function LibraryPanel({ design, sel, readOnly, onChange }: Props)
                 <span className={`chip${open.verification_status === 'verified' ? ' chip-ok' : ''}`}>
                   {open.verification_status === 'verified' ? 'Verified' : 'Unverified'}
                 </span>
-                <p className="insp-note">Live stock and pricing arrive with the BOM panel (P7).</p>
+                <p className="insp-note">Live stock and pricing open at the distributor — the BOM panel links every group across catalogs.</p>
               </>
             )}
           </div>

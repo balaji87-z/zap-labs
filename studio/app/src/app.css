@@ -1055,3 +1055,35 @@
 
 /* Route chunk fallback — static text, no animation (reduced-motion safe). */
 .route-fallback { display: grid; place-items: center; min-height: 70vh; color: var(--text-3); font-size: 13px; }
+
+/* ── Bill of materials dialog (P7e §10.12) ───────────────────────────────── */
+.bom-panel { display: flex; flex-direction: column; gap: var(--space-3); }
+.bom-top { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.bom-sum { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+.bom-missing { border-color: color-mix(in srgb, var(--warning, #A16207) 45%, var(--border));
+  background: color-mix(in srgb, var(--warning, #A16207) 10%, var(--surface));
+  color: var(--warning, #A16207); }
+.bom-top-btns { display: inline-flex; gap: 6px; margin-left: auto; }
+.bom-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-card); }
+.bom-table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 12.5px; }
+.bom-table th { text-align: left; font-size: 11px; font-weight: 700; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--text-3); background: var(--sunken);
+  padding: 7px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.bom-table td { padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.bom-table tbody tr:last-child td { border-bottom: 0; }
+.bom-table tbody tr:hover { background: var(--sunken); }
+.bom-qty { width: 44px; font-variant-numeric: tabular-nums; }
+.bom-refs { white-space: nowrap; }
+.bom-part strong { display: block; font-size: 12.5px; }
+.bom-part span { color: var(--text-3); font-size: 11.5px; }
+.bom-mpn .mono { font-size: 12px; }
+.bom-mpn-missing { font-size: 11px; padding: 2px 8px;
+  border-color: color-mix(in srgb, var(--warning, #A16207) 45%, var(--border));
+  background: color-mix(in srgb, var(--warning, #A16207) 8%, var(--surface));
+  color: var(--warning, #A16207); }
+.bom-src { display: flex; gap: 8px; white-space: nowrap; }
+.bom-src a, .bom-alt a, .insp-kv dd a { color: var(--zs-blue); }
+.bom-alt { white-space: nowrap; }
+.bom-empty { padding: var(--space-4) 0; }
+.bom-foot { margin: 0; }
+.chip-ok { color: var(--zs-green); border-color: color-mix(in srgb, var(--zs-green) 45%, var(--border)); }

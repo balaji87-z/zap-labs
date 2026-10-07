@@ -27,6 +27,7 @@ const ThreeView = lazy(() => import('../canvas/ThreeView'));
 // P7d: the Design rules dialog joins the lazy chunks — it only loads when
 // someone actually opens it.
 const RulesDialog = lazy(() => import('../panels/RulesDialog'));
+const BomDialog = lazy(() => import('../panels/BomDialog'));
 import { ALL_LAYER_IDS, listComps, refdesMap, stackOf } from '../canvas/model';
 import { mergeChecks } from '../canvas/rules';
 import type { Design } from '../canvas/model';
@@ -88,6 +89,7 @@ export default function Workspace({ id }: { id: string }) {
   const [waivers, setWaivers] = useState<Waiver>({});      // browser-local (P4d)
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showRules, setShowRules] = useState(false);   // Design rules dialog (P7d §10.7)
+  const [showBom, setShowBom] = useState(false);       // Bill of materials dialog (P7e §10.12)
   const canvasRef = useRef<HTMLElement>(null);
   const frameRef = useRef<FramePrefs>(frame);   // sync mirror: keeps handlers pure (no side effects in updaters)
   const saveSeq = useRef(0);                    // only the newest PATCH may apply its response
@@ -519,6 +521,7 @@ export default function Workspace({ id }: { id: string }) {
     { key: 'redo', label: 'Redo', hint: '⇧⌘Z', disabled: small || !histInfo.redo, onPick: () => timeTravel(1) },
     { key: 'history', label: 'Version history…', hint: 'ships later', disabled: true },
     { key: 'rules', label: 'Design rules…', hint: '§10.7', onPick: () => setShowRules(true), disabled: small },
+    { key: 'bom', label: 'Bill of materials…', hint: '§10.12', onPick: () => setShowBom(true), disabled: small },
     { key: 'export', label: 'Export…', hint: 'ships later', disabled: true },
     { key: 'rename', label: 'Rename…', onPick: startRename, disabled: small, hint: small ? 'read-only' : 'F2' },
     { key: 'dup', label: 'Duplicate', onPick: () => { void duplicate(); }, disabled: small, hint: small ? 'read-only' : '' },
@@ -929,6 +932,25 @@ export default function Workspace({ id }: { id: string }) {
               onChange={applyDesign}
               onSaved={() => { setShowRules(false); toast('Rules saved'); }}
               onCancel={() => setShowRules(false)}
+            />
+          </Suspense>
+        </Dialog>
+      )}
+
+      {showBom && project && (
+        <Dialog title="Bill of materials" onClose={() => setShowBom(false)} size="l">
+          <Suspense fallback={<p className="dock-note">Loading BOM…</p>}>
+            <BomDialog
+              design={project.design}
+              refs={refdes}
+              name={project.name}
+              readOnly={small}
+              onFix={(m) => {
+                // Same hand-off as Checks → Fix: queue the prompt and open the dock.
+                setAgentPrompt(m);
+                patchFrame({ leftRail: false });
+                setShowBom(false);
+              }}
             />
           </Suspense>
         </Dialog>

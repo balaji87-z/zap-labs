@@ -10,6 +10,7 @@ import type { KeyboardEvent as RKeyboardEvent, ReactNode } from 'react';
 import { bboxOf, listComments, listComps, listNets, listTexts, listWires, stackOf, UNIT } from '../canvas/model';
 import { fmtMm, minClearanceMm, minDrillMm, minTraceMm, rulesOf, widthChain } from '../canvas/rules';
 import type { ChainStep } from '../canvas/rules';
+import { searchUrl } from '../canvas/bom';
 import type { Design } from '../canvas/model';
 import type { Project } from '../api';
 import { modeLabel } from '../util';
@@ -333,7 +334,7 @@ export default function Inspector({ design, sel, project, readOnly, refdes, onCh
       </Section>
       <Section id="sourcing" title="Sourcing" open={!!openSecs.sourcing}
         onToggle={() => toggleSec('sourcing')}>
-        <p className="insp-note">Availability and pricing roll up in the BOM panel — that ships in P7. Select a part to check its part number here.</p>
+        <p className="insp-note">Availability and pricing roll up in the BOM panel — open it from the project menu. Select a part to check its part number here.</p>
       </Section>
       <Section id="simulation" title="Simulation" open={!!openSecs.simulation}
         onToggle={() => toggleSec('simulation')}>
@@ -425,19 +426,19 @@ export default function Inspector({ design, sel, project, readOnly, refdes, onCh
       <Section id="sourcing" title="Sourcing" open={!!openSecs.sourcing}
         onToggle={() => toggleSec('sourcing')}>
         {kind === 'part' ? (
-          comps[0]?.partNumber ? (
+          comps[0] && comps[0].partNumber ? (
             <>
-              <span className="chip chip-ok" title="Stock status chip">Part number linked</span>
+              <span className="chip chip-ok" title="Part number is set">Part number linked</span>
               <dl className="insp-kv">
-                <dt>LCSC</dt><dd className="mono">—</dd>
-                <dt>Digi-Key</dt><dd className="mono">—</dd>
-                <dt>Mouser</dt><dd className="mono">—</dd>
-                <dt>Arrow</dt><dd className="mono">—</dd>
+                <dt>LCSC</dt><dd><a href={searchUrl('lcsc', comps[0].partNumber)} target="_blank" rel="noreferrer">Search</a></dd>
+                <dt>Digi-Key</dt><dd><a href={searchUrl('digikey', comps[0].partNumber)} target="_blank" rel="noreferrer">Search</a></dd>
+                <dt>Mouser</dt><dd><a href={searchUrl('mouser', comps[0].partNumber)} target="_blank" rel="noreferrer">Search</a></dd>
+                <dt>Alternates</dt><dd><a href={searchUrl('findchips', comps[0].partNumber)} target="_blank" rel="noreferrer">Find alternates</a></dd>
               </dl>
-              <p className="insp-note">Live pricing and stock arrive with the BOM panel (P7).</p>
+              <p className="insp-note">Catalog searches open live at each distributor — roll-ups live in the BOM panel.</p>
             </>
           ) : (
-            <p className="insp-note">Add a part number to compare distributors here — live stock ships with the BOM panel (P7).</p>
+            <p className="insp-note">Add a part number to search distributors per part — the roll-up lives in the BOM panel.</p>
           )
         ) : (
           <p className="insp-note">Sourcing applies to parts.</p>
