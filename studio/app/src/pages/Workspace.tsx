@@ -24,6 +24,8 @@ import LayersPanel from '../panels/LayersPanel';
 // P7: the PCB + 3D stages ship in their own chunks — the main bundle stays
 // under the 120 kB gz budget and they only load when their tab opens.
 const PcbStage = lazy(() => import('../canvas/PcbStage'));
+// P11 §3.15: the breadboard view — the bench's physical rendering.
+const BreadStage = lazy(() => import('../canvas/BreadStage'));
 const ThreeView = lazy(() => import('../canvas/ThreeView'));
 // P7d: the Design rules dialog joins the lazy chunks — it only loads when
 // someone actually opens it.
@@ -91,7 +93,7 @@ export default function Workspace({ id }: { id: string }) {
   const [zoomPct, setZoomPct] = useState(100);
   const [agentPrompt, setAgentPrompt] = useState('');   // seed handed to AgentDock
   const [publishing, setPublishing] = useState(false);  // P5b gallery toggle
-  const [view, setView] = useState<'schematic' | 'pcb' | '3d'>('schematic');   // P7 tabs
+  const [view, setView] = useState<'schematic' | 'bread' | 'pcb' | '3d'>('schematic');   // P7 tabs + P11 breadboard
   const [online, setOnline] = useState(() => navigator.onLine);
   // P4d — Checks (§10.11): rows/loading live here so the top-bar counts and
   // the status-bar DRC chip can mirror the panel without prop-drilling up.
@@ -752,6 +754,7 @@ export default function Workspace({ id }: { id: string }) {
         </div>
         <nav className="view-tabs" aria-label="Editor views">
           <button className={`view-tab${view === 'schematic' ? ' view-tab-active' : ''}`} type="button" aria-selected={view === 'schematic'} disabled={view !== 'schematic' && !allowSwitch} title={view !== 'schematic' && !allowSwitch ? 'Loading…' : undefined} onClick={() => setView('schematic')}>Schematic</button>
+          <button className={`view-tab${view === 'bread' ? ' view-tab-active' : ''}`} type="button" aria-selected={view === 'bread'} disabled={!allowSwitch} title={!allowSwitch ? 'Loading…' : undefined} onClick={() => setView('bread')}>Breadboard</button>
           <button className={`view-tab${view === 'pcb' ? ' view-tab-active' : ''}`} type="button" aria-selected={view === 'pcb'} disabled={!allowSwitch} title={!allowSwitch ? 'Loading…' : undefined} onClick={() => setView('pcb')}>PCB</button>
           <button className={`view-tab${view === '3d' ? ' view-tab-active' : ''}`} type="button" aria-selected={view === '3d'} disabled={!allowSwitch} title={!allowSwitch ? 'Loading…' : undefined} onClick={() => setView('3d')}>3D</button>
         </nav>
@@ -949,7 +952,16 @@ export default function Workspace({ id }: { id: string }) {
             <>
               {view !== 'schematic' ? (
                 <Suspense fallback={<div className="pcb-stage" aria-busy="true" />}>
-                  {view === 'pcb' ? (
+                  {view === 'bread' ? (
+                    <BreadStage
+                      design={shownDesign}
+                      readOnly={small || !!preview}
+                      running={simPhase === 'running'}
+                      simStates={simPhase === 'running' ? simStates : undefined}
+                      onToggleControl={toggleControl}
+                      dirty={project.revision}
+                    />
+                  ) : view === 'pcb' ? (
                     <PcbStage
                       design={shownDesign}
                       readOnly={small || !!preview}

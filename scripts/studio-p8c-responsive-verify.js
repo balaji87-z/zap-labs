@@ -71,7 +71,19 @@ const WIDTHS = [[360, 740], [768, 1024], [1280, 800], [1920, 1080]];
     await sleep(180);
     for (const [w, h] of WIDTHS) {
       await page.setViewportSize({ width: w, height: h });
-      await sleep(180);
+      // Wait for the layout to actually settle before measuring: a fixed
+      // 180 ms sleep raced the masonry/GSAP relayout mid-flight (369>360 once
+      // the cards' spans recompute) and flaked the sweep. Poll until the
+      // scrollWidth holds steady across two consecutive reads.
+      await page.waitForFunction(() => {
+        const el = document.documentElement;
+        const sw = el.scrollWidth;
+        const w = window;
+        if (w.__zsSw === sw) return true;
+        w.__zsSw = sw;
+        return false;
+      }, null, { polling: 160, timeout: 2500 }).catch(() => {});
+      await sleep(60);
       const m = await page.evaluate(() => ({
         sw: document.documentElement.scrollWidth,
         iw: window.innerWidth,

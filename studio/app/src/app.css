@@ -1228,3 +1228,43 @@ html[data-board="large"] .c-net { transition: none; }
 .c-probe { pointer-events: none; }
 .c-probe-chip { fill: var(--zs-surface, #fff); stroke: var(--zs-accent, #C2410C); stroke-width: 1; }
 .c-probe-text { font-size: 10px; fill: var(--zs-ink, #2B2420); font-weight: 600; }
+
+/* ── P11 §3.15: the breadboard view — the board as the bench sees it ──────── */
+.bb-stage { position: absolute; inset: 0; overflow: hidden; touch-action: none; background: var(--stage-bg, #221E1B); cursor: grab; }
+.bb-stage.panning { cursor: grabbing; }
+.bb-svg { display: block; }
+.bb-board { fill: #EFE7D8; stroke: #D8CCB4; stroke-width: 1.5; }
+.bb-stripe-pos { fill: #C0392B; opacity: 0.75; }
+.bb-stripe-neg { fill: #3C6EA8; opacity: 0.75; }
+.bb-channel { fill: #DCCFB6; }
+.bb-colnum { font-size: 5.5px; fill: #8A7A5E; font-weight: 600; }
+.bb-hole { fill: #4A423C; }
+.bb-lead { stroke: #B9B2A6; stroke-width: 1.1; }
+.bb-strand-group { pointer-events: none; }
+.bb-strand-sheath { stroke-width: 3.2; opacity: 0.35; fill: none; }
+.bb-strand { stroke-width: 1.7; fill: none; }
+.bb-part { pointer-events: none; }
+.bb-res-body { fill: #E8D9B8; stroke: #C9B88E; stroke-width: 0.7; }
+.bb-band { stroke: none; }
+.bb-res-scorch { fill: rgb(43 36 32 / 0.38); stroke: none; }
+.bb-res-scorch.hot { fill: rgb(43 36 32 / 0.22); }
+.bb-led-dome { stroke: #6B6258; stroke-width: 0.6; }
+.bb-led-bloom { pointer-events: none; }
+.bb-led-lens { fill: rgb(255 255 255 / 0.55); }
+.bb-cap-can { fill: #3C5A78; stroke: #2C4458; stroke-width: 0.7; }
+.bb-cap-stripe { fill: #E8E0D0; opacity: 0.85; }
+.bb-cap-disc { fill: #D8A44C; stroke: #B8893C; stroke-width: 0.7; }
+.bb-btn-body { fill: #4A4A4A; stroke: #333; stroke-width: 0.7; }
+.bb-btn-cap { fill: #DDD8D0; stroke: #B8B2A6; stroke-width: 0.7; transition: transform 0.08s ease; }
+.bb-part .pressed .bb-btn-cap { transform: translateY(0.8px); }
+.bb-ic-body { fill: #2E2A28; stroke: #1E1B1A; stroke-width: 0.7; }
+.bb-ic-notch { fill: #EFE7D8; }
+.bb-railtag { stroke-width: 0.8; }
+.bb-railtag-pos { fill: #C0392B; stroke: #8A2B20; }
+.bb-railtag-neg { fill: #2B2420; stroke: #171412; }
+.bb-railtext { font-size: 4.6px; fill: #FFF4DC; font-weight: 700; }
+.bb-body { fill: #5A524A; stroke: #463F40; stroke-width: 0.7; }
+.bb-zoom-ctl { position: absolute; right: 14px; bottom: 14px; display: flex; gap: 4px; background: rgb(30 26 24 / 0.72); padding: 4px; border-radius: 8px; backdrop-filter: blur(4px); }
+@media (prefers-reduced-motion: reduce) {
+  .bb-led-bloom, .bb-btn-cap { animation: none !important; transition: none !important; }
+}
