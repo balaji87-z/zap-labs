@@ -1205,3 +1205,26 @@ html[data-board="large"] .c-net { transition: none; }
 .sim-warn { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--warning, #8A5A00); }
 .sim-run-err { margin: 0; font-size: 12.5px; color: var(--error, #B3261E); line-height: 1.5; }
 .sim-run-note { margin-top: 2px; }
+
+/* ── P10c §5.1/§3.2: the Run lifecycle + solved part states ───────────────── */
+.sim-run-btn { background: var(--zs-accent, #C2410C); color: #fff; border: 0; font-weight: 600; }
+.sim-run-btn:hover { background: var(--zs-accent-hover, #A83709); }
+.sim-stop-btn { border: 1px solid color-mix(in srgb, var(--zs-accent, #C2410C) 45%, transparent); color: var(--zs-accent, #C2410C); }
+.ws-sim-clock { font-variant-numeric: tabular-nums; }
+.ws-sim-live { color: var(--success, #2E7D32); border-color: color-mix(in srgb, var(--success, #2E7D32) 40%, transparent); }
+.ws-banner-fault { background: var(--warning-bg, #FBF1DD); color: var(--warning, #8A5A00); border-top: 1px solid color-mix(in srgb, var(--error, #B3261E) 35%, transparent); }
+
+/* The solved state renders ON the part (inside its <g>): LED bloom over the
+   box, scorch darkening for hot/overload resistors. Reduced motion: no pulse. */
+.c-led-bloom { pointer-events: none; }
+.c-led-core { pointer-events: none; }
+.c-res-scorch { fill: rgb(43 36 32 / .38); stroke: none; pointer-events: none; }
+.c-res-state.hot .c-res-scorch { fill: rgb(43 36 32 / .22); }
+@media (prefers-reduced-motion: reduce) {
+  .c-led-bloom, .c-led-core { animation: none !important; transition: none !important; }
+}
+
+/* The probe chip (§5.3): pinned to the selected wire while Running. */
+.c-probe { pointer-events: none; }
+.c-probe-chip { fill: var(--zs-surface, #fff); stroke: var(--zs-accent, #C2410C); stroke-width: 1; }
+.c-probe-text { font-size: 10px; fill: var(--zs-ink, #2B2420); font-weight: 600; }

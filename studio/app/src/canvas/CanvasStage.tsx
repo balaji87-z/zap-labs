@@ -18,6 +18,9 @@ import { netRoutes, pinNamesByComp } from './netroute';
 import { SYMBOLS, symbolFor, pinLayout, wireSplinePath } from '../../../site/js/viewer/schematic.mjs';
 import { crossProbe, onCrossProbe } from './crossprobe';
 import { onPlace, onSelect, selectFrom } from '../selectbus';
+import { ledGlowFor, ledBloom, ledBrightness } from './partstate';
+import { fmtV, roleOf } from './solver';
+import type { PartSimState } from './simstore';
 import type { PlaceSpec } from '../selectbus';
 import ContextMenu from './ContextMenu';
 import Dialog from '../components/Dialog';
@@ -48,6 +51,12 @@ interface Props {
   onZoom: (pct: number) => void;
   onPrompt: (prompt: string) => void;
   onChange: (next: Design) => void;
+  // P10c §5.1/§3.2 — the Run lifecycle: structural edits freeze (the button
+  // becomes a live control), solved states render as overlays on the parts.
+  running?: boolean;
+  simStates?: Record<string, PartSimState>;
+  simVolts?: Record<string, number>;          // net name → solved volts (probe)
+  onToggleControl?: (id: string) => void;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -71,7 +80,7 @@ const TOOL_BTN: Array<{ tool: Tool; key: string; label: string; icon: React.Reac
 
 function CanvasStage({
   projectId, design, snap, readOnly, hiddenLayers, lockedLayers, activeLayer,
-  onCoords, onZoom, onPrompt, onChange,
+  onCoords, onZoom, onPrompt, onChange, running, simStates, simVolts, onToggleControl,
 }: Props) {
   const stageRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -374,6 +383,12 @@ function CanvasStage({
         if (pin) { setDlg({ kind: 'comment', id: pin.id, text: pin.text }); return; }
         const p = hitPart(design, w.x, w.y);
         if (p) {
+          // P10c §5.2: while Running the canvas is structurally frozen — a
+          // button part is a live control (press toggles, no drag).
+          if (running) {
+            if (roleOf(p) === 'switch') onToggleControl?.(p.id);
+            return;
+          }
           if (e.shiftKey) {
             setSel((s) => (s.includes(p.id) ? s.filter((id) => id !== p.id) : [...s, p.id]));
             return;
@@ -799,6 +814,27 @@ function CanvasStage({
               vectorEffect="non-scaling-stroke"
             />
           )}
+          {/* P10c §5.3: while Running the selected wire pins a probe chip with
+              its solved net voltage — the readout the plotter will graph later. */}
+          {running && selWire && (() => {
+            const w = wiresL.find((x) => x.id === selWire);
+            if (!w || w.hidden || !layerVis(w.layer)) return null;
+            const net = w.net ? listNets(design).find((n) => n.id === w.net) : null;
+            const volts = net ? simVolts?.[net.name || net.id] : undefined;
+            if (volts === undefined) return null;
+            const pts = wirePtsOf(w);
+            const mid = pts.length ? pts[Math.floor(pts.length / 2)] : null;
+            if (!mid) return null;
+            return (
+              <g className="c-probe" transform={`translate(${mid.x} ${mid.y - 18 / view.k})`} role="img"
+                aria-label={`Probe: net ${net!.name || net!.id} at ${fmtV(volts)}`}>
+                <rect className="c-probe-chip" x={-34 / view.k} y={-11 / view.k} width={68 / view.k} height={22 / view.k} rx={6 / view.k} />
+                <text className="c-probe-text" x={0} y={4 / view.k} textAnchor="middle">
+                  {`${net!.name || net!.id} · ${fmtV(volts)}`}
+                </text>
+              </g>
+            );
+          })()}
           {/* Green relative-snapping guides + copper snap diamond (§9.4) */}
           {guides.map((g, i) => (
             <line
@@ -838,6 +874,32 @@ function CanvasStage({
                     <circle key={pn} className="c-pin" cx={pin.x} cy={pin.y} r="2.2" vectorEffect="non-scaling-stroke" />
                   ))}
                 </g>
+                {(() => {
+                  // P10c §3.2/§3.18: the solved state renders ON the part —
+                  // LED bloom (b = (I/If)^0.6) or resistor scorch. aria-hidden:
+                  // the state is announced via the part's label + the status bar.
+                  const st = simStates?.[c.id];
+                  if (!st) return null;
+                  if (st.led && st.led !== 'off') {
+                    const g = ledGlowFor(c.value, c.name);
+                    const { b } = ledBrightness(st.amps);   // §3.2: b = (I/If)^0.6
+                    return (
+                      <g className={`c-sim-state c-led-state ${st.led}`} aria-hidden="true">
+                        <circle className="c-led-bloom" cx={0} cy={0} r={ledBloom(b)} fill={g.glow}
+                          opacity={Math.min(b, 1) * 0.55} style={{ filter: `blur(${(ledBloom(b) / 2).toFixed(1)}px)` }} />
+                        <circle className="c-led-core" cx={0} cy={0} r={PART_W / 5} fill={g.core} opacity={Math.min(b, 1)} />
+                      </g>
+                    );
+                  }
+                  if (st.resistor === 'hot' || st.resistor === 'overload') {
+                    return (
+                      <g className={`c-sim-state c-res-state ${st.resistor}`} aria-hidden="true">
+                        <rect className="c-res-scorch" x={-PART_W / 2} y={-PART_H / 2} width={PART_W} height={PART_H} rx={4} />
+                      </g>
+                    );
+                  }
+                  return null;
+                })()}
                 <text className="c-part-ref" x={0} y={-PART_H / 2 - 5}>{refdes.get(c.id)}</text>
                 <text className="c-part-name" x={0} y={PART_H / 2 + 14}>{trunc(c.name, 13)}</text>
                 {c.locked && (

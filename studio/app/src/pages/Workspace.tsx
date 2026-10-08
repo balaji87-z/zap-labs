@@ -43,6 +43,12 @@ import type { ValidationRow } from '../api';
 // stages outside the index chunk so the main bundle fits its 120 kB gz cap.
 const AgentDock = lazy(() => import('../components/AgentDock'));
 import ChecksPanel from '../components/ChecksPanel';
+// P10c: the Run lifecycle (§5.1) + the solved part states (§3.2) — zustand
+// (the plan's §13 pick) holds the live sim state; the design.json is untouched.
+import { useSim } from '../canvas/simstore';
+import type { PartSimState, SimFault } from '../canvas/simstore';
+import { ledBrightness, resistorHeat, ledFaultText, ledFixPrompt } from '../canvas/partstate';
+import { roleOf, solveDc } from '../canvas/solver';
 import { checkKey } from '../components/ChecksPanel';
 import type { Waiver } from '../components/ChecksPanel';
 import ObjectsTree from '../panels/ObjectsTree';
@@ -107,6 +113,14 @@ export default function Workspace({ id }: { id: string }) {
   useEffect(() => { previewRef.current = preview; }, [preview]);
   const [restoredBanner, setRestoredBanner] = useState<{ rev: number; now: number } | null>(null);
   const shownDesign = preview ? preview.design : project?.design;
+  // P10c §5.1: the Run lifecycle — the zustand store holds the live state.
+  const simPhase = useSim((s) => s.phase);
+  const simMs = useSim((s) => s.simMs);
+  const simStates = useSim((s) => s.states);
+  const simFaults = useSim((s) => s.faults);
+  const simIgnored = useSim((s) => s.ignored);
+  const [simVolts, setSimVolts] = useState<Record<string, number>>({});
+  const lastReason = useRef('');   // dedupes the solve-failure toast (§5.3.1)
   const canvasRef = useRef<HTMLElement>(null);
   const frameRef = useRef<FramePrefs>(frame);   // sync mirror: keeps handlers pure (no side effects in updaters)
   const saveSeq = useRef(0);                    // only the newest PATCH may apply its response
@@ -330,6 +344,7 @@ export default function Workspace({ id }: { id: string }) {
     }
   }, [id, pushHistory, toast]);
 
+
   // ⌘Z / Ctrl+Z — undo; ⇧⌘Z, Ctrl+Y or ⌘⇧Z — redo. Skips while typing so
   // fields keep their native text undo; the stage never claims ⌘Z.
   useEffect(() => {
@@ -377,6 +392,86 @@ export default function Workspace({ id }: { id: string }) {
   // layer a smaller preset dropped), which is exactly what the panel's
   // warning promises. Ids outside the vocabulary never hide.
   const stack = useMemo(() => stackOf(shownDesign), [shownDesign]);
+
+  // ── P10c: the Run lifecycle (§5.1) ──────────────────────────────────────
+  // Start solves the DC operating point of the board AS SHOWN (button parts
+  // overridden by the live pressed map — §5.2 controls are transient, the
+  // saved design is untouched), builds the per-part visual states (§3.2/§3.18)
+  // and the §5.3.1 fault banner entries; the button toggle re-solves live.
+  const solveNow = useCallback(() => {
+    if (!project) return;
+    const pressed = useSim.getState().pressed;
+    const comps = listComps(project.design);
+    const simDesign: Design = {
+      ...project.design,
+      components: comps.map((c) => (roleOf(c) === 'switch' && c.id in pressed
+        ? { ...c, value: pressed[c.id] ? 'closed' : '' }
+        : c)),
+    };
+    const r = solveDc(simDesign, refdes);
+    if (!r.ok) {
+      // A structural open (the button at rest in the only path) is a VALID
+      // running state — all parts idle, the reason toasted once. The sim keeps
+      // running: pressing the button completes the circuit and lights the LED.
+      useSim.getState().applyResult({}, []);
+      setSimVolts({});
+      if (lastReason.current !== r.reason) { lastReason.current = r.reason; toast(r.reason, 'error'); }
+      return;
+    }
+    lastReason.current = '';
+    const ignored = useSim.getState().ignored;
+    const states: Record<string, PartSimState> = {};
+    const faults: SimFault[] = [];
+    for (const d of r.devices) {
+      const comp = comps.find((c) => (refdes.get(c.id) || c.name || c.id) === d.ref || c.id === d.ref);
+      if (!comp) continue;
+      const st = ledBrightness(d.amps);
+      states[comp.id] = { ref: d.ref, kind: d.kind, amps: d.amps, led: st.state };
+      if (st.state === 'overcurrent' && !ignored.includes(d.ref)) {
+        faults.push({ ref: d.ref, text: ledFaultText(d.ref, d.amps), prompt: ledFixPrompt(d.ref, d.amps) });
+      }
+    }
+    for (const pc of r.partCurrents) {
+      const comp = comps.find((c) => (refdes.get(c.id) || c.name || c.id) === pc.ref || c.id === pc.ref);
+      if (!comp) continue;
+      const heat = resistorHeat(pc.amps, pc.ohms ?? 0);
+      const prev = states[comp.id] || { ref: pc.ref, kind: pc.kind, amps: pc.amps };
+      states[comp.id] = { ...prev, amps: pc.amps, resistor: heat.state, watts: heat.watts };
+    }
+    const volts: Record<string, number> = {};
+    for (const n of r.nodes) volts[n.net] = n.volts;
+    setSimVolts(volts);
+    useSim.getState().applyResult(states, faults);
+  }, [project, refdes, toast]);
+
+  const runSim = useCallback(() => {
+    if (!project) return;
+    useSim.getState().start();
+    solveNow();
+  }, [project, solveNow]);
+
+  const stopSim = useCallback(() => {
+    useSim.getState().stop();
+    setSimVolts({});
+  }, []);
+
+  // §5.2: the button press is a live control — toggle + re-solve, no save.
+  const toggleControl = useCallback((id: string) => {
+    useSim.getState().togglePressed(id);
+    solveNow();
+  }, [solveNow]);
+
+  // The sim clock (§5.1 "Simulator time 00:00:14") ticks in 1 s steps.
+  useEffect(() => {
+    if (simPhase !== 'running') return;
+    const iv = setInterval(() => useSim.getState().tick(1000), 1000);
+    return () => clearInterval(iv);
+  }, [simPhase]);
+
+  // §5.2: physical-safe property edits (resistor value…) re-solve live.
+  useEffect(() => {
+    if (simPhase === 'running') solveNow();
+  }, [project?.revision, simPhase, solveNow]);
   const hiddenLayers = useMemo(() => {
     const vis = new Set(stack.layers.filter((l) => l.visible).map((l) => l.id));
     return new Set(ALL_LAYER_IDS.filter((id) => !vis.has(id)));
@@ -661,6 +756,24 @@ export default function Workspace({ id }: { id: string }) {
           <button className={`view-tab${view === '3d' ? ' view-tab-active' : ''}`} type="button" aria-selected={view === '3d'} disabled={!allowSwitch} title={!allowSwitch ? 'Loading…' : undefined} onClick={() => setView('3d')}>3D</button>
         </nav>
         <div className="topbar-right">
+          {/* P10c §5.1: ▶ Run (copper) / ■ Stop + the sim clock (mono) */}
+          <button type="button"
+            className={`btn btn-sm ws-run-toggle ${simPhase === 'running' ? 'btn-soft sim-stop-btn' : 'sim-run-btn'}`}
+            onClick={() => (simPhase === 'running' ? stopSim() : runSim())}
+            title={simPhase === 'running' ? 'Stop the simulation' : 'Start the simulation — solves the DC operating point of this board'}>
+            {simPhase === 'running' ? '■ Stop' : '▶ Run'}
+          </button>
+          {(simPhase === 'running' || simPhase === 'stopped') && (
+            <span className="chip c-chip-sm mono ws-sim-clock"
+              title="Simulator time — elapsed since Start">
+              {`${String(Math.floor(simMs / 60000)).padStart(2, '0')}:${String(Math.floor((simMs % 60000) / 1000)).padStart(2, '0')}`}
+            </span>
+          )}
+          {simPhase === 'running' && (
+            <span className="chip c-chip-sm ws-sim-live" title="The simulation is running · 1×">
+              <span className="badge-dot" aria-hidden="true" />Running · 1×
+            </span>
+          )}
           <a className="chip c-chip-sm ws-tools-chip ws-chip-optional" href="/tools" target="_blank" rel="noopener"
             title="Bench calculators — trace width, divider, colour codes, LED, units, Ohm's wheel (opens in a new tab)">
             Tools ↗
@@ -718,6 +831,15 @@ export default function Workspace({ id }: { id: string }) {
           <button type="button" className="btn btn-ghost btn-xs ws-banner-dismiss" aria-label="Dismiss restore notice" onClick={() => setRestoredBanner(null)}>Dismiss</button>
         </div>
       )}
+      {/* P10c §5.3.1: the fault banner — non-modal, honest numbers, agent hand-off */}
+      {simPhase === 'running' && simFaults.filter((f) => !simIgnored.includes(f.ref)).slice(0, 2).map((f) => (
+        <div key={f.ref} className="ws-banner ws-banner-fault" role="alert">
+          <span className="ws-banner-text">{f.text}</span>
+          <button type="button" className="btn btn-soft btn-xs" onClick={() => { setAgentPrompt(f.prompt); patchFrame({ leftRail: false }); }}>Fix with agent</button>
+          <button type="button" className="btn btn-ghost btn-xs" onClick={() => { setAgentPrompt(`Explain this fault: ${f.text}`); patchFrame({ leftRail: false }); }}>Explain</button>
+          <button type="button" className="btn btn-ghost btn-xs" onClick={() => useSim.getState().ignoreFault(f.ref)}>Ignore once</button>
+        </div>
+      ))}
 
       <div className="workarea" style={{ gridTemplateColumns: cols }}>
         <aside className={`dock dock-left${frame.leftRail ? ' rail' : ''}`} aria-label="Agent dock" style={{ gridColumn: 1, display: hideDocks ? 'none' : undefined }}>
@@ -843,7 +965,11 @@ export default function Workspace({ id }: { id: string }) {
                   projectId={project.id}
                   design={shownDesign}
                   snap={frame.snap}
-                  readOnly={small || !!preview}
+                  readOnly={small || !!preview || simPhase === 'running'}
+                  running={simPhase === 'running'}
+                  simStates={simPhase === 'running' ? simStates : undefined}
+                  simVolts={simPhase === 'running' ? simVolts : undefined}
+                  onToggleControl={toggleControl}
                   hiddenLayers={hiddenLayers}
                   lockedLayers={lockedLayers}
                   activeLayer={stack.active}

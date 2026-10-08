@@ -156,11 +156,12 @@ export function roleOf(c: Pick<CComp, 'type' | 'name'>): PartRole {
 
 export interface NodeVolt { net: string; volts: number; }
 export interface SourceCurrent { ref: string; amps: number; }
+export interface PartCurrent { ref: string; kind: string; amps: number; ohms?: number; }
 
 export interface DeviceCurrent { ref: string; kind: string; amps: number; volts: number; }
 
 export type SolveResult =
-  | { ok: true; nodes: NodeVolt[]; sources: SourceCurrent[]; devices: DeviceCurrent[]; warnings: string[] }
+  | { ok: true; nodes: NodeVolt[]; sources: SourceCurrent[]; devices: DeviceCurrent[]; partCurrents: PartCurrent[]; warnings: string[] }
   | { ok: false; kind: 'empty' | 'unsupported' | 'no-ground' | 'singular' | 'no-converge'; reason: string; parts?: string[] };
 
 const LOW_OHM = 1e-3;          // modelled short/jumper (0Ω resistors, inductors at DC)
@@ -536,6 +537,30 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
     ...isrc.map((e) => ({ ref: e.ref, amps: e.amps })),
   ].sort((a, b) => a.ref.localeCompare(b.ref, undefined, { numeric: true }));
 
+  // Per-part currents (P10c §3.1/§3.18): every two-terminal element reads
+  // I = ΔV·G from the settled nodes — what the visual states (heat/overload)
+  // and the probe's mA readouts drive. Elements store nets, so parts are
+  // matched back by their own connection pairs; the kind comes from the part's
+  // role (resistor / inductor-as-short / closed switch).
+  const netKey = (a: string, b: string) => (a < b ? a + '|' + b : b + '|' + a);
+  const compByNetPair = new Map<string, { id: string; role: string }>();
+  for (const { c, role } of roles) {
+    if (role === 'ground' || role === 'supply' || role === 'current' || role === 'led' || role === 'diode') continue;
+    const cs = [...new Set([...(memberOf.get(c.id) || [])])];
+    if (cs.length === 2) compByNetPair.set(netKey(cs[0], cs[1]), { id: c.id, role });
+  }
+  const partCurrents: PartCurrent[] = res.map((e) => {
+    const A = vi(e.a), B = vi(e.b);
+    const hit = compByNetPair.get(netKey(e.a, e.b));
+    const v = (A ? x![A - 1] : 0) - (B ? x![B - 1] : 0);
+    return {
+      ref: hit ? refOf(hit.id) : '?',
+      kind: hit ? (hit.role === 'inductor' ? 'inductor' : hit.role === 'switch' ? 'switch' : 'resistor') : 'resistor',
+      amps: Math.abs(v * e.g),
+      ohms: e.g > 0 ? 1 / e.g : undefined,
+    };
+  });
+
   // Device currents from the settled operating point + honest fault notes
   // (§5.3.1 language): overcurrent past the absolute max, reverse bias.
   const devices: DeviceCurrent[] = dio.map((d) => {
@@ -553,7 +578,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
     }
   }
 
-  return { ok: true, nodes, sources, devices, warnings };
+  return { ok: true, nodes, sources, devices, partCurrents, warnings };
 }
 
 // ── Transient (P10b, plan §4.2/§4.4 foundation) ─────────────────────────────

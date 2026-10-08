@@ -11,8 +11,14 @@
   },
   "dependencies": {
     "@mojs/core": "^1.7.1",
+    "avr8js": "^0.21.1",
+    "blockly": "^13.3.0",
+    "monaco-editor": "^0.57.0",
     "react": "^19.1.1",
-    "react-dom": "^19.1.1"
+    "react-dom": "^19.1.1",
+    "three": "^0.186.1",
+    "uplot": "^1.6.32",
+    "zustand": "^5.0.15"
   },
   "devDependencies": {
     "@types/react": "^19.1.10",
