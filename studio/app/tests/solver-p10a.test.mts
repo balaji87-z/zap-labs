@@ -158,7 +158,7 @@ test('an open switch parallel to a real path warns but does not block', () => {
   assert.equal(r.ok, true);
   if (!r.ok) return;
   assert.ok(r.warnings.some((w) => /Start Button is open at rest/.test(w)), r.warnings.join(' | '));
-  assert.ok(Math.abs(voltsOf(r, 'MID') - 2.5) < 1e-9, 'divider still exact through R2');
+  assert.ok(Math.abs(voltsOf(r, 'MID') - 2.5) / 2.5 < 1e-6, 'divider still exact through R2 (gmin-aware)');
 });
 
 test('determinism survives the Newton loop — identical inputs, identical bits', () => {

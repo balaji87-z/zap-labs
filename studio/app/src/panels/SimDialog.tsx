@@ -14,8 +14,8 @@ import {
   netlistFilename, netlistOf, simSetup,
 } from '../canvas/sim';
 import type { Analysis } from '../canvas/sim';
-import { solveDc, fmtV, fmtA } from '../canvas/solver';
-import type { SolveResult } from '../canvas/solver';
+import { solveDc, solveTransient, fmtV, fmtA } from '../canvas/solver';
+import type { SolveResult, TransientResult } from '../canvas/solver';
 
 export default function SimDialog({ design, refs, name, readOnly, onChange, onSaved, onCancel, onFix }: {
   design: Design;
@@ -32,6 +32,9 @@ export default function SimDialog({ design, refs, name, readOnly, onChange, onSa
   const [temp, setTemp] = useState(start.temp);
   const [err, setErr] = useState('');
   const [runResult, setRunResult] = useState<SolveResult | null>(null);  // P9b
+  const [tranResult, setTranResult] = useState<TransientResult | null>(null);  // P10b
+  const [tranStop, setTranStop] = useState('0.01');   // stop time (s)
+  const [tranDt, setTranDt] = useState('20');          // step (µs)
 
   const cov = coverage(design, refs);
   const missing = missingModels(cov);
@@ -135,16 +138,69 @@ export default function SimDialog({ design, refs, name, readOnly, onChange, onSa
             <button type="button" className="btn btn-soft btn-sm sim-run-dc"
               disabled={cov.total === 0}
               title={cov.total === 0 ? 'Place components before solving' : 'Solve the DC operating point of the board as shown'}
-              onClick={() => setRunResult(solveDc(design, refs))}>
+              onClick={() => { setTranResult(null); setRunResult(solveDc(design, refs)); }}>
               Run DC operating point
+            </button>
+          ) : analysis === 'Transient' ? (
+            <button type="button" className="btn btn-soft btn-sm sim-run-tran"
+              disabled={cov.total === 0}
+              title={cov.total === 0 ? 'Place components before solving' : 'Run the transient on the board as shown (backward Euler, local)'}
+              onClick={() => {
+                setRunResult(null);
+                const stop = parseFloat(tranStop), dtu = parseFloat(tranDt);
+                if (!Number.isFinite(stop) || !Number.isFinite(dtu) || stop <= 0 || dtu <= 0) {
+                  setTranResult({ ok: false, kind: 'bad-opts', reason: 'Stop time and step must be positive numbers.' });
+                  return;
+                }
+                setTranResult(solveTransient(design, refs, { stop, dt: dtu * 1e-6 }));
+              }}>
+              Run transient
             </button>
           ) : (
             <span className="chip sim-run-later"
-              title="This release solves the DC operating point; AC small-signal and transient ship with the full runner">
+              title="This release solves the DC operating point and the transient; AC small-signal ships with the full runner">
               {analysis} solving ships later
             </span>
           )}
         </div>
+        {analysis === 'Transient' && (
+          <div className="sim-fields sim-tran-fields">
+            <label className="field">
+              <span className="field-label">Stop time (s)</span>
+              <input className="input sim-tran-stop mono" inputMode="decimal" value={tranStop}
+                aria-label="Transient stop time in seconds"
+                onChange={(e) => { setTranStop(e.target.value); setTranResult(null); }} />
+            </label>
+            <label className="field">
+              <span className="field-label">Step (µs)</span>
+              <input className="input sim-tran-dt mono" inputMode="decimal" value={tranDt}
+                aria-label="Transient step in microseconds"
+                onChange={(e) => { setTranDt(e.target.value); setTranResult(null); }} />
+            </label>
+          </div>
+        )}
+        {analysis === 'Transient' && tranResult && (tranResult.ok ? (
+          <div className="sim-results" aria-live="polite" aria-label="Transient samples">
+            <table className="sim-table">
+              <thead><tr><th>Time</th>{tranResult.netNames.map((n) => <th key={n} className="sim-num">{n}</th>)}</tr></thead>
+              <tbody>
+                {tranResult.samples.map((s) => (
+                  <tr key={s.t}>
+                    <td className="mono">{(s.t * 1e3).toFixed(2)} ms</td>
+                    {tranResult.netNames.map((n) => <td key={n} className="mono sim-num">{fmtV(s.v[n] ?? 0)}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {tranResult.warnings.length > 0 && (
+              <ul className="sim-warn" aria-label="Solver warnings">
+                {tranResult.warnings.map((w, i) => <li key={i} className="sim-warn-row">⚠ {w}</li>)}
+              </ul>
+            )}
+          </div>
+        ) : (
+          <p className="sim-run-err" role="alert">{tranResult.reason}</p>
+        ))}
         {analysis === 'DC' && runResult && (runResult.ok ? (
           <div className="sim-results" aria-live="polite" aria-label="DC operating point">
             <table className="sim-table">

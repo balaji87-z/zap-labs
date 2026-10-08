@@ -77,13 +77,24 @@ const divider = {
     nets: [...divider.nets.slice(0, 2).map((n, i) => i === 1 ? { ...n, connections: [...n.connections, { componentId: 'pot1', pinId: 'Pin1' }] } : n),
       { id: 'potw', name: 'POT_W', connections: [{ componentId: 'pot1', pinId: 'Wiper' }, { componentId: 'g1', pinId: 'GND' }] }],
   });
+  // Clean RC series: 5V — R(1k) — VC — C(2µF) — GND; τ = 2 ms (1τ=2ms, 3τ=6ms).
+  const rcId = await mk(`${PREFIX} rc`, {
+    components: [supplier, earthed,
+      { id: 'rr', type: 'resistor', name: 'R1', value: '1k', x: 160, y: 60 },
+      { id: 'c1', type: 'capacitor', name: 'C1', value: '2µF', x: 260, y: 60 }],
+    nets: [
+      { id: 'vcc', name: 'VCC', connections: [{ componentId: 'v1', pinId: 'VCC' }, { componentId: 'rr', pinId: 'Pin1' }] },
+      { id: 'vc', name: 'VC', connections: [{ componentId: 'rr', pinId: 'Pin2' }, { componentId: 'c1', pinId: 'Pin1' }] },
+      { id: 'gnd', name: 'GND', connections: [{ componentId: 'g1', pinId: 'GND' }, { componentId: 'c1', pinId: 'Pin2' }] },
+    ],
+  });
   const noGroundId = await mk(`${PREFIX} no-ground`, {
     ...divider,
     components: divider.components.filter((c) => c.id !== 'g1'),
     nets: divider.nets.map((n) => ({ ...n, connections: n.connections.filter((c) => c.componentId !== 'g1') })),
   });
-  ok(!!ledId && !!unsupportedId && !!noGroundId, 'led + unsupported + no-ground boards created');
-  if (!dividerId || !ledId || !unsupportedId || !noGroundId) process.exit(1);
+  ok(!!ledId && !!unsupportedId && !!rcId && !!noGroundId, 'led + unsupported + rc + no-ground boards created');
+  if (!dividerId || !ledId || !unsupportedId || !rcId || !noGroundId) process.exit(1);
 
   const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP studio.zaplabs.me 127.0.0.1, MAP zaplabs.me 127.0.0.1', '--no-sandbox'] });
   const ctx = await browser.newContext();
@@ -156,6 +167,22 @@ const divider = {
     await page.click('.sim-run-dc');
     await page.waitForSelector('.sim-run-err', { timeout: 8000 });
     ok(/ground/i.test(await page.locator('.sim-run-err').innerText()), 'groundless board reports the missing 0 V reference');
+
+    /* ── transient (P10b): RC charge at 1τ/3τ within ±0.5 % ─────────────── */
+    await page.keyboard.press('Escape');
+    await openSim(rcId);
+    await page.selectOption('.sim-analysis', 'Transient');
+    await page.waitForSelector('.sim-tran-stop', { timeout: 8000 });
+    await page.fill('.sim-tran-stop', '0.006');      // 3τ (τ = 1k × 2µF = 2 ms)
+    await page.fill('.sim-tran-dt', '20');           // 20 µs → 1τ/3τ on the sample grid
+    await page.click('.sim-run-tran');
+    await page.waitForSelector('.sim-results table', { timeout: 8000 });
+    const v1t = parseFloat((await page.locator('.sim-results tr:has-text("2.00 ms") td.sim-num').first().innerText()).replace(/[^\d.]/g, ''));
+    const v3t = parseFloat((await page.locator('.sim-results tr:has-text("6.00 ms") td.sim-num').first().innerText()).replace(/[^\d.]/g, ''));
+    ok(Math.abs(v1t - 5 * (1 - Math.exp(-1))) / (5 * (1 - Math.exp(-1))) < 0.005,
+      `transient V(1τ) within ±0.5 % of 3.161 V (read ${v1t})`);
+    ok(Math.abs(v3t - 5 * (1 - Math.exp(-3))) / (5 * (1 - Math.exp(-3))) < 0.005,
+      `transient V(3τ) within ±0.5 % of 4.751 V (read ${v3t})`);
 
     /* ── clean exit on an empty board: Run disabled, nothing crashes ────── */
     const emptyId = await mk(`${PREFIX} empty`, { components: [], nets: [], wires: [], texts: [] });

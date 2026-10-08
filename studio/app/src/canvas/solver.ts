@@ -57,8 +57,10 @@ const DIODE_VF = 0.7;
 const DIODE_IF = 0.010;
 const LED_ABS_MAX = 0.030;   // §3.2: absolute max 20–30 mA
 const LED_VR = 5;            // §3.2: reverse beyond ≈5 V fails the part
-const EXP_CAP = 350;         // e^350 stays finite in doubles; past that the
-                             // current is already absurd — cap it, warn, move on
+const EXP_CAP = 80;          // e^80 ≈ 5.5e34 — ONE clamp for the device equation, the
+                             // Newton companion and the KCL residual, so all three
+                             // describe the same junction and Newton stays self-consistent
+
 
 export interface DioParams { is: number; n: number; vf: number; }
 
@@ -102,8 +104,11 @@ export function dioParams(kind: 'led' | 'diode', value: string | undefined, name
   return { p: { is: ifA / (Math.exp(vf / (n * VT)) - 1), n, vf }, note };
 }
 
-/** SPICE pn-junction step limiter — keeps Newton honest when Vd wants to jump. */
-function pnjLimit(vNew: number, vOld: number, vt: number, vcrit: number): number {
+/** SPICE pn-junction step limiter — keeps Newton honest when Vd wants to jump.
+    Returns the limited value and whether the limiter altered it (an iteration
+    where the limiter fired is never a converged iteration). */
+export function pnjLimit(vNew: number, vOld: number, vt: number, vcrit: number): { v: number; limited: boolean } {
+  let limited = false;
   if (vNew > vcrit && Math.abs(vNew - vOld) > vt + vt) {
     if (vOld > 0) {
       const arg = 1 + (vNew - vOld) / vt;
@@ -111,8 +116,15 @@ function pnjLimit(vNew: number, vOld: number, vt: number, vcrit: number): number
     } else {
       vNew = vt * Math.log(vNew / vt);
     }
+    limited = true;
   }
-  return vNew;
+  return { v: vNew, limited };
+}
+
+/** True junction current with the exponent clamped (~80) so the residual
+    evaluation can never overflow — e^80 ≈ 5.5e34 is already astronomic. */
+export function dioCurrentClamped(p: DioParams, v: number): number {
+  return p.is * (Math.exp(Math.min(v / (p.n * VT), 80)) - 1);
 }
 
 // ── Part roles ──────────────────────────────────────────────────────────────
@@ -129,8 +141,8 @@ export function roleOf(c: Pick<CComp, 'type' | 'name'>): PartRole {
   const n = String(c.name || '').toLowerCase();
   if (t === 'ground' || t === 'gnd' || /^(gnd|ground|earth|0v)$/i.test(n)) return 'ground';
   if (['supply', 'voltage', 'vsource', 'vdc', 'power', 'rail', 'battery'].includes(t)
-    || /supply|battery|power rail/.test(n)) return 'supply';
-  if (['current', 'isource', 'idc', 'current_source'].includes(t)) return 'current';
+    || /\b(dc|ac)\s+source\b|supply|battery|power rail/i.test(n)) return 'supply';
+  if (['current', 'isource', 'idc', 'current_source'].includes(t) || /\bcurrent\s+source\b/i.test(n)) return 'current';
   if (t === 'resistor' || t === 'resistance') return 'resistor';
   if (t === 'capacitor' || t === 'capacitance') return 'capacitor';
   if (t === 'inductor' || t === 'inductance' || t === 'coil') return 'inductor';
@@ -152,7 +164,7 @@ export type SolveResult =
   | { ok: false; kind: 'empty' | 'unsupported' | 'no-ground' | 'singular' | 'no-converge'; reason: string; parts?: string[] };
 
 const LOW_OHM = 1e-3;          // modelled short/jumper (0Ω resistors, inductors at DC)
-const PIVOT_FLOOR = 1e-11;     // singular detection during elimination
+const PIVOT_FLOOR = 1e-13;     // singular detection — low enough that the node gmin (1e-12 S) still pivots
 
 interface Row { n: number; a: Float64Array; b: number; }
 
@@ -161,7 +173,7 @@ interface Row { n: number; a: Float64Array; b: number; }
     unique solution, or null when the system is under-determined (a floating
     node) or inconsistent (two supplies fighting over one net, e.g. 5V and
     3.3V clamped together). */
-function elim(rows: Row[]): Float64Array | null {
+export function elim(rows: Row[]): Float64Array | null {
   const n = rows.length;
   const x = new Float64Array(n);
   const pivCols: number[] = [];
@@ -237,7 +249,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
   // 3 ▸ build elements (with honest warnings — never silent reinterpretation)
   const warnings: string[] = [];
   interface ResElem { a: string; b: string; g: number; }
-  interface VsrcElem { node: string; volts: number; ref: string; }
+  interface VsrcElem { a: string; b: string | null; wave: { kind: 'dc'; volts: number } | { kind: 'sine'; vpk: number; freq: number }; ref: string; }
   interface IsrcElem { node: string; amps: number; ref: string; }
   const res: ResElem[] = [];
   const vsrc: VsrcElem[] = [];
@@ -252,10 +264,24 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
     if (role === 'ground') continue;
     if (role === 'capacitor') { if (ids.length) warnings.push(`${ref} is open at DC — it shapes nothing in this result`); continue; }
     if (role === 'supply') {
-      if (ids.length !== 1) { warnings.push(`${ref} touches ${ids.length || 'no'} nets — a supply needs exactly one connected pin`); continue; }
-      const volts = parseVolts(c.value) ?? parseVolts(c.name);
-      if (volts === null) return { ok: false, kind: 'unsupported', reason: `${ref} has no readable voltage (value "${c.value || c.name}") — set a value like "3.3V".`, parts: [ref] };
-      vsrc.push({ node: ids[0], volts, ref });
+      // One connected pin = node-to-ground rail; two = a FLOATING source
+      // (bridge inputs, differential drives). Waveforms ride the value string.
+      const wave = parseWaveform(c.value) ?? parseWaveform(c.name);
+      if (!wave && ids.length >= 1 && ids.length <= 2) {
+        return { ok: false, kind: 'unsupported', reason: `${ref} has no readable voltage (value "${c.value || c.name}") — set a value like "5V".`, parts: [ref] };
+      }
+      if (wave && wave.kind === 'sine') {
+        return { ok: false, kind: 'unsupported', reason: `${ref} is a sine source — it has no DC operating point; run a transient instead.`, parts: [ref] };
+      }
+      if (ids.length === 1 && wave) {
+        vsrc.push({ a: ids[0], b: null, wave, ref });
+        continue;
+      }
+      if (ids.length === 2 && ids[0] !== ids[1] && wave) {
+        vsrc.push({ a: ids[0], b: ids[1], wave, ref });
+        continue;
+      }
+      warnings.push(`${ref} touches ${ids.length || 'no'} nets — a supply needs one connected pin (rail) or two (floating source)`);
       continue;
     }
     if (role === 'current') {
@@ -316,7 +342,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
 
   const inPlay = new Set<string>();
   for (const e of res) { inPlay.add(e.a); inPlay.add(e.b); }
-  for (const e of vsrc) inPlay.add(e.node);
+  for (const e of vsrc) { inPlay.add(e.a); if (e.b) inPlay.add(e.b); }
   for (const e of isrc) inPlay.add(e.node);
   for (const e of dio) { inPlay.add(e.a); inPlay.add(e.b); }
   if (!inPlay.size) {
@@ -347,7 +373,8 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
   const openNote = (sw: string[]) => sw.length
     ? ` ${sw.join(' and ')} ${sw.length === 1 ? 'is' : 'are'} open at rest, so nodes beyond ${sw.length === 1 ? 'it' : 'them'} float.`
     : '';
-  if (vsrc.length + isrc.length > 0 && !vsrc.some((s) => drivenOk(s.node)) && !isrc.some((s) => drivenOk(s.node))) {
+  const srcDriven = (s: { a: string; b: string | null }) => drivenOk(s.a) || (s.b ? drivenOk(s.b) : false);
+  if (vsrc.length + isrc.length > 0 && !vsrc.some(srcDriven) && !isrc.some((s) => drivenOk(s.node))) {
     return {
       ok: false, kind: 'singular',
       reason: `The circuit does not solve: every supply is cut off from ground.${openNote(openSw)} Check the wiring, then re-run.`,
@@ -355,6 +382,17 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
   }
   // 4 ▸ deterministic node indexing (ground nets fold into node 0)
   const ordered = [...inPlay].sort((a, b) => (netName.get(a) || a).localeCompare(netName.get(b) || b, undefined, { numeric: true }));
+  // Stranded islands: nodes with no conductance path to any grounded net and
+  // no source pinning them. gmin would quietly read them ~0 V — the honest
+  // answer is that they float (plan §4.2 failure handling).
+  const stranded = ordered.filter((id) => !grounded.has(id) && !reachableGround.has(id)
+    && !vsrc.some((s) => s.a === id || s.b === id));
+  if (stranded.length) {
+    return {
+      ok: false, kind: 'singular',
+      reason: `The circuit does not solve: ${stranded.map((id) => netName.get(id) || id).join(', ')} ${stranded.length === 1 ? 'has' : 'have'} no path to ground.${openNote(openSw)} Check the wiring, then re-run.`,
+    };
+  }
   const idx = new Map<string, number>([['__gnd__', 0]]);
   let cursor = 1;
   for (const id of ordered) if (!grounded.has(id)) idx.set(id, cursor++);
@@ -389,16 +427,21 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
       if (ra) { ra.a[A - 1] += gd; if (B) ra.a[B - 1] -= gd; ra.b -= ieq; }
       if (rb) { rb.a[B - 1] += gd; if (A) rb.a[A - 1] -= gd; rb.b += ieq; }
     });
+    // gmin to every non-grounded node (plan §4.2): references floating source
+    // pairs; floating ISLANDS are still caught structurally above.
+    for (let i = 1; i <= nNodes; i++) rows[i - 1].a[i - 1] += GMIN;
     vsrc.forEach((e, k) => {
-      const row = rows[nNodes + k];          // KCL-extended branch row
-      const node = vi(e.node);
-      if (!node) {                           // a supply clamped onto the 0 V net
-        if (Math.abs(e.volts) >= 1e-12) row.b = e.volts;   // conflict → elim:null
+      const row = rows[nNodes + k];
+      const A = vi(e.a), B = e.b ? vi(e.b) : 0;
+      const val = e.wave.kind === 'dc' ? e.wave.volts : 0;   // DC point; sine refused earlier
+      if (!A && !B) {                        // a source clamped onto the 0 V net
+        if (Math.abs(val) >= 1e-12) row.b = val;   // conflict → elim:null
         else row.a[nNodes + k] = 1;                        // 0 V onto ground → pin I=0
         return;
       }
-      row.a[node - 1] = 1; row.b = e.volts;  // branch equation: V_node = volts
-      rows[node - 1].a[nNodes + k] += 1;     // branch current leaves the node
+      row.b = val;                           // branch equation: V_A − V_B = val
+      if (A) { row.a[A - 1] += 1; rows[A - 1].a[nNodes + k] += 1; }
+      if (B) { row.a[B - 1] -= 1; rows[B - 1].a[nNodes + k] -= 1; }
     });
     isrc.forEach((e) => {
       const node = vi(e.node);
@@ -408,11 +451,50 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
     return rows;
   };
 
+  // TRUE-equation KCL residual at the actual node voltages: the linearized
+  // companions satisfied the matrix; the REAL junction exponential may not —
+  // this is what separates a converged solve from a falsely stable one.
+  const kclOk = (x: Float64Array): boolean => {
+    const sum = new Float64Array(nNodes);
+    let maxI = 0;
+    const add = (n: number, i: number) => { if (n) sum[n - 1] += i; maxI = Math.max(maxI, Math.abs(i)); };
+    for (const e of res) {
+      const A = vi(e.a), B = vi(e.b);
+      if (A === B) continue;
+      const i = e.g * ((A ? x[A - 1] : 0) - (B ? x[B - 1] : 0));
+      add(A, i); add(B, -i);
+    }
+    for (const e of dio) {
+      const A = vi(e.a), B = vi(e.b);
+      if (A === B) continue;
+      const v = (A ? x[A - 1] : 0) - (B ? x[B - 1] : 0);
+      const i = dioCurrentClamped(e.p, v);
+      add(A, i); add(B, -i);
+    }
+    for (const e of isrc) add(vi(e.node), -e.amps);
+    vsrc.forEach((e, k) => {                 // branch current as solved
+      add(vi(e.a), x[nNodes + k]);
+      if (e.b) add(vi(e.b), -x[nNodes + k]);
+    });
+    for (let i = 1; i <= nNodes; i++) {      // gmin leakage is part of the model
+      add(i, GMIN * x[i - 1]);
+    }
+    return [...sum].every((s) => Math.abs(s) < 1e-9 + 1e-3 * maxI);
+  };
+
   // Newton–Raphson on the junctions (plan §4.2: ≤50 iterations, 1e-6 V).
+  // Convergence is declared only when ALL of these hold:
+  //   · the limiter did NOT fire this iteration (noncon === false),
+  //   · node voltages stopped moving (< 1e-6 vs the previous iterate),
+  //   · the KCL residual evaluated with the TRUE junction equation at the
+  //     actual node voltages is below 1e-9 + 1e-3·max|I| — a saturated
+  //     limiter otherwise hides a non-solution behind "stable" voltages.
   const vdEst = dio.map(() => 0);
   let x: Float64Array | null = null;
   let settled = false;
   for (let it = 0; it < 50 && !settled; it++) {
+    let noncon = false;
+    const prev = x;
     const xi = elim(assemble(vdEst));
     if (!xi) {
       const open = openSw.length
@@ -424,17 +506,17 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
       };
     }
     x = xi;
-    let moving = false;
     dio.forEach((d, i) => {
       const A = vi(d.a), B = vi(d.b);
       if (A === B) return;
       const vcrit = d.p.n * VT * Math.log((d.p.n * VT) / (Math.SQRT2 * d.p.is));
-      const vdNew = (A ? xi[A - 1] : 0) - (B ? xi[B - 1] : 0);   // true estimate; assemble clamps
-      const lim = pnjLimit(vdNew, vdEst[i], d.p.n * VT, vcrit);
-      if (Math.abs(lim - vdEst[i]) > 1e-6) moving = true;
-      vdEst[i] = lim;
+      const vdNew = (A ? xi[A - 1] : 0) - (B ? xi[B - 1] : 0);   // true junction voltage
+      const { v, limited } = pnjLimit(vdNew, vdEst[i], d.p.n * VT, vcrit);
+      if (limited) noncon = true;
+      vdEst[i] = v;
     });
-    if (!moving) settled = true;
+    const vStable = prev ? x.every((v, i) => Math.abs(v - prev[i]) < 1e-6) : false;
+    if (!noncon && vStable && kclOk(x)) settled = true;
   }
   if (!x || !settled) {
     return {
@@ -450,7 +532,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
   // sources: delivered current = −(MNA branch unknown) for drivers,
   // and −I(current source) reads as its printed value
   const sources: SourceCurrent[] = [
-    ...vsrc.map((e, k) => ({ ref: e.ref, amps: vi(e.node) ? -(x[nNodes + k]) : 0 })),
+    ...vsrc.map((e, k) => ({ ref: e.ref, amps: (vi(e.a) || (e.b ? vi(e.b) : 0)) ? -(x[nNodes + k]) : 0 })),
     ...isrc.map((e) => ({ ref: e.ref, amps: e.amps })),
   ].sort((a, b) => a.ref.localeCompare(b.ref, undefined, { numeric: true }));
 
@@ -472,6 +554,380 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
   }
 
   return { ok: true, nodes, sources, devices, warnings };
+}
+
+// ── Transient (P10b, plan §4.2/§4.4 foundation) ─────────────────────────────
+// Time-stepping MNA with backward-Euler companion models (dt default 20 µs):
+//   capacitor  G = C/Δt, J = G·V_prev   (uncharged at t = 0 — documented default)
+//   inductor   G = Δt/L, J = I_prev
+// Sources gain waveforms: 'dc' (plain "5V") and 'sine Vpk freq' ("sine 2.5 60");
+// resistors/diodes/switches keep their DC models, junctions re-linearised each
+// step. Samples are recorded on a bounded stride for the UI; the numeric truth
+// is every step. Pure + deterministic — no clocks, no randomness.
+export interface TransientOpts { stop: number; dt: number; }          // seconds
+export interface TransientSample { t: number; v: Record<string, number>; }
+
+export type TransientResult =
+  | { ok: true; samples: TransientSample[]; netNames: string[]; warnings: string[]; dt: number; stop: number }
+  | { ok: false; kind: 'empty' | 'unsupported' | 'no-ground' | 'singular' | 'no-converge' | 'bad-opts'; reason: string; parts?: string[] };
+
+/** Source waveform from a value string: '5V' → dc 5, 'sine 2.5 60' /
+    'sine(2.5, 60)' / 'SINE 5 50Hz' → sine. Anything else → null (named). */
+export function parseWaveform(value: string | undefined | null):
+  { kind: 'dc'; volts: number } | { kind: 'sine'; vpk: number; freq: number } | null {
+  const s = String(value || '').trim();
+  const m = s.match(/^sine?\s*\(?\s*([+-]?\d+(?:\.\d+)?)\s*[,;\s]\s*([+-]?\d+(?:\.\d+)?)\s*(?:hz)?\s*\)?$/i);
+  if (m) return { kind: 'sine', vpk: parseFloat(m[1]), freq: parseFloat(m[2]) };
+  const v = parseVolts(s);
+  return v !== null ? { kind: 'dc', volts: v } : null;
+}
+
+export function solveTransient(design: Design | undefined, refs: Map<string, string>, opts: TransientOpts): TransientResult {
+  const { stop, dt } = opts;
+  if (!Number.isFinite(stop) || !Number.isFinite(dt) || stop <= 0 || dt <= 0 || dt > stop) {
+    return { ok: false, kind: 'bad-opts', reason: 'Transient needs a positive stop time and a step no longer than it.' };
+  }
+  const comps = Array.isArray(design?.components) ? design!.components!.filter(Boolean) : [];
+  const nets = Array.isArray(design?.nets) ? design!.nets!.filter(Boolean) : [];
+  if (!comps.length) return { ok: false, kind: 'empty', reason: 'The board has no components — nothing to solve.' };
+  const refOf = (id: string): string => refs.get(id) || comps.find((c) => c.id === id)?.name || id;
+  const netName = new Map(nets.map((n) => [n.id, n.name || n.id]));
+
+  const memberOf = new Map<string, Set<string>>();
+  const pinsOf = new Map<string, Array<{ net: string; pin: string }>>();
+  for (const n of nets) for (const cn of Array.isArray(n.connections) ? n.connections : []) {
+    if (!cn || !cn.componentId) continue;
+    if (!memberOf.has(cn.componentId)) memberOf.set(cn.componentId, new Set());
+    memberOf.get(cn.componentId)!.add(n.id);
+    if (!pinsOf.has(cn.componentId)) pinsOf.set(cn.componentId, []);
+    pinsOf.get(cn.componentId)!.push({ net: n.id, pin: String(cn.pinId || '') });
+  }
+
+  // classify — same honesty contract as DC: no solvable model → named block
+  const unsupported: string[] = [];
+  const roles = comps.map((c) => ({ c, role: roleOf(c) }));
+  for (const { c, role } of roles) if (role === 'unsupported') {
+    const ref = refOf(c.id);
+    unsupported.push(`${ref}${c.name && c.name !== ref ? ` · ${c.name}` : ''} (${c.type || 'generic'})`);
+  }
+  if (unsupported.length) {
+    return {
+      ok: false, kind: 'unsupported',
+      reason: `These parts have no DC behaviour yet, so the solver can't invent numbers: ${unsupported.join(', ')}. Remove them or wait for behavioural models.`,
+      parts: unsupported,
+    };
+  }
+
+  const grounded = new Set<string>();
+  for (const { c, role } of roles) if (role === 'ground') for (const nid of memberOf.get(c.id) || []) grounded.add(nid);
+
+  const warnings: string[] = [];
+  interface ResElem { a: string; b: string; g: number; }
+  interface CapElem { a: string; b: string; c: number; ref: string; }
+  interface IndElem { a: string; b: string; l: number; ref: string; }
+  interface VsrcElem { a: string; b: string | null; wave: { kind: 'dc'; volts: number } | { kind: 'sine'; vpk: number; freq: number }; ref: string; }
+  interface IsrcElem { node: string; amps: number; ref: string; }
+  interface DioElem { a: string; b: string; p: DioParams; ref: string; }
+  const res: ResElem[] = [];
+  const caps: CapElem[] = [];
+  const inds: IndElem[] = [];
+  const vsrc: VsrcElem[] = [];
+  const isrc: IsrcElem[] = [];
+  const dio: DioElem[] = [];
+  const openSw: string[] = [];
+
+  for (const { c, role } of roles) {
+    const ref = refOf(c.id);
+    const ids = [...(memberOf.get(c.id) || [])];
+    if (role === 'ground') continue;
+    if (role === 'supply') {
+      // Same rail/floating split as DC; transient accepts sine waveforms too.
+      const wave = parseWaveform(c.value) ?? parseWaveform(c.name);
+      if (!wave) return { ok: false, kind: 'unsupported', reason: `${ref} has no readable voltage or waveform (value "${c.value || c.name}") — set a value like "5V" or "sine 2.5 60".`, parts: [ref] };
+      if (ids.length === 1) { vsrc.push({ a: ids[0], b: null, wave, ref }); continue; }
+      if (ids.length === 2 && ids[0] !== ids[1]) { vsrc.push({ a: ids[0], b: ids[1], wave, ref }); continue; }
+      warnings.push(`${ref} touches ${ids.length || 'no'} nets — a supply needs one connected pin (rail) or two (floating source)`);
+      continue;
+    }
+    if (role === 'current') {
+      if (ids.length !== 1) { warnings.push(`${ref} touches ${ids.length || 'no'} nets — a current source needs exactly one connected pin`); continue; }
+      const amps = parseValue(c.value);
+      if (!Number.isFinite(amps) || amps === 0) return { ok: false, kind: 'unsupported', reason: `${ref} has no readable current (value "${c.value}") — set a value like "20mA".`, parts: [ref] };
+      if (amps !== 0) isrc.push({ node: ids[0], amps, ref });   // DC-valued in transient (documented)
+      continue;
+    }
+    if (role === 'capacitor') {
+      const farads = parseValue(c.value);
+      if (!Number.isFinite(farads) || farads <= 0) {
+        return { ok: false, kind: 'unsupported', reason: `${ref} has no readable capacitance (value "${c.value || '—'}") — set a value like "10µF".`, parts: [ref] };
+      }
+      if (ids.length !== 2) { warnings.push(`${ref} touches ${ids.length || 'no'} net${ids.length === 1 ? '' : 's'} (needs 2 connected pins) — ignored`); continue; }
+      caps.push({ a: ids[0], b: ids[1], c: farads, ref });
+      continue;
+    }
+    if (role === 'inductor') {
+      const henries = parseValue(c.value);
+      if (!Number.isFinite(henries) || henries <= 0) {
+        return { ok: false, kind: 'unsupported', reason: `${ref} has no readable inductance (value "${c.value || '—'}") — set a value like "10mH".`, parts: [ref] };
+      }
+      if (ids.length !== 2) { warnings.push(`${ref} touches ${ids.length || 'no'} net${ids.length === 1 ? '' : 's'} (needs 2 connected pins) — ignored`); continue; }
+      inds.push({ a: ids[0], b: ids[1], l: henries, ref });
+      continue;
+    }
+    if (role === 'led' || role === 'diode') {
+      const { p, note } = dioParams(role, c.value, c.name);
+      if (note) warnings.push(`${ref}: ${note}`);
+      const cs = pinsOf.get(c.id) || [];
+      const pick = (re: RegExp) => cs.find((x) => re.test(x.pin))?.net;
+      let A2 = pick(/anode|^a$|^pin1$/i);
+      let K2 = pick(/cathode|^k$|^pin2$/i);
+      if (!A2 || !K2 || A2 === K2) {
+        const uniq = [...new Set(ids)];
+        if (uniq.length === 2) {
+          A2 = uniq[0]; K2 = uniq[1];
+          warnings.push(`${ref} pins don't label anode/cathode (${cs.map((x) => x.pin || '?').join(', ') || 'unlabelled'}) — orientation assumed from wiring order`);
+        }
+      }
+      if (A2 && K2 && A2 !== K2) dio.push({ a: A2, b: K2, p, ref });
+      else warnings.push(`${ref} touches ${ids.length || 'no'} net${ids.length === 1 ? '' : 's'} (needs anode + cathode on two different nets) — ignored`);
+      continue;
+    }
+    if (role === 'switch') {
+      const label = c.name || ref;
+      if (/closed|\bon\b|pressed/.test(String(c.value || '').toLowerCase())) {
+        if (ids.length === 2 && ids[0] !== ids[1]) res.push({ a: ids[0], b: ids[1], g: 1 / LOW_OHM });
+        else warnings.push(`${label} touches ${ids.length || 'no'} net${ids.length === 1 ? '' : 's'} (needs 2 connected pins) — ignored`);
+      } else {
+        warnings.push(`${label} is open at rest — its branch carries nothing in this result`);
+        openSw.push(label);
+      }
+      continue;
+    }
+    // resistor
+    const ohm = parseValue(c.value);
+    if (!Number.isFinite(ohm)) {
+      return { ok: false, kind: 'unsupported', reason: `${ref} has no readable resistance (value "${c.value || '—'}") — set a value like "10k".`, parts: [ref] };
+    }
+    if (ids.length !== 2) { warnings.push(`${ref} touches ${ids.length || 'no'} net${ids.length === 1 ? '' : 's'} (needs 2 connected pins) — ignored`); continue; }
+    if (ohm <= 0) {
+      warnings.push(`${ref} (${c.value || '0'}Ω) models as a ${LOW_OHM}Ω jumper`);
+      res.push({ a: ids[0], b: ids[1], g: 1 / LOW_OHM });
+      continue;
+    }
+    res.push({ a: ids[0], b: ids[1], g: 1 / ohm });
+  }
+
+  const inPlay = new Set<string>();
+  for (const e of res) { inPlay.add(e.a); inPlay.add(e.b); }
+  for (const e of caps) { inPlay.add(e.a); inPlay.add(e.b); }
+  for (const e of inds) { inPlay.add(e.a); inPlay.add(e.b); }
+  for (const e of vsrc) { inPlay.add(e.a); if (e.b) inPlay.add(e.b); }
+  for (const e of isrc) inPlay.add(e.node);
+  for (const e of dio) { inPlay.add(e.a); inPlay.add(e.b); }
+  if (!inPlay.size) return { ok: false, kind: 'empty', reason: 'Nothing drives the board — there is no supply or current path to solve.' };
+  if (!grounded.size) return { ok: false, kind: 'no-ground', reason: 'No ground on the board — the solver needs a 0 V reference (place GND and wire it into the circuit).' };
+
+  // deterministic node indexing (ground nets fold into node 0)
+  const ordered = [...inPlay].sort((a, b) => (netName.get(a) || a).localeCompare(netName.get(b) || b, undefined, { numeric: true }));
+  const idx = new Map<string, number>([['__gnd__', 0]]);
+  let cursor = 1;
+  for (const id of ordered) if (!grounded.has(id)) idx.set(id, cursor++);
+  const nNodes = cursor - 1;
+  const size = nNodes + vsrc.length;
+  const vi = (id: string) => (grounded.has(id) ? 0 : idx.get(id)!);
+
+  const vPrev = new Float64Array(nNodes);        // node volts, uncharged at t=0
+  const iPrev = new Float64Array(inds.length);   // inductor currents, 0 at t=0
+
+  const steps = Math.max(1, Math.round(stop / dt));
+  const stride = Math.max(1, Math.floor(steps / 60));
+  const samples: TransientSample[] = [];
+  // Step k integrates t_k → t_(k+1); the source is evaluated at the NEW time
+  // (backward Euler is implicit) and the sample carries that time. Samples run
+  // dt → stop on a bounded stride; the numeric truth is every step.
+  for (let k = 0; k < steps; k++) {
+    const t = (k + 1) * dt;
+    // One step's assembly: linear stamps + junction companions at their
+    // estimates. `gmin` is the aid conductance on every non-grounded node
+    // (1e-12 in the real circuit; raised by the fallback ladder); `srcScale`
+    // ramps the sources for source stepping.
+    const assemble = (vd: number[], gmin: number, srcScale: number): Row[] => {
+      const rows: Row[] = Array.from({ length: size }, () => ({ n: size, a: new Float64Array(size), b: 0 }));
+      for (const e of res) {
+        const A = vi(e.a), B = vi(e.b);
+        if (A === B) continue;
+        if (A) { rows[A - 1].a[A - 1] += e.g; if (B) rows[A - 1].a[B - 1] -= e.g; }
+        if (B) { rows[B - 1].a[B - 1] += e.g; if (A) rows[B - 1].a[A - 1] -= e.g; }
+      }
+      for (const e of caps) {
+        const A = vi(e.a), B = vi(e.b);
+        if (A === B) continue;
+        const g = e.c / dt;                              // backward-Euler companion
+        const jp = g * ((A ? vPrev[A - 1] : 0) - (B ? vPrev[B - 1] : 0));
+        if (A) { rows[A - 1].a[A - 1] += g; if (B) rows[A - 1].a[B - 1] -= e.c / dt; rows[A - 1].b += jp; }
+        if (B) { rows[B - 1].a[B - 1] += g; if (A) rows[B - 1].a[A - 1] -= e.c / dt; rows[B - 1].b -= jp; }
+      }
+      inds.forEach((e, i) => {
+        const A = vi(e.a), B = vi(e.b);
+        if (A === B) return;
+        const g = dt / e.l;                              // backward-Euler companion
+        if (A) { rows[A - 1].a[A - 1] += g; if (B) rows[A - 1].a[B - 1] -= g; rows[A - 1].b -= iPrev[i]; }
+        if (B) { rows[B - 1].a[B - 1] += g; if (A) rows[B - 1].a[A - 1] -= g; rows[B - 1].b += iPrev[i]; }
+      });
+      dio.forEach((d, i) => {
+        const A = vi(d.a), B = vi(d.b);
+        if (A === B) return;
+        const v = Math.max(-LED_VR, vd[i]);            // deep reverse is just "off"
+        const gd = Math.min(d.p.is * Math.exp(Math.min(v / (d.p.n * VT), EXP_CAP)) / (d.p.n * VT) + gmin, 1e9);
+        const ieq = dioCurrent(d.p, v) - gd * v;       // companion current source
+        const ra = A ? rows[A - 1] : null, rb = B ? rows[B - 1] : null;
+        if (ra) { ra.a[A - 1] += gd; if (B) ra.a[B - 1] -= gd; ra.b -= ieq; }
+        if (rb) { rb.a[B - 1] += gd; if (A) rb.a[A - 1] -= gd; rb.b += ieq; }
+      });
+      for (let i = 1; i <= nNodes; i++) rows[i - 1].a[i - 1] += gmin;   // plan §4.2 gmin (an aid)
+      vsrc.forEach((e, sI) => {
+        const row = rows[nNodes + sI];
+        const A = vi(e.a), B = e.b ? vi(e.b) : 0;
+        const val = (e.wave.kind === 'dc' ? e.wave.volts : e.wave.vpk * Math.sin(2 * Math.PI * e.wave.freq * t)) * srcScale;
+        if (!A && !B) { if (Math.abs(val) >= 1e-12) row.b = val; else row.a[nNodes + sI] = 1; return; }
+        row.b = val;                           // branch equation: V_A − V_B = val(t)
+        if (A) { row.a[A - 1] += 1; rows[A - 1].a[nNodes + sI] += 1; }
+        if (B) { row.a[B - 1] -= 1; rows[B - 1].a[nNodes + sI] -= 1; }
+      });
+      isrc.forEach((e) => {
+        const node = vi(e.node);
+        if (!node) return;
+        rows[node - 1].b += e.amps;
+      });
+      return rows;
+    };
+
+    // TRUE-equation KCL residual at the actual node voltages — the same
+    // separation of converged vs falsely-stable as the DC solve. The C/L
+    // companions are exact per step; the junction exponential is the truth.
+    const kclOk = (x: Float64Array, gmin: number): boolean => {
+      const sum = new Float64Array(nNodes);
+      let maxI = 0;
+      const add = (n: number, i: number) => { if (n) sum[n - 1] += i; maxI = Math.max(maxI, Math.abs(i)); };
+      for (const e of res) {
+        const A = vi(e.a), B = vi(e.b);
+        if (A === B) continue;
+        const i = e.g * ((A ? x[A - 1] : 0) - (B ? x[B - 1] : 0));
+        add(A, i); add(B, -i);
+      }
+      for (const e of caps) {
+        const A = vi(e.a), B = vi(e.b);
+        if (A === B) continue;
+        const i = (e.c / dt) * (((A ? x[A - 1] : 0) - (B ? x[B - 1] : 0)) - ((A ? vPrev[A - 1] : 0) - (B ? vPrev[B - 1] : 0)));
+        add(A, i); add(B, -i);
+      }
+      inds.forEach((e, i2) => {
+        const A = vi(e.a), B = vi(e.b);
+        if (A === B) return;
+        add(A, iPrev[i2] + (dt / e.l) * ((A ? x[A - 1] : 0) - (B ? x[B - 1] : 0)));
+        add(B, -(iPrev[i2] + (dt / e.l) * ((A ? x[A - 1] : 0) - (B ? x[B - 1] : 0))));
+      });
+      for (const e of dio) {
+        const A = vi(e.a), B = vi(e.b);
+        if (A === B) continue;
+        const v = (A ? x[A - 1] : 0) - (B ? x[B - 1] : 0);
+        const i = dioCurrentClamped(e.p, v);
+        add(A, i); add(B, -i);
+      }
+      for (const e of isrc) add(vi(e.node), -e.amps);
+      vsrc.forEach((e, sI) => {
+        add(vi(e.a), x[nNodes + sI]);
+        if (e.b) add(vi(e.b), -x[nNodes + sI]);
+      });
+      for (let i = 1; i <= nNodes; i++) add(i, gmin * x[i - 1]);
+      return [...sum].every((s) => Math.abs(s) < 1e-9 + 1e-3 * maxI);
+    };
+
+    // Newton–Raphson for one step. Convergence is declared only when ALL of:
+    //   · the limiter did NOT fire this iteration (noncon === false),
+    //   · node voltages stopped moving (< 1e-6 vs the previous iterate),
+    //   · the TRUE-equation KCL residual is below 1e-9 + 1e-3·max|I|.
+    const newton = (vd0: number[], gmin: number, srcScale: number): { xi: Float64Array | null; settled: boolean } => {
+      const vdEst = [...vd0];
+      let xi: Float64Array | null = null;
+      let settled = false;
+      for (let it = 0; it < 50 && !settled; it++) {
+        let noncon = false;
+        const prev = xi;
+        xi = elim(assemble(vdEst, gmin, srcScale));
+        if (!xi) return { xi: null, settled: false };
+        dio.forEach((d, i) => {
+          const A = vi(d.a), B = vi(d.b);
+          if (A === B) return;
+          const vdNew = (A ? xi![A - 1] : 0) - (B ? xi![B - 1] : 0);
+          const vcrit = d.p.n * VT * Math.log((d.p.n * VT) / (Math.SQRT2 * d.p.is));
+          const { v, limited } = pnjLimit(vdNew, vdEst[i], d.p.n * VT, vcrit);
+          if (limited) noncon = true;
+          vdEst[i] = v;
+        });
+        const vStable = prev ? xi!.every((v, i) => Math.abs(v - prev[i]) < 1e-6) : false;
+        if (!noncon && vStable && kclOk(xi!, gmin)) settled = true;
+      }
+      return { xi, settled };
+    };
+    const vdFromX = (x: Float64Array | null): number[] => dio.map((d) => {
+      const A = vi(d.a), B = vi(d.b);
+      return (A ? x![A - 1] : 0) - (B ? x![B - 1] : 0);
+    });
+
+    // Warm start: each junction's bias from the previous converged NODE
+    // voltages — a physically valid value. Limiter state never crosses steps.
+    let r = newton(dio.map((d) => {
+      const A = vi(d.a), B = vi(d.b);
+      return Math.max(-LED_VR, (A ? vPrev[A - 1] : 0) - (B ? vPrev[B - 1] : 0));
+    }), GMIN, 1);
+    if (!r.settled) {
+      // gmin stepping (the aid, plan §4.2): 1e-2 → 1e-12 in decades, each
+      // solution the next start; the ladder ends at the real circuit's gmin.
+      for (const g of [1e-2, 1e-4, 1e-6, 1e-8, 1e-10, 1e-12]) {
+        r = newton(vdFromX(r.xi), g, 1);
+      }
+    }
+    if (!r.settled) {
+      // source stepping: ramp the sources 0 → 100 %, carrying each solution.
+      for (const scale of [0.1, 0.25, 0.5, 0.75, 1]) {
+        r = newton(vdFromX(r.xi), GMIN, scale);
+      }
+    }
+    const xi = r.xi;
+    if (!xi) {
+      const open = openSw.length
+        ? ` ${openSw.join(' and ')} ${openSw.length === 1 ? 'is' : 'are'} open at rest, so nodes beyond ${openSw.length === 1 ? 'it' : 'them'} float.`
+        : '';
+      return { ok: false, kind: 'singular', reason: `The circuit does not solve: a node floats without a path to ground, or two sources fight over one net.${open} Check the wiring, then re-run.` };
+    }
+    if (!r.settled) {
+      return {
+        ok: false, kind: 'no-converge',
+        reason: `The nonlinear solve did not settle in 50 steps${dio.length ? ` (${dio.map((d) => d.ref).join(', ')})` : ''} — check for impossible loops (a junction driven past both rails), then re-run.`,
+      };
+    }
+
+    // commit the step: node volts + inductor currents
+    for (let i = 0; i < nNodes; i++) vPrev[i] = xi[i];
+    inds.forEach((e, i) => {
+      const A = vi(e.a), B = vi(e.b);
+      if (A === B) return;
+      iPrev[i] = iPrev[i] + (dt / e.l) * ((A ? xi![A - 1] : 0) - (B ? xi![B - 1] : 0));
+    });
+
+    if ((k + 1) % stride === 0 || k + 1 === steps) {
+      const v: Record<string, number> = {};
+      for (const id of ordered) if (!grounded.has(id)) v[netName.get(id) || id] = xi[idx.get(id)! - 1];
+      samples.push({ t, v });
+    }
+  }
+
+  return {
+    ok: true, samples,
+    netNames: ordered.filter((id) => !grounded.has(id)).map((id) => netName.get(id) || id),
+    warnings, dt, stop,
+  };
 }
 
 // ── display formatting (kept here so dialog + tests agree) ─────────────────

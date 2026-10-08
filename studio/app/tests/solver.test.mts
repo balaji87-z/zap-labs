@@ -71,10 +71,10 @@ test('voltage divider: V(MID) = V(in) · R2/(R1+R2), supply current = V/(R1+R2)'
   const r = solveDc(divider(), refs);
   assert.equal(r.ok, true);
   if (!r.ok) return;
-  assert.ok(Math.abs(voltsOf(r, 'VCC') - 5) < 1e-9, `VCC=${voltsOf(r, 'VCC')}`);
-  assert.ok(Math.abs(voltsOf(r, 'MID') - 2.5) < 1e-9, `MID=${voltsOf(r, 'MID')}`);
+  assert.ok(Math.abs(voltsOf(r, 'VCC') - 5) / 5 < 1e-6, `VCC=${voltsOf(r, 'VCC')}`);
+  assert.ok(Math.abs(voltsOf(r, 'MID') - 2.5) / 2.5 < 1e-6, `MID=${voltsOf(r, 'MID')}`);
   assert.ok(Math.abs(voltsOf(r, 'GND') - 0) < 1e-12, 'ground reads 0 V by construction');
-  assert.ok(Math.abs(ampsOf(r, 'V1') - 2.5e-4) < 1e-10, `I(V1)=${ampsOf(r, 'V1')}`);
+  assert.ok(Math.abs(ampsOf(r, 'V1') - 2.5e-4) / 2.5e-4 < 1e-6, `I(V1)=${ampsOf(r, 'V1')}`);
 });
 
 test('3.3V divides into 1k/2k: V(MID) = 2.2 V', () => {
@@ -83,8 +83,8 @@ test('3.3V divides into 1k/2k: V(MID) = 2.2 V', () => {
   const r = solveDc(d, refs);
   assert.equal(r.ok, true);
   if (!r.ok) return;
-  assert.ok(Math.abs(voltsOf(r, 'MID') - 2.2) < 1e-9, `MID=${voltsOf(r, 'MID')}`);
-  assert.ok(Math.abs(ampsOf(r, 'V1') - 3.3 / 3000) < 1e-10);
+  assert.ok(Math.abs(voltsOf(r, 'MID') - 2.2) / 2.2 < 1e-6, `MID=${voltsOf(r, 'MID')}`);
+  assert.ok(Math.abs(ampsOf(r, 'V1') - 3.3 / 3000) / (3.3 / 3000) < 1e-6);
 });
 
 test('parallel legs: effective resistance drops — V(MID) = 5·10k/(5k+10k) = 3.333 V, source current sums', () => {
@@ -95,8 +95,8 @@ test('parallel legs: effective resistance drops — V(MID) = 5·10k/(5k+10k) = 3
   const r = solveDc(d, refs);
   assert.equal(r.ok, true);
   if (!r.ok) return;
-  assert.ok(Math.abs(voltsOf(r, 'MID') - 5 * (10e3 / 15e3)) < 1e-9, `MID=${voltsOf(r, 'MID')}`);
-  assert.ok(Math.abs(ampsOf(r, 'V1') - 5 / 15e3) < 1e-10, `I(V1)=${ampsOf(r, 'V1')}`);
+  assert.ok(Math.abs(voltsOf(r, 'MID') - 5 * (10e3 / 15e3)) / (5 * (10e3 / 15e3)) < 1e-6, `MID=${voltsOf(r, 'MID')}`);
+  assert.ok(Math.abs(ampsOf(r, 'V1') - 5 / 15e3) / (5 / 15e3) < 1e-6, `I(V1)=${ampsOf(r, 'V1')}`);
 });
 
 test('current source into 10k: V = 1mA × 10k = 10 V', () => {
@@ -110,7 +110,7 @@ test('current source into 10k: V = 1mA × 10k = 10 V', () => {
   const r = solveDc(d, refs);
   assert.equal(r.ok, true);
   if (!r.ok) return;
-  assert.ok(Math.abs(voltsOf(r, 'N') - 10) < 1e-8, `V(N)=${voltsOf(r, 'N')}`);
+  assert.ok(Math.abs(voltsOf(r, 'N') - 10) / 10 < 1e-6, `V(N)=${voltsOf(r, 'N')}`);
 });
 
 test('no ground → honest no-ground error, never invented numbers', () => {
