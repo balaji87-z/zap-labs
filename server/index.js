@@ -2674,6 +2674,10 @@ app.use('/api/studio/track', createTrackRouter());
 // The studio alias rides the DEDICATED project when configured (transition
 // fallback: STUDIO_DB already points at the shared project otherwise).
 app.use('/api/studio/public', require('./studio-public')(STUDIO_DB).router);
+// P12 §6/§14: server-side AVR compile service (locked decision #8) — before
+// the /api/studio alias for the same ordering reason; body cap stays the
+// global 64 kb (the route's own source cap is 16 KB).
+app.use('/api/studio/compile', require('./studio-compile')({ resolveUserId: studioAuth.resolveStudioUserId }));
 app.use('/api/studio', hardwareRoutes(studioAuth.resolveStudioUserId, STUDIO_DB));
 
 // Lab proxy: routes browser requests through the platform to lab containers.

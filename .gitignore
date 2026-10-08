@@ -32,3 +32,8 @@ Thumbs.db
 # Claude Code harness (local tooling / personal settings, not project source)
 .claude/
 !studio/app/dist/
+
+# vendored AVR compile toolchain (P12 §14 — fetched by scripts/studio-p12-vendor-avr.sh, 238 MB)
+vendor/avr/
+vendor/arduino-core/
+vendor/avr-objcache/
