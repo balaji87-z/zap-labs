@@ -135,7 +135,7 @@ export function roleOf(c: Pick<CComp, 'type' | 'name'>): PartRole {
   if (t === 'capacitor' || t === 'capacitance') return 'capacitor';
   if (t === 'inductor' || t === 'inductance' || t === 'coil') return 'inductor';
   if (t === 'led') return 'led';
-  if (t === 'diode' || /diode|zener|rectifier|schottky/.test(n)) return 'diode';
+  if (t === 'diode' || /diode|zener|rectifier|schottky|\b1n\d{4}\b/i.test(n)) return 'diode';
   if (t === 'button' || t === 'switch' || /button|switch/.test(n)) return 'switch';
   return 'unsupported';
 }
@@ -218,7 +218,10 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
   // 1 ▸ classify; anything without DC behaviour blocks with its named refs
   const unsupported: string[] = [];
   const roles = comps.map((c) => ({ c, role: roleOf(c) }));
-  for (const { c, role } of roles) if (role === 'unsupported') unsupported.push(`${refOf(c.id)} (${c.type || 'generic'})`);
+  for (const { c, role } of roles) if (role === 'unsupported') {
+    const ref = refOf(c.id);
+    unsupported.push(`${ref}${c.name && c.name !== ref ? ` · ${c.name}` : ''} (${c.type || 'generic'})`);
+  }
   if (unsupported.length) {
     return {
       ok: false, kind: 'unsupported',
@@ -281,12 +284,15 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
       continue;
     }
     if (role === 'switch') {
+      // Switches speak the part's NAME in their notes ("Start Button") — that
+      // is the label the user sees on the canvas, while refs stay in tables.
+      const label = c.name || ref;
       if (/closed|\bon\b|pressed/.test(String(c.value || '').toLowerCase())) {
         if (ids.length === 2 && ids[0] !== ids[1]) res.push({ a: ids[0], b: ids[1], g: 1 / LOW_OHM });
-        else warnings.push(`${ref} touches ${ids.length || 'no'} net${ids.length === 1 ? '' : 's'} (needs 2 connected pins) — ignored`);
+        else warnings.push(`${label} touches ${ids.length || 'no'} net${ids.length === 1 ? '' : 's'} (needs 2 connected pins) — ignored`);
       } else {
-        warnings.push(`${ref} is open at rest — its branch carries nothing in this result`);
-        openSw.push(ref);
+        warnings.push(`${label} is open at rest — its branch carries nothing in this result`);
+        openSw.push(label);
       }
       continue;
     }
@@ -320,6 +326,33 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
     return { ok: false, kind: 'no-ground', reason: 'No ground on the board — the solver needs a 0 V reference (place GND and wire it into the circuit).' };
   }
 
+  // Structural check MNA alone can't express honestly: a source with NO
+  // conductance path to any grounded net drives nothing. When the gap is an
+  // open switch we say so by name instead of reading a misleading railed node.
+  const reachableGround = new Set<string>(grounded);
+  const edges: Array<[string, string]> = [
+    ...res.map((e) => [e.a, e.b] as [string, string]),
+    ...dio.map((d) => [d.a, d.b] as [string, string]),
+  ];
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [a, b] of edges) {
+      const ra = reachableGround.has(a), rb = reachableGround.has(b);
+      if (ra && !rb) { reachableGround.add(b); grew = true; }
+      else if (rb && !ra) { reachableGround.add(a); grew = true; }
+    }
+  }
+  const drivenOk = (n: string) => grounded.has(n) || reachableGround.has(n);
+  const openNote = (sw: string[]) => sw.length
+    ? ` ${sw.join(' and ')} ${sw.length === 1 ? 'is' : 'are'} open at rest, so nodes beyond ${sw.length === 1 ? 'it' : 'them'} float.`
+    : '';
+  if (vsrc.length + isrc.length > 0 && !vsrc.some((s) => drivenOk(s.node)) && !isrc.some((s) => drivenOk(s.node))) {
+    return {
+      ok: false, kind: 'singular',
+      reason: `The circuit does not solve: every supply is cut off from ground.${openNote(openSw)} Check the wiring, then re-run.`,
+    };
+  }
   // 4 ▸ deterministic node indexing (ground nets fold into node 0)
   const ordered = [...inPlay].sort((a, b) => (netName.get(a) || a).localeCompare(netName.get(b) || b, undefined, { numeric: true }));
   const idx = new Map<string, number>([['__gnd__', 0]]);

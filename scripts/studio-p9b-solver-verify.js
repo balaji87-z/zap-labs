@@ -2,10 +2,11 @@
 // section in the Simulation dialog solves the DC operating point with the
 // pure MNA solver (canvas/solver.ts): a 5V/10k/10k divider must read V(MID)
 // within 1 % of 2.500 V with the supply current consistent; the honest
-// failure lines hold too — unsupported parts block with their refs named,
-// a groundless board reports "no ground", AC/Transient stay disabled with a
-// reason, and zero warnings are fabricated on a clean circuit. Harness
-// boards are prefix-scoped and always deleted.
+// failure lines hold too — a groundless board reports "no ground", parts
+// without DC behaviour (potentiometer wiper, ICs…) block with their names,
+// and zero warnings are fabricated on a clean circuit. Since P10a LEDs solve
+// through the Shockley junction (the led board asserts a real device row).
+// Harness boards are prefix-scoped and always deleted.
 const http = require('http');
 const { chromium } = require('/var/labsstorage/home/Kavinharish/zap-labs/node_modules/playwright');
 
@@ -59,22 +60,30 @@ const divider = {
   };
   const dividerId = await mk(`${PREFIX} divider`, divider);
   ok(!!dividerId, `divider board created (${(dividerId || '').slice(0, 8)}…)`);
+  // P10a: LEDs SOLVE now (Shockley junction) — the led board asserts a real
+  // device row; a potentiometer (wiper position unknown) stays the honest
+  // unsupported blocker.
   const ledLed = { id: 'led1', type: 'led', name: 'LED', value: 'red', x: 260, y: 160 };
-  const unsupportedId = await mk(`${PREFIX} with-led`, {
+  const ledId = await mk(`${PREFIX} with-led`, {
     ...divider,
     components: [...divider.components, ledLed],
     nets: [...divider.nets.slice(0, 2).map((n, i) => i === 1 ? { ...n, connections: [...n.connections, { componentId: 'led1', pinId: 'Anode' }] } : n),
       { id: 'ledk', name: 'LED_K', connections: [{ componentId: 'led1', pinId: 'Cathode' }, { componentId: 'g1', pinId: 'GND' }] }],
   });
-  // NOTE: g1 now lacks a GND-net connection in the led board is NOT desired —
-  // the board keeps a real ground; only the LED is unsupported.
+  const potPart = { id: 'pot1', type: 'generic', name: 'Potentiometer', value: '10kΩ', x: 260, y: 160 };
+  const unsupportedId = await mk(`${PREFIX} with-pot`, {
+    ...divider,
+    components: [...divider.components, potPart],
+    nets: [...divider.nets.slice(0, 2).map((n, i) => i === 1 ? { ...n, connections: [...n.connections, { componentId: 'pot1', pinId: 'Pin1' }] } : n),
+      { id: 'potw', name: 'POT_W', connections: [{ componentId: 'pot1', pinId: 'Wiper' }, { componentId: 'g1', pinId: 'GND' }] }],
+  });
   const noGroundId = await mk(`${PREFIX} no-ground`, {
     ...divider,
     components: divider.components.filter((c) => c.id !== 'g1'),
     nets: divider.nets.map((n) => ({ ...n, connections: n.connections.filter((c) => c.componentId !== 'g1') })),
   });
-  ok(!!unsupportedId && !!noGroundId, 'unsupported + no-ground boards created');
-  if (!dividerId || !unsupportedId || !noGroundId) process.exit(1);
+  ok(!!ledId && !!unsupportedId && !!noGroundId, 'led + unsupported + no-ground boards created');
+  if (!dividerId || !ledId || !unsupportedId || !noGroundId) process.exit(1);
 
   const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP studio.zaplabs.me 127.0.0.1, MAP zaplabs.me 127.0.0.1', '--no-sandbox'] });
   const ctx = await browser.newContext();
@@ -122,13 +131,23 @@ const divider = {
       'analysis AC → Run replaced by a "ships later" chip (no fake run)');
     ok(await page.locator('.sim-results').count() === 0, 'stale DC results hide when the analysis is not DC');
 
-    /* ── unsupported parts block with names — never an invented number ──── */
+    /* ── P10a: the LED solves — a real device row, never a fake number ──── */
+    await page.keyboard.press('Escape');
+    await openSim(ledId);
+    await page.click('.sim-run-dc');
+    await page.waitForSelector('.sim-results table', { timeout: 8000 });
+    const ledText = await page.locator('.sim-results').innerText();
+    ok(/D1/.test(ledText) && /no DC behaviour/i.test(ledText) === false,
+      'LED solves: results carry a D1 device row');
+    ok(/µA|mA/.test(ledText), `D1 current is a real engineering value (${(ledText.match(/[\d.]+ (?:µ|m)?A/) || ['?'])[0]})`);
+
+    /* ── still-unsupported parts block with names — never an invented number ── */
     await page.keyboard.press('Escape');
     await openSim(unsupportedId);
     await page.click('.sim-run-dc');
     await page.waitForSelector('.sim-run-err', { timeout: 8000 });
     const errText = await page.locator('.sim-run-err').innerText();
-    ok(/no DC behaviour/i.test(errText) && /D1/.test(errText), `LED blocks the solve and names it (${errText.trim().slice(0, 72)}…)`);
+    ok(/no DC behaviour/i.test(errText) && /Potentiometer/.test(errText), `potentiometer blocks the solve and names it (${errText.trim().slice(0, 72)}…)`);
     ok(await page.locator('.sim-results').count() === 0, 'no result rows when the solve is blocked');
 
     /* ── no ground → honest reference error ─────────────────────────────── */

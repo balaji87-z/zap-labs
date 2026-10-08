@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import type { Design } from '../src/canvas/model.ts';
 import { solveDc, fmtV, fmtA, dioParams, dioCurrent } from '../src/canvas/solver.ts';
 
-const refs = new Map<string, string>([['led1', 'D1'], ['d1', 'D1'], ['sw1', 'SW1']]);
+const refs = new Map<string, string>([['led1', 'D1'], ['d1', 'D1'], ['sw1', 'SW1'], ['v1', 'V1'], ['g1', 'GND']]);
 const SUPPLY5 = { id: 'v1', type: 'generic', name: '5V Supply', value: '5V', x: 0, y: 0 };
 const GND = { id: 'g1', type: 'generic', name: 'GND', x: 0, y: 0 };
 const R = (id: string, value: string) => ({ id, type: 'resistor', name: id.toUpperCase(), value, x: 0, y: 0 });
@@ -144,7 +144,9 @@ test('a button with value "closed" conducts like a jumper', () => {
   assert.equal(r.ok, true);
   if (!r.ok) return;
   assert.ok(Math.abs(ampsOf(r, 'V1') - 5e-3) / 5e-3 < 0.01, `I = ${fmtA(ampsOf(r, 'V1'))} ≈ 5 mA`);
-  assert.ok(Math.abs(voltsOf(r, 'MID') - 5) < 1e-6, 'MID railed through the closed switch');
+  // KVL: 5 mA through R1 (1 kΩ) drops the rail, so V(MID) = 5 − I·R1 ≈ 0 V —
+  // the switch bridges MID to ground; "railed" here would break 5 = I·R1 + V(MID).
+  assert.ok(Math.abs(voltsOf(r, 'MID')) < 1e-3, `V(MID)=${voltsOf(r, 'MID')} V ≈ 0 — R1 carries the full drop`);
 });
 
 test('an open switch parallel to a real path warns but does not block', () => {
