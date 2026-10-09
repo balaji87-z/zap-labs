@@ -96,7 +96,7 @@ const mixedBoard = {
     await page.waitForSelector('.view-tabs', { timeout: 20000 });
     await page.waitForFunction(() => /\d+ parts?/.test(document.querySelector('.ws-stats')?.textContent || ''), null, { timeout: 15000 }).catch(() => {});
     const tabs = await page.locator('.view-tab').allInnerTexts();
-    ok(tabs.join('|') === 'Schematic|Breadboard|PCB|3D', `the view tabs carry Breadboard (${tabs.join(' · ')})`);
+    ok(tabs.join('|').startsWith('Schematic|Breadboard|') && tabs.includes('Code'), `the view tabs carry Breadboard (${tabs.join(' · ')})`);
 
     await page.locator('.view-tab', { hasText: 'Breadboard' }).click();
     await page.waitForSelector('.bb-stage', { timeout: 15000 });

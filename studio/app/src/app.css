@@ -1268,3 +1268,19 @@ html[data-board="large"] .c-net { transition: none; }
 @media (prefers-reduced-motion: reduce) {
   .bb-led-bloom, .bb-btn-cap { animation: none !important; transition: none !important; }
 }
+
+/* ── P12b §6: the Code view (Blockly blocks + generated sketch) ───────────── */
+.code-stage { position: absolute; inset: 0; display: flex; min-height: 0; }
+.code-blocks { flex: 1 1 auto; min-width: 0; background: var(--stage-bg, #221E1B); }
+.code-rail { flex: 0 0 340px; display: flex; flex-direction: column; gap: 10px; padding: 14px; border-left: 1px solid var(--board-line, #3a332e); background: var(--zs-surface, #fff); overflow: auto; }
+.code-rail-head { display: flex; flex-direction: column; gap: 2px; }
+.code-rail-title { margin: 0; font-size: 15px; font-weight: 700; }
+.code-live-hint { font-size: 12px; color: var(--zs-ink-soft, #6B6258); }
+.code-cpp { margin: 0; padding: 12px; background: #221E1B; color: #F5F0E8; border-radius: 10px; font-size: 12.5px; line-height: 1.55; overflow: auto; max-height: 46vh; }
+.code-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.code-flash-chip { color: var(--success, #2E7D32); border-color: color-mix(in srgb, var(--success, #2E7D32) 40%, transparent); }
+.code-hint { color: var(--warning, #8A5A00); border-color: color-mix(in srgb, var(--warning, #8A5A00) 45%, transparent); }
+.code-error { margin: 0; color: var(--error, #B3261E); font-size: 12.5px; }
+.code-stderr { margin: 0; padding: 10px; background: var(--warning-bg, #FBF1DD); color: #6B4300; border-radius: 8px; font-size: 11.5px; line-height: 1.5; max-height: 30vh; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+.code-note { margin: 0; font-size: 12px; color: var(--zs-ink-soft, #6B6258); }
+.code-note .mono { font-family: var(--font-mono, ui-monospace, monospace); }

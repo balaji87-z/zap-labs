@@ -132,6 +132,7 @@ export function dioCurrentClamped(p: DioParams, v: number): number {
 export type PartRole =
   | 'ground' | 'supply' | 'resistor' | 'capacitor' | 'inductor' | 'current'
   | 'led' | 'diode' | 'switch'
+  | 'mcu'
   | 'unsupported';
 
 /** Classify a placed part. Catalog supplies land as type 'generic' + a
@@ -149,8 +150,19 @@ export function roleOf(c: Pick<CComp, 'type' | 'name'>): PartRole {
   if (t === 'led') return 'led';
   if (t === 'diode' || /diode|zener|rectifier|schottky|\b1n\d{4}\b/i.test(n)) return 'diode';
   if (t === 'button' || t === 'switch' || /button|switch/.test(n)) return 'switch';
+  // P12b §6: the MCU drives its pins from a compiled program — during Run its
+  // pin states enter as sources (pinSources). With none, its pins are Hi-Z,
+  // so the MCU stamps nothing and never blocks the solve.
+  if (['mcu', 'module', 'microcontroller'].includes(t)
+    || /arduino|esp32|esp8266|rp2040|stm32|microcontroller|\bcpu\b/i.test(n)) return 'mcu';
   return 'unsupported';
 }
+
+/** A driven MCU pin: the firmware's output becomes a voltage source on the
+    pin's net (HIGH = the board voltage, LOW = 0 V — an Uno pin is a real
+    rail when driven). */
+export interface PinSource { comp: string; pin: string; volts: number }
+export interface SolveOpts { pinSources?: PinSource[] }
 
 // ── Solve ───────────────────────────────────────────────────────────────────
 
@@ -209,7 +221,7 @@ export function elim(rows: Row[]): Float64Array | null {
   return x;
 }
 
-export function solveDc(design: Design | undefined, refs: Map<string, string>): SolveResult {
+export function solveDc(design: Design | undefined, refs: Map<string, string>, opts?: SolveOpts): SolveResult {
   const comps = Array.isArray(design?.components) ? design!.components!.filter(Boolean) : [];
   const nets = Array.isArray(design?.nets) ? design!.nets!.filter(Boolean) : [];
   if (!comps.length) return { ok: false, kind: 'empty', reason: 'The board has no components — nothing to solve.' };
@@ -247,6 +259,20 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
   const grounded = new Set<string>();
   for (const { c, role } of roles) if (role === 'ground') for (const nid of memberOf.get(c.id) || []) grounded.add(nid);
 
+  // 2b ▸ P12b §6: driven MCU pins are voltage sources on their nets — an Uno
+  // pin IS a strong 5 V (or 0 V) driver. Higher voltage drives the source.
+  const pinSrcs = [...(opts?.pinSources || [])].sort((a, b) => a.pin.localeCompare(b.pin, undefined, { numeric: true }));
+  const pinSrcEdges: Array<{ a: string; b: string | null; wave: { kind: 'dc'; volts: number }; ref: string }> = [];
+  for (const ps of pinSrcs) {
+    const hits = (pinsOf.get(ps.comp) || []).filter((x) => x.pin === ps.pin);
+    for (const h of hits) {
+      // A LOW output is a hard 0 V clamp — the chip's internal ground: the
+      // net joins the grounded set so reachability stays honest through it.
+      if (!(ps.volts > 0)) grounded.add(h.net);
+      pinSrcEdges.push({ a: h.net, b: null, wave: { kind: 'dc', volts: Math.max(0, ps.volts) }, ref: `${refOf(ps.comp)}.${ps.pin}` });
+    }
+  }
+
   // 3 ▸ build elements (with honest warnings — never silent reinterpretation)
   const warnings: string[] = [];
   interface ResElem { a: string; b: string; g: number; }
@@ -263,6 +289,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
     const ref = refOf(c.id);
     const ids = [...(memberOf.get(c.id) || [])];
     if (role === 'ground') continue;
+    if (role === 'mcu') continue;   // the MCU drives via pinSources (P12b §6)
     if (role === 'capacitor') { if (ids.length) warnings.push(`${ref} is open at DC — it shapes nothing in this result`); continue; }
     if (role === 'supply') {
       // One connected pin = node-to-ground rail; two = a FLOATING source
@@ -349,7 +376,8 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>): 
   if (!inPlay.size) {
     return { ok: false, kind: 'empty', reason: 'Nothing drives the board — there is no supply or current path to solve.' };
   }
-  if (!grounded.size) {
+  vsrc.push(...pinSrcEdges);
+  if (!grounded.size && !pinSrcEdges.length) {
     return { ok: false, kind: 'no-ground', reason: 'No ground on the board — the solver needs a 0 V reference (place GND and wire it into the circuit).' };
   }
 
@@ -665,6 +693,7 @@ export function solveTransient(design: Design | undefined, refs: Map<string, str
     const ref = refOf(c.id);
     const ids = [...(memberOf.get(c.id) || [])];
     if (role === 'ground') continue;
+    if (role === 'mcu') continue;   // P12b §6: the MCU drives via the workspace's pin sources (DC run)
     if (role === 'supply') {
       // Same rail/floating split as DC; transient accepts sine waveforms too.
       const wave = parseWaveform(c.value) ?? parseWaveform(c.name);

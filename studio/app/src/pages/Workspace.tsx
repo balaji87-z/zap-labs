@@ -26,6 +26,8 @@ import LayersPanel from '../panels/LayersPanel';
 const PcbStage = lazy(() => import('../canvas/PcbStage'));
 // P11 §3.15: the breadboard view — the bench's physical rendering.
 const BreadStage = lazy(() => import('../canvas/BreadStage'));
+// P12b §6: the Code view — Blockly blocks → C++ → the compile service.
+const CodeStage = lazy(() => import('../canvas/CodeStage'));
 const ThreeView = lazy(() => import('../canvas/ThreeView'));
 // P7d: the Design rules dialog joins the lazy chunks — it only loads when
 // someone actually opens it.
@@ -51,6 +53,7 @@ import { useSim } from '../canvas/simstore';
 import type { PartSimState, SimFault } from '../canvas/simstore';
 import { ledBrightness, resistorHeat, ledFaultText, ledFixPrompt } from '../canvas/partstate';
 import { roleOf, solveDc } from '../canvas/solver';
+import type { PinSource } from '../canvas/solver';
 import { checkKey } from '../components/ChecksPanel';
 import type { Waiver } from '../components/ChecksPanel';
 import ObjectsTree from '../panels/ObjectsTree';
@@ -93,7 +96,7 @@ export default function Workspace({ id }: { id: string }) {
   const [zoomPct, setZoomPct] = useState(100);
   const [agentPrompt, setAgentPrompt] = useState('');   // seed handed to AgentDock
   const [publishing, setPublishing] = useState(false);  // P5b gallery toggle
-  const [view, setView] = useState<'schematic' | 'bread' | 'pcb' | '3d'>('schematic');   // P7 tabs + P11 breadboard
+  const [view, setView] = useState<'schematic' | 'bread' | 'pcb' | '3d' | 'code'>('schematic');   // P7 tabs + P11 breadboard + P12b code
   const [online, setOnline] = useState(() => navigator.onLine);
   // P4d — Checks (§10.11): rows/loading live here so the top-bar counts and
   // the status-bar DRC chip can mirror the panel without prop-drilling up.
@@ -410,7 +413,14 @@ export default function Workspace({ id }: { id: string }) {
         ? { ...c, value: pressed[c.id] ? 'closed' : '' }
         : c)),
     };
-    const r = solveDc(simDesign, refdes);
+    // P12b §6: a driven MCU pin is a real source — HIGH clamps its net to 5 V,
+    // LOW to 0 V; the worker's pin states re-solve the board every blink edge.
+    const pinStates = useSim.getState().pinStates;
+    const mcu = comps.find((c) => roleOf(c) === 'mcu');
+    const pinSources: PinSource[] = mcu
+      ? Object.entries(pinStates).map(([pin, high]) => ({ comp: mcu.id, pin, volts: high ? 5 : 0 }))
+      : [];
+    const r = solveDc(simDesign, refdes, { pinSources });
     if (!r.ok) {
       // A structural open (the button at rest in the only path) is a VALID
       // running state — all parts idle, the reason toasted once. The sim keeps
@@ -446,22 +456,59 @@ export default function Workspace({ id }: { id: string }) {
     useSim.getState().applyResult(states, faults);
   }, [project, refdes, toast]);
 
+  // ── P12b §6: the MCU runs the compiled sketch in a module worker while the
+  // sim runs — pin edges land in the zustand store and re-solve the board. ──
+  const mcuWorkerRef = useRef<Worker | null>(null);
+  const stopMcu = useCallback(() => {
+    mcuWorkerRef.current?.terminate();
+    mcuWorkerRef.current = null;
+  }, []);
+  const startMcu = useCallback(() => {
+    const { programHex } = useSim.getState();
+    const mcu = project ? listComps(project.design).find((c) => roleOf(c) === 'mcu') : undefined;
+    if (!programHex || !mcu) return;
+    stopMcu();
+    try {
+      const w = new Worker(new URL('../canvas/mcu.worker.ts', import.meta.url), { type: 'module' });
+      mcuWorkerRef.current = w;
+      w.onmessage = (e) => {
+        const m = (e.data || {}) as { type?: string; pins?: Array<{ pin: string; high: boolean }>; message?: string };
+        if (m.type === 'tick' && m.pins?.length) {
+          const st = useSim.getState();
+          for (const p of m.pins) st.setPin(p.pin, p.high);
+          solveNow();
+        } else if (m.type === 'error') {
+          toast(`The program crashed in the simulator: ${String(m.message || 'unknown').slice(0, 120)}`, 'error');
+        }
+      };
+      w.postMessage({ type: 'start', hex: programHex });
+    } catch (err) {
+      // Worker-less environments (SSR tests) simply run static — never block Run.
+      toast(`The MCU could not start here (${String((err as Error).message || err).slice(0, 80)}) — the board still runs static.`, 'error');
+    }
+  }, [project, solveNow, stopMcu, toast]);
+
   const runSim = useCallback(() => {
     if (!project) return;
     useSim.getState().start();
     solveNow();
-  }, [project, solveNow]);
+    startMcu();
+  }, [project, solveNow, startMcu]);
 
   const stopSim = useCallback(() => {
     useSim.getState().stop();
     setSimVolts({});
-  }, []);
+    stopMcu();
+  }, [stopMcu]);
+
+  useEffect(() => () => stopMcu(), [stopMcu]);
 
   // §5.2: the button press is a live control — toggle + re-solve, no save.
   const toggleControl = useCallback((id: string) => {
     useSim.getState().togglePressed(id);
     solveNow();
   }, [solveNow]);
+
 
   // The sim clock (§5.1 "Simulator time 00:00:14") ticks in 1 s steps.
   useEffect(() => {
@@ -757,6 +804,7 @@ export default function Workspace({ id }: { id: string }) {
           <button className={`view-tab${view === 'bread' ? ' view-tab-active' : ''}`} type="button" aria-selected={view === 'bread'} disabled={!allowSwitch} title={!allowSwitch ? 'Loading…' : undefined} onClick={() => setView('bread')}>Breadboard</button>
           <button className={`view-tab${view === 'pcb' ? ' view-tab-active' : ''}`} type="button" aria-selected={view === 'pcb'} disabled={!allowSwitch} title={!allowSwitch ? 'Loading…' : undefined} onClick={() => setView('pcb')}>PCB</button>
           <button className={`view-tab${view === '3d' ? ' view-tab-active' : ''}`} type="button" aria-selected={view === '3d'} disabled={!allowSwitch} title={!allowSwitch ? 'Loading…' : undefined} onClick={() => setView('3d')}>3D</button>
+          <button className={`view-tab${view === 'code' ? ' view-tab-active' : ''}`} type="button" aria-selected={view === 'code'} disabled={!allowSwitch} title={!allowSwitch ? 'Loading…' : undefined} onClick={() => setView('code')}>Code</button>
         </nav>
         <div className="topbar-right">
           {/* P10c §5.1: ▶ Run (copper) / ■ Stop + the sim clock (mono) */}
@@ -952,7 +1000,14 @@ export default function Workspace({ id }: { id: string }) {
             <>
               {view !== 'schematic' ? (
                 <Suspense fallback={<div className="pcb-stage" aria-busy="true" />}>
-                  {view === 'bread' ? (
+                  {view === 'code' ? (
+                    <CodeStage
+                      design={shownDesign}
+                      readOnly={small || !!preview}
+                      onChange={applyDesign}
+                      onLog={(m) => toast(m, 'ok')}
+                    />
+                  ) : view === 'bread' ? (
                     <BreadStage
                       design={shownDesign}
                       readOnly={small || !!preview}

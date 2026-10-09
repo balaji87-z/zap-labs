@@ -31,6 +31,14 @@ interface SimStore {
   ignored: string[];                   // "Ignore once" — refs hidden this run
   probe: { net: string; text: string } | null;
   pressed: Record<string, boolean>;    // button partId → pressed (live control)
+  // P12b §6: the compiled program + the MCU's live pin states (the worker
+  // posts them; the solver reads pinStates as driving sources).
+  programHex: string | null;
+  programError: string | null;         // the last failed compile's stderr head
+  pinStates: Record<string, boolean>;  // 'D13' → high
+  setProgram: (hex: string | null, error?: string | null) => void;
+  setPin: (pin: string, high: boolean) => void;
+  clearPins: () => void;
   start: () => void;
   stop: () => void;
   tick: (ms: number) => void;
@@ -49,13 +57,19 @@ export const useSim = create<SimStore>((set) => ({
   ignored: [],
   probe: null,
   pressed: {},
+  programHex: null,
+  programError: null,
+  pinStates: {},
 
-  start: () => set({ phase: 'running', simMs: 0, ignored: [], probe: null, faults: [], states: {} }),
-  stop: () => set({ phase: 'stopped', probe: null }),
+  setProgram: (hex, error = null) => set({ programHex: hex, programError: hex ? null : error }),
+  setPin: (pin, high) => set((s) => (s.pinStates[pin] === high ? {} : { pinStates: { ...s.pinStates, [pin]: high } })),
+  clearPins: () => set({ pinStates: {} }),
+  start: () => set({ phase: 'running', simMs: 0, ignored: [], probe: null, faults: [], states: {}, pinStates: {} }),
+  stop: () => set({ phase: 'stopped', probe: null, pinStates: {} }),
   tick: (ms) => set((s) => (s.phase === 'running' ? { simMs: s.simMs + ms } : {})),
   applyResult: (states, faults) => set({ states, faults }),
   setProbe: (p) => set({ probe: p }),
   togglePressed: (id) => set((s) => ({ pressed: { ...s.pressed, [id]: !s.pressed[id] } })),
   ignoreFault: (ref) => set((s) => ({ ignored: [...s.ignored, ref] })),
-  reset: () => set({ phase: 'idle', simMs: 0, states: {}, faults: [], ignored: [], probe: null, pressed: {} }),
+  reset: () => set({ phase: 'idle', simMs: 0, states: {}, faults: [], ignored: [], probe: null, pressed: {}, pinStates: {} }),
 }));
