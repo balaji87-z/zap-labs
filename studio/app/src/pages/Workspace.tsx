@@ -40,6 +40,7 @@ const ExportDialog = lazy(() => import('../panels/ExportDialog'));
 import { ALL_LAYER_IDS, listComps, refdesMap, stackOf } from '../canvas/model';
 import { mergeChecks } from '../canvas/rules';
 import type { Design } from '../canvas/model';
+import type { CNetConn } from '../canvas/model';
 import { onSelect, selectFrom } from '../selectbus';
 import { fireBurst } from '../burst';
 import type { ValidationRow } from '../api';
@@ -49,7 +50,7 @@ const AgentDock = lazy(() => import('../components/AgentDock'));
 import ChecksPanel from '../components/ChecksPanel';
 // P10c: the Run lifecycle (§5.1) + the solved part states (§3.2) — zustand
 // (the plan's §13 pick) holds the live sim state; the design.json is untouched.
-import { useSim } from '../canvas/simstore';
+import { useSim, SIM_SPEEDS } from '../canvas/simstore';
 import type { PartSimState, SimFault } from '../canvas/simstore';
 import { ledBrightness, resistorHeat, ledFaultText, ledFixPrompt } from '../canvas/partstate';
 import { roleOf, solveDc } from '../canvas/solver';
@@ -416,9 +417,16 @@ export default function Workspace({ id }: { id: string }) {
     // P12b §6: a driven MCU pin is a real source — HIGH clamps its net to 5 V,
     // LOW to 0 V; the worker's pin states re-solve the board every blink edge.
     const pinStates = useSim.getState().pinStates;
+    const pinVolts = useSim.getState().pinVolts;
     const mcu = comps.find((c) => roleOf(c) === 'mcu');
     const pinSources: PinSource[] = mcu
-      ? Object.entries(pinStates).map(([pin, high]) => ({ comp: mcu.id, pin, volts: high ? 5 : 0 }))
+      ? [
+          ...Object.entries(pinStates).map(([pin, high]) => ({ comp: mcu.id, pin, volts: high ? 5 : 0 })),
+          // §4.5b — a PWM pin's average level (duty/255 × Vcc). This shadows
+          // the boolean entry for the same pin: analogWrite() drives the timer,
+          // not the port latch, so the DC value is the honest drive.
+          ...Object.entries(pinVolts).map(([pin, volts]) => ({ comp: mcu.id, pin, volts })),
+        ]
       : [];
     const r = solveDc(simDesign, refdes, { pinSources });
     if (!r.ok) {
@@ -453,6 +461,24 @@ export default function Workspace({ id }: { id: string }) {
     const volts: Record<string, number> = {};
     for (const n of r.nodes) volts[n.net] = n.volts;
     setSimVolts(volts);
+    // §4.5b — the analog pins read the solved node voltages: find the net each
+    // A-pin is wired to and post its volts to the MCU's ADC. A pin wired to
+    // nothing reads 0 V (pulled nowhere, like a floating Uno input ≈ noise).
+    const analogVolts: Record<string, number> = {};
+    if (mcu) {
+      for (const net of (project?.design.nets || [])) {
+        const hit = net.connections.find((c: CNetConn) => c.componentId === mcu.id && /^A[0-5]$/i.test(String(c.pinId || '')));
+        if (hit) {
+          const pin = String(hit.pinId).toUpperCase();
+          const key = net.name || net.id;
+          if (typeof volts[key] === 'number') analogVolts[pin] = volts[key];
+        }
+      }
+    }
+    if (Object.keys(analogVolts).length) {
+      useSim.getState().setAnalogVolts(analogVolts);
+      mcuWorkerRef.current?.postMessage({ type: 'analog', volts: analogVolts });
+    }
     useSim.getState().applyResult(states, faults);
   }, [project, refdes, toast]);
 
@@ -472,16 +498,25 @@ export default function Workspace({ id }: { id: string }) {
       const w = new Worker(new URL('../canvas/mcu.worker.ts', import.meta.url), { type: 'module' });
       mcuWorkerRef.current = w;
       w.onmessage = (e) => {
-        const m = (e.data || {}) as { type?: string; pins?: Array<{ pin: string; high: boolean }>; message?: string };
-        if (m.type === 'tick' && m.pins?.length) {
-          const st = useSim.getState();
-          for (const p of m.pins) st.setPin(p.pin, p.high);
-          solveNow();
+        const m = (e.data || {}) as { type?: string; simMs?: number; cycles?: number; pins?: Array<{ pin: string; high: boolean; volts?: number }>; line?: string; message?: string };
+        if (m.type === 'tick') {
+          if (typeof m.simMs === 'number') useSim.setState({ simMs: m.simMs });   // the MCU's virtual clock is authoritative (§4.4)
+          if (m.pins?.length) {
+            const st = useSim.getState();
+            for (const p of m.pins) {
+              if (typeof p.volts === 'number') st.setPinVolts(p.pin, p.volts);   // §4.5b — PWM DC level (duty/255 × Vcc)
+              else st.setPin(p.pin, p.high);
+            }
+            solveNow();
+          }
+        } else if (m.type === 'serial') {
+          // §4.5a — the sketch's Serial output lands in the monitor panel.
+          useSim.getState().pushSerial(m.line || '');
         } else if (m.type === 'error') {
           toast(`The program crashed in the simulator: ${String(m.message || 'unknown').slice(0, 120)}`, 'error');
         }
       };
-      w.postMessage({ type: 'start', hex: programHex });
+      w.postMessage({ type: 'start', hex: programHex, speed: useSim.getState().speed });
     } catch (err) {
       // Worker-less environments (SSR tests) simply run static — never block Run.
       toast(`The MCU could not start here (${String((err as Error).message || err).slice(0, 80)}) — the board still runs static.`, 'error');
@@ -501,6 +536,31 @@ export default function Workspace({ id }: { id: string }) {
     stopMcu();
   }, [stopMcu]);
 
+  // §4.4 — virtual-time scheduling: speed re-scales the MCU's cycles-per-tick,
+  // pause/resume halt and re-arm its loop, step advances exactly one tick.
+  const simSpeed = useSim((s) => s.speed);
+  const setSimSpeed = useCallback((sp: 1 | 2 | 5 | 10) => {
+    useSim.getState().setSpeed(sp);
+    mcuWorkerRef.current?.postMessage({ type: 'speed', speed: sp });
+  }, []);
+  const pauseSim = useCallback(() => {
+    useSim.getState().pause();
+    mcuWorkerRef.current?.postMessage({ type: 'pause' });
+  }, []);
+  const resumeSim = useCallback(() => {
+    useSim.getState().resume();
+    mcuWorkerRef.current?.postMessage({ type: 'resume' });
+  }, []);
+  const stepSim = useCallback(() => {
+    // §4.4 — advance exactly one virtual tick while paused: the wall interval
+    // is torn down, so write the clock directly (tick() would no-op off-run).
+    const st = useSim.getState();
+    if (st.phase !== 'paused') return;
+    useSim.setState({ simMs: st.simMs + 40 * st.speed });
+    solveNow();
+    mcuWorkerRef.current?.postMessage({ type: 'step' });
+  }, [solveNow]);
+
   useEffect(() => () => stopMcu(), [stopMcu]);
 
   // §5.2: the button press is a live control — toggle + re-solve, no save.
@@ -510,10 +570,14 @@ export default function Workspace({ id }: { id: string }) {
   }, [solveNow]);
 
 
-  // The sim clock (§5.1 "Simulator time 00:00:14") ticks in 1 s steps.
+  // The sim clock (§5.1 "Simulator time 00:00:14"). §4.4: the store's own
+  // interval is authoritative — it ticks virtual ms at the current speed, so
+  // the clock advances on any board (an MCU's worker clock only refines it).
+  // Paused holds: the interval is torn down and re-armed on resume.
   useEffect(() => {
     if (simPhase !== 'running') return;
-    const iv = setInterval(() => useSim.getState().tick(1000), 1000);
+    const STEP_MS = 40;
+    const iv = setInterval(() => useSim.getState().tick(STEP_MS * useSim.getState().speed), STEP_MS);
     return () => clearInterval(iv);
   }, [simPhase]);
 
@@ -809,20 +873,58 @@ export default function Workspace({ id }: { id: string }) {
         <div className="topbar-right">
           {/* P10c §5.1: ▶ Run (copper) / ■ Stop + the sim clock (mono) */}
           <button type="button"
-            className={`btn btn-sm ws-run-toggle ${simPhase === 'running' ? 'btn-soft sim-stop-btn' : 'sim-run-btn'}`}
-            onClick={() => (simPhase === 'running' ? stopSim() : runSim())}
-            title={simPhase === 'running' ? 'Stop the simulation' : 'Start the simulation — solves the DC operating point of this board'}>
-            {simPhase === 'running' ? '■ Stop' : '▶ Run'}
+            className={`btn btn-sm ws-run-toggle ${simPhase === 'running' || simPhase === 'paused' ? 'btn-soft sim-stop-btn' : 'sim-run-btn'}`}
+            onClick={() => (simPhase === 'running' || simPhase === 'paused' ? stopSim() : runSim())}
+            title={simPhase === 'running' || simPhase === 'paused' ? 'Stop the simulation' : 'Start the simulation — solves the DC operating point of this board'}>
+            {simPhase === 'running' || simPhase === 'paused' ? '■ Stop' : '▶ Run'}
           </button>
-          {(simPhase === 'running' || simPhase === 'stopped') && (
+          {(simPhase === 'running' || simPhase === 'paused' || simPhase === 'stopped') && (
             <span className="chip c-chip-sm mono ws-sim-clock"
               title="Simulator time — elapsed since Start">
               {`${String(Math.floor(simMs / 60000)).padStart(2, '0')}:${String(Math.floor((simMs % 60000) / 1000)).padStart(2, '0')}`}
             </span>
           )}
+          {/* §4.4 — virtual-time scheduling: the speed segmented + Pause/Step. */}
           {simPhase === 'running' && (
-            <span className="chip c-chip-sm ws-sim-live" title="The simulation is running · 1×">
-              <span className="badge-dot" aria-hidden="true" />Running · 1×
+            <>
+              <div className="seg ws-sim-speed" role="group" aria-label="Simulation speed">
+                {SIM_SPEEDS.map((sp) => (
+                  <button key={sp} type="button"
+                    className="ws-sim-speed-btn"
+                    aria-checked={simSpeed === sp}
+                    title={`Run the simulation at ${sp}× real time`}
+                    onClick={() => setSimSpeed(sp)}>
+                    {`${sp}×`}
+                  </button>
+                ))}
+              </div>
+              <button type="button" className="btn btn-ghost btn-xs ws-sim-pause"
+                title="Pause — the clock and the program hold; Step advances one tick"
+                onClick={pauseSim}>
+                Pause
+              </button>
+            </>
+          )}
+          {simPhase === 'paused' && (
+            <>
+              <span className="chip c-chip-sm ws-sim-live ws-sim-paused" title="The simulation is paused">
+                <span className="badge-dot" aria-hidden="true" />Paused · {simSpeed}×
+              </span>
+              <button type="button" className="btn btn-soft btn-xs ws-sim-step"
+                title="Advance exactly one 40 ms tick, then hold"
+                onClick={stepSim}>
+                Step
+              </button>
+              <button type="button" className="btn btn-primary btn-xs ws-sim-resume"
+                title="Resume the simulation at the current speed"
+                onClick={resumeSim}>
+                Resume
+              </button>
+            </>
+          )}
+          {simPhase === 'running' && (
+            <span className="chip c-chip-sm ws-sim-live" title={`The simulation is running · ${simSpeed}×`}>
+              <span className="badge-dot" aria-hidden="true" />{`Running · ${simSpeed}×`}
             </span>
           )}
           <a className="chip c-chip-sm ws-tools-chip ws-chip-optional" href="/tools" target="_blank" rel="noopener"
@@ -883,7 +985,7 @@ export default function Workspace({ id }: { id: string }) {
         </div>
       )}
       {/* P10c §5.3.1: the fault banner — non-modal, honest numbers, agent hand-off */}
-      {simPhase === 'running' && simFaults.filter((f) => !simIgnored.includes(f.ref)).slice(0, 2).map((f) => (
+      {(simPhase === 'running' || simPhase === 'paused') && simFaults.filter((f) => !simIgnored.includes(f.ref)).slice(0, 2).map((f) => (
         <div key={f.ref} className="ws-banner ws-banner-fault" role="alert">
           <span className="ws-banner-text">{f.text}</span>
           <button type="button" className="btn btn-soft btn-xs" onClick={() => { setAgentPrompt(f.prompt); patchFrame({ leftRail: false }); }}>Fix with agent</button>
@@ -1011,8 +1113,8 @@ export default function Workspace({ id }: { id: string }) {
                     <BreadStage
                       design={shownDesign}
                       readOnly={small || !!preview}
-                      running={simPhase === 'running'}
-                      simStates={simPhase === 'running' ? simStates : undefined}
+                      running={simPhase === 'running' || simPhase === 'paused'}
+                      simStates={simPhase === 'running' || simPhase === 'paused' ? simStates : undefined}
                       onToggleControl={toggleControl}
                       dirty={project.revision}
                     />
@@ -1032,10 +1134,11 @@ export default function Workspace({ id }: { id: string }) {
                   projectId={project.id}
                   design={shownDesign}
                   snap={frame.snap}
-                  readOnly={small || !!preview || simPhase === 'running'}
-                  running={simPhase === 'running'}
-                  simStates={simPhase === 'running' ? simStates : undefined}
-                  simVolts={simPhase === 'running' ? simVolts : undefined}
+                  readOnly={small || !!preview || simPhase === 'running' || simPhase === 'paused'}
+                  running={simPhase === 'running' || simPhase === 'paused'}
+                  paused={simPhase === 'paused'}
+                  simStates={simPhase === 'running' || simPhase === 'paused' ? simStates : undefined}
+                  simVolts={simPhase === 'running' || simPhase === 'paused' ? simVolts : undefined}
                   onToggleControl={toggleControl}
                   hiddenLayers={hiddenLayers}
                   lockedLayers={lockedLayers}

@@ -72,6 +72,89 @@ test('A-pins emit the A-macros; INPUT_PULLUP is honoured', () => {
   assert.deepEqual(r.drivePins, [], 'input pullup does not drive net sources');
 });
 
+/* ── §4.5: the serial monitor + analog/PWM codegen ──────────────────────── */
+test('§4.5a serial: begin + print + println emit real Arduino calls', () => {
+  const j = { blocks: { blocks: [{ type: 'uno_program', inputs: {
+    SETUP: { block: { type: 'uno_serial_begin', fields: { BAUD: '9600' } } },
+    LOOP: { block: { type: 'uno_serial_print', fields: { TEXT: 'hello world', LINE: '1' } } },
+  } }] } };
+  const r = blocksToCpp(j);
+  assert.equal(r.ok, true, r.error);
+  assert.match(r.cpp, /Serial\.begin\(9600\);/);
+  assert.match(r.cpp, /Serial\.println\("hello world"\);/);
+  const sameLine = { blocks: { blocks: [{ type: 'uno_program', inputs: { LOOP: { block: { type: 'uno_serial_print', fields: { TEXT: 'hi', LINE: '0' } } } } }] } };
+  assert.match(blocksToCpp(sameLine).cpp, /Serial\.print\("hi"\);/);
+});
+
+test('§4.5a serial: printed text is emitted as one C string (no injection)', () => {
+  // a payload shaped like code must stay one escaped string, not splice into C
+  const j = { blocks: { blocks: [{ type: 'uno_program', inputs: { LOOP: {
+    block: { type: 'uno_serial_print', fields: { TEXT: 'Serial.print(1); danger', LINE: '1' } },
+  } } }] } };
+  const r = blocksToCpp(j);
+  assert.equal(r.ok, true);
+  // count statements (println at line-start, not the payload's own text)
+  const stmts = (r.cpp.match(/^\s*Serial\.\w+\(/gm) || []).length;
+  assert.equal(stmts, 1, `the payload is one print, not an injected statement (${stmts})`);
+  assert.ok(r.cpp.includes('Serial.println("Serial.print(1); danger")'), 'the payload is quoted whole');
+});
+
+test('§4.5a serial: an out-of-range baud rate is refused, not clamped', () => {
+  const j = { blocks: { blocks: [{ type: 'uno_program', inputs: { SETUP: { block: { type: 'uno_serial_begin', fields: { BAUD: '50' } } } } }] } };
+  assert.match(blocksToCpp(j).error!, /not a baud rate/);
+});
+
+test('§4.5b analog: the reading block emits analogRead on an A-pin', () => {
+  const j = { blocks: { blocks: [{ type: 'uno_program', inputs: {
+    SETUP: { block: { type: 'uno_serial_begin', fields: { BAUD: '115200' } } },
+    LOOP: { block: { type: 'uno_serial_print_analog', fields: { PIN: 'A0', LINE: '1' } } },
+  } }] } };
+  const r = blocksToCpp(j);
+  assert.equal(r.ok, true, r.error);
+  assert.match(r.cpp, /Serial\.println\(analogRead\(A0\)\);/);
+});
+
+test('§4.5b analog: a D-pin in an analog slot is refused, not silently coerced', () => {
+  const j = { blocks: { blocks: [{ type: 'uno_program', inputs: { LOOP: { block: { type: 'uno_serial_print_analog', fields: { PIN: 'D7', LINE: '1' } } } } }] } };
+  assert.match(blocksToCpp(j).error!, /not an analog input/);
+});
+
+test('§4.5b PWM: analogWrite emits on a digital pin and joins drivePins', () => {
+  const j = { blocks: { blocks: [{ type: 'uno_program', inputs: {
+    SETUP: { block: { type: 'uno_pin_mode', fields: { PIN: 'D9', MODE: 'OUTPUT' } } },
+    LOOP: { block: { type: 'uno_analog_write', fields: { PIN: 'D9', DUTY: 200 } } },
+  } }] } };
+  const r = blocksToCpp(j);
+  assert.equal(r.ok, true, r.error);
+  assert.match(r.cpp, /analogWrite\(9, 200\);/);
+  assert.deepEqual(r.drivePins, ['D9']);
+});
+
+test('§4.5b PWM: duty is refused outside 0–255 and junk refused', () => {
+  const big = { blocks: { blocks: [{ type: 'uno_program', inputs: { LOOP: { block: { type: 'uno_analog_write', fields: { PIN: 'D3', DUTY: 9999 } } } } }] } };
+  const r = blocksToCpp(big);
+  assert.equal(r.ok, false);
+  assert.match(r.error!, /out of range/);
+  const junk = { blocks: { blocks: [{ type: 'uno_program', inputs: { LOOP: { block: { type: 'uno_analog_write', fields: { PIN: 'D3', DUTY: 'fast' } } } } }] } };
+  assert.match(blocksToCpp(junk).error!, /out of range/);
+});
+
+test('§4.5b PWM: the dropdown value carries a "(PWM)" label the generator strips', () => {
+  // The PWM picker's value is the human label "D3 (PWM)", not the bare pin.
+  // pinToken must keep the pin symbol and drop the suffix, or the sketch
+  // generates nothing and the LED never lights (P13 harness failure).
+  const j = { blocks: { blocks: [{ type: 'uno_program', inputs: {
+    LOOP: { block: {
+      type: 'uno_analog_write', fields: { PIN: 'D3 (PWM)', DUTY: 128 },
+      next: { block: { type: 'uno_serial_print_analog', fields: { PIN: 'A0', LINE: '1' } } },
+    } },
+  } }] } };
+  const r = blocksToCpp(j);
+  assert.equal(r.ok, true, r.error);
+  assert.match(r.cpp, /analogWrite\(3, 128\);/);
+  assert.match(r.cpp, /analogRead\(A0\)/);
+});
+
 // ── the MCU coupling into the solver ────────────────────────────────────────
 
 function unoBoard(): { d: Design; refs: Map<string, string> } {

@@ -67,3 +67,27 @@ Build a professional-grade Hardware Lab module native to ZAP-LABS. Three deliver
 ## Open Questions
 
 - None — intent confirmed, spec approved.
+
+## Deferred — P13: Physical Telemetry Bridge (live hardware)
+
+Recorded 2026-10-09 from the user's "simulate it live with real-time activity" vision — the physical-board half (option b), **explicitly deferred by the user** until the studio (§4.5/§5.4/§4.3/§7 + the AI loop) is complete. Design now, build later. This is a hardware product with months of firmware + supply chain work — not a studio milestone. Do not promote it into the active sequence.
+
+### The idea
+A probe/scope bridge: real telemetry from a physical board streaming into ZapLabs, so the live solver and the live board can be compared, and the "AI-assisted hardware" loop can close against real component behaviour.
+
+### Proposed architecture (design sketch only)
+1. **Firmware sketch** on a cheap probe MCU (e.g. an Arduino/Nano/ESP32-C3) that:
+   - reads analog channels (A0–A5) + digital pins (D2–D13),
+   - polls on a fixed interval (e.g. 100 Hz),
+   - emits a compact binary or JSON frame over USB serial.
+2. **Transport:** WebSerial (Chromium — the target host) with a WebUSB fallback, or a WebSocket relay for browsers without either.
+3. **Studio receiver:** a new panel (next to Serial monitor) that lists, connects to, and receives frames; posts pin/A values into the store as live readings.
+4. **Solver coupling:** live readings drive a "compare mode" — the solver's predicted node voltages vs. the probe's measured ones, side by side, with divergence flagged. This is the moat: nobody else has an in-browser solver that can be checked against a real board.
+5. **Dataset:** frames could be recorded to build a component-characterization dataset (the §AI-loop's real differentiator — real Vf curves, real ESR, real tolerances).
+
+### Blockers to revisit later
+- Needs a chosen probe MCU + a physical test rig — supply chain. Later.
+- Needs WebSerial permissions/CSP review + Caddyfile headers. Later.
+- No driver story for browsers without WebSerial (Safari/Firefox) — ship Chromium-first or use the WS relay.
+- Does not fit the current studio's auth/project model (live hardware has no "project id") — model it as a run-scoped accessory, like the probe chip.
+- Probably needs its own harness: a mock probe (Node serial emulation) to test the receiver without hardware. Follow the `studio-p10c` pattern.

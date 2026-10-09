@@ -24,8 +24,11 @@ export interface GenResult {
 const PIN_RE = /^(D([0-9]|1[0-3])|A[0-5])$/;
 const pinToken = (raw: unknown): string | null => {
   const s = String(raw ?? '').trim();
-  if (PIN_RE.test(s)) return s;
-  if (/^[0-9]|1[0-3]$/.test(s)) return `D${s}`;
+  // Field dropdowns store a human label after the pin token — e.g. the PWM
+  // picker's value is "D3 (PWM)". Keep the pin symbol, drop the suffix (P13).
+  const base = s.replace(/\s*\([^)]*\)\s*$/, '');
+  if (PIN_RE.test(base)) return base;
+  if (/^[0-9]|1[0-3]$/.test(base)) return `D${base}`;
   return null;
 };
 /** The C++ pin symbol: D-pins are bare numbers, A-pins their own macro. */
@@ -62,6 +65,38 @@ function genSequence(block: BlockNode | undefined, depth: number, drivePins: Set
         const ms = Number(f.MS);
         if (!Number.isFinite(ms) || ms < 0) { errors.push(`delay block: "${f.MS ?? '?'}" is not a number of milliseconds`); break; }
         lines.push(`${pad}delay(${Math.min(Math.round(ms), 60000)});`);
+        break;
+      }
+      /* ── §4.5a: the serial monitor ─────────────────────────────────────── */
+      case 'uno_serial_begin': {
+        const baud = Number(f.BAUD);
+        if (!Number.isFinite(baud) || baud < 300 || baud > 115200) { errors.push(`Serial.begin block: "${f.BAUD ?? '?'}" is not a baud rate (300–115200)`); break; }
+        lines.push(`${pad}Serial.begin(${Math.round(baud)});`);
+        break;
+      }
+      case 'uno_serial_print': {
+        // "print ___" / "print line ___" — literal text, emitted as a C string.
+        const text = String(f.TEXT ?? '');
+        const ln = String(f.LINE ?? '1') === '1';   // Blockly fields are strings
+        lines.push(`${pad}Serial.${ln ? 'println' : 'print'}(${JSON.stringify(text)});`);
+        break;
+      }
+      case 'uno_serial_print_analog': {
+        // "print the analog reading of A__" — the ADC the sim drives (§4.5b).
+        const t = pinToken(f.PIN);
+        if (!t || !t.startsWith('A')) { errors.push(`analog serial block: pin "${f.PIN ?? '?'}" is not an analog input (A0–A5)`); break; }
+        const ln = String(f.LINE ?? '1') === '1';
+        lines.push(`${pad}Serial.${ln ? 'println' : 'print'}(analogRead(${pinSym(t)}));`);
+        break;
+      }
+      /* ── §4.5b: PWM outputs ────────────────────────────────────────────── */
+      case 'uno_analog_write': {
+        const t = pinToken(f.PIN);
+        const duty = Number(f.DUTY);
+        if (!t) { errors.push(`analogWrite block: pin "${f.PIN ?? '?'}" is not understood`); break; }
+        if (!Number.isFinite(duty) || duty < 0 || duty > 255) { errors.push(`analogWrite block: duty "${f.DUTY ?? '?'}" is out of range (0–255)`); break; }
+        lines.push(`${pad}analogWrite(${pinSym(t)}, ${Math.min(Math.round(duty), 255)});`);
+        if (!t.startsWith('A')) drivePins.add(t);   // PWM rides a digital pin
         break;
       }
       default:

@@ -130,7 +130,7 @@ export function dioCurrentClamped(p: DioParams, v: number): number {
 // ── Part roles ──────────────────────────────────────────────────────────────
 
 export type PartRole =
-  | 'ground' | 'supply' | 'resistor' | 'capacitor' | 'inductor' | 'current'
+  | 'ground' | 'supply' | 'rail' | 'resistor' | 'capacitor' | 'inductor' | 'current'
   | 'led' | 'diode' | 'switch'
   | 'mcu'
   | 'unsupported';
@@ -143,6 +143,11 @@ export function roleOf(c: Pick<CComp, 'type' | 'name'>): PartRole {
   if (t === 'ground' || t === 'gnd' || /^(gnd|ground|earth|0v)$/i.test(n)) return 'ground';
   if (['supply', 'voltage', 'vsource', 'vdc', 'power', 'rail', 'battery'].includes(t)
     || /\b(dc|ac)\s+source\b|supply|battery|power rail/i.test(n)) return 'supply';
+  // §4.5b — a named power net the user drops as a generic part (5V, 3.3V, VCC):
+  // it is a rail, not an unknown part. Treating it as unsupported fails the
+  // whole solve and silently kills every sim state the program drives.
+  if (/^(5v|3\.3v|3v3|vcc|vdd|avs|aref|vin|bat|\+[\d.]+v?)$/i.test(n)) return 'rail';
+  if (/\b(rail|power net)\b/i.test(n)) return 'rail';
   if (['current', 'isource', 'idc', 'current_source'].includes(t) || /\bcurrent\s+source\b/i.test(n)) return 'current';
   if (t === 'resistor' || t === 'resistance') return 'resistor';
   if (t === 'capacitor' || t === 'capacitance') return 'capacitor';
@@ -261,7 +266,20 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
 
   // 2b ▸ P12b §6: driven MCU pins are voltage sources on their nets — an Uno
   // pin IS a strong 5 V (or 0 V) driver. Higher voltage drives the source.
-  const pinSrcs = [...(opts?.pinSources || [])].sort((a, b) => a.pin.localeCompare(b.pin, undefined, { numeric: true }));
+  // §4.5b: a pin may appear twice — once as a boolean latch (HIGH/LOW) and once
+  // as a PWM DC level. Two sources on one net would short, so keep one per pin:
+  // the PWM entry (from pinVolts) is the honest drive when analogWrite() owns
+  // the pin, so it shadows the latch.
+  const pinSrcs = [...(opts?.pinSources || [])]
+    .sort((a, b) => a.pin.localeCompare(b.pin, undefined, { numeric: true }))
+    .reduce<PinSource[]>((acc, ps) => {
+      const k = `${ps.comp}|${ps.pin}`;
+      const at = acc.findIndex((q) => `${q.comp}|${q.pin}` === k);
+      if (at < 0) { acc.push(ps); return acc; }
+      // a PWM DC level (not exactly 0 or 5) shadows the boolean latch
+      if (ps.volts > 0 && ps.volts < 5) acc[at] = ps;
+      return acc;
+    }, []);
   const pinSrcEdges: Array<{ a: string; b: string | null; wave: { kind: 'dc'; volts: number }; ref: string }> = [];
   for (const ps of pinSrcs) {
     const hits = (pinsOf.get(ps.comp) || []).filter((x) => x.pin === ps.pin);
@@ -291,10 +309,17 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
     if (role === 'ground') continue;
     if (role === 'mcu') continue;   // the MCU drives via pinSources (P12b §6)
     if (role === 'capacitor') { if (ids.length) warnings.push(`${ref} is open at DC — it shapes nothing in this result`); continue; }
-    if (role === 'supply') {
+    if (role === 'supply' || role === 'rail') {
       // One connected pin = node-to-ground rail; two = a FLOATING source
       // (bridge inputs, differential drives). Waveforms ride the value string.
+      // §4.5b — a named rail (5V/3.3V/VCC) sources its own voltage from the
+      // name when the value is empty (the catalog drops it as a generic part).
       const wave = parseWaveform(c.value) ?? parseWaveform(c.name);
+      if (!wave && role === 'rail') {
+        // the name itself is the voltage: "5V", "3.3V"
+        const byName = parseWaveform(railVoltage(c.name));
+        if (byName && ids.length >= 1) { vsrc.push({ a: ids[0], b: null, wave: byName, ref }); continue; }
+      }
       if (!wave && ids.length >= 1 && ids.length <= 2) {
         return { ok: false, kind: 'unsupported', reason: `${ref} has no readable voltage (value "${c.value || c.name}") — set a value like "5V".`, parts: [ref] };
       }
@@ -573,7 +598,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   const netKey = (a: string, b: string) => (a < b ? a + '|' + b : b + '|' + a);
   const compByNetPair = new Map<string, { id: string; role: string }>();
   for (const { c, role } of roles) {
-    if (role === 'ground' || role === 'supply' || role === 'current' || role === 'led' || role === 'diode') continue;
+    if (role === 'ground' || role === 'supply' || role === 'rail' || role === 'current' || role === 'led' || role === 'diode') continue;
     const cs = [...new Set([...(memberOf.get(c.id) || [])])];
     if (cs.length === 2) compByNetPair.set(netKey(cs[0], cs[1]), { id: c.id, role });
   }
@@ -635,6 +660,17 @@ export function parseWaveform(value: string | undefined | null):
   return v !== null ? { kind: 'dc', volts: v } : null;
 }
 
+/** §4.5b — a named power rail's voltage from its own name: '5V'/'5'/'VCC' →
+    '5V' (parseWaveform then reads it). VCC/VDD/AREF default to the Uno's rails
+    (5 V / 5 V / 5 V) so a labelled rail behaves without a typed value. */
+export function railVoltage(name: string | undefined | null): string {
+  const s = String(name || '').trim();
+  if (/^vcc$|^vdd$|^aref$|^vin$/i.test(s)) return '5V';
+  const m = s.match(/^([+-]?\d+(?:\.\d+)?)\s*v?$/i);
+  if (m) return `${m[1]}V`;
+  return s;
+}
+
 export function solveTransient(design: Design | undefined, refs: Map<string, string>, opts: TransientOpts): TransientResult {
   const { stop, dt } = opts;
   if (!Number.isFinite(stop) || !Number.isFinite(dt) || stop <= 0 || dt <= 0 || dt > stop) {
@@ -694,9 +730,10 @@ export function solveTransient(design: Design | undefined, refs: Map<string, str
     const ids = [...(memberOf.get(c.id) || [])];
     if (role === 'ground') continue;
     if (role === 'mcu') continue;   // P12b §6: the MCU drives via the workspace's pin sources (DC run)
-    if (role === 'supply') {
+    if (role === 'supply' || role === 'rail') {
       // Same rail/floating split as DC; transient accepts sine waveforms too.
-      const wave = parseWaveform(c.value) ?? parseWaveform(c.name);
+      // §4.5b — a named rail sources its voltage from its name.
+      const wave = parseWaveform(c.value) ?? parseWaveform(c.name) ?? parseWaveform(railVoltage(c.name));
       if (!wave) return { ok: false, kind: 'unsupported', reason: `${ref} has no readable voltage or waveform (value "${c.value || c.name}") — set a value like "5V" or "sine 2.5 60".`, parts: [ref] };
       if (ids.length === 1) { vsrc.push({ a: ids[0], b: null, wave, ref }); continue; }
       if (ids.length === 2 && ids[0] !== ids[1]) { vsrc.push({ a: ids[0], b: ids[1], wave, ref }); continue; }

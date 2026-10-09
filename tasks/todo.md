@@ -91,3 +91,18 @@
   - **Verify:** git log shows commit
   - **Files:** All
   - **Depends:** Task 13
+
+## Deferred — P13: Physical telemetry bridge (live hardware)
+
+**Status:** deferred by the user's decision 2026-10-09 — design now, build later.
+**Do not start until** §5.4 (control cards) → §4.3 (SPICE mode) → §7 (schematic realism) + the AI loop are done. §4.5 (serial monitor + analog pins) PASSED its harness on 2026-10-09 (17/17), so that gate is clear.
+
+- [ ] Task P13-1: Pick the probe MCU + rig (supply chain)
+- [ ] Task P13-2: Firmware sketch — read A0–A5/D2–D13, emit frames over USB serial
+- [ ] Task P13-3: WebSerial transport + WS relay fallback
+- [ ] Task P13-4: Studio receiver panel (connect/listen, post readings to the store)
+- [ ] Task P13-5: Compare mode — solver prediction vs measured, divergence flagged
+- [ ] Task P13-6: Mock-probe harness (studio-p13 pattern, no hardware needed)
+- [ ] Task P13-7: Recording → component-characterization dataset
+
+**Why deferred:** this is a hardware product with months of firmware + supply chain work, not a studio milestone. See tasks/plan.md "Deferred — P13" for the architecture sketch.
