@@ -289,6 +289,42 @@
   border: 1px solid var(--border); box-shadow: var(--e1);
 }
 .ws-stats-float .ws-stats { margin: 0; }
+
+/* ── §5.4 control cards — the Live controls tray (bottom of the canvas) ── */
+.cc-tray {
+  position: absolute; left: 12px; right: 12px; bottom: 10px; z-index: 4;
+  display: flex; align-items: flex-end; gap: 10px;
+  padding: 8px 10px; border-radius: var(--r-lg, 12px);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border: 1px solid var(--border);
+  box-shadow: var(--e1);
+  pointer-events: auto;
+}
+.cc-tray-head { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; padding-bottom: 4px; }
+.cc-tray-title { font-size: 11.5px; font-weight: 600; letter-spacing: .02em; color: var(--text-2, currentColor); }
+.cc-tray-count {
+  font-size: 10.5px; padding: 1px 6px; border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--copper, #C2410C) 14%, transparent);
+  color: var(--copper, #C2410C);
+}
+.cc-cards { display: flex; gap: 10px; overflow-x: auto; min-width: 0; padding-bottom: 2px; }
+.cc-card {
+  flex: 0 0 auto; width: 208px; padding: 8px 10px; border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--copper, #C2410C) 38%, var(--border));
+}
+.cc-card-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 6px; }
+.cc-card-ref { font-size: 11px; font-weight: 700; color: var(--text, currentColor); }
+.cc-card-name { font-size: 11px; color: var(--text-2, currentColor); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-field { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 8px; }
+.cc-field-label { grid-row: 1; grid-column: 1 / -1; font-size: 10.5px; color: var(--text-2, currentColor); }
+.cc-slider { grid-row: 2; grid-column: 1; width: 100%; height: 22px; margin: 0; cursor: ew-resize; }
+.cc-value { grid-row: 2; grid-column: 2; font-size: 11px; font-weight: 600; min-width: 38px; text-align: right; }
+.cc-readback { display: block; margin-top: 4px; font-size: 10px; color: var(--text-2, currentColor); }
+.cc-volts {
+  display: block; margin-top: 2px; font-size: 10.5px; font-weight: 600;
+  color: var(--copper, #C2410C);
+}
 .ws-notes textarea { font-size: 13px; }
 .ws-notes-actions { display: flex; align-items: center; gap: var(--space-3); }
 .ws-dirty { font-size: 11px; color: var(--warning-fill, #C98A2B); }
@@ -1212,6 +1248,10 @@ html[data-board="large"] .c-net { transition: none; }
 .sim-stop-btn { border: 1px solid color-mix(in srgb, var(--zs-accent, #C2410C) 45%, transparent); color: var(--zs-accent, #C2410C); }
 .ws-sim-clock { font-variant-numeric: tabular-nums; }
 .ws-sim-live { color: var(--success, #2E7D32); border-color: color-mix(in srgb, var(--success, #2E7D32) 40%, transparent); }
+/* §4.4 — the speed segmented + the paused chip (the clock holds while paused). */
+.ws-sim-paused { color: var(--warning, #8A5A00); border-color: color-mix(in srgb, var(--warning, #8A5A00) 40%, transparent); }
+.ws-sim-speed { padding: 1px; }
+.ws-sim-speed-btn { height: 24px; padding: 0 8px; font-size: 11.5px; font-weight: 600; }
 .ws-banner-fault { background: var(--warning-bg, #FBF1DD); color: var(--warning, #8A5A00); border-top: 1px solid color-mix(in srgb, var(--error, #B3261E) 35%, transparent); }
 
 /* The solved state renders ON the part (inside its <g>): LED bloom over the
@@ -1232,7 +1272,11 @@ html[data-board="large"] .c-net { transition: none; }
 /* ── P11 §3.15: the breadboard view — the board as the bench sees it ──────── */
 .bb-stage { position: absolute; inset: 0; overflow: hidden; touch-action: none; background: var(--stage-bg, #221E1B); cursor: grab; }
 .bb-stage.panning { cursor: grabbing; }
-.bb-svg { display: block; }
+/* 100% height against `position: absolute; inset: 0` is indeterminate until
+   it's resolved against an explicit height — it computed to auto, so the svg
+   collapsed to its intrinsic 150px and clipped the board at the first rows.
+   Anchor it to the stage explicitly. */
+.bb-svg { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
 .bb-board { fill: #EFE7D8; stroke: #D8CCB4; stroke-width: 1.5; }
 .bb-stripe-pos { fill: #C0392B; opacity: 0.75; }
 .bb-stripe-neg { fill: #3C6EA8; opacity: 0.75; }
@@ -1284,3 +1328,14 @@ html[data-board="large"] .c-net { transition: none; }
 .code-stderr { margin: 0; padding: 10px; background: var(--warning-bg, #FBF1DD); color: #6B4300; border-radius: 8px; font-size: 11.5px; line-height: 1.5; max-height: 30vh; overflow: auto; white-space: pre-wrap; word-break: break-word; }
 .code-note { margin: 0; font-size: 12px; color: var(--zs-ink-soft, #6B6258); }
 .code-note .mono { font-family: var(--font-mono, ui-monospace, monospace); }
+
+/* §4.5a — the Serial monitor, inside the Code view's rail */
+.serial-monitor { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--border, #e2dbd0); border-radius: 10px; background: var(--zs-surface-inset, #faf7f2); }
+.serial-monitor-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.serial-monitor-title { margin: 0; font-size: 13px; font-weight: 700; }
+.serial-monitor-state { font-size: 11px; color: var(--zs-ink-soft, #6B6258); text-transform: uppercase; letter-spacing: 0.04em; }
+.serial-monitor-body { margin: 0; height: 180px; overflow: auto; padding: 8px; border-radius: 8px; background: var(--zs-surface-dark, #2b2723); color: #d8d2c8; font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+.serial-line { border-bottom: 1px solid color-mix(in srgb, #d8d2c8 8%, transparent); padding: 1px 0; }
+.serial-monitor-empty { margin: 0; color: #9a928a; font-style: italic; }
+.serial-monitor-note { margin: 0; font-size: 11.5px; color: var(--zs-ink-soft, #6B6258); }
+.serial-monitor-note .mono { font-family: var(--font-mono, ui-monospace, monospace); }

@@ -52,7 +52,12 @@ interface SimStore {
   serialLines: string[];
   // §4.5b — the analog pins' solved volts, posted to the MCU's ADC each solve
   analogVolts: Record<string, number>;
+  // §5.4 — live control values: partId → controlId → value. The run owns
+  // these; they shadow the saved properties while Running and re-solve the
+  // board on every drag (§5.2: controls are transient, the design is not).
+  controls: Record<string, number>;    // `${partId}|${controlId}` → value
   setProgram: (hex: string | null, error?: string | null) => void;
+  setControl: (part: string, control: string, value: number) => void;
   setPin: (pin: string, high: boolean) => void;
   setPinVolts: (pin: string, volts: number) => void;
   clearPins: () => void;
@@ -86,8 +91,18 @@ export const useSim = create<SimStore>((set) => ({
   pinVolts: {},
   serialLines: [],
   analogVolts: { A0: 0, A1: 0, A2: 0, A3: 0, A4: 0, A5: 0 },
+  controls: {},
 
   setProgram: (hex, error = null) => set({ programHex: hex, programError: hex ? null : error }),
+  // §5.4 — a control value moved during Run. Keyed `${partId}|${controlId}`
+  // so a part can carry several controls. NaN is refused (never a silent NaN
+  // into the solver); the caller re-solves on change.
+  setControl: (part: string, control: string, value: number) => set((s) => {
+    if (!Number.isFinite(value)) return {};
+    const k = `${part}|${control}`;
+    const v = Math.max(0, Math.min(1, value));
+    return s.controls[k] === v ? {} : { controls: { ...s.controls, [k]: v } };
+  }),
   setPin: (pin, high) => set((s) => (s.pinStates[pin] === high ? {} : { pinStates: { ...s.pinStates, [pin]: high } })),
   // §4.5b — a PWM pin's DC level (duty/255 × Vcc). 0 clears it: a duty of 0
   // is a driven low, and the solver's pinSources only adds entries present here.
@@ -111,8 +126,8 @@ export const useSim = create<SimStore>((set) => ({
     for (const k of ['A0', 'A1', 'A2', 'A3', 'A4', 'A5']) if (typeof v[k] === 'number') next[k] = v[k];
     return { analogVolts: next };
   }),
-  start: () => set({ phase: 'running', simMs: 0, speed: 1, ignored: [], probe: null, faults: [], states: {}, pinStates: {}, pinVolts: {}, serialLines: [] }),
-  stop: () => set({ phase: 'stopped', probe: null, pinStates: {}, pinVolts: {} }),
+  start: () => set({ phase: 'running', simMs: 0, speed: 1, ignored: [], probe: null, faults: [], states: {}, pinStates: {}, pinVolts: {}, serialLines: [], controls: {} }),
+  stop: () => set({ phase: 'stopped', probe: null, pinStates: {}, pinVolts: {}, controls: {} }),
   tick: (ms) => set((s) => (s.phase === 'running' ? { simMs: s.simMs + ms } : {})),
   // §4.4: speed/pause are virtual-time controls — the worker re-scales its
   // cycle budget, pause freezes the clock + the worker loop. Speed only changes
@@ -125,5 +140,5 @@ export const useSim = create<SimStore>((set) => ({
   setProbe: (p) => set({ probe: p }),
   togglePressed: (id) => set((s) => ({ pressed: { ...s.pressed, [id]: !s.pressed[id] } })),
   ignoreFault: (ref) => set((s) => ({ ignored: [...s.ignored, ref] })),
-  reset: () => set({ phase: 'idle', simMs: 0, speed: 1, states: {}, faults: [], ignored: [], probe: null, pressed: {}, pinStates: {}, pinVolts: {} }),
+  reset: () => set({ phase: 'idle', simMs: 0, speed: 1, states: {}, faults: [], ignored: [], probe: null, pressed: {}, pinStates: {}, pinVolts: {}, controls: {} }),
 }));

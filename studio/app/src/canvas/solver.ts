@@ -130,7 +130,7 @@ export function dioCurrentClamped(p: DioParams, v: number): number {
 // ── Part roles ──────────────────────────────────────────────────────────────
 
 export type PartRole =
-  | 'ground' | 'supply' | 'rail' | 'resistor' | 'capacitor' | 'inductor' | 'current'
+  | 'ground' | 'supply' | 'rail' | 'resistor' | 'potentiometer' | 'capacitor' | 'inductor' | 'current'
   | 'led' | 'diode' | 'switch'
   | 'mcu'
   | 'unsupported';
@@ -149,9 +149,14 @@ export function roleOf(c: Pick<CComp, 'type' | 'name'>): PartRole {
   if (/^(5v|3\.3v|3v3|vcc|vdd|avs|aref|vin|bat|\+[\d.]+v?)$/i.test(n)) return 'rail';
   if (/\b(rail|power net)\b/i.test(n)) return 'rail';
   if (['current', 'isource', 'idc', 'current_source'].includes(t) || /\bcurrent\s+source\b/i.test(n)) return 'current';
-  if (t === 'resistor' || t === 'resistance') return 'resistor';
   if (t === 'capacitor' || t === 'capacitance') return 'capacitor';
   if (t === 'inductor' || t === 'inductance' || t === 'coil') return 'inductor';
+  // §5.4 — the potentiometer is a live control: its wiper moves during Run
+  // (three nets: CCW/Wiper/CW). Named OR typed — the catalog's generic part
+  // lands as a 'resistor' type with a potentiometer name, so this must beat
+  // the resistor branch.
+  if (t === 'potentiometer' || t === 'pot' || /pot(entiometer)?\b/i.test(n)) return 'potentiometer';
+  if (t === 'resistor' || t === 'resistance') return 'resistor';
   if (t === 'led') return 'led';
   if (t === 'diode' || /diode|zener|rectifier|schottky|\b1n\d{4}\b/i.test(n)) return 'diode';
   if (t === 'button' || t === 'switch' || /button|switch/.test(n)) return 'switch';
@@ -167,7 +172,73 @@ export function roleOf(c: Pick<CComp, 'type' | 'name'>): PartRole {
     pin's net (HIGH = the board voltage, LOW = 0 V — an Uno pin is a real
     rail when driven). */
 export interface PinSource { comp: string; pin: string; volts: number }
-export interface SolveOpts { pinSources?: PinSource[] }
+export interface SolveOpts {
+  pinSources?: PinSource[];
+  /** §5.4 — live control values from the run (potentiometer wipers). */
+  controls?: ControlValue[];
+}
+
+// ── §5.4 live controls (the potentiometer's wiper) ────────────────────────
+// A control value is a per-part override the run holds in its transient
+// state; the solver consumes it instead of a saved property, so dragging a
+// control never edits the design. Pure: the caller decides persistence.
+export interface ControlValue {
+  /** the placed part's id */
+  comp: string;
+  /** the control's id on that part's PartDef */
+  control: string;
+  /** the value the user set (a slider's 0..1 wiper) */
+  value: number;
+}
+
+/** A potentiometer's three pins, resolved from its net connections.
+ *    `ccw`/`cw`    — the track's two ends
+ *    `wiper`       — the moving contact
+ *  Pin labels follow §3.4: named (CCW/Wiper/CW) or Pin1/Pin2/Pin3, falling
+ *  back to net order when the nets carry no labels (never a silent guess —
+ *  a warning names the assumption). */
+export interface PotPins { ccw: string; cw: string; wiper: string }
+
+/** Resolve a potentiometer's pins from its net connections. Returns null
+ *    when the part doesn't have three distinct nets — the caller reports.
+ *    Labels: CCW/Wiper/CW (§3.4) or Pin1/Pin2/Pin3; unlabelled nets fill the
+ *    unnamed slots in sorted order (deterministic — never a coin flip). */
+export function potPins(
+  pinsOfComp: Array<{ net: string; pin: string }> | undefined,
+  memberOf: Set<string> | undefined,
+): PotPins | null {
+  const cs = pinsOfComp || [];
+  const uniq = [...(memberOf || new Set())];
+  if (uniq.length !== 3) return null;
+  const netOf = (re: RegExp) => cs.find((x) => re.test(String(x.pin || '')))?.net;
+  const wiper = netOf(/^wiper$|^w$/i) ?? netOf(/^pin2$/i);
+  const ccw = netOf(/^ccw$/i) ?? netOf(/^pin1$/i);
+  const cw = netOf(/^cw$/i) ?? netOf(/^pin3$/i);
+  const known = new Set([wiper, ccw, cw].filter(Boolean) as string[]);
+  const rest = uniq.filter((n) => !known.has(n)).sort();
+  const fill = <T,>(v: T | undefined): T | undefined => (v ?? rest.shift()) as T | undefined;
+  const w = fill(wiper), a = fill(ccw), b = fill(cw);
+  if (!w || !a || !b || w === a || w === b || a === b) return null;
+  return { ccw: a, cw: b, wiper: w };
+}
+
+/** The potentiometer's total resistance, from its value ('10k' → 10 000 Ω).
+ *    Junk → null (the caller blocks with the part's name). */
+export function potTotalOhms(c: { value?: string }): number | null {
+  const ohm = parseValue(c.value);
+  return Number.isFinite(ohm) && ohm > 0 ? ohm : null;
+}
+
+/** §3.4 — the wiper position as a fraction 0..1 of the track, with the
+ *    live control shadowing the saved value. Clamp + guard NaN: a control
+ *    never silently drives the board off its rails. */
+export function potPosition(c: { value?: string }, controls: ControlValue[] | undefined): number {
+  const fromControl = controls?.find((cv) => cv.control === 'wiper')?.value;
+  const pos = typeof fromControl === 'number'
+    ? fromControl
+    : (() => { const p = parseValue(c.value?.match(/pos(?:ition)?\s*=?\s*([\d.]+)/i)?.[1]); return Number.isFinite(p) ? p : 0.5; })();
+  return Math.max(0, Math.min(1, Number.isFinite(pos) ? pos : 0.5));
+}
 
 // ── Solve ───────────────────────────────────────────────────────────────────
 
@@ -270,6 +341,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   // as a PWM DC level. Two sources on one net would short, so keep one per pin:
   // the PWM entry (from pinVolts) is the honest drive when analogWrite() owns
   // the pin, so it shadows the latch.
+  const controls = opts?.controls;
   const pinSrcs = [...(opts?.pinSources || [])]
     .sort((a, b) => a.pin.localeCompare(b.pin, undefined, { numeric: true }))
     .reduce<PinSource[]>((acc, ps) => {
@@ -373,6 +445,28 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
         warnings.push(`${label} is open at rest — its branch carries nothing in this result`);
         openSw.push(label);
       }
+      continue;
+    }
+    if (role === 'potentiometer') {
+      // §5.4/§3.4 — the wiper splits the track into two resistors. A live
+      // control (Run's slider) shadows the saved position; both leaves stay
+      // real resistances, so the wiper's voltage divides by the ratio the
+      // user set — this is the analog input the sketch reads.
+      const label = c.name || ref;
+      const pins = potPins(pinsOf.get(c.id), memberOf.get(c.id));
+      const total = potTotalOhms(c);
+      if (!pins) {
+        warnings.push(`${label} needs 3 distinct nets (CCW, Wiper, CW) — ignored`);
+        continue;
+      }
+      if (!total) {
+        return { ok: false, kind: 'unsupported', reason: `${label} has no readable resistance (value "${c.value || '—'}") — set a value like "10k".`, parts: [ref] };
+      }
+      const pos = potPosition(c, controls);
+      const rW = total * pos;              // wiper → CW
+      const rCCW = total * (1 - pos);      // CCW → wiper
+      res.push({ a: pins.cw, b: pins.wiper, g: 1 / Math.max(rW, 1e-3) });
+      res.push({ a: pins.ccw, b: pins.wiper, g: 1 / Math.max(rCCW, 1e-3) });
       continue;
     }
     // resistors + inductors: exactly two distinct nets
@@ -642,7 +736,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
 // resistors/diodes/switches keep their DC models, junctions re-linearised each
 // step. Samples are recorded on a bounded stride for the UI; the numeric truth
 // is every step. Pure + deterministic — no clocks, no randomness.
-export interface TransientOpts { stop: number; dt: number; }          // seconds
+export interface TransientOpts { stop: number; dt: number; controls?: ControlValue[] }          // seconds
 export interface TransientSample { t: number; v: Record<string, number>; }
 
 export type TransientResult =
@@ -709,6 +803,10 @@ export function solveTransient(design: Design | undefined, refs: Map<string, str
 
   const grounded = new Set<string>();
   for (const { c, role } of roles) if (role === 'ground') for (const nid of memberOf.get(c.id) || []) grounded.add(nid);
+
+  // §5.4 — live control values (the potentiometer's wiper) shadow the saved
+  // position while the run holds them.
+  const controls = opts?.controls;
 
   const warnings: string[] = [];
   interface ResElem { a: string; b: string; g: number; }
@@ -792,6 +890,21 @@ export function solveTransient(design: Design | undefined, refs: Map<string, str
         warnings.push(`${label} is open at rest — its branch carries nothing in this result`);
         openSw.push(label);
       }
+      continue;
+    }
+    if (role === 'potentiometer') {
+      // §5.4 — same two-resistor split as the DC solve; the live control
+      // shadows the saved position.
+      const label = c.name || ref;
+      const pins = potPins(pinsOf.get(c.id), memberOf.get(c.id));
+      const total = potTotalOhms(c);
+      if (!pins) { warnings.push(`${label} needs 3 distinct nets (CCW, Wiper, CW) — ignored`); continue; }
+      if (!total) {
+        return { ok: false, kind: 'unsupported', reason: `${label} has no readable resistance (value "${c.value || '—'}") — set a value like "10k".`, parts: [ref] };
+      }
+      const pos = potPosition(c, controls);
+      res.push({ a: pins.cw, b: pins.wiper, g: 1 / Math.max(total * pos, 1e-3) });
+      res.push({ a: pins.ccw, b: pins.wiper, g: 1 / Math.max(total * (1 - pos), 1e-3) });
       continue;
     }
     // resistor

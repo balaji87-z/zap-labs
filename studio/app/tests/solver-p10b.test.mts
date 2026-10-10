@@ -176,11 +176,31 @@ test('bad options are refused; unsupported parts still block the transient', () 
   assert.equal(bigStep.ok, false);
   if (bigStep.ok) return;
   assert.equal(bigStep.kind, 'bad-opts');
+  // §5.4 — a potentiometer is a real model now, not an unsupported block:
+  // an unwired one carries nothing and is ignored with a warning, while a
+  // wired one with an unreadable value still blocks by name.
   const pot: Design = {
     ...rc('1k', '2µF'),
     components: [...rc('1k', '2µF').components, { id: 'p1', type: 'generic', name: 'Potentiometer', value: '10kΩ', x: 0, y: 0 }],
   };
-  const blocked = solveTransient(pot, refs, { stop: 0.006, dt: 0.00002 });
+  const ignored = solveTransient(pot, refs, { stop: 0.006, dt: 0.00002 });
+  assert.equal(ignored.ok, true);
+  if (!ignored.ok) return;
+  assert.match(ignored.warnings.join(' '), /Potentiometer/);
+  const junk: Design = {
+    ...rc('1k', '2µF'),
+    components: [
+      ...rc('1k', '2µF').components,
+      { id: 'p2', type: 'potentiometer', name: 'Potentiometer', value: 'red', x: 0, y: 0 },
+    ],
+    nets: [
+      ...(rc('1k', '2µF').nets || []),
+      { id: 'pn1', name: 'P1', connections: [{ componentId: 'p2', pinId: 'Pin1' }] },
+      { id: 'pn2', name: 'P2', connections: [{ componentId: 'p2', pinId: 'Wiper' }] },
+      { id: 'pn3', name: 'P3', connections: [{ componentId: 'p2', pinId: 'Pin3' }] },
+    ],
+  };
+  const blocked = solveTransient(junk, refs, { stop: 0.006, dt: 0.00002 });
   assert.equal(blocked.ok, false);
   if (blocked.ok) return;
   assert.equal(blocked.kind, 'unsupported');

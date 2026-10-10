@@ -92,10 +92,21 @@
   - **Files:** All
   - **Depends:** Task 13
 
+## §5.4 control cards — DONE 2026-10-10 (P14c)
+
+**Status:** PASSED its harness `scripts/studio-p14c-controls-verify.js` (15/15) in a real browser; npm test 424/424.
+
+- [x] Solver: `potentiometer` role + `potPins()`/`potTotalOhms()`/`potPosition()` — the wiper splits the track into two real resistors (CCW/Wiper/CW from pin labels or deterministic net order). Stamped in BOTH the DC and transient solvers.
+- [x] Live controls: the run owns a transient `controls` map (`${partId}|wiper`) — `SolveOpts.controls` / `TransientOpts.controls` shadow the saved value, so dragging never edits the design.
+- [x] Store: `controls` + `setControl` (NaN-refused, clamped 0..1); cleared on `start`/`stop`/`reset`.
+- [x] UI: `ControlCards.tsx` — the Live controls tray at the bottom of the canvas; one card per controllable part while Running; slider + % value + kΩ readback + the wiper's solved volts; Stop clears the tray.
+- [x] Library: Potentiometer added to the quick-add strip (10k/1k/100k/50k).
+- **Regression caught:** the p13 pot now solves, so `analogRead(A0)` reads 511 (mid-rail) instead of 0 — the pot was previously an unsupported blocker that killed the whole solve.
+
 ## Deferred — P13: Physical telemetry bridge (live hardware)
 
 **Status:** deferred by the user's decision 2026-10-09 — design now, build later.
-**Do not start until** §5.4 (control cards) → §4.3 (SPICE mode) → §7 (schematic realism) + the AI loop are done. §4.5 (serial monitor + analog pins) PASSED its harness on 2026-10-09 (17/17), so that gate is clear.
+**Do not start until** ~~§5.4 (control cards)~~ DONE (2026-10-10) → §4.3 (SPICE mode) → §7 (schematic realism) + the AI loop. §4.5 (serial monitor + analog pins) PASSED its harness on 2026-10-09 (17/17), so that gate is clear.
 
 - [ ] Task P13-1: Pick the probe MCU + rig (supply chain)
 - [ ] Task P13-2: Firmware sketch — read A0–A5/D2–D13, emit frames over USB serial

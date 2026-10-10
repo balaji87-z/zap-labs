@@ -55,6 +55,8 @@ import type { PartSimState, SimFault } from '../canvas/simstore';
 import { ledBrightness, resistorHeat, ledFaultText, ledFixPrompt } from '../canvas/partstate';
 import { roleOf, solveDc } from '../canvas/solver';
 import type { PinSource } from '../canvas/solver';
+// §5.4 — the Live controls tray: a card per controllable part while Running.
+const ControlCards = lazy(() => import('../canvas/ControlCards'));
 import { checkKey } from '../components/ChecksPanel';
 import type { Waiver } from '../components/ChecksPanel';
 import ObjectsTree from '../panels/ObjectsTree';
@@ -418,6 +420,12 @@ export default function Workspace({ id }: { id: string }) {
     // LOW to 0 V; the worker's pin states re-solve the board every blink edge.
     const pinStates = useSim.getState().pinStates;
     const pinVolts = useSim.getState().pinVolts;
+    // §5.4 — the live controls (the pot's wiper) shadow the saved properties.
+    const ctrlMap = useSim.getState().controls;
+    const controls = Object.entries(ctrlMap).map(([k, value]) => {
+      const [comp, control] = k.split('|');
+      return { comp, control: control || 'wiper', value };
+    });
     const mcu = comps.find((c) => roleOf(c) === 'mcu');
     const pinSources: PinSource[] = mcu
       ? [
@@ -428,7 +436,7 @@ export default function Workspace({ id }: { id: string }) {
           ...Object.entries(pinVolts).map(([pin, volts]) => ({ comp: mcu.id, pin, volts })),
         ]
       : [];
-    const r = solveDc(simDesign, refdes, { pinSources });
+    const r = solveDc(simDesign, refdes, { pinSources, controls });
     if (!r.ok) {
       // A structural open (the button at rest in the only path) is a VALID
       // running state — all parts idle, the reason toasted once. The sim keeps
@@ -1157,6 +1165,16 @@ export default function Workspace({ id }: { id: string }) {
                   <span>edited {relTime(project.updatedAt)}</span>
                 </div>
               </div>
+              {/* §5.4 — the Live controls tray: a card per controllable part
+                  while Running (the pot's wiper slider). Dragging re-solves. */}
+              <Suspense fallback={null}>
+                <ControlCards
+                  design={shownDesign}
+                  refs={refdes}
+                  simVolts={simVolts}
+                  onSolve={solveNow}
+                />
+              </Suspense>
             </>
           )}
         </main>

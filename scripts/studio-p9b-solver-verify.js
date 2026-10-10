@@ -70,12 +70,16 @@ const divider = {
     nets: [...divider.nets.slice(0, 2).map((n, i) => i === 1 ? { ...n, connections: [...n.connections, { componentId: 'led1', pinId: 'Anode' }] } : n),
       { id: 'ledk', name: 'LED_K', connections: [{ componentId: 'led1', pinId: 'Cathode' }, { componentId: 'g1', pinId: 'GND' }] }],
   });
-  const potPart = { id: 'pot1', type: 'generic', name: 'Potentiometer', value: '10kΩ', x: 260, y: 160 };
-  const unsupportedId = await mk(`${PREFIX} with-pot`, {
-    ...divider,
-    components: [...divider.components, potPart],
-    nets: [...divider.nets.slice(0, 2).map((n, i) => i === 1 ? { ...n, connections: [...n.connections, { componentId: 'pot1', pinId: 'Pin1' }] } : n),
-      { id: 'potw', name: 'POT_W', connections: [{ componentId: 'pot1', pinId: 'Wiper' }, { componentId: 'g1', pinId: 'GND' }] }],
+  // §5.4 — the potentiometer is a live control now, not an unsupported
+  // blocker: a wired one solves, and its wiper's volts divide by position.
+  const potPart = { id: 'pot1', type: 'potentiometer', name: 'Potentiometer', value: '10k', x: 260, y: 160 };
+  const potId = await mk(`${PREFIX} with-pot`, {
+    components: [supplier, earthed, potPart],
+    nets: [
+      { id: 'vcc', name: 'VCC', connections: [{ componentId: 'v1', pinId: 'VCC' }, { componentId: 'pot1', pinId: 'Pin1' }] },
+      { id: 'potw', name: 'POT_W', connections: [{ componentId: 'pot1', pinId: 'Wiper' }] },
+      { id: 'gnd', name: 'GND', connections: [{ componentId: 'g1', pinId: 'GND' }, { componentId: 'pot1', pinId: 'Pin3' }] },
+    ],
   });
   // Clean RC series: 5V — R(1k) — VC — C(2µF) — GND; τ = 2 ms (1τ=2ms, 3τ=6ms).
   const rcId = await mk(`${PREFIX} rc`, {
@@ -93,8 +97,8 @@ const divider = {
     components: divider.components.filter((c) => c.id !== 'g1'),
     nets: divider.nets.map((n) => ({ ...n, connections: n.connections.filter((c) => c.componentId !== 'g1') })),
   });
-  ok(!!ledId && !!unsupportedId && !!rcId && !!noGroundId, 'led + unsupported + rc + no-ground boards created');
-  if (!dividerId || !ledId || !unsupportedId || !rcId || !noGroundId) process.exit(1);
+  ok(!!ledId && !!potId && !!rcId && !!noGroundId, 'led + pot + rc + no-ground boards created');
+  if (!dividerId || !ledId || !potId || !rcId || !noGroundId) process.exit(1);
 
   const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP studio.zaplabs.me 127.0.0.1, MAP zaplabs.me 127.0.0.1', '--no-sandbox'] });
   const ctx = await browser.newContext();
@@ -152,14 +156,16 @@ const divider = {
       'LED solves: results carry a D1 device row');
     ok(/µA|mA/.test(ledText), `D1 current is a real engineering value (${(ledText.match(/[\d.]+ (?:µ|m)?A/) || ['?'])[0]})`);
 
-    /* ── still-unsupported parts block with names — never an invented number ── */
+    /* ── §5.4: the potentiometer solves — the wiper sits at mid-rail ──── */
     await page.keyboard.press('Escape');
-    await openSim(unsupportedId);
+    await openSim(potId);
     await page.click('.sim-run-dc');
-    await page.waitForSelector('.sim-run-err', { timeout: 8000 });
-    const errText = await page.locator('.sim-run-err').innerText();
-    ok(/no DC behaviour/i.test(errText) && /Potentiometer/.test(errText), `potentiometer blocks the solve and names it (${errText.trim().slice(0, 72)}…)`);
-    ok(await page.locator('.sim-results').count() === 0, 'no result rows when the solve is blocked');
+    await page.waitForSelector('.sim-results table', { timeout: 8000 });
+    const potText = await page.locator('.sim-results').innerText();
+    ok(/POT_W/.test(potText), `the potentiometer solves (results carry the wiper's net)`);
+    const potRow = await page.locator('.sim-results tr:has-text("POT_W") td.sim-num').first().innerText();
+    const wiperV = parseFloat(potRow.replace(/[^\d.]/g, ''));
+    ok(Math.abs(wiperV - 2.5) < 0.02, `the wiper starts at mid-rail 2.5 V (read ${wiperV})`);
 
     /* ── no ground → honest reference error ─────────────────────────────── */
     await page.keyboard.press('Escape');

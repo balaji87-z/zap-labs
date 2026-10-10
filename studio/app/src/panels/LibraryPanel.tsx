@@ -44,6 +44,8 @@ const QUICK: Array<{ label: string; type: string; values: string[]; footprints: 
   { label: 'Capacitor', type: 'capacitor', values: ['100nF', '10µF', '1µF', '10nF', '22pF'], footprints: ['0603', '0402', '0805', '1206', 'THT'] },
   { label: 'Inductor', type: 'inductor', values: ['10µH', '100µH', '1mH'], footprints: ['0603', '0805', '1206'] },
   { label: 'LED', type: 'led', values: ['red', 'green', 'blue', 'white'], footprints: ['0603', '0805', 'THT'] },
+  // §5.4 — the potentiometer is a live control during Run (the wiper slider).
+  { label: 'Potentiometer', type: 'potentiometer', values: ['10k', '1k', '100k', '50k'], footprints: ['THT', 'Panel'] },
 ];
 
 const guessType = (name: string) => {
