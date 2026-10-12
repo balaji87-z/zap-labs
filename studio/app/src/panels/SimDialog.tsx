@@ -5,17 +5,19 @@
 // connectivity netlist with a text export (P7f). P9b adds the DC operating
 // point itself (canvas/solver MNA, run locally on the board as shown), and
 // P10a adds nonlinear junctions: LED/diode forward current + voltage with
-// overcurrent/reverse warnings. AC/transient and waveforms still ship with
-// the full runner — nothing here invents a result.
+// overcurrent/reverse warnings. §4.3 (P16) adds the AC small-signal sweep —
+// a log-spaced Bode of a probed net against a named sine source. Waveforms
+// ship with the full runner — nothing here invents a result.
 import { useState } from 'react';
 import type { Design } from '../canvas/model';
+import { listNets, listComps } from '../canvas/model';
 import {
   ANALYSES, coverage, fillSimPrompt, missingModels,
   netlistFilename, netlistOf, simSetup,
 } from '../canvas/sim';
 import type { Analysis } from '../canvas/sim';
-import { solveDc, solveTransient, fmtV, fmtA } from '../canvas/solver';
-import type { SolveResult, TransientResult } from '../canvas/solver';
+import { solveDc, solveTransient, solveAc, gainDb, parseValue, fmtV, fmtA, fmtFreq } from '../canvas/solver';
+import type { SolveResult, TransientResult, AcResult } from '../canvas/solver';
 
 export default function SimDialog({ design, refs, name, readOnly, onChange, onSaved, onCancel, onFix }: {
   design: Design;
@@ -35,6 +37,13 @@ export default function SimDialog({ design, refs, name, readOnly, onChange, onSa
   const [tranResult, setTranResult] = useState<TransientResult | null>(null);  // P10b
   const [tranStop, setTranStop] = useState('0.01');   // stop time (s)
   const [tranDt, setTranDt] = useState('20');          // step (µs)
+  // §4.3 (P16) — the AC small-signal sweep: probe a net, sweep a sine source.
+  const [acResult, setAcResult] = useState<AcResult | null>(null);
+  const [acProbe, setAcProbe] = useState('');          // net id
+  const [acSource, setAcSource] = useState('');        // component id
+  const [acStart, setAcStart] = useState('10');        // Hz
+  const [acStop, setAcStop] = useState('100k');        // Hz
+  const [acPerDec, setAcPerDec] = useState('20');      // points/decade
 
   const cov = coverage(design, refs);
   const missing = missingModels(cov);
@@ -156,9 +165,36 @@ export default function SimDialog({ design, refs, name, readOnly, onChange, onSa
               }}>
               Run transient
             </button>
+          ) : analysis === 'AC' ? (
+            <button type="button" className="btn btn-soft btn-sm sim-run-ac"
+              disabled={cov.total === 0}
+              title={cov.total === 0 ? 'Place components before sweeping' : 'Sweep the AC small-signal response of the board (Bode: gain + phase)'}
+              onClick={() => {
+                setRunResult(null);
+                setTranResult(null);
+                if (!acProbe) {
+                  setAcResult({ ok: false, kind: 'bad-opts', reason: 'Pick a net to probe first — the AC sweep reads one node against the source.' });
+                  return;
+                }
+                if (!acSource) {
+                  setAcResult({ ok: false, kind: 'bad-opts', reason: 'Pick an AC source first — the sweep needs the supply that drives the board.' });
+                  return;
+                }
+                // Hz with SI suffixes: '10', '100k', '1M' — parseValue reads them.
+                const fStart = parseValue(acStart);
+                const fStop = parseValue(acStop);
+                const perDec = parseValue(acPerDec);
+                if (!Number.isFinite(fStart) || !Number.isFinite(fStop) || !Number.isFinite(perDec)) {
+                  setAcResult({ ok: false, kind: 'bad-opts', reason: 'Start, stop and points/decade must be numbers (10, 100k, 20).' });
+                  return;
+                }
+                setAcResult(solveAc(design, refs, { probe: acProbe, source: acSource, fStart, fStop, perDecade: perDec }));
+              }}>
+              Run AC sweep
+            </button>
           ) : (
             <span className="chip sim-run-later"
-              title="This release solves the DC operating point and the transient; AC small-signal ships with the full runner">
+              title="This release solves the DC operating point, the transient, and the AC small-signal sweep; waveforms ship with the full runner">
               {analysis} solving ships later
             </span>
           )}
@@ -176,6 +212,50 @@ export default function SimDialog({ design, refs, name, readOnly, onChange, onSa
               <input className="input sim-tran-dt mono" inputMode="decimal" value={tranDt}
                 aria-label="Transient step in microseconds"
                 onChange={(e) => { setTranDt(e.target.value); setTranResult(null); }} />
+            </label>
+          </div>
+        )}
+        {analysis === 'AC' && (
+          <div className="sim-fields sim-ac-fields">
+            <label className="field">
+              <span className="field-label">Probe net</span>
+              <select className="input sim-ac-probe" value={acProbe}
+                aria-label="The net to probe"
+                onChange={(e) => { setAcProbe(e.target.value); setAcResult(null); }}>
+                <option value="">Pick a net…</option>
+                {listNets(design).map((n) => (
+                  <option key={n.id} value={n.id}>{n.name || n.id}</option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span className="field-label">AC source</span>
+              <select className="input sim-ac-source" value={acSource}
+                aria-label="The AC source to sweep"
+                onChange={(e) => { setAcSource(e.target.value); setAcResult(null); }}>
+                <option value="">Pick a source…</option>
+                {listComps(design).map((c) => (
+                  <option key={c.id} value={c.id}>{refs.get(c.id) || c.name}{c.value ? ` (${c.value})` : ''}</option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span className="field-label">Start (Hz)</span>
+              <input className="input sim-ac-start mono" inputMode="decimal" value={acStart}
+                aria-label="AC sweep start frequency in Hz"
+                onChange={(e) => { setAcStart(e.target.value); setAcResult(null); }} />
+            </label>
+            <label className="field">
+              <span className="field-label">Stop (Hz)</span>
+              <input className="input sim-ac-stop mono" inputMode="decimal" value={acStop}
+                aria-label="AC sweep stop frequency in Hz"
+                onChange={(e) => { setAcStop(e.target.value); setAcResult(null); }} />
+            </label>
+            <label className="field">
+              <span className="field-label">Points / decade</span>
+              <input className="input sim-ac-perdec mono" inputMode="decimal" value={acPerDec}
+                aria-label="Points per decade on the log-spaced sweep"
+                onChange={(e) => { setAcPerDec(e.target.value); setAcResult(null); }} />
             </label>
           </div>
         )}
@@ -200,6 +280,33 @@ export default function SimDialog({ design, refs, name, readOnly, onChange, onSa
           </div>
         ) : (
           <p className="sim-run-err" role="alert">{tranResult.reason}</p>
+        ))}
+        {analysis === 'AC' && acResult && (acResult.ok ? (
+          <div className="sim-results" aria-live="polite" aria-label="AC small-signal sweep">
+            <p className="sim-ac-head mono">
+              {acResult.probeNet} against {acResult.sourceRef} — {acResult.points.length} points
+            </p>
+            <table className="sim-table">
+              <thead><tr><th>Frequency</th><th className="sim-num">Gain</th><th className="sim-num">Phase</th><th className="sim-num">|V(probe)|</th></tr></thead>
+              <tbody>
+                {acResult.points.map((p) => (
+                  <tr key={p.freq}>
+                    <td className="mono">{fmtFreq(p.freq)}</td>
+                    <td className="mono sim-num">{`${gainDb(p.ratio).toFixed(2)} dB`}</td>
+                    <td className="mono sim-num">{`${p.phase.toFixed(1)}°`}</td>
+                    <td className="mono sim-num">{fmtV(p.mag)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {acResult.warnings.length > 0 && (
+              <ul className="sim-warn" aria-label="Solver warnings">
+                {acResult.warnings.map((w, i) => <li key={i} className="sim-warn-row">⚠ {w}</li>)}
+              </ul>
+            )}
+          </div>
+        ) : (
+          <p className="sim-run-err" role="alert">{acResult.reason}</p>
         ))}
         {analysis === 'DC' && runResult && (runResult.ok ? (
           <div className="sim-results" aria-live="polite" aria-label="DC operating point">
@@ -242,13 +349,13 @@ export default function SimDialog({ design, refs, name, readOnly, onChange, onSa
         ))}
         <p className="dock-note sim-run-note">
           Solving runs locally on the board as shown — re-run after edits.
-          AC, transient and waveforms ship with the full runner; this is never a waveform.
+          DC, the transient and the AC sweep are real; waveforms ship with the full runner.
         </p>
       </section>
 
       <p className="sim-foot dock-note">
-        Setup saves with the board as one undoable change. Coverage, netlist and the DC
-        result are derived from the design — nothing is invented; AC/transient and
+        Setup saves with the board as one undoable change. Coverage, netlist and the DC,
+        transient and AC results are derived from the design — nothing is invented;
         waveforms ship with the full runner.
       </p>
 

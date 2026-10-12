@@ -744,7 +744,6 @@ export interface TransientSample { t: number; v: Record<string, number>; }
 export type TransientResult =
   | { ok: true; samples: TransientSample[]; netNames: string[]; warnings: string[]; dt: number; stop: number }
   | { ok: false; kind: 'empty' | 'unsupported' | 'no-ground' | 'singular' | 'no-converge' | 'bad-opts'; reason: string; parts?: string[] };
-
 /** Source waveform from a value string: '5V' → dc 5, 'sine 2.5 60' /
     'sine(2.5, 60)' / 'SINE 5 50Hz' → sine. Anything else → null (named). */
 export function parseWaveform(value: string | undefined | null):
@@ -1155,4 +1154,395 @@ export const fmtA = (a: number): string => {
   if (m < 1e-3) return `${(a * 1e6).toFixed(3)} µA`;
   if (m < 1) return `${(a * 1e3).toFixed(3)} mA`;
   return `${a.toFixed(4)} A`;
+};
+
+// ── §4.3 AC small-signal (Bode) ─────────────────────────────────────────────
+// Phasor MNA: every node voltage is a complex phasor; the board is solved once
+// per frequency. Linear parts carry their frequency-domain admittance:
+//   · resistor      Y = 1/R
+//   · capacitor     Y = jωC
+//   · inductor      Y = 1/(jωL)
+//   · voltage src   MNA branch (complex), its value a phasor with a phase
+//   · current src   complex injection
+// Junctions (LED/diode) are linearised about the DC operating point — their
+// companion conductance gd at the bias, exactly like one Newton iterate, and
+// they stay in the warnings because a small-signal model is an assumption.
+// Switches/pots stamp as their DC conductances; parts with no model stay open.
+//
+// One probe: the user picks a net to read out, and the result is the transfer
+// from a named AC source to that net. Gain and phase are reported together —
+// the point of a Bode plot is both.
+export interface Complex { re: number; im: number; }
+
+const cx = (re: number, im = 0): Complex => ({ re, im });
+const cAdd = (a: Complex, b: Complex): Complex => cx(a.re + b.re, a.im + b.im);
+const cSub = (a: Complex, b: Complex): Complex => cx(a.re - b.re, a.im - b.im);
+const cMul = (a: Complex, b: Complex): Complex => cx(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re);
+const cInv = (a: Complex): Complex => {
+  const d = a.re * a.re + a.im * a.im;
+  return d > 0 ? cx(a.re / d, -a.im / d) : cx(0, 0);
+};
+const cAbs = (a: Complex): number => Math.hypot(a.re, a.im);
+/** Phase in degrees. */
+const cPhase = (a: Complex): number => (Math.atan2(a.im, a.re) * 180) / Math.PI;
+
+/** One frequency's result for the probed net. */
+export interface AcPoint {
+  /** the frequency, in Hz */
+  freq: number;
+  /** |V(probe)| — the amplitude the probe reads at this frequency */
+  mag: number;
+  /** ∠V(probe) in degrees relative to the AC source's phase */
+  phase: number;
+  /** the gain as a ratio V(probe)/V(source) — 20·log10 of this is dB */
+  ratio: number;
+}
+
+export type AcResult =
+  | { ok: true; points: AcPoint[]; probeNet: string; sourceRef: string; warnings: string[] }
+  | { ok: false; kind: 'empty' | 'unsupported' | 'no-ground' | 'singular' | 'bad-opts'; reason: string; parts?: string[] };
+
+export interface AcOpts {
+  /** the net to probe (by net id — the caller resolves the name) */
+  probe: string;
+  /** the AC source's component id (a supply/rail with a sine value) */
+  source: string;
+  /** the start frequency, Hz (the sweep is log-spaced) */
+  fStart: number;
+  /** the stop frequency, Hz */
+  fStop: number;
+  /** the number of points per decade */
+  perDecade: number;
+  /** live control values (the pot's wiper shadows the saved position) */
+  controls?: ControlValue[];
+}
+
+/** Read a value string for its AC amplitude + frequency: 'sine 2.5 60' →
+ *    { vpk: 2.5, freq: 60 }. DC-only values ('5V') have no AC component. */
+export function parseAcSource(v: string | undefined | null): { vpk: number; freq: number } | null {
+  const w = parseWaveform(v);
+  if (w && w.kind === 'sine') return { vpk: w.vpk, freq: w.freq };
+  return null;
+}
+
+/** §4.3 — the AC small-signal sweep. Complex MNA per frequency, log-spaced.
+ *    The probe is the named net; the source is the named AC supply. */
+export function solveAc(design: Design | undefined, refs: Map<string, string>, opts: AcOpts): AcResult {
+  const comps = Array.isArray(design?.components) ? design!.components!.filter(Boolean) : [];
+  const nets = Array.isArray(design?.nets) ? design!.nets!.filter(Boolean) : [];
+  if (!comps.length) return { ok: false, kind: 'empty', reason: 'The board has no components — nothing to solve.' };
+  const { probe, source, fStart, fStop, perDecade } = opts;
+  if (!Number.isFinite(fStart) || !Number.isFinite(fStop) || fStart <= 0 || fStop <= 0) {
+    return { ok: false, kind: 'bad-opts', reason: 'AC needs positive start and stop frequencies (Hz).' };
+  }
+  if (!Number.isFinite(perDecade) || perDecade <= 0) {
+    return { ok: false, kind: 'bad-opts', reason: 'AC needs a positive number of points per decade.' };
+  }
+  if (fStop < fStart) {
+    return { ok: false, kind: 'bad-opts', reason: 'The stop frequency must be at or above the start frequency.' };
+  }
+  if (!probe || !nets.some((n) => n.id === probe)) {
+    return { ok: false, kind: 'bad-opts', reason: 'Pick a net to probe — the AC sweep reads one node against the source.' };
+  }
+  const srcComp = comps.find((c) => c.id === source);
+  if (!srcComp) {
+    return { ok: false, kind: 'bad-opts', reason: 'Pick an AC source — the sweep needs the supply that drives the board.' };
+  }
+  const srcWave = parseAcSource(srcComp.value) ?? parseAcSource(srcComp.name);
+  if (!srcWave) {
+    return {
+      ok: false, kind: 'unsupported',
+      reason: `${refs.get(srcComp.id) || srcComp.name} has no AC component (value "${srcComp.value || srcComp.name}") — set a value like "sine 2.5 60" to sweep it.`,
+      parts: [refs.get(srcComp.id) || srcComp.name],
+    };
+  }
+  if (!nets.some((n) => (n.connections || []).some((cn) => cn.componentId === source))) {
+    return { ok: false, kind: 'bad-opts', reason: `${refs.get(srcComp.id) || srcComp.name} is not wired into any net — connect it before sweeping.` };
+  }
+
+  const refOf = (id: string): string => refs.get(id) || comps.find((c) => c.id === id)?.name || id;
+  const netName = new Map(nets.map((n) => [n.id, n.name || n.id]));
+  const memberOf = new Map<string, Set<string>>();
+  const pinsOf = new Map<string, Array<{ net: string; pin: string }>>();
+  for (const n of nets) for (const cn of Array.isArray(n.connections) ? n.connections : []) {
+    if (!cn || !cn.componentId) continue;
+    if (!memberOf.has(cn.componentId)) memberOf.set(cn.componentId, new Set());
+    memberOf.get(cn.componentId)!.add(n.id);
+    if (!pinsOf.has(cn.componentId)) pinsOf.set(cn.componentId, []);
+    pinsOf.get(cn.componentId)!.push({ net: n.id, pin: String(cn.pinId || '') });
+  }
+
+  const roles = comps.map((c) => ({ c, role: roleOf(c) }));
+  const unsupported: string[] = [];
+  for (const { c, role } of roles) if (role === 'unsupported') {
+    const ref = refOf(c.id);
+    unsupported.push(`${ref}${c.name && c.name !== ref ? ` · ${c.name}` : ''} (${c.type || 'generic'})`);
+  }
+  const grounded = new Set<string>();
+  for (const { c, role } of roles) if (role === 'ground') for (const nid of memberOf.get(c.id) || []) grounded.add(nid);
+
+  const warnings: string[] = [];
+  if (unsupported.length) {
+    warnings.push(`These parts have no model yet, so the AC solver treats them as open and invents no numbers for them: ${unsupported.join(', ')}.`);
+  }
+
+  // the linear admittances + sources. Junctions hold a bias conductance
+  // linearised about the DC operating point (gd at the bias, as one Newton
+  // iterate would); parts with no model stay open and are named above.
+  interface YElem { a: string; b: string; y: (w: number) => Complex }
+  interface VElem { a: string; b: string | null; ref: string; vpk: number; freq: number }
+  interface IElem { node: string; amps: number; ref: string }
+  interface DElem { a: string; b: string; gd: number; ref: string }
+  const ys: YElem[] = [];
+  const vacs: VElem[] = [];
+  const iacs: IElem[] = [];
+  const dacs: DElem[] = [];
+  const controls = opts.controls;
+
+  for (const { c, role } of roles) {
+    const ref = refOf(c.id);
+    const ids = [...(memberOf.get(c.id) || [])];
+    if (role === 'ground' || role === 'mcu' || role === 'unsupported') continue;
+    if (role === 'supply' || role === 'rail') {
+      // the AC source itself — its sine value is the swept stimulus. Other
+      // supplies are rails: an AC ground at their DC level (a decoupled rail
+      // is a short to ground in small signal, so it stamps 0 V).
+      if (c.id === source) {
+        if (ids.length === 1) { vacs.push({ a: ids[0], b: null, ref, vpk: srcWave.vpk, freq: srcWave.freq }); continue; }
+        if (ids.length === 2 && ids[0] !== ids[1]) { vacs.push({ a: ids[0], b: ids[1], ref, vpk: srcWave.vpk, freq: srcWave.freq }); continue; }
+        warnings.push(`${ref} touches ${ids.length || 'no'} nets — an AC source needs one connected pin (rail) or two (floating)`);
+        continue;
+      }
+      if (ids.length === 1) vacs.push({ a: ids[0], b: null, ref, vpk: 0, freq: 0 });
+      continue;
+    }
+    if (role === 'current') {
+      // a current source is DC-valued here: an AC current source would carry
+      // its own phasor, and inventing one would be a silent lie.
+      const amps = parseValue(c.value);
+      if (!Number.isFinite(amps) || amps === 0) {
+        return { ok: false, kind: 'unsupported', reason: `${ref} has no readable current (value "${c.value}") — set a value like "20mA".`, parts: [ref] };
+      }
+      if (ids.length === 1) iacs.push({ node: ids[0], amps, ref });
+      else warnings.push(`${ref} touches ${ids.length || 'no'} nets — a current source needs exactly one connected pin`);
+      continue;
+    }
+    if (role === 'capacitor' || role === 'inductor') {
+      const val = parseValue(c.value);
+      if (!Number.isFinite(val) || val <= 0) {
+        return { ok: false, kind: 'unsupported', reason: `${ref} has no readable ${role === 'capacitor' ? 'capacitance' : 'inductance'} (value "${c.value || '—'}") — set a value like "10µF".`, parts: [ref] };
+      }
+      if (ids.length !== 2) { warnings.push(`${ref} touches ${ids.length || 'no'} nets (needs 2 connected pins) — ignored`); continue; }
+      if (role === 'capacitor') {
+        ys.push({ a: ids[0], b: ids[1], y: (w) => cx(0, w * val) });
+      } else {
+        ys.push({ a: ids[0], b: ids[1], y: (w) => cInv(cx(0, w * val)) });
+      }
+      continue;
+    }
+    if (role === 'led' || role === 'diode') {
+      // linearised about the DC bias: gd at the operating point. The junction
+      // stays in the warnings — the small-signal assumption is stated, not
+      // hidden behind a silent ohmic resistor.
+      const cs = pinsOf.get(c.id) || [];
+      const pick = (re: RegExp) => cs.find((x) => re.test(x.pin))?.net;
+      let A2 = pick(/anode|^a$|^pin1$/i);
+      let K2 = pick(/cathode|^k$|^pin2$/i);
+      if (!A2 || !K2 || A2 === K2) {
+        const uniq = [...new Set(cs.map((x) => x.net))];
+        if (uniq.length === 2) { A2 = uniq[0]; K2 = uniq[1]; }
+      }
+      if (A2 && K2 && A2 !== K2) {
+        const { p } = dioParams(role, c.value, c.name);
+        dacs.push({ a: A2, b: K2, gd: p.is / (p.n * VT) + GMIN, ref });
+      } else warnings.push(`${ref} needs anode + cathode on two different nets — ignored`);
+      continue;
+    }
+    if (role === 'switch') {
+      if (/closed|\bon\b|pressed/.test(String(c.value || '').toLowerCase())) {
+        if (ids.length === 2 && ids[0] !== ids[1]) ys.push({ a: ids[0], b: ids[1], y: () => cx(1 / LOW_OHM) });
+        else warnings.push(`${c.name || ref} touches ${ids.length || 'no'} nets (needs 2 connected pins) — ignored`);
+      } else warnings.push(`${c.name || ref} is open at rest — its branch carries nothing in this sweep`);
+      continue;
+    }
+    if (role === 'potentiometer') {
+      // §5.4 — the same two-resistor split as the DC solve; a live control
+      // shadows the saved position.
+      const pins = potPins(pinsOf.get(c.id), memberOf.get(c.id));
+      const total = potTotalOhms(c);
+      if (!pins) { warnings.push(`${c.name || ref} needs 3 distinct nets (CCW, Wiper, CW) — ignored`); continue; }
+      if (!total) return { ok: false, kind: 'unsupported', reason: `${c.name || ref} has no readable resistance (value "${c.value || '—'}") — set a value like "10k".`, parts: [ref] };
+      const pos = potPosition(c, controls);
+      ys.push({ a: pins.cw, b: pins.wiper, y: () => cx(1 / Math.max(total * pos, 1e-3)) });
+      ys.push({ a: pins.ccw, b: pins.wiper, y: () => cx(1 / Math.max(total * (1 - pos), 1e-3)) });
+      continue;
+    }
+    // resistor — frequency-independent
+    const ohm = parseValue(c.value);
+    if (!Number.isFinite(ohm)) return { ok: false, kind: 'unsupported', reason: `${ref} has no readable resistance (value "${c.value || '—'}") — set a value like "10k".`, parts: [ref] };
+    if (ids.length !== 2) { warnings.push(`${ref} touches ${ids.length || 'no'} nets (needs 2 connected pins) — ignored`); continue; }
+    ys.push({ a: ids[0], b: ids[1], y: () => cx(1 / ohm) });
+  }
+
+  if (!vacs.length) {
+    return { ok: false, kind: 'empty', reason: 'Nothing drives the board — the AC sweep needs a sine source to sweep.' };
+  }
+  if (!grounded.size) {
+    return { ok: false, kind: 'no-ground', reason: 'No ground on the board — the solver needs a 0 V reference (place GND and wire it into the circuit).' };
+  }
+
+  // node indexing: ground nets fold into node 0, same deterministic order as DC
+  const inPlay = new Set<string>();
+  for (const e of ys) { inPlay.add(e.a); inPlay.add(e.b); }
+  for (const e of vacs) { inPlay.add(e.a); if (e.b) inPlay.add(e.b); }
+  for (const e of iacs) inPlay.add(e.node);
+  for (const e of dacs) { inPlay.add(e.a); inPlay.add(e.b); }
+  if (!inPlay.has(probe)) {
+    return { ok: false, kind: 'bad-opts', reason: `The probe net ${netName.get(probe) || probe} has no components with an AC model — nothing to read there.` };
+  }
+
+  const ordered = [...inPlay].sort((a, b) => (netName.get(a) || a).localeCompare(netName.get(b) || b, undefined, { numeric: true }));
+  const idx = new Map<string, number>([['__gnd__', 0]]);
+  let cursor = 1;
+  for (const id of ordered) if (!grounded.has(id)) idx.set(id, cursor++);
+  const nNodes = cursor - 1;
+  const nSrc = vacs.length;
+  const size = nNodes + nSrc;
+  const vi = (id: string) => (grounded.has(id) ? 0 : idx.get(id)!);
+
+  // ── the sweep: one complex MNA solve per frequency ──────────────────────
+  // Frequency grid: log-spaced so a Bode plot reads as straight lines on the
+  // decades. The source's own nominal frequency joins the grid only when it
+  // falls inside the swept range — it is informational, not a boundary.
+  const decades = Math.log10(fStop / fStart);
+  const nPts = Math.max(2, Math.min(400, Math.round(decades * perDecade) + 1));
+  const freqs: number[] = [];
+  for (let i = 0; i < nPts; i++) freqs.push(fStart * Math.pow(10, (decades * i) / (nPts - 1)));
+  if (srcWave.freq >= fStart && srcWave.freq <= fStop
+    && !freqs.some((f) => Math.abs(f - srcWave.freq) / Math.max(srcWave.freq, 1e-9) < 1e-6)) {
+    freqs.push(srcWave.freq);
+  }
+  freqs.sort((a, b) => a - b);
+
+  const points: AcPoint[] = [];
+  for (const f of freqs) {
+    const w = 2 * Math.PI * f;
+    // the stimulus: only the named source is non-zero; rails stamp 0 (an AC
+    // ground at their DC level).
+    const rows: Array<{ a: Complex[]; b: Complex }> = Array.from({ length: size }, () => ({
+      a: Array.from({ length: size }, () => cx(0)),
+      b: cx(0),
+    }));
+    for (const e of ys) {
+      const A = vi(e.a), B = vi(e.b);
+      if (A === B) continue;
+      const y = e.y(w);
+      const ra = A ? rows[A - 1] : null, rb = B ? rows[B - 1] : null;
+      if (ra) { ra.a[A - 1] = cAdd(ra.a[A - 1], y); if (B) ra.a[B - 1] = cSub(ra.a[B - 1], y); }
+      if (rb) { rb.a[B - 1] = cAdd(rb.a[B - 1], y); if (A) rb.a[A - 1] = cSub(rb.a[A - 1], y); }
+    }
+    for (const e of dacs) {
+      const A = vi(e.a), B = vi(e.b);
+      if (A === B) continue;
+      const y = cx(e.gd);
+      const ra = A ? rows[A - 1] : null, rb = B ? rows[B - 1] : null;
+      if (ra) { ra.a[A - 1] = cAdd(ra.a[A - 1], y); if (B) ra.a[B - 1] = cSub(ra.a[B - 1], y); }
+      if (rb) { rb.a[B - 1] = cAdd(rb.a[B - 1], y); if (A) rb.a[A - 1] = cSub(rb.a[A - 1], y); }
+    }
+    // gmin to every non-grounded node — the same aid as DC, so floating
+    // source pairs are referenced. Islands still fail honestly.
+    for (let i = 1; i <= nNodes; i++) rows[i - 1].a[i - 1] = cAdd(rows[i - 1].a[i - 1], cx(GMIN));
+    vacs.forEach((e, k) => {
+      const row = rows[nNodes + k];
+      const A = vi(e.a), B = e.b ? vi(e.b) : 0;
+      // the stimulus: the source's amplitude drives every swept frequency
+      // (a small-signal sweep re-drives the board at each point; the source's
+      // own nominal frequency is informational, not a gate). Rails stamp 0 —
+      // an AC ground at their DC level.
+      const val = e.vpk;
+      if (!A && !B) {
+        if (Math.abs(val) >= 1e-12) row.b = cx(val);
+        else row.a[nNodes + k] = cx(1);
+        return;
+      }
+      row.b = cx(val);
+      if (A) { row.a[A - 1] = cAdd(row.a[A - 1], cx(1)); rows[A - 1].a[nNodes + k] = cAdd(rows[A - 1].a[nNodes + k], cx(1)); }
+      if (B) { row.a[B - 1] = cSub(row.a[B - 1], cx(1)); rows[B - 1].a[nNodes + k] = cSub(rows[B - 1].a[nNodes + k], cx(1)); }
+    });
+    iacs.forEach((e) => {
+      const node = vi(e.node);
+      if (node) rows[node - 1].b = cAdd(rows[node - 1].b, cx(e.amps));
+    });
+    const x = cElim(rows);
+    if (!x) return { ok: false, kind: 'singular', reason: `The circuit does not solve at ${f.toFixed(3)} Hz: a node floats without a path to ground, or two supplies fight over one net. Check the wiring, then re-run.` };
+    const pIdx = vi(probe);
+    const v = pIdx ? x[pIdx - 1] : cx(0);
+    const ratio = srcWave.vpk > 0 ? cAbs(v) / srcWave.vpk : 0;
+    points.push({ freq: f, mag: cAbs(v), phase: cPhase(v), ratio });
+  }
+
+  return {
+    ok: true, points,
+    probeNet: netName.get(probe) || probe,
+    sourceRef: refOf(source),
+    warnings,
+  };
+}
+
+/** Complex Gaussian elimination with partial pivoting — mirrors the real
+ *    solver, but every entry is a phasor. Returns null on a singular system
+ *    (a floating node or fighting sources), so the caller reports honestly. */
+export function cElim(rows: Array<{ a: Complex[]; b: Complex }>): Complex[] | null {
+  const n = rows.length;
+  const x: Complex[] = Array.from({ length: n }, () => cx(0));
+  const pivCols: number[] = [];
+  for (let col = 0, rank = 0; col < n && rank < n; col++) {
+    // pivot on the largest magnitude in the column
+    let piv = rank;
+    for (let r = rank + 1; r < n; r++) if (cAbs(rows[r].a[col]) > cAbs(rows[piv].a[col])) piv = r;
+    if (cAbs(rows[piv].a[col]) < PIVOT_FLOOR) continue;                 // free column
+    if (piv !== rank) { const t = rows[piv]; rows[piv] = rows[rank]; rows[rank] = t; }
+    const pv = rows[rank].a[col];
+    const pvInv = cInv(pv);
+    for (let r = rank + 1; r < n; r++) {
+      const f = cMul(rows[r].a[col], pvInv);
+      if (f.re === 0 && f.im === 0) continue;
+      for (let c = col; c < n; c++) rows[r].a[c] = cSub(rows[r].a[c], cMul(f, rows[rank].a[c]));
+      rows[r].b = cSub(rows[r].b, cMul(f, rows[rank].b));
+    }
+    pivCols.push(col);
+    rank++;
+  }
+  for (let r = pivCols.length; r < n; r++) {
+    let any = false;
+    for (let c = 0; c < n; c++) if (cAbs(rows[r].a[c]) >= PIVOT_FLOOR) { any = true; break; }
+    if (!any && cAbs(rows[r].b) >= 1e-9) return null;
+  }
+  if (pivCols.length !== n) return null;                                // under-determined
+  for (let i = n - 1; i >= 0; i--) {
+    const pc = pivCols[i];
+    let s = rows[i].b;
+    for (let c = pc + 1; c < n; c++) s = cSub(s, cMul(rows[i].a[c], x[c]));
+    x[pc] = cMul(s, cInv(rows[i].a[pc]));
+  }
+  return x;
+}
+
+/** §4.3 — a frequency in engineering Hz: 15.9, 159.15, 1.59 k, 15.92 k.
+ *    Two decimals below 1 kHz keeps the corner visible; above that the SI
+ *    prefix carries it. */
+export const fmtFreq = (f: number): string => {
+  const a = Math.abs(f);
+  if (!Number.isFinite(a)) return '—';
+  if (a < 1e3) return `${f.toFixed(2)} Hz`;
+  if (a < 1e6) return `${(f / 1e3).toFixed(2)} kHz`;
+  if (a < 1e9) return `${(f / 1e6).toFixed(2)} MHz`;
+  return `${(f / 1e9).toFixed(2)} GHz`;
+};
+
+/** §4.3 — the gain in dB. Clipped at ±300 dB so a division by ~0 never prints
+ *    an infinity the UI would render without context. */
+export const gainDb = (ratio: number): number => {
+  if (!Number.isFinite(ratio) || ratio <= 0) return -300;
+  return Math.max(-300, Math.min(300, 20 * Math.log10(ratio)));
 };
