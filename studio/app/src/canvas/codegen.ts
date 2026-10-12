@@ -9,8 +9,13 @@ export interface BlockNode {
   inputs?: Record<string, { block?: BlockNode } | undefined>;
   next?: { block?: BlockNode };
 }
+/** The workspace document. `blocks` is the block array when the document is a
+ *  raw Blockly serialization save (design.meta.blocks), or the wrapper
+ *  { languageVersion, blocks: [...] } when the WorkspaceJson nesting is kept —
+ *  both reach blocksToCpp and both are handled (codegen.test.mts covers each). */
 export interface WorkspaceJson {
-  blocks?: { languageVersion?: number; blocks?: BlockNode[] };
+  languageVersion?: number;
+  blocks?: BlockNode[] | { languageVersion?: number; blocks?: BlockNode[] };
 }
 
 export interface GenResult {
@@ -109,7 +114,14 @@ function genSequence(block: BlockNode | undefined, depth: number, drivePins: Set
 
 /** Serialize a saved Blockly workspace JSON into the sketch. */
 export function blocksToCpp(json: WorkspaceJson | null | undefined): GenResult {
-  const tops = json?.blocks?.blocks || [];
+  // Two shapes reach this boundary, and both are legitimate: a Blockly
+  // serialization save is { languageVersion, blocks: BlockNode[] } (meta.blocks
+  // as stored), while the WorkspaceJson wrapper nests one level deeper
+  // ({ blocks: { blocks: [...] } }). Passing the wrapper through .blocks makes
+  // a real program read as "no program block" — codegen then never compiles,
+  // the MCU never runs, and the pin LEDs stay dark on Run.
+  const root = json?.blocks;
+  const tops = Array.isArray(root) ? root : (root?.blocks || []);
   const programs = tops.filter((b) => b.type === 'uno_program');
   if (programs.length === 0) return { ok: false, cpp: '', error: 'The blocks area holds no Arduino program block yet.', drivePins: [] };
   if (programs.length > 1) return { ok: false, cpp: '', error: 'Keep exactly one Arduino program block on the canvas.', drivePins: [] };

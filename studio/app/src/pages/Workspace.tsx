@@ -53,6 +53,7 @@ import ChecksPanel from '../components/ChecksPanel';
 import { useSim, SIM_SPEEDS } from '../canvas/simstore';
 import type { PartSimState, SimFault } from '../canvas/simstore';
 import { ledBrightness, resistorHeat, ledFaultText, ledFixPrompt } from '../canvas/partstate';
+import { blocksToCpp } from '../canvas/codegen';
 import { roleOf, solveDc } from '../canvas/solver';
 import type { PinSource } from '../canvas/solver';
 // §5.4 — the Live controls tray: a card per controllable part while Running.
@@ -128,6 +129,9 @@ export default function Workspace({ id }: { id: string }) {
   const simFaults = useSim((s) => s.faults);
   const simIgnored = useSim((s) => s.ignored);
   const [simVolts, setSimVolts] = useState<Record<string, number>>({});
+  // P15 §7 — the MCU's live pin levels (partId|pinId → 'hi'/'lo'), so the
+  // schematic's pins glow their rail colour while a program runs.
+  const [pinLevels, setPinLevels] = useState<Record<string, 'hi' | 'lo'>>({});
   const lastReason = useRef('');   // dedupes the solve-failure toast (§5.3.1)
   const canvasRef = useRef<HTMLElement>(null);
   const frameRef = useRef<FramePrefs>(frame);   // sync mirror: keeps handlers pure (no side effects in updaters)
@@ -443,6 +447,7 @@ export default function Workspace({ id }: { id: string }) {
       // running: pressing the button completes the circuit and lights the LED.
       useSim.getState().applyResult({}, []);
       setSimVolts({});
+      setPinLevels({});
       if (lastReason.current !== r.reason) { lastReason.current = r.reason; toast(r.reason, 'error'); }
       return;
     }
@@ -486,6 +491,19 @@ export default function Workspace({ id }: { id: string }) {
     if (Object.keys(analogVolts).length) {
       useSim.getState().setAnalogVolts(analogVolts);
       mcuWorkerRef.current?.postMessage({ type: 'analog', volts: analogVolts });
+    }
+    // P15 §7 — the live pin levels for the schematic's pin LEDs. A PWM pin's
+    // average level counts as driven; anything above half Vcc reads high.
+    if (mcu) {
+      const lv: Record<string, 'hi' | 'lo'> = {};
+      for (const pin of Object.keys({ ...pinStates, ...pinVolts })) {
+        const v = pinVolts[pin];
+        const hi = typeof v === 'number' ? v > 2.5 : !!pinStates[pin];
+        lv[`${mcu.id}|${pin}`] = hi ? 'hi' : 'lo';
+      }
+      setPinLevels(lv);
+    } else {
+      setPinLevels({});
     }
     useSim.getState().applyResult(states, faults);
   }, [project, refdes, toast]);
@@ -531,12 +549,56 @@ export default function Workspace({ id }: { id: string }) {
     }
   }, [project, solveNow, stopMcu, toast]);
 
-  const runSim = useCallback(() => {
+  // P15 §7 — a board loaded with blocks but no compiled hex runs static: the
+  // MCU worker never starts, so its pins have nothing driving them and the
+  // schematic's pin LEDs stay dark on Run. CodeStage only mounts on the code
+  // tab, so the compile lives here, once per program (the store's hex is the
+  // "already compiled" memo; a real edit re-compiles via the code tab button).
+  const autoCompile = useCallback(async () => {
     if (!project) return;
+    if (useSim.getState().programHex) return;
+    // meta.blocks is Blockly's serialization save — { languageVersion, blocks:
+    // [...] } — so it reaches blocksToCpp one level shallower than the
+    // WorkspaceJson wrapper. Passing it as-is is the shape the stored program
+    // actually has (the wrapper's .blocks.blocks read reported "no Arduino
+    // program block" for a program that exists).
+    const gen = blocksToCpp((project.design.meta || {}).blocks);
+    if (!gen.ok || !gen.drivePins.length) return;
+    const mcu = listComps(project.design).find((c) => roleOf(c) === 'mcu');
+    if (!mcu) return;
+    try {
+      const r = await fetch('/api/studio/compile', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source: gen.cpp }),
+      });
+      const j = (await r.json().catch(() => ({}))) as { ok?: boolean; hex?: string };
+      if (r.ok && j.ok && j.hex) useSim.getState().setProgram(j.hex);
+    } catch { /* a compile failure leaves the board running static — never block Run */ }
+  }, [project]);
+
+  const autoCompiled = useRef(false);
+  useEffect(() => {
+    // project is null on mount — load() is still in flight, and meta.blocks
+    // arrives with it. Latching here would burn the single auto-compile and
+    // leave the board running static, its pin LEDs dark on Run.
+    if (autoCompiled.current || !project) return;
+    autoCompiled.current = true;
+    autoCompile();
+  }, [autoCompile, project]);
+
+  const runSim = useCallback(async () => {
+    if (!project) return;
+    // P15 §7 — the compile resolves asynchronously (~160 ms); a Run clicked
+    // before it lands sees a null programHex and would start the MCU with no
+    // program, so no pin ever toggles and the pin LEDs stay dark. Await it:
+    // Run owns the program, and a failed compile falls back to static.
+    await autoCompile();
     useSim.getState().start();
     solveNow();
     startMcu();
-  }, [project, solveNow, startMcu]);
+  }, [project, solveNow, startMcu, autoCompile]);
 
   const stopSim = useCallback(() => {
     useSim.getState().stop();
@@ -1147,6 +1209,7 @@ export default function Workspace({ id }: { id: string }) {
                   paused={simPhase === 'paused'}
                   simStates={simPhase === 'running' || simPhase === 'paused' ? simStates : undefined}
                   simVolts={simPhase === 'running' || simPhase === 'paused' ? simVolts : undefined}
+                  pinLevels={simPhase === 'running' || simPhase === 'paused' ? pinLevels : undefined}
                   onToggleControl={toggleControl}
                   hiddenLayers={hiddenLayers}
                   lockedLayers={lockedLayers}

@@ -48,6 +48,28 @@ test('statement order follows the block chain', () => {
   assert.deepEqual(r.drivePins, ['D8']);
 });
 
+test('the stored shape (meta.blocks, no wrapper) still generates', () => {
+  // design.meta.blocks is Blockly's serialization save — { languageVersion,
+  // blocks: [...] } — one level shallower than the WorkspaceJson wrapper the
+  // other tests hand in. autoCompile passes meta.blocks through directly; a
+  // shape check that only read .blocks.blocks reported "no Arduino program
+  // block" for a program that exists, so the MCU never compiled or ran.
+  const saved = {
+    languageVersion: 0,
+    blocks: [{
+      type: 'uno_program',
+      inputs: {
+        SETUP: { block: { type: 'uno_pin_mode', fields: { PIN: 'D13', MODE: 'OUTPUT' } } },
+        LOOP: { block: { type: 'uno_digital_write', fields: { PIN: 'D13', VALUE: 'HIGH' } } },
+      },
+    }],
+  };
+  const r = blocksToCpp(saved);
+  assert.equal(r.ok, true, r.error);
+  assert.match(r.cpp, /pinMode\(13, OUTPUT\)/);
+  assert.deepEqual(r.drivePins, ['D13']);
+});
+
 test('honest refusals: no program block / loose blocks / unknown blocks / bad fields', () => {
   assert.equal(blocksToCpp(null).ok, false);
   assert.match(blocksToCpp(null).error!, /no Arduino program block/);

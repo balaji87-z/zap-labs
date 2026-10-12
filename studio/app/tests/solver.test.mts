@@ -124,15 +124,17 @@ test('no ground → honest no-ground error, never invented numbers', () => {
   assert.match(r.reason, /ground|0 V reference/i);
 });
 
-test('unsupported parts block the solve with their names', () => {
+test('unsupported parts are open at DC — named in warnings, they never veto the parts that solve', () => {
   const d = divider();
   d.components.push({ id: 'q1', type: 'transistor', name: 'Q1', value: '2N2222', x: 0, y: 0 });
   const r = solveDc(d, refs);
-  assert.equal(r.ok, false);
-  if (r.ok) return;
-  assert.equal(r.kind, 'unsupported');
-  assert.match(r.reason, /Q1/);
-  assert.ok(r.parts!.some((p) => p.startsWith('Q1')));
+  // A part with no DC model stamps nothing and carries no current — the divider
+  // still solves, and the warning names exactly what was skipped. Blocking the
+  // whole board would black out every part that DOES have numbers (and the
+  // MCU's live pin LEDs with it).
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  assert.match(r.warnings.join(' '), /Q1/);
 });
 
 test('a floating island (no path to ground) makes the system singular, explained honestly', () => {

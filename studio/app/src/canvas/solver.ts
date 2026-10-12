@@ -316,19 +316,17 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
     pinsOf.get(cn.componentId)!.push({ net: n.id, pin: String(cn.pinId || '') });
   }
 
-  // 1 ▸ classify; anything without DC behaviour blocks with its named refs
-  const unsupported: string[] = [];
+  // 1 ▸ classify. A part with no DC model stamps nothing and carries no
+  // current — it is open at DC, like an unmodelled IC on a real probe board.
+  // Naming it in the warnings keeps the refusal honest (Checks + the toast
+  // still say exactly which parts the solver skipped) without vetoing the
+  // parts that DO have numbers: a Buzzer on the rail must not black out an
+  // LED on the other side of the board, nor the MCU's live pin LEDs.
   const roles = comps.map((c) => ({ c, role: roleOf(c) }));
+  const unsupported: string[] = [];
   for (const { c, role } of roles) if (role === 'unsupported') {
     const ref = refOf(c.id);
     unsupported.push(`${ref}${c.name && c.name !== ref ? ` · ${c.name}` : ''} (${c.type || 'generic'})`);
-  }
-  if (unsupported.length) {
-    return {
-      ok: false, kind: 'unsupported',
-      reason: `These parts have no DC behaviour yet, so the solver can't invent numbers: ${unsupported.join(', ')}. Remove them or wait for behavioural models.`,
-      parts: unsupported,
-    };
   }
 
   // 2 ▸ ground reference: every net a ground part touches is the 0 V reference
@@ -365,6 +363,9 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
 
   // 3 ▸ build elements (with honest warnings — never silent reinterpretation)
   const warnings: string[] = [];
+  if (unsupported.length) {
+    warnings.push(`These parts have no DC behaviour yet, so the solver treats them as open and invents no numbers for them: ${unsupported.join(', ')}.`);
+  }
   interface ResElem { a: string; b: string; g: number; }
   interface VsrcElem { a: string; b: string | null; wave: { kind: 'dc'; volts: number } | { kind: 'sine'; vpk: number; freq: number }; ref: string; }
   interface IsrcElem { node: string; amps: number; ref: string; }
@@ -380,6 +381,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
     const ids = [...(memberOf.get(c.id) || [])];
     if (role === 'ground') continue;
     if (role === 'mcu') continue;   // the MCU drives via pinSources (P12b §6)
+    if (role === 'unsupported') continue;   // open at DC — named in warnings above
     if (role === 'capacitor') { if (ids.length) warnings.push(`${ref} is open at DC — it shapes nothing in this result`); continue; }
     if (role === 'supply' || role === 'rail') {
       // One connected pin = node-to-ground rail; two = a FLOATING source
@@ -786,19 +788,19 @@ export function solveTransient(design: Design | undefined, refs: Map<string, str
     pinsOf.get(cn.componentId)!.push({ net: n.id, pin: String(cn.pinId || '') });
   }
 
-  // classify — same honesty contract as DC: no solvable model → named block
+  // classify — a part with no model is open at DC/transient: it stamps nothing
+  // and is named in the warnings (never a silent skip), but it does not veto
+  // the parts that DO have numbers. Blocking the whole board over an
+  // unmodelled part would black out the MCU's live pin LEDs too.
   const unsupported: string[] = [];
+  let unsupportedWarn = '';
   const roles = comps.map((c) => ({ c, role: roleOf(c) }));
   for (const { c, role } of roles) if (role === 'unsupported') {
     const ref = refOf(c.id);
     unsupported.push(`${ref}${c.name && c.name !== ref ? ` · ${c.name}` : ''} (${c.type || 'generic'})`);
   }
   if (unsupported.length) {
-    return {
-      ok: false, kind: 'unsupported',
-      reason: `These parts have no DC behaviour yet, so the solver can't invent numbers: ${unsupported.join(', ')}. Remove them or wait for behavioural models.`,
-      parts: unsupported,
-    };
+    unsupportedWarn = `These parts have no model yet, so the solver treats them as open and invents no numbers for them: ${unsupported.join(', ')}.`;
   }
 
   const grounded = new Set<string>();
@@ -809,6 +811,7 @@ export function solveTransient(design: Design | undefined, refs: Map<string, str
   const controls = opts?.controls;
 
   const warnings: string[] = [];
+  if (unsupportedWarn) warnings.push(unsupportedWarn);
   interface ResElem { a: string; b: string; g: number; }
   interface CapElem { a: string; b: string; c: number; ref: string; }
   interface IndElem { a: string; b: string; l: number; ref: string; }
@@ -828,6 +831,7 @@ export function solveTransient(design: Design | undefined, refs: Map<string, str
     const ids = [...(memberOf.get(c.id) || [])];
     if (role === 'ground') continue;
     if (role === 'mcu') continue;   // P12b §6: the MCU drives via the workspace's pin sources (DC run)
+    if (role === 'unsupported') continue;   // open at DC — named in warnings above
     if (role === 'supply' || role === 'rail') {
       // Same rail/floating split as DC; transient accepts sine waveforms too.
       // §4.5b — a named rail sources its voltage from its name.
