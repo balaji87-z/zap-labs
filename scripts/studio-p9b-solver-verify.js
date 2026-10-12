@@ -139,11 +139,12 @@ const divider = {
     ok(v1Cell === '250.000 µA', `supply current V1 = I(R1) = 2.5 V/10 kΩ (${v1Cell})`);
     ok((await page.locator('.sim-warn').count()) === 0, 'a clean divider fabricates no warnings');
 
-    /* ── AC is not solvable here: disabled with a reason, results hidden ─── */
+    /* ── P16 §4.3: AC is solvable now — a real Run sweep, results hidden until
+           it runs (no fake numbers, and stale DC results still hide) ──────── */
     await page.selectOption('.sim-analysis', 'AC');
     await sleep(80);
-    ok(await page.locator('.sim-run-dc').count() === 0 && (await page.locator('.sim-run-later').innerText()).includes('ships later'),
-      'analysis AC → Run replaced by a "ships later" chip (no fake run)');
+    ok(await page.locator('.sim-run-dc').count() === 0 && (await page.locator('.sim-run-ac').count()) === 1,
+      'analysis AC → a real Run AC sweep button (no fake run, no "ships later")');
     ok(await page.locator('.sim-results').count() === 0, 'stale DC results hide when the analysis is not DC');
 
     /* ── P10a: the LED solves — a real device row, never a fake number ──── */
