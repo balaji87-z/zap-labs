@@ -147,8 +147,16 @@ const serialBoard = {
     await page.waitForFunction(() => document.querySelectorAll('.serial-line').length > 0, null, { timeout: 15000 });
     const monitorText = (await page.locator('.serial-monitor-body').innerText()).replace(/\r/g, '');
     ok(/hello/.test(monitorText), `the serial monitor prints the program's line ("${monitorText.trim().split('\n')[0] || ''}")`);
-    const reading = await page.locator('.serial-line').allInnerTexts();
-    const analogLine = reading.find((l) => /^\d+$/.test(l.trim().replace(/\r/g, '')));
+    // The sketch prints "hello" on its first loop pass and the analog reading on
+    // the NEXT one (a 200 ms delay separates them), so the wait above can be
+    // satisfied by "hello" alone — poll until the numeric line lands.
+    let analogLine;
+    for (let i = 0; i < 40; i++) {
+      const reading = await page.locator('.serial-line').allInnerTexts();
+      analogLine = reading.find((l) => /^\d+$/.test(l.trim().replace(/\r/g, '')));
+      if (analogLine !== undefined) break;
+      await sleep(150);
+    }
     ok(analogLine !== undefined, `an analog reading appears as a number (${analogLine || 'none yet'})`);
 
     // PWM on D9: the LED lights (the pin drives its net — 200/255 duty).
