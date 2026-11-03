@@ -1,4 +1,4 @@
-# ZAP-LABS — Project Handoff & Codebase Summary
+﻿# ZAP-LABS — Project Handoff & Codebase Summary
 
 > **Purpose of this document:** a complete, self-contained brief so a fresh chat (or a new
 > engineer) can understand the ZAP-LABS codebase, everything built so far, how to build/run/
@@ -34,16 +34,18 @@
 
 ## 1. What ZAP-LABS is
 
-ZAP-LABS is a **web-security training platform** (think a self-hosted mini-PortSwigger/HTB).
+ZAP-LABS is a **hosted web-security training platform** (think a hosted mini-PortSwigger/HTB with dedicated lab infrastructure).
+It runs on a decoupled multi-server architecture separating the web platform / control plane from the lab execution host.
+
 It has two tracks:
 
 - **Web-app labs (`LABS`)** — vulnerable web apps that run as **per-user, ephemeral Docker
-  containers**, orchestrated by a Node/Express server + a Dockerode-based lab-manager. Each
-  instance gets a **per-instance random flag**. This is the track that's actively being built.
+  containers** on a dedicated lab execution server, orchestrated by the control plane via Dockerode
+  (local socket or remote `DOCKER_HOST`). Each instance gets a **per-instance random flag**.
 - **Machine labs (`MACHINES`: Kali / VulnHub / Windows AD)** — intended to run as **Proxmox
-  KVM VMs** (can't be containers). Front-end only so far; orchestration is a later phase.
+  KVM VMs** on a separate hypervisor cluster (can't be containers). Front-end only so far; orchestration is a later phase.
 
-A learner opens the SPA, launches a lab (gets a container + URL), exploits it to reveal a
+A learner opens the SPA, launches a lab (gets an isolated container URL via Traefik routing), exploits it to reveal a
 `FLAG{...}`, and submits the flag back in ZAP-LABS to score points. Kali tools (Burp, hydra,
 ffuf, sqlmap, nmap) work against these because they are real HTTP services.
 
@@ -155,12 +157,16 @@ Routes (mounted in this order — order matters, `/solution` is before the manag
 ### 4.2 Lab manager — `server/lab-manager/` (Dockerode)
 - Per-lab instance API under `/api/labs/:id/instances`: **POST** (launch or reuse existing),
   **GET** (current instance), **POST .../extend** (+15 min), **DELETE** (terminate).
+- **Multi-Server & Remote Daemon Support:** `docker.js` checks `process.env.DOCKER_HOST`. In the hosted
+  architecture, Dockerode communicates directly with the remote Docker daemon on the dedicated lab execution host,
+  keeping container execution isolated from the control plane server.
 - **Registry = Docker labels** (`zaplabs.*`) — no separate DB. Server-authoritative SEC_LEVEL is
   read from the container's `zaplabs.level` label (never trusted from the client).
-- **Routing:** MVP publishes a host port `34000–34999` (`ROUTING_MODE=port`, the working default);
-  a Traefik mode exists (`docker-compose.yml`) and is now **verified working on Linux** (2026-07-24,
-  §18). The old Windows preview-Docker 400 is gone; on Docker Engine 29 the one requirement is a
-  daemon-side `DOCKER_MIN_API_VERSION=1.24` (the compose's `DOCKER_API_VERSION` env is a no-op).
+- **Routing:**
+  - **Hosted Production (`ROUTING_MODE=traefik`):** Uses Traefik v3 (`docker-compose.yml`) to route subdomains
+    (`http://lab-<id>-<token>.<domain>`) dynamically based on container labels (`Host(...)` rules). Eliminates
+    port exhaustion and conflicts on the public interface.
+  - **Local Development (`ROUTING_MODE=port`):** Publishes loopback host ports in `34000–34999`.
 - **Reaper** every 30s expires old instances. **Caps:** `MAX_INSTANCES` (20) global +
   `MAX_INSTANCES_PER_USER` (3); reuse of an existing (user,lab) instance is never capped (429 on breach).
 - **Runtime hardening:** `DEFAULT_RUNTIME = {memoryMb:128, pidsLimit:128, readonlyRootfs:true}`,
@@ -168,9 +174,9 @@ Routes (mounted in this order — order matters, `/solution` is before the manag
   (DB labs use `{memoryMb:256, readonlyRootfs:false, pidsLimit:256}` for a writable PGDATA).
   `removeContainer` uses `remove({force:true, v:true})` to drop the postgres base image's anon volume.
 - `manager.missingImages()` + `init()` log any un-built images at boot with the build command.
-- **Isolated network:** labs with `isolated:true` join a dedicated `zaplabs_isolated` bridge.
-  (True egress-blocking needs a standard Linux host; on Docker Desktop/WSL2 segmentation applies
-  but egress isn't fully blocked — a deploy-host property, not a code issue.)
+- **Isolated network & Egress filtering:** labs with `isolated:true` join a dedicated `zaplabs_isolated` bridge.
+  On the hosted lab server, `attacker/egress-firewall.sh` enforces host-level egress blocking so compromised containers
+  cannot reach the internet or pivot back to control infrastructure.
 
 ### 4.3 Scoring — `server/scoring.js` (pure, unit-tested)
 - Each lab has 3 scored levels. `low=3, medium=3, high=lab.points−6` (sums to full points).
@@ -1665,3 +1671,44 @@ CREATE UNIQUE INDEX IF NOT EXISTS users_username_unique
 
 *End of handoff. When in doubt, read `labs/_template/README.md` for the lab recipe and
 `server/labs.js` + `js/labs-data.js` for how a lab is wired into the platform.*
+
+
+## 23. Hosted Infrastructure & Dedicated Lab Server Architecture (2026-11)
+
+### 23.1 — Architectural Decoupling & Motivation
+ZAP-LABS has transitioned from a single-machine local setup to a **hosted, multi-server production architecture**.
+Separating the learner-facing web application from the lab execution host solves critical production requirements:
+1. **Security Isolation & Exploit Blast Radius:** Vulnerable lab apps (which deliberately execute arbitrary commands, SQL injections, SSTI, and file uploads) run on a physically or logically distinct lab execution server. Even if a container breakout or aggressive SSRF occurs, it cannot touch the control-plane server holding Supabase service credentials, Resend API keys, or platform database connections.
+2. **Resource & Compute Isolation:** Memory-intensive workloads (headless Chromium instances for XSS bots, concurrent compiler/node processes, PostgreSQL instances) do not degrade control-plane API responsiveness or user dashboard performance.
+3. **Strict Egress Lockdown:** On the dedicated lab server, host-level iptables rules (`attacker/egress-firewall.sh`) drop all outbound connections except required local DNS and Docker gateway routing.
+
+### 23.2 — Multi-Server Topology
+
+```
+[ Learners / Public Browsers ]
+             │
+             ▼ HTTPS / wss
+┌────────────────────────────────────────────────────────┐
+│  Platform & Control Server                             │
+│  - Caddy Reverse Proxy (Auto-TLS, HTTP/2, Brotli/gzip) │
+│  - Express 5 Control Plane API (:3000)                 │
+│  - Supabase (PostgreSQL, Auth, RLS, Coins Economy)     │
+└───────────────────────────┬────────────────────────────┘
+                            │ DOCKER_HOST (TLS) / Remote Management
+                            ▼
+┌────────────────────────────────────────────────────────┐
+│  Dedicated Lab Execution Server                        │
+│  - Traefik v3 Reverse Proxy (:80/:443 ingress)         │
+│  - Docker Engine 29+ (Host-isolated runtime)           │
+│  - 20 Deliberately Vulnerable Lab Containers           │
+│  - In-Browser Attacker Boxes (ttyd / noVNC websockets) │
+│  - Segmented Networks (zaplabs_net, zaplabs_isolated)  │
+│  - Host Egress Firewall (attacker/egress-firewall.sh)  │
+└────────────────────────────────────────────────────────┘
+```
+
+### 23.3 — Configuration & Routing Invariants
+- **`DOCKER_HOST`:** Supports pointing `server/lab-manager/docker.js` to a remote Docker daemon (`tcp://lab-host:2376` with TLS).
+- **`ROUTING_MODE=traefik`:** Automatically set in hosted environments. Lab containers attach to the external `zaplabs_net` bridge and register dynamic `Host(`${hostname}.${LAB_DOMAIN}`)` rules with Traefik.
+- **Same-Origin Console Proxying:** In-browser terminal and desktop attacker consoles are reverse-proxied same-origin via `/console/<token>/`, allowing Caddy to handle TLS and WebSocket upgrades (`wss`) without opening raw ports.
+- **Domain Configuration:** Standard deployment targets `zaplabs.me`, `studio.zaplabs.me`, and wildcard subdomains for labs (`*.zaplabs.me` or `*.labs.zaplabs.me`).
