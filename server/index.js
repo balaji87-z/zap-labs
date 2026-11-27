@@ -98,12 +98,17 @@ app.use(express.json({ limit: '64kb' }));
 // plain-http localhost would pin HTTPS and break local dev.
 app.disable('x-powered-by'); // don't advertise the stack
 const CSP_POLICY = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://unpkg.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' blob: https://unpkg.com https://*.supabase.co wss://*.supabase.co https://challenges.cloudflare.com https://static.cloudflareinsights.com; worker-src 'self' blob:; frame-src 'self' https://challenges.cloudflare.com; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'";
+// The Studio's probe relay (studio/probe/relay.js) is a WebSocket on the user's
+// own machine, for browsers without WebSerial. Only the studio host may reach
+// it, and only on the relay's one port. A proxy in front that sets its own CSP
+// must allow the same source, or the browser enforces the stricter of the two.
+const STUDIO_CSP_POLICY = CSP_POLICY.replace("connect-src 'self'", "connect-src 'self' ws://127.0.0.1:8787");
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN'); // console is iframed same-origin; blocks cross-origin clickjacking
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
-  res.setHeader('Content-Security-Policy', CSP_POLICY);
+  res.setHeader('Content-Security-Policy', String(req.hostname || '').toLowerCase() === createStudioMiddleware.STUDIO_HOST ? STUDIO_CSP_POLICY : CSP_POLICY);
   next();
 });
 

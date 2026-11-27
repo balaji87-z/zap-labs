@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node server/index.js",
-    "test": "node --test server/*.test.js server/lab-manager/*.test.js server/attacker/*.test.js js/*.test.js studio/site/js/viewer/*.test.mts studio/app/tests/*.test.mts",
+    "test": "node --test server/*.test.js server/lab-manager/*.test.js server/attacker/*.test.js js/*.test.js studio/probe/*.test.js studio/site/js/viewer/*.test.mts studio/app/tests/*.test.mts",
     "lint": "eslint .",
     "smoke": "bash labs/smoke-test.sh",
     "studio:install": "npm --prefix studio/app install",

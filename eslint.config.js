@@ -28,8 +28,8 @@ module.exports = [
   },
   js.configs.recommended,
   {
-    // Node CommonJS: the server and its tests.
-    files: ['server/**/*.js', '*.js'],
+    // Node CommonJS: the server and its tests, and the Studio's probe relay.
+    files: ['server/**/*.js', '*.js', 'studio/probe/**/*.js'],
     languageOptions: { sourceType: 'commonjs', ecmaVersion: 2023, globals: { ...globals.node } },
   },
   {

@@ -1,0 +1,219 @@
+// P13 — the telemetry bridge's live half without a browser: the simulated
+// probe's frames and the controller that owns the connection, driven through
+// a stand-in transport and a clock the test moves.
+// Run: node --test studio/app/tests/probelink.test.mts
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  ProbeController, ProbeCancelled, SimulatedTransport, simulateFrame, useProbe, SIM_HELLO,
+} from '../src/canvas/probelink.ts';
+import type { ProbeTransport } from '../src/canvas/probelink.ts';
+import { encodeFrame, encodeHello, ProbeDecoder, countsToVolts } from '../src/canvas/probe.ts';
+import type { Design } from '../src/canvas/model.ts';
+
+const design: Design = {
+  components: [{ id: 'u', type: 'module', name: 'Arduino Uno', x: 0, y: 0 }],
+  nets: [
+    { id: 'n-mid', name: 'MID', connections: [{ componentId: 'u', pinId: 'A0' }] },
+    { id: 'n-vcc', name: 'VCC', connections: [{ componentId: 'u', pinId: 'D7' }] },
+    { id: 'n-aux', name: 'AUX', connections: [] },
+  ],
+};
+const predicted = { MID: 2.5, VCC: 5, AUX: 1 };
+const HELLO = { proto: 1, firmware: 'zap-probe/1.0', vrefMv: 5000, hz: 100, adcBits: 10 };
+const frame = (seq: number, a0: number, dmask: number) =>
+  encodeFrame({ seq, ms: seq * 10, analog: [Math.round((a0 / 5) * 1023), 0, 0, 0, 0, 0], dmask });
+
+class FakeTransport implements ProbeTransport {
+  readonly source = 'serial' as const;
+  closed = 0;
+  send: (text: string) => void = () => {};
+  drop: (reason: string) => void = () => {};
+  private failure: Error | null;
+  constructor(failure: Error | null = null) { this.failure = failure; }
+  async open(onData: (text: string) => void, onClose: (reason: string) => void) {
+    if (this.failure) throw this.failure;
+    this.send = onData;
+    this.drop = onClose;
+  }
+  async close() { this.closed++; }
+}
+
+const s = () => useProbe.getState();
+const row = (ch: string) => s().rows.find((r) => r.channel === ch)!;
+
+test('simulateFrame: ten-bit conversions within a count, logic thresholds with hysteresis', () => {
+  for (const rand of [() => 0, () => 0.5, () => 0.999]) {
+    const f = simulateFrame(3, 30, { A0: 2.5, A1: 0, A2: 5, A3: 9, A4: -1, D2: 5, D3: 0, D4: 2.5, D5: 2.5 }, 0b1000, null, rand);
+    assert.ok(Math.abs(f.analog[0] - 512) <= 1.5, `2.5 V is ${f.analog[0]} counts`);
+    assert.ok(f.analog[1] >= 0 && f.analog[1] <= 1, 'noise never takes a reading below zero');
+    assert.ok(f.analog[2] <= 1023 && f.analog[2] >= 1022, 'or above full scale');
+    assert.ok(f.analog[3] >= 1022, 'a voltage past the rail reads full scale, as the clamped pin would');
+    assert.ok(f.analog[4] <= 1);
+    assert.equal(f.analog[5], Math.min(1, Math.max(0, f.analog[5])), 'an unconnected lead reads about 0');
+    assert.equal(f.dmask & 0b0001, 0b0001, 'D2 at 5 V is high');
+    assert.equal(f.dmask & 0b0010, 0, 'D3 at 0 V is low');
+    assert.equal(f.dmask & 0b0100, 0, 'D4 between the thresholds keeps its previous low');
+    assert.equal(f.dmask & 0b1000, 0b1000, 'D5 between the thresholds keeps its previous high');
+  }
+  const broken = simulateFrame(0, 0, { A0: 2.5, D2: 5 }, 0, 'A0', () => 0.5);
+  assert.equal(broken.analog[0], 0, 'the broken lead reads 0 V');
+  assert.equal(simulateFrame(0, 0, { D2: 5 }, 1, 'D2', () => 0.5).dmask & 1, 0, 'a broken digital lead reads low');
+});
+
+test('the simulated transport speaks the firmware\u2019s protocol: a hello, then frames', async () => {
+  const t = new SimulatedTransport(() => ({ volts: { A0: 2.5, D7: 5 }, fault: null }));
+  const decoder = new ProbeDecoder();
+  const events: ReturnType<ProbeDecoder['push']> = [];
+  await t.open((text) => { events.push(...decoder.push(text)); });
+  await new Promise((r) => setTimeout(r, 260));
+  await t.close();
+  const n = decoder.frames;
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(decoder.frames, n, 'closing stops the stream');
+  assert.deepEqual(events[0], { kind: 'hello', hello: SIM_HELLO });
+  assert.ok(n >= 10 && n <= 40, `about 100 frames a second (${n} in a quarter of one)`);
+  assert.equal(decoder.bad + decoder.dropped, 0, 'a clean stream, though it arrives in pieces');
+  const last = events.filter((e) => e.kind === 'frame').pop();
+  assert.ok(last && last.kind === 'frame');
+  if (last && last.kind === 'frame') {
+    assert.ok(Math.abs(countsToVolts(last.frame.analog[0], 5000, 10) - 2.5) < 0.02);
+    assert.equal(last.frame.dmask, 1 << 5);
+  }
+});
+
+test('the controller: connect, read, compare, and lose the probe', async () => {
+  let now = 0;
+  const c = new ProbeController(() => now);
+  c.setContext('p1', design, predicted);
+  assert.deepEqual(s().map, { A0: 'n-mid', D7: 'n-vcc' }, 'the map starts as the suggestion');
+  assert.equal(s().mapEdited, false);
+  assert.equal(row('A0').status, 'no-signal', 'before a probe is connected there is a prediction and no reading');
+  assert.equal(row('A0').predicted, '2.50 V');
+
+  const t = new FakeTransport();
+  await c.connect(t);
+  assert.equal(s().phase, 'on');
+  assert.equal(s().source, 'serial');
+  assert.equal(s().snap!.status, 'waiting');
+
+  t.send(encodeHello(HELLO) + frame(0, 2.5, 1 << 5) + frame(1, 2.5, 1 << 5));
+  now = 50;
+  c.refresh();
+  assert.equal(s().snap!.status, 'live');
+  assert.equal(row('A0').status, 'match');
+  assert.equal(row('D7').status, 'match');
+  assert.deepEqual(s().tally, { mapped: 2, match: 2, diverges: 0, unsafe: 0 });
+  assert.equal(s().openMs, 50);
+
+  // the board changes under the probe: A0 falls to ground
+  now = 700;
+  t.send(frame(2, 0, 1 << 5) + frame(3, 0, 1 << 5));
+  c.refresh();
+  assert.equal(row('A0').status, 'diverges');
+  assert.equal(s().tally.diverges, 1);
+
+  // the simulation stops: readings stay, the comparison goes
+  c.setContext('p1', design, null);
+  assert.equal(row('A0').status, 'no-prediction');
+  assert.equal(row('A0').measured, '0.00 V');
+
+  now = 5000;
+  c.refresh();
+  assert.equal(s().snap!.status, 'stale');
+
+  t.drop('The probe stopped responding.');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(s().phase, 'off');
+  assert.equal(s().error, 'The probe stopped responding.');
+  assert.equal(s().snap, null);
+  assert.equal(t.closed, 1, 'the transport is released');
+});
+
+test('the controller: a refused connection, a cancelled picker, and replacing a connection', async () => {
+  const c = new ProbeController(() => 0);
+  c.setContext('p1', design, predicted);
+
+  const busy = new FakeTransport(new Error('Could not open the port.'));
+  await c.connect(busy);
+  assert.equal(s().phase, 'off');
+  assert.equal(s().error, 'Could not open the port.');
+  assert.equal(busy.closed, 1);
+
+  await c.connect(new FakeTransport(new ProbeCancelled()));
+  assert.equal(s().phase, 'off');
+  assert.equal(s().error, null, 'closing the port picker is not an error, and clears the last one');
+
+  const first = new FakeTransport();
+  const second = new FakeTransport();
+  await c.connect(first);
+  await c.connect(second);
+  assert.equal(first.closed, 1, 'connecting again closes the connection it replaces');
+  assert.equal(s().phase, 'on');
+  first.drop('late news from the old port');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(s().phase, 'on', 'the replaced transport can no longer end the session');
+  await c.disconnect();
+  assert.equal(second.closed, 1);
+  assert.equal(s().phase, 'off');
+});
+
+test('the lead map: edits stick, the suggestion follows the design, deleted nets drop out', async () => {
+  const c = new ProbeController(() => 0);
+  c.setContext('p2', design, predicted);
+  c.setLead('A1', 'n-aux');
+  assert.deepEqual(s().map, { A0: 'n-mid', D7: 'n-vcc', A1: 'n-aux' });
+  assert.equal(s().mapEdited, true);
+  assert.equal(row('A1').net, 'AUX');
+  c.setLead('A0', null);
+  assert.equal(row('A0').status, 'unmapped');
+
+  // the AUX net is deleted from the board
+  const smaller: Design = { ...design, nets: design.nets!.filter((n) => n.id !== 'n-aux') };
+  c.setContext('p2', smaller, predicted);
+  assert.deepEqual(s().map, { D7: 'n-vcc' }, 'an edited map keeps its choices and forgets nets that are gone');
+
+  c.resetMap();
+  assert.equal(s().mapEdited, false);
+  assert.deepEqual(s().map, { A0: 'n-mid', D7: 'n-vcc' });
+  // an unedited map tracks the design: A0 is rewired to another net
+  const rewired: Design = {
+    ...design,
+    nets: [
+      { id: 'n-mid', name: 'MID', connections: [] },
+      { id: 'n-vcc', name: 'VCC', connections: [{ componentId: 'u', pinId: 'D7' }] },
+      { id: 'n-aux', name: 'AUX', connections: [{ componentId: 'u', pinId: 'A0' }] },
+    ],
+  };
+  c.setContext('p2', rewired, predicted);
+  assert.deepEqual(s().map, { D7: 'n-vcc', A0: 'n-aux' });
+});
+
+test('the simulated probe reads the solver\u2019s voltage on each mapped net, and recording exports CSV', async () => {
+  let now = 0;
+  const c = new ProbeController(() => now);
+  c.setContext('p3', design, predicted);
+  assert.deepEqual(c.simulatedInputs(), { volts: { A0: 2.5, D7: 5 }, fault: null });
+  c.setFault('A0');
+  assert.equal(c.simulatedInputs().fault, 'A0');
+  c.setContext('p3', design, null);
+  assert.deepEqual(c.simulatedInputs().volts, {}, 'with nothing solved there is nothing to read back');
+
+  assert.equal(c.recordingCsv(), null);
+  const t = new FakeTransport();
+  await c.connect(t);
+  assert.equal(s().fault, null, 'a new connection starts with no broken lead');
+  t.send(encodeHello(HELLO) + frame(0, 2.5, 0));
+  c.setRecording(true);
+  assert.equal(s().recording, true);
+  now = 10;
+  t.send(frame(1, 2.5, 1 << 5) + frame(2, 2.6, 1 << 5));
+  c.setRecording(false);
+  assert.equal(s().snap!.recorded, 2);
+  const csv = c.recordingCsv()!.trimEnd().split('\n');
+  assert.equal(csv.length, 4);
+  assert.match(csv[1], /^seq,probe_ms,A0 \(MID\) \[V\],/);
+  assert.match(csv[2], /^1,10,2\.5\d\d\d,/);
+  await c.disconnect();
+  assert.equal(c.recordingCsv(), null, 'the recording belongs to the connection');
+});
