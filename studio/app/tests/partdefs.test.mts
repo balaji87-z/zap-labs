@@ -60,6 +60,22 @@ test('breadboard geometry: rails outside the rows, the channel between e and f',
   assert.ok(g.boardW > 11 * 10, 'the board spans all 12 columns');
 });
 
+test('breadboard substrate: the board box contains every hole and both rails, evenly', () => {
+  for (const cols of [10, 12, 30]) {
+    const g = breadGeo(cols);
+    const firstX = g.originX;
+    const lastX = g.originX + (cols - 1) * g.pitch;
+    const left = firstX - g.boardX;
+    const right = g.boardX + g.boardW - lastX;
+    assert.ok(left > g.pitch && Math.abs(left - right) < 1e-9, `${cols} cols: equal side margins (${left} / ${right})`);
+    assert.ok(g.boardY < g.railTopY - g.pitch / 2, 'the + rail sits on the board');
+    // BreadStage draws the column numbers in 5.5 px type on a baseline 6 above the + rail.
+    assert.ok(g.boardY <= g.railTopY - 6 - 5.5, 'the column numbers sit on the board, not across its top edge');
+    assert.ok(g.boardY + g.boardH > g.railBottomY + g.pitch / 2, 'the − rail sits on the board');
+    assert.ok(g.boardY < g.rowsTop[0] && g.boardY + g.boardH > g.rowsBottom[4], 'all ten rows sit on the board');
+  }
+});
+
 test('placement: deterministic — 2-pin parts straddle the channel, rails tag supply/gnd', () => {
   const comps = [
     { id: 'v1', type: 'generic', name: '5V Supply', value: '5V' },

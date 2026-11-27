@@ -15,15 +15,24 @@ const SIDE_VEC = { left: [-1, 0], right: [1, 0], top: [0, -1], bottom: [0, 1] };
 
 /* ── symbol library ─────────────────────────────────────────────────────────
    paths: [{d, fill?}] in local coords centered on the component origin.
-   pins:  known pin name/id → {x, y, side}. Unknown pins auto-place (below). */
+   pins:  known pin name/id → {x, y, side, id?, pos?, pol?}. Unknown pins
+          auto-place (below).
+            id  — the short label drawn beside the pin (A/K, +/−, VCC…);
+                  omitted where a name would only add noise (a resistor's legs)
+            pos — which way the label sits off the pin (defaults to side)
+            pol — polarised pin: draw the polarity tick inside the body */
 export const SYMBOLS = {
   resistor: {
     w: 76, h: 20,
+    // IEEE zigzag — reads as a resistor at any zoom, unlike the IEC box that
+    // every other two-pin part also resembles.
     paths: [
-      { d: 'M-28,-9 H28 V9 H-28 Z' },
-      { d: 'M-38,0 H-28 M28,0 H38' },
+      { d: 'M-38,0 H-30 L-25,-7 L-17,7 L-9,-7 L-1,7 L7,-7 L15,7 L23,-7 L30,0 H38' },
     ],
-    pins: { Pin1: { x: -38, y: 0, side: 'left' }, Pin2: { x: 38, y: 0, side: 'right' } },
+    pins: {
+      Pin1: { x: -38, y: 0, side: 'left', pos: 'bottom' },
+      Pin2: { x: 38, y: 0, side: 'right', pos: 'bottom' },
+    },
   },
   capacitor: {
     w: 68, h: 28,
@@ -31,7 +40,10 @@ export const SYMBOLS = {
       { d: 'M-30,0 H-6 M6,0 H30' },
       { d: 'M-6,-13 V13 M6,-13 V13' },
     ],
-    pins: { Positive: { x: -30, y: 0, side: 'left' }, Negative: { x: 30, y: 0, side: 'right' } },
+    pins: {
+      Positive: { x: -30, y: 0, side: 'left', id: '+', pos: 'top', pol: true },
+      Negative: { x: 30, y: 0, side: 'right', id: '−', pos: 'top', pol: true },
+    },
   },
   led: {
     w: 56, h: 34,
@@ -41,7 +53,10 @@ export const SYMBOLS = {
       { d: 'M8,-9 V9' },
       { d: 'M-3,-12 L3,-18 M3,-10 L9,-16' },
     ],
-    pins: { Anode: { x: -26, y: 0, side: 'left' }, Cathode: { x: 26, y: 0, side: 'right' } },
+    pins: {
+      Anode: { x: -26, y: 0, side: 'left', id: 'A', pos: 'top' },
+      Cathode: { x: 26, y: 0, side: 'right', id: 'K', pos: 'top' },
+    },
   },
   power: {
     w: 36, h: 44,
@@ -50,7 +65,7 @@ export const SYMBOLS = {
       { d: 'M0,-18 V-6', },
       { d: 'M-7,-11 L0,-18 L7,-11' },
     ],
-    pins: { VCC: { x: 0, y: 18, side: 'bottom' } },
+    pins: { VCC: { x: 0, y: 18, side: 'bottom', id: 'VCC', pos: 'right' } },
   },
   ground: {
     w: 36, h: 40,
@@ -58,7 +73,7 @@ export const SYMBOLS = {
       { d: 'M0,-16 V-2' },
       { d: 'M-12,-2 H12 M-7,4 H7 M-3,10 H3' },
     ],
-    pins: { GND: { x: 0, y: -16, side: 'top' } },
+    pins: { GND: { x: 0, y: -16, side: 'top', id: 'GND', pos: 'right' } },
   },
   thermo: {
     w: 48, h: 42,
@@ -67,8 +82,10 @@ export const SYMBOLS = {
       { d: 'M-9,5 q4.5,-9 9,0 q4.5,9 9,0' },
     ],
     pins: {
-      VCC: { x: -15, y: 21, side: 'bottom' }, DATA: { x: -5, y: 21, side: 'bottom' },
-      NC: { x: 5, y: 21, side: 'bottom' }, GND: { x: 15, y: 21, side: 'bottom' },
+      VCC: { x: -15, y: 21, side: 'bottom', id: 'VCC', pos: 'left' },
+      DATA: { x: -5, y: 21, side: 'bottom', id: 'DATA', pos: 'bottom' },
+      NC: { x: 5, y: 21, side: 'bottom', id: 'NC', pos: 'bottom' },
+      GND: { x: 15, y: 21, side: 'bottom', id: 'GND', pos: 'right' },
     },
   },
   gauge: {
@@ -78,8 +95,10 @@ export const SYMBOLS = {
       { d: 'M-11,6 L-4,-5 L3,3 L11,-6' },
     ],
     pins: {
-      VCC: { x: -27, y: 7, side: 'left' }, GND: { x: -27, y: -7, side: 'left' },
-      SCL: { x: 27, y: 7, side: 'right' }, SDA: { x: 27, y: -7, side: 'right' },
+      VCC: { x: -27, y: 7, side: 'left', id: 'VCC', pos: 'left' },
+      GND: { x: -27, y: -7, side: 'left', id: 'GND', pos: 'left' },
+      SCL: { x: 27, y: 7, side: 'right', id: 'SCL', pos: 'right' },
+      SDA: { x: 27, y: -7, side: 'right', id: 'SDA', pos: 'right' },
     },
   },
   display: {
@@ -89,8 +108,10 @@ export const SYMBOLS = {
       { d: 'M-14,-6 H14 M-14,0 H14 M-14,6 H7' },
     ],
     pins: {
-      GND: { x: -27, y: 8, side: 'left' }, VCC: { x: -27, y: -8, side: 'left' },
-      SCL: { x: 27, y: 8, side: 'right' }, SDA: { x: 27, y: -8, side: 'right' },
+      GND: { x: -27, y: 8, side: 'left', id: 'GND', pos: 'left' },
+      VCC: { x: -27, y: -8, side: 'left', id: 'VCC', pos: 'left' },
+      SCL: { x: 27, y: 8, side: 'right', id: 'SCL', pos: 'right' },
+      SDA: { x: 27, y: -8, side: 'right', id: 'SDA', pos: 'right' },
     },
   },
   cpu: {
@@ -100,7 +121,10 @@ export const SYMBOLS = {
       { d: 'M-36,-20 H36 V20 H-36 Z' },
       { d: 'M-28,-12 H-6 M6,-12 H28 M-28,-4 H6 M6,-4 H28 M-28,6 H28 M-28,14 H-6' },
     ],
-    pins: { VCC: { x: -42, y: 8, side: 'left' }, GND: { x: -42, y: 0, side: 'left' } },
+    pins: {
+      VCC: { x: -42, y: 8, side: 'left', id: 'VCC', pos: 'left' },
+      GND: { x: -42, y: 0, side: 'left', id: 'GND', pos: 'left' },
+    },
     pinLayout: 'cpu',
   },
   button: {
@@ -111,8 +135,10 @@ export const SYMBOLS = {
       { d: 'M-20,-2 L14,-12' },
     ],
     pins: {
-      Pin1: { x: -30, y: -10, side: 'left' }, Pin3: { x: -30, y: 10, side: 'left' },
-      Pin2: { x: 30, y: -10, side: 'right' }, Pin4: { x: 30, y: 10, side: 'right' },
+      Pin1: { x: -30, y: -10, side: 'left', id: '1', pos: 'left' },
+      Pin3: { x: -30, y: 10, side: 'left', id: '3', pos: 'left' },
+      Pin2: { x: 30, y: -10, side: 'right', id: '2', pos: 'right' },
+      Pin4: { x: 30, y: 10, side: 'right', id: '4', pos: 'right' },
     },
   },
   speaker: {
@@ -122,7 +148,10 @@ export const SYMBOLS = {
       { d: 'M-18,-12 H-8 L8,-22 V22 L-8,12 H-18 Z' },
       { d: 'M14,-8 a9 9 0 0 1 0 16 M20,-14 a16 16 0 0 1 0 28' },
     ],
-    pins: { Positive: { x: -26, y: 0, side: 'left' }, Negative: { x: 26, y: -7, side: 'right' } },
+    pins: {
+      Positive: { x: -26, y: 0, side: 'left', id: '+', pos: 'top', pol: true },
+      Negative: { x: 26, y: -7, side: 'right', id: '−', pos: 'top', pol: true },
+    },
   },
   dial: {
     w: 56, h: 44,
@@ -131,8 +160,9 @@ export const SYMBOLS = {
       { d: 'M-9,-6 L7,8 M7,8 h-6 M7,8 v-6' },
     ],
     pins: {
-      Pin1: { x: -24, y: 0, side: 'left' }, Wiper: { x: 24, y: 0, side: 'right' },
-      Pin3: { x: 0, y: 17, side: 'bottom' },
+      Pin1: { x: -24, y: 0, side: 'left', id: '1', pos: 'left' },
+      Wiper: { x: 24, y: 0, side: 'right', id: 'W', pos: 'right' },
+      Pin3: { x: 0, y: 17, side: 'bottom', id: '3', pos: 'bottom' },
     },
   },
   generic: {
@@ -150,7 +180,7 @@ const SYMBOL_ALIASES = [
   [/^(gnd|ground|earth|vss)$/, 'ground'],
   [/^(vcc|vdd|power|supply|5v|3v3|3\.3v|12v|vin|battery-holder|lipo|battery)$/, 'power'],
   [/esp32|esp8266|arduino|rp2040|stm32|mcu|microcontroller|cpu|dev-?board/, 'cpu'],
-  [/dht|thermo|temperature|temp-|lm35|ds18|aht|sht/, 'thermo'],
+  [/dht|thermo|temperature|temp-|lm35|ds18|aht|sht|^dht\d/, 'thermo'],
   [/bmp|bme|gauge|pressure|baro/, 'gauge'],
   [/oled|lcd|display|screen/, 'display'],
   [/^led|rgb/, 'led'],
@@ -161,11 +191,21 @@ const SYMBOL_ALIASES = [
   [/potentiometer|trimmer|dial/, 'dial'],
 ];
 
-/** Map a component (type and/or symbol field) to a symbol id. */
+/** Map a component (type and/or symbol field, then its name) to a symbol id.
+    Catalog parts often land typed 'generic' with the real identity in the
+    name ("Potentiometer", "5V") — the name is the fallback so they still
+    draw as what they are instead of an anonymous box. */
 export function symbolFor(comp) {
   const raw = String((comp && (comp.symbol || comp.type)) || '').toLowerCase().trim();
-  if (SYMBOLS[raw]) return raw;
-  for (const [re, id] of SYMBOL_ALIASES) if (re.test(raw)) return id;
+  if (raw && raw !== 'generic') {
+    if (SYMBOLS[raw]) return raw;
+    for (const [re, id] of SYMBOL_ALIASES) if (re.test(raw)) return id;
+  }
+  const name = String((comp && comp.name) || '').toLowerCase().trim();
+  if (name && name !== raw) {
+    if (SYMBOLS[name] && name !== 'generic') return name;
+    for (const [re, id] of SYMBOL_ALIASES) if (re.test(name)) return id;
+  }
   return 'generic';
 }
 
@@ -202,7 +242,7 @@ export function pinLayout(symbolId, pinNames) {
         list.forEach((n, i) => {
           const y = list.length === 1 ? 0 : y0 + (span * i) / (list.length - 1);
           const taken = Object.values(out).some((p) => p.side === side && Math.abs(p.y - y) < 3);
-          out[n] = { x, y: taken ? y + 4 : y, side };
+          out[n] = { x, y: taken ? y + 4 : y, side, pos: side };
         });
       };
       place(power, 'left');
@@ -213,7 +253,7 @@ export function pinLayout(symbolId, pinNames) {
         const side = i % 2 === 0 ? 'right' : 'left';
         const row = Math.floor(i / 2);
         const y = (row % 2 === 0 ? -1 : 1) * (y0 - row * 6);
-        out[n] = { x: side === 'left' ? -(def.w || 64) / 2 : (def.w || 64) / 2, y, side };
+        out[n] = { x: side === 'left' ? -(def.w || 64) / 2 : (def.w || 64) / 2, y, side, pos: side };
       });
     }
   }
@@ -376,6 +416,36 @@ export function wireSplinePath(flat, radius = 7, samplesPerSpan = 12) {
     }
   }
   return { d, pts: dedupe(dense) };
+}
+
+/* ── net colours ─────────────────────────────────────────────────────────────
+   Rails read by colour the way they do on a bench: ground dark, supply red,
+   3V3 blue. A net's own `color` always wins; anything unrecognised returns
+   null so the caller keeps its default copper stroke. Values are CSS custom
+   properties with literal fallbacks, so themes can restyle them. */
+export const NET_COLOURS = {
+  gnd: 'var(--net-gnd, #1b1b1b)',
+  vcc: 'var(--net-vcc, #b3372f)',
+  vdd: 'var(--net-vdd, #b3372f)',
+  '3v3': 'var(--net-33, #2f6fb3)',
+  '3.3v': 'var(--net-33, #2f6fb3)',
+  '5v': 'var(--net-vcc, #b3372f)',
+  vin: 'var(--net-vin, #8a5a2f)',
+  aref: 'var(--net-aref, #7a4fb3)',
+};
+
+export function netColour(net) {
+  if (!net) return null;
+  if (net.color) return net.color;
+  const name = String(net.name || net.id || '').toLowerCase().trim();
+  if (!name) return null;
+  if (NET_COLOURS[name]) return NET_COLOURS[name];
+  if (/^gnd|ground|vss|^earth$/.test(name)) return NET_COLOURS.gnd;
+  if (/^vcc|^vdd|^5v|\+5|power|^supply$/.test(name)) return NET_COLOURS.vcc;
+  if (/^3\.?3v|^3v3/.test(name)) return NET_COLOURS['3v3'];
+  if (/^vin|^vbatt|^bat/.test(name)) return NET_COLOURS.vin;
+  if (/^aref/.test(name)) return NET_COLOURS.aref;
+  return null;
 }
 
 /** Short pin lead from the anchor toward the body (visual stub with dot). */

@@ -18,7 +18,9 @@ export interface BreadGeo {
   railBottomY: number;   // the − rail's hole row
   originX: number;       // first column's x
   originY: number;       // row a's y
-  boardW: number;
+  boardX: number;        // the substrate's top-left corner…
+  boardY: number;
+  boardW: number;        // …and its size: the holes plus an even margin
   boardH: number;
 }
 
@@ -37,8 +39,14 @@ export function breadGeo(cols: number): BreadGeo {
     railBottomY: 11.5 * pitch,
     originX: 0,
     originY: 0,
-    boardW: (cols - 1) * pitch + 6 * pitch,
-    boardH: 14 * pitch,
+    // The substrate hugs the hole field: 2.2 pitches of margin left and right
+    // of the columns, and from above the column numbers (5.5 px type on a
+    // baseline 6 above the + rail) to just below the − rail's stripe.
+    // Everything that draws or fits the board reads these.
+    boardX: -2.2 * pitch,
+    boardY: -3.8 * pitch,
+    boardW: (cols - 1) * pitch + 4.4 * pitch,
+    boardH: 16 * pitch,
   };
 }
 

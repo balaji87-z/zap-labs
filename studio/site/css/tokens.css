@@ -51,6 +51,15 @@
   --pcb-drc: #B3261E;
   --pcb-outline: #5C5149;
 
+  /* ── Schematic rail colours (ground dark, supply red, 3V3 blue — the way a
+     bench reads them); nets with no rail name keep the copper stroke ── */
+  --net-gnd: #1B1B1B;
+  --net-vcc: #B3372F;
+  --net-vdd: #B3372F;
+  --net-33: #2F6FB3;
+  --net-vin: #8A5A2F;
+  --net-aref: #7A4FB3;
+
   /* ── Typography ── */
   --font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
   --font-ui: 'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -136,6 +145,13 @@
 
   --pcb-silk: #F3ECE2;
   --pcb-soldermask: rgba(108, 194, 168, .14);
+
+  --net-gnd: #D8CFC6;
+  --net-vcc: #FF8A80;
+  --net-vdd: #FF8A80;
+  --net-33: #7FB0FF;
+  --net-vin: #D9A066;
+  --net-aref: #B79CFF;
 
   --e1: 0 1px 2px rgb(0 0 0 / .40), inset 0 1px 0 rgb(255 255 255 / .04);
   --e2: 0 4px 12px rgb(0 0 0 / .40), inset 0 1px 0 rgb(255 255 255 / .04);

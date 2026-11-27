@@ -16,6 +16,7 @@ import {
 import type { CComp, CWire, Design, Guide } from './model';
 import { netRoutes, pinNamesByComp } from './netroute';
 import { SYMBOLS, symbolFor, pinLayout, wireSplinePath } from '../../../site/js/viewer/schematic.mjs';
+import type { SymPin } from '../../../site/js/viewer/schematic.mjs';
 import { crossProbe, onCrossProbe } from './crossprobe';
 import { onPlace, onSelect, selectFrom } from '../selectbus';
 import { ledGlowFor, ledBloom, ledBrightness } from './partstate';
@@ -54,8 +55,12 @@ interface Props {
   // P10c §5.1/§3.2 — the Run lifecycle: structural edits freeze (the button
   // becomes a live control), solved states render as overlays on the parts.
   running?: boolean;
+  paused?: boolean;
   simStates?: Record<string, PartSimState>;
   simVolts?: Record<string, number>;          // net name → solved volts (probe)
+  // P15 §7 — the MCU's live pin levels (`${partId}|${pinId}` → 'hi'/'lo'):
+  // a driven pin's dot takes its rail colour while a program runs.
+  pinLevels?: Record<string, 'hi' | 'lo'>;
   onToggleControl?: (id: string) => void;
 }
 
@@ -80,7 +85,7 @@ const TOOL_BTN: Array<{ tool: Tool; key: string; label: string; icon: React.Reac
 
 function CanvasStage({
   projectId, design, snap, readOnly, hiddenLayers, lockedLayers, activeLayer,
-  onCoords, onZoom, onPrompt, onChange, running, simStates, simVolts, onToggleControl,
+  onCoords, onZoom, onPrompt, onChange, running, paused, simStates, simVolts, pinLevels, onToggleControl,
 }: Props) {
   const stageRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -138,6 +143,13 @@ function CanvasStage({
   const refdes = useMemo(() => refdesMap(compsL), [design]); // eslint-disable-line react-hooks/exhaustive-deps
   const netGeo = useMemo(() => netRoutes(design), [design]);
   const pinNames = useMemo(() => pinNamesByComp(design), [design]);
+  // P15 §7 — pin 1 of each part (the first pin its nets name) gets the square
+  // pin-1 marker, the way a footprint's silkscreen marks it.
+  const pin1 = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const c of compsL) m.set(c.id, (pinNames.get(c.id) || [])[0] || '');
+    return m;
+  }, [design, pinNames]); // eslint-disable-line react-hooks/exhaustive-deps
   const hiddenNetIds = useMemo(() => new Set(netsL.filter((n) => n.hidden).map((n) => n.id)), [design]);
 
   const local = (e: { clientX: number; clientY: number }) => {
@@ -775,9 +787,12 @@ function CanvasStage({
           {/* Nets (pin-accurate routed copper, shared schematic core) */}
           {netGeo.map((n) => (hiddenNetIds.has(n.id) ? null : (
             <g key={n.id} className={`c-net-group${hotNetIds.has(n.id) ? ' hot' : ''}`} role="img" aria-label={`Net ${n.name}`}>
-              <path className="c-net" d={n.d} vectorEffect="non-scaling-stroke" />
+              {/* Rails take their colour (§7). Inline style, not the stroke/fill
+                  attributes: presentation attributes lose to the .c-net class
+                  rule and cannot carry a var() at all. */}
+              <path className="c-net" d={n.d} style={n.colour ? { stroke: n.colour } : undefined} vectorEffect="non-scaling-stroke" />
               {n.junctions.map((j, i) => (
-                <circle key={i} className="c-junction" cx={j.x} cy={j.y} r="3.2" vectorEffect="non-scaling-stroke" />
+                <circle key={i} className="c-junction" cx={j.x} cy={j.y} r="3.2" style={n.colour ? { fill: n.colour } : undefined} vectorEffect="non-scaling-stroke" />
               ))}
             </g>
           )))}
@@ -870,9 +885,36 @@ function CanvasStage({
                   {(SYMBOLS[symbolFor(c)] || SYMBOLS.generic).paths.map((pth, pi) => (
                     <path key={pi} className={pth.fill ? 'c-sym-fill' : 'c-sym'} d={pth.d} vectorEffect="non-scaling-stroke" />
                   ))}
-                  {Object.entries(pinLayout(symbolFor(c), pinNames.get(c.id) || [])).map(([pn, pin]) => (
-                    <circle key={pn} className="c-pin" cx={pin.x} cy={pin.y} r="2.2" vectorEffect="non-scaling-stroke" />
-                  ))}
+                  {/* P15 §7 — pins read like a real schematic: a polarity tick on
+                      polarised pins, the pin-1 square, the pin's short name,
+                      and (while a program runs) the driven level as the dot's
+                      rail colour. */}
+                  {Object.entries(pinLayout(symbolFor(c), pinNames.get(c.id) || [])).map(([pn, pin]) => {
+                    const level = pinLevels?.[`${c.id}|${pn}`];
+                    const pinCls = level === 'hi' ? 'c-pin c-pin-hi' : level === 'lo' ? 'c-pin c-pin-lo' : 'c-pin';
+                    return (
+                      <g key={pn}>
+                        {pin.pol && (
+                          <line
+                            className="c-pin-pol"
+                            x1={pin.x + (pin.side === 'left' ? 6 : pin.side === 'right' ? -6 : 0)}
+                            y1={pin.y + (pin.side === 'top' ? 6 : pin.side === 'bottom' ? -6 : 0)}
+                            x2={pin.x + (pin.side === 'left' ? 10 : pin.side === 'right' ? -10 : 0)}
+                            y2={pin.y + (pin.side === 'top' ? 10 : pin.side === 'bottom' ? -10 : 0)}
+                          />
+                        )}
+                        <circle className={pinCls} cx={pin.x} cy={pin.y} r="2.2" vectorEffect="non-scaling-stroke" />
+                        {pin1.get(c.id) === pn && (
+                          <rect className="c-pin1" x={pin.x - 5} y={pin.y - 5} width="10" height="10" rx="1.5" vectorEffect="non-scaling-stroke" />
+                        )}
+                        {pin.id !== undefined && pin.id !== null && pin.id !== '' && (
+                          <text className="c-pin-name" x={pin.x + pinLabelOffset(pin).x} y={pin.y + pinLabelOffset(pin).y} textAnchor={pinLabelAnchor(pin)}>
+                            {pin.id}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
                 </g>
                 {(() => {
                   // P10c §3.2/§3.18: the solved state renders ON the part —
@@ -999,7 +1041,11 @@ function CanvasStage({
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
             <circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16.5v.01" />
           </svg>
-          Read-only view — editing wants a window of at least 1280&nbsp;×&nbsp;720. Resize to edit.
+          {running
+            ? (paused
+              ? 'Simulation paused — press Resume or Step to continue.'
+              : 'Simulation running — editing is paused. Stop to edit the board.')
+            : 'Read-only view — editing wants a window of at least 1280\u00a0×\u00a0720. Resize to edit.'}
         </p>
       )}
 
@@ -1119,6 +1165,19 @@ const arrayPts = (flat: number[]): Array<{ x: number; y: number }> => {
   return out;
 };
 const flatPts = (pts: Array<{ x: number; y: number }>): number[] => pts.flatMap((p) => [p.x, p.y]);
+
+// P15 §7 — where a pin's name sits relative to its dot, and how it anchors.
+const pinLabelOffset = (pin: SymPin): { x: number; y: number } => {
+  const pos = pin.pos || pin.side;
+  if (pos === 'left') return { x: -7, y: 3 };
+  if (pos === 'right') return { x: 7, y: 3 };
+  if (pos === 'top') return { x: 0, y: -5 };
+  return { x: 0, y: 11 };
+};
+const pinLabelAnchor = (pin: SymPin): 'start' | 'middle' | 'end' => {
+  const pos = pin.pos || pin.side;
+  return pos === 'left' ? 'end' : pos === 'right' ? 'start' : 'middle';
+};
 
 function hitWire(wires: CWire[], w: { x: number; y: number }, th: number): CWire | null {
   for (let i = wires.length - 1; i >= 0; i--) {

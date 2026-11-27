@@ -640,6 +640,7 @@
 .stage.tool-text .stage-svg { cursor: crosshair; }
 .stage.tool-place .stage-svg { cursor: copy; }
 .stage.tool-select .c-part { cursor: move; }
+.c-part-glyph { overflow: visible; }
 .stage.tool-pan .stage-svg { cursor: grab; }
 .stage.tool-pan.is-panning .stage-svg { cursor: grabbing; }
 .stage.is-space .stage-svg { cursor: grab; }
@@ -724,6 +725,14 @@
 .c-sym-fill { fill: var(--pcb-silk, var(--text)); stroke: none; }
 .c-pin { fill: var(--pcb-top-copper); stroke: var(--surface); stroke-width: .8; }
 .c-pad { fill: var(--pcb-top-copper); }
+/* P15 §7 — schematic realism: pin names (haloed so they knock out the copper
+   they sit on), the polarity tick, the pin-1 square, and a driven MCU pin's
+   live level in its rail colour. */
+.c-pin-name { font: 600 8.5px var(--font-mono); fill: var(--text-3); paint-order: stroke; stroke: var(--canvas); stroke-width: 2.5px; stroke-linejoin: round; }
+.c-pin-pol { stroke: var(--pcb-silk, var(--text)); stroke-width: 1.6; }
+.c-pin1 { fill: none; stroke: var(--pcb-silk, var(--text)); stroke-width: 1.4; }
+.c-pin-hi { fill: var(--net-vcc, #b3372f); stroke: var(--surface); stroke-width: .8; }
+.c-pin-lo { fill: var(--net-gnd, #1b1b1b); stroke: var(--surface); stroke-width: .8; }
 .c-part-ref { font: 600 11px var(--font-mono); fill: var(--text); text-anchor: middle; }
 .c-part-name { font: 500 10.5px var(--font-ui); fill: var(--text-3); text-anchor: middle; }
 .c-lock { color: var(--text-3); fill: currentColor; }

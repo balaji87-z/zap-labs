@@ -96,13 +96,21 @@ export default function BreadStage({
     const el = stageRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
+    // A stage that has not been laid out yet (a hidden tab) would fit to a
+    // zero box and park the board at minimum zoom — wait for a real size.
+    if (r.width < 40 || r.height < 40) return;
     const { geo } = layout;
-    const w = geo.boardW, h = geo.boardH;
-    const k = clamp(Math.min((r.width - FIT_PAD * 2) / w, (r.height - FIT_PAD * 2) / h), MIN_K, MAX_K);
-    setView({ x: r.width / 2 - (geo.originX + w / 2 - 3 * geo.pitch) * k, y: r.height / 2 - (geo.boardH / 2 - 3.5 * geo.pitch) * k, k });
+    const k = clamp(Math.min((r.width - FIT_PAD * 2) / geo.boardW, (r.height - FIT_PAD * 2) / geo.boardH), MIN_K, MAX_K);
+    const cx = geo.boardX + geo.boardW / 2;
+    const cy = geo.boardY + geo.boardH / 2;
+    setView({ x: r.width / 2 - cx * k, y: r.height / 2 - cy * k, k });
   }, [layout]);
   const fitRef = useRef(fit);
-  useEffect(() => { fitRef.current = fit; fit(); }, [fit]);
+  const fitGeo = layout.geo;
+  useEffect(() => { fitRef.current = fit; }, [fit]);
+  // Re-fit only when the board itself changes size — not on every design
+  // edit, which would yank the view back while the user is zoomed in.
+  useEffect(() => { fit(); }, [fitGeo.boardW, fitGeo.boardH]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onWheel = useCallback((e: RWheelEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -163,16 +171,16 @@ export default function BreadStage({
       <svg className="bb-svg" width="100%" height="100%">
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
           {/* the substrate */}
-          <rect className="bb-board" x={geo.originX - 3 * geo.pitch} y={geo.originY - 4 * geo.pitch}
+          <rect className="bb-board" x={geo.boardX} y={geo.boardY}
             width={geo.boardW} height={geo.boardH} rx={8} />
           {/* power-rail stripes */}
-          <rect className="bb-stripe bb-stripe-pos" x={geo.originX - 3.2 * geo.pitch} y={geo.railTopY - 3.4}
-            width={geo.boardW + 0.4 * geo.pitch} height={1.6} rx={0.8} />
-          <rect className="bb-stripe bb-stripe-neg" x={geo.originX - 3.2 * geo.pitch} y={geo.railBottomY + 1.8}
-            width={geo.boardW + 0.4 * geo.pitch} height={1.6} rx={0.8} />
+          <rect className="bb-stripe bb-stripe-pos" x={geo.boardX - 1} y={geo.railTopY - 3.4}
+            width={geo.boardW + 2} height={1.6} rx={0.8} />
+          <rect className="bb-stripe bb-stripe-neg" x={geo.boardX - 1} y={geo.railBottomY + 1.8}
+            width={geo.boardW + 2} height={1.6} rx={0.8} />
           {/* the centre channel */}
-          <rect className="bb-channel" x={geo.originX - 2.6 * geo.pitch} y={geo.rowsTop[4] + 1.6}
-            width={geo.boardW + 0.2 * geo.pitch} height={2 * geo.pitch - 3.2} />
+          <rect className="bb-channel" x={geo.boardX + 0.6 * geo.pitch} y={geo.rowsTop[4] + 1.6}
+            width={geo.boardW - 1.2 * geo.pitch} height={2 * geo.pitch - 3.2} />
           {/* column numbers every 5 columns */}
           {Array.from({ length: Math.ceil(geo.cols / 5) }, (_, i) => i * 5).map((c) => (
             <text key={c} className="bb-colnum" x={geo.originX + c * geo.pitch} y={geo.railTopY - 6} textAnchor="middle">{c + 1}</text>

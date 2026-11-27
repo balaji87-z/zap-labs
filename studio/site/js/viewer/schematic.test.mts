@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   SYMBOLS, symbolFor, pinLayout, pinWorld, routePair, roundedPath, routeNet, wirePath, wireSplinePath, PART_W, PART_H,
+  NET_COLOURS, netColour,
 } from './schematic.mjs';
 
 test('symbolFor maps design types and symbol names to the library', () => {
@@ -23,10 +24,23 @@ test('symbolFor maps design types and symbol names to the library', () => {
   assert.equal(symbolFor(null), 'generic');
 });
 
+test('symbolFor falls back to the name when the type says nothing', () => {
+  // Catalog parts land typed 'generic' with their identity in the name.
+  assert.equal(symbolFor({ type: 'generic', name: 'Potentiometer' }), 'dial');
+  assert.equal(symbolFor({ type: 'generic', name: '5V' }), 'power');
+  assert.equal(symbolFor({ type: 'generic', name: 'GND' }), 'ground');
+  assert.equal(symbolFor({ name: 'DHT11' }), 'thermo');
+  assert.equal(symbolFor({ type: 'module', name: 'Arduino Uno' }), 'cpu');
+  // A type that maps wins over the name; a name that maps nothing stays generic.
+  assert.equal(symbolFor({ type: 'resistor', name: 'LED bias' }), 'resistor');
+  assert.equal(symbolFor({ type: 'generic', name: 'Mystery part' }), 'generic');
+  assert.equal(symbolFor({ type: 'generic', name: 'generic' }), 'generic');
+});
+
 test('known pins come from the symbol def; unknown pins auto-place deterministically', () => {
   const led = pinLayout('led', ['Anode', 'Cathode']);
-  assert.deepEqual(led.Anode, { x: -26, y: 0, side: 'left' });
-  assert.deepEqual(led.Cathode, { x: 26, y: 0, side: 'right' });
+  assert.deepEqual(led.Anode, { x: -26, y: 0, side: 'left', id: 'A', pos: 'top' });
+  assert.deepEqual(led.Cathode, { x: 26, y: 0, side: 'right', id: 'K', pos: 'top' });
   const a = pinLayout('generic', ['A', 'B', 'C', 'D']);
   const b = pinLayout('generic', ['D', 'C', 'B', 'A']);   // order-independent
   assert.deepEqual(a, b);
@@ -38,6 +52,53 @@ test('known pins come from the symbol def; unknown pins auto-place deterministic
   assert.equal(cpu.GPIO4.side, 'right');
   assert.equal(cpu.VCC.side, 'left');
   assert.deepEqual(pinLayout('cpu', ['3V3', 'GND', 'GPIO4', 'GPIO2', 'VCC']), cpu, 'cached + stable');
+});
+
+test('pin metadata: labels, label side and polarity marks (§7 schematic realism)', () => {
+  const sides = ['left', 'right', 'top', 'bottom'];
+  for (const [sym, def] of Object.entries(SYMBOLS)) {
+    for (const [name, pin] of Object.entries(def.pins)) {
+      assert.ok(sides.includes(pin.side), `${sym}.${name} side`);
+      if (pin.pos !== undefined) assert.ok(sides.includes(pin.pos), `${sym}.${name} pos`);
+      if (pin.id !== undefined) assert.ok(pin.id.length > 0 && pin.id.length <= 4, `${sym}.${name} label "${pin.id}" stays short`);
+    }
+  }
+  // Polarised parts mark both terminals; an LED names anode/cathode instead.
+  assert.equal(SYMBOLS.capacitor.pins.Positive.pol, true);
+  assert.equal(SYMBOLS.capacitor.pins.Negative.pol, true);
+  assert.equal(SYMBOLS.capacitor.pins.Positive.id, '+');
+  assert.equal(SYMBOLS.speaker.pins.Negative.id, '−');
+  assert.equal(SYMBOLS.led.pins.Anode.pol, undefined);
+  // A resistor's legs carry no label — a name there is only noise.
+  assert.equal(SYMBOLS.resistor.pins.Pin1.id, undefined);
+  assert.equal(SYMBOLS.resistor.paths.length, 1, 'one zigzag stroke');
+  assert.match(SYMBOLS.resistor.paths[0].d, /^M-38,0 H-30 L.* H38$/, 'the zigzag still lands on both pins');
+  // Auto-placed pins label on the side they sit on; def pins keep their own.
+  const cpu = pinLayout('cpu', ['GPIO2', 'VIN']);
+  assert.equal(cpu.GPIO2.pos, 'right');
+  assert.equal(cpu.VIN.pos, 'left');
+  assert.equal(cpu.VCC.id, 'VCC');
+  const gen = pinLayout('generic', ['X']);
+  assert.equal(gen.X.pos, gen.X.side);
+});
+
+test('netColour: rails read by colour, a net\'s own colour wins, signals stay default', () => {
+  assert.equal(netColour({ name: 'GND' }), NET_COLOURS.gnd);
+  assert.equal(netColour({ name: 'gnd_digital' }), NET_COLOURS.gnd);
+  assert.equal(netColour({ name: 'VCC' }), NET_COLOURS.vcc);
+  assert.equal(netColour({ name: '5V' }), NET_COLOURS.vcc);
+  assert.equal(netColour({ name: '+5V' }), NET_COLOURS.vcc);
+  assert.equal(netColour({ name: '3V3' }), NET_COLOURS['3v3']);
+  assert.equal(netColour({ name: '3.3V' }), NET_COLOURS['3v3']);
+  assert.equal(netColour({ name: 'VIN' }), NET_COLOURS.vin);
+  assert.equal(netColour({ name: 'AREF' }), NET_COLOURS.aref);
+  assert.notEqual(NET_COLOURS.gnd, NET_COLOURS.vcc);
+  assert.equal(netColour({ name: 'GND', color: '#123456' }), '#123456');
+  assert.equal(netColour({ id: 'vcc' }), NET_COLOURS.vcc, 'falls back to the id');
+  assert.equal(netColour({ name: 'DATA' }), null);
+  assert.equal(netColour({ name: 'U1-to-R1' }), null);
+  assert.equal(netColour({}), null);
+  assert.equal(netColour(null), null);
 });
 
 test('pinWorld applies component position and rotation', () => {

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from 'react';
 import { SessionProvider } from './session';
 import { ToastProvider } from './components/Toast';
 import { matchRoute, navigate, usePath } from './router';
+import { useSim } from './canvas/simstore';
 
 // Routes ship as their own chunks (P7d budget pass): the shell — react,
 // router, session — stays in the entry chunk, so the app keeps headroom
@@ -46,6 +47,12 @@ export default function App() {
       const theme = localStorage.getItem('zs-theme');
       if (theme === 'night' || theme === 'day') document.documentElement.dataset.theme = theme;
     } catch { /* private mode */ }
+  }, []);
+
+  // The browser harnesses (scripts/studio-p*-verify.js) read the live sim
+  // store through this handle — pin states, serial lines, the run phase.
+  useEffect(() => {
+    (window as unknown as { __zsSim?: typeof useSim }).__zsSim = useSim;
   }, []);
 
   return (

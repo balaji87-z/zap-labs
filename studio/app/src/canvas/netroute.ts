@@ -2,7 +2,7 @@
 // the shared schematic core (studio/site/js/viewer/schematic.mjs) so the
 // editor draws exactly what the public viewer draws; this adapter bridges the
 // app's Design/NetGeo shapes onto it.
-import { pinWorld, routeNet } from '../../../site/js/viewer/schematic.mjs';
+import { netColour, pinWorld, routeNet } from '../../../site/js/viewer/schematic.mjs';
 import type { RPin } from '../../../site/js/viewer/schematic.mjs';
 import { listComps, listNets } from './model';
 import type { CComp, Design } from './model';
@@ -10,6 +10,7 @@ import type { CComp, Design } from './model';
 export interface NetRoute {
   id: string;
   name: string;
+  colour: string | null;                                            // rail colour (GND/VCC/3V3…), null = default copper
   segs: Array<{ x1: number; y1: number; x2: number; y2: number }>;  // routed segments (hit tests)
   mid: { x: number; y: number } | null;                             // label anchor
   d: string;                                                        // rounded path
@@ -59,6 +60,6 @@ export function netRoutes(d: Design | undefined): NetRoute[] {
     const mid = segs.length
       ? { x: (segs[0].x1 + segs[0].x2) / 2, y: (segs[0].y1 + segs[0].y2) / 2 }
       : pts.length === 1 ? { x: pts[0].x, y: pts[0].y } : null;
-    return { id: n.id, name: n.name || '', segs, mid, d: path, junctions };
+    return { id: n.id, name: n.name || '', colour: netColour(n), segs, mid, d: path, junctions };
   }).filter((n) => n.d);
 }

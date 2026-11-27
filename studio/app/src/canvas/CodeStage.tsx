@@ -3,7 +3,9 @@
 // persist in design.meta.blocks (undoable, revisioned like any edit); the hex
 // is derived at compile time and lives only in the sim store (§5.2 — derived
 // output is transient). ZapLabs' own block set: uno_program / pin_mode /
-// digital_write / delay — the classic uint sketch vocabulary.
+// digital_write / delay — the classic uint sketch vocabulary — plus the §4.5
+// set: analog_write (PWM) and serial_begin / serial_print /
+// serial_print_analog, whose output lands in the Serial monitor in the rail.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Blockly from 'blockly/core';
 // Blockly's core ships without messages — every string lookup calls Msg
@@ -15,61 +17,8 @@ import { useSim } from './simstore';
 import { roleOf } from './solver';
 import { listComps } from './model';
 import type { Design } from './model';
-
-const PINS: Array<[string, string]> = [
-  ...Array.from({ length: 14 }, (_, i) => [`D${i}`, `D${i}`] as [string, string]),
-  ...Array.from({ length: 6 }, (_, i) => [`A${i}`, `A${i}`] as [string, string]),
-];
-
-const UNO_BLOCKS = [
-  {
-    type: 'uno_program',
-    message0: 'Arduino program',
-    message1: 'on start %1',
-    args1: [{ type: 'input_statement', name: 'SETUP' }],
-    message2: 'repeat forever %1',
-    args2: [{ type: 'input_statement', name: 'LOOP' }],
-    colour: 24,
-    tooltip: 'setup() runs once, the loop repeats forever.',
-  },
-  {
-    type: 'uno_pin_mode',
-    message0: 'set pin %1 as %2',
-    args0: [
-      { type: 'field_dropdown', name: 'PIN', options: PINS },
-      { type: 'field_dropdown', name: 'MODE', options: [['output', 'OUTPUT'], ['input', 'INPUT'], ['input pullup', 'INPUT_PULLUP']] },
-    ],
-    previousStatement: null, nextStatement: null, colour: 122,
-    tooltip: 'pinMode(pin, mode)',
-  },
-  {
-    type: 'uno_digital_write',
-    message0: 'set pin %1 to %2',
-    args0: [
-      { type: 'field_dropdown', name: 'PIN', options: PINS },
-      { type: 'field_dropdown', name: 'VALUE', options: [['HIGH (5 V)', 'HIGH'], ['LOW (0 V)', 'LOW']] },
-    ],
-    previousStatement: null, nextStatement: null, colour: 160,
-    tooltip: 'digitalWrite(pin, level)',
-  },
-  {
-    type: 'uno_delay',
-    message0: 'wait %1 ms',
-    args0: [{ type: 'field_number', name: 'MS', value: 200, min: 0, max: 60000 }],
-    previousStatement: null, nextStatement: null, colour: 200,
-    tooltip: 'delay(ms)',
-  },
-];
-
-const TOOLBOX = {
-  kind: 'flyoutToolbox',
-  contents: [
-    { kind: 'block', type: 'uno_program' },
-    { kind: 'block', type: 'uno_pin_mode' },
-    { kind: 'block', type: 'uno_digital_write' },
-    { kind: 'block', type: 'uno_delay' },
-  ],
-};
+import SerialMonitor from './SerialMonitor';
+import { TOOLBOX, UNO_BLOCKS } from './blocks';
 
 let defsReady = false;
 function ensureBlockDefs() {
@@ -124,14 +73,14 @@ export default function CodeStage({
     } catch {
       Blockly.serialization.workspaces.load(STARTER_PROGRAM as never, ws);
     }
-    const onWsChange = (e: Blockly.Events.Abstract) => {
-      if (e.type === Blockly.Events.FINISHED_LOADING || e.type === Blockly.Events.BLOCK_CREATE && (e as Blockly.Events.BlockCreate).json) { /* still emit */ }
+    const onWsChange = () => {
       const next = Blockly.serialization.workspaces.save(ws) as unknown as WorkspaceJson;
       setJson(next);
       if (saveTimer.current) clearTimeout(saveTimer.current);
       saveTimer.current = setTimeout(() => {
         if (readOnly) return;
-        onChange({ ...designRef.current, meta: { ...(designRef.current.meta || {}), blocks: next } });
+        const d = designRef.current;
+        if (d.meta?.blocks !== next) onChange({ ...d, meta: { ...(d.meta || {}), blocks: next } });
       }, 600);
     };
     ws.addChangeListener(onWsChange);
@@ -206,6 +155,7 @@ export default function CodeStage({
         {compileErr && (
           <pre className="code-stderr mono" role="alert" aria-label="Compiler diagnostics">{compileErr}</pre>
         )}
+        <SerialMonitor readOnly={readOnly} />
         <p className="code-note">
           Run starts the microcontroller: output pins become 5 V / 0 V sources on the board —
           wire an LED to <span className="mono">D13</span> and watch it blink.
