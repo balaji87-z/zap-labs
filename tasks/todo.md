@@ -20,6 +20,12 @@
   - **Files:** `server/hardware-ai.js`
   - **Depends:** Task 1
 
+> **Status of Phases 2–4 (2026-11-27):** superseded, not pending. The API tasks
+> (4–7) shipped in `server/hardware.js` / `server/hardware-ai.js`; the frontend
+> tasks (8–13) were written against `hardware-lab.html`, which was retired into
+> ZapLabs Studio after parity sign-off (P8g) — the Studio (`studio/app`) is
+> where that work lives now. The boxes below are kept as the original plan.
+
 ## Phase 2: Core API
 
 - [ ] Task 4: Components endpoint
@@ -116,10 +122,37 @@
 - **The reference circuit:** an RC low-pass (1k/1µF, fc = 159.15 Hz) reads −2.99 dB and −44.9° at 158.5 Hz, |V(probe)| = 0.7086 V at the corner — the sweep matches the analytic Bode, and the low band is flat within 0.02 dB.
 - **The honest lines:** a DC-only supply is refused naming the source and what to set ("sine 2.5 60"); no probe picked, a probe on a net with no AC model, an unwired source and inverted frequency ranges are all refused with a reason; a clean board fabricates zero warnings.
 
+## §7 schematic realism — DONE 2026-11-27 (P15)
+
+**Status:** PASSED `scripts/studio-p15-realism-agentloop-verify.js` (64/64, parts 1–2) in a real browser; npm test 470 (467 pass, 3 skipped — the vendored avr-gcc is absent here).
+
+The feature had shipped in `studio/app/dist` but its source was never committed (`tsc` failed on `paused`/`pinLevels`; a rebuild would have dropped it). Recovered from the shipped bundle and verified by rebuilding and diffing against it, then finished:
+
+- [x] `schematic.mjs` (shared with the public viewer): IEEE zigzag resistor; pin metadata `id` (short label) / `pos` (label side) / `pol` (polarity tick); `symbolFor` falls back to the part's NAME when the type says nothing (a `generic` part named "5V", "GND", "Potentiometer" draws as what it is); `netColour()` + `NET_COLOURS`.
+- [x] `CanvasStage.tsx`: pin names, polarity ticks, the pin-1 square, rail-coloured nets and junctions, the MCU's live pin levels (`c-pin-hi` / `c-pin-lo`) while a program runs, and a run/pause banner instead of the "resize to edit" text.
+- [x] `CodeStage.tsx` (§4.5, same loss): the serial / analog-read / PWM blocks and the Serial monitor mount. Block definitions now live in `canvas/blocks.ts` (plain data) so `tests/blocks.test.mts` holds the toolbox against the codegen.
+- [x] `BreadStage.tsx` / `breadart.ts`: the substrate box (`boardX/Y/W/H`) and fit-to-view that waits for a laid-out stage and re-fits only when the board changes size.
+- [x] `vite.config.ts`: the build copies Blockly's media from `node_modules/blockly/media` — it used to come from an untracked `public/` directory, so a clean build shipped the Code view without its sprites.
+- **Three things the shipped bundle got wrong, fixed here:** rail colours never applied (set as `stroke=`/`fill=` attributes, which lose to the `.c-net` class rule and cannot carry `var()` — now inline style, with `--net-*` tokens for day and night); the breadboard's column numbers straddled the board's top edge; `.c-part { cursor: move }` applied under every tool (kept the source's `.stage.tool-select .c-part`).
+
+## The AI loop — DONE 2026-11-27 (P17)
+
+**Status:** PASSED `scripts/studio-p15-realism-agentloop-verify.js` part 3 in a real browser, and `studio/app/tests/agentloop.test.mts` (the scripted agent + the server's check rules + the client merge and verification, driven to convergence with no browser).
+
+Propose → verify → apply → fix → verify. The agent is still the scripted engine (locked decision: no live LLM); what closed is the loop around it.
+
+- [x] `agentverify.ts`: every edit proposal is verified BEFORE Apply — the design checks (dry run on the board as it is and as proposed) and a DC solve of both — and reported as resolved / new / still open, with the solver's per-LED readout and the assumptions the scenario made (named rails as sources, the controller pin that feeds an LED driven HIGH).
+- [x] `AgentDock.tsx`: the verification card sits above Apply and stays with the applied change; what is still open and has a remedy is offered as the next fix (errors first, one per remedy), which runs the same loop.
+- [x] `POST /api/studio/projects/:id/checks/preview`: the check rules on a supplied design, stored nowhere.
+- [x] `hardware-ai.js` remedies are real: the series-resistor fix inserts IN SERIES (new `disconnections` in the proposal; the merge engine lifts the pin first) using the value the solver worked out; the ground/power fix joins only free supply pins; `Fix: …` prompts can no longer be hijacked by the wire intent; "Add an LED" wires the cathode to ground when a ground net exists.
+- [x] Check rule fix: an LED sharing the GND rail with the controller's GND pin was reported as "no series resistor" — the rule now reads controller SIGNAL pins on non-rail nets only (it sent the loop round for a second, wrong resistor).
+- **The reference run:** an ESP32 driving an LED straight from GPIO4 → ground fix (solver then reports "would burn, needs ≥ 68 Ω") → 68 Ω in series (solver: 19 mA) → power-rail fix → clean. Three approvals, one resistor, no pin on two nets.
+- **Offline harness:** `scripts/studio-offline-harness.js` runs the built app in Chromium with no server, database or credentials (a stand-in API over the real agent and check rules; the MCU runs a hand-assembled "D13 HIGH" image, so no avr-gcc either). `npm run studio:build && node scripts/studio-p15-realism-agentloop-verify.js`.
+
 ## Deferred — P13: Physical telemetry bridge (live hardware)
 
 **Status:** deferred by the user's decision 2026-10-09 — design now, build later.
-**Do not start until** ~~§5.4 (control cards)~~ DONE (2026-10-10) → ~~§4.3 (SPICE mode)~~ DONE (2026-10-12) → §7 (schematic realism) + the AI loop. §4.5 (serial monitor + analog pins) PASSED its harness on 2026-10-09 (17/17), so that gate is clear.
+**Do not start until** ~~§5.4 (control cards)~~ DONE (2026-10-10) → ~~§4.3 (SPICE mode)~~ DONE (2026-10-12) → ~~§7 (schematic realism) + the AI loop~~ DONE (2026-11-27). The gates are clear; starting it is still the user's call. §4.5 (serial monitor + analog pins) PASSED its harness on 2026-10-09 (17/17), so that gate is clear.
 
 - [ ] Task P13-1: Pick the probe MCU + rig (supply chain)
 - [ ] Task P13-2: Firmware sketch — read A0–A5/D2–D13, emit frames over USB serial
