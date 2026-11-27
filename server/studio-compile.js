@@ -187,3 +187,9 @@ module.exports = function createCompileRouter({ resolveUserId, limits: over = {}
 module.exports.limits = DEFAULT_LIMITS;
 module.exports.UNO_FLASH = UNO_FLASH;
 module.exports.run = run;   // exported for tests (timeout/group-kill path)
+// One build with no HTTP in front: the probe firmware's test compiles the real
+// sketch through the same pipeline (studio/app/tests/probe-firmware.test.mts).
+module.exports.buildSketch = async (source, limits = DEFAULT_LIMITS) => {
+  await ensureCore();
+  return compileSketch(source, limits);
+};
