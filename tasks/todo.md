@@ -149,17 +149,24 @@ Propose → verify → apply → fix → verify. The agent is still the scripted
 - **The reference run:** an ESP32 driving an LED straight from GPIO4 → ground fix (solver then reports "would burn, needs ≥ 68 Ω") → 68 Ω in series (solver: 19 mA) → power-rail fix → clean. Three approvals, one resistor, no pin on two nets.
 - **Offline harness:** `scripts/studio-offline-harness.js` runs the built app in Chromium with no server, database or credentials (a stand-in API over the real agent and check rules; the MCU runs a hand-assembled "D13 HIGH" image, so no avr-gcc either). `npm run studio:build && node scripts/studio-p15-realism-agentloop-verify.js`.
 
-## Deferred — P13: Physical telemetry bridge (live hardware)
+## P13: Physical telemetry bridge (live hardware) — software DONE 2026-11-27, hardware not yet tried
 
-**Status:** deferred by the user's decision 2026-10-09 — design now, build later.
-**Do not start until** ~~§5.4 (control cards)~~ DONE (2026-10-10) → ~~§4.3 (SPICE mode)~~ DONE (2026-10-12) → ~~§7 (schematic realism) + the AI loop~~ DONE (2026-11-27). The gates are clear; starting it is still the user's call. §4.5 (serial monitor + analog pins) PASSED its harness on 2026-10-09 (17/17), so that gate is clear.
+**Status:** started on the user's call (2026-11-27), software parts only, against a mock probe. PASSED `scripts/studio-p13-probe-bridge-verify.js` (67/67) in a real browser, offline; npm test 503 (499 pass, 4 skipped — the vendored avr-gcc is absent here). With an AVR toolchain present the 4 run and pass: the sketch compiles (avr-gcc 9.5, 4,112 B flash, no warnings) and, on a simulated ATmega328P, streams what is on its pins.
 
-- [ ] Task P13-1: Pick the probe MCU + rig (supply chain)
-- [ ] Task P13-2: Firmware sketch — read A0–A5/D2–D13, emit frames over USB serial
-- [ ] Task P13-3: WebSerial transport + WS relay fallback
-- [ ] Task P13-4: Studio receiver panel (connect/listen, post readings to the store)
-- [ ] Task P13-5: Compare mode — solver prediction vs measured, divergence flagged
-- [ ] Task P13-6: Mock-probe harness (studio-p13 pattern, no hardware needed)
-- [ ] Task P13-7: Recording → component-characterization dataset
+**No physical board has been connected.** Everything below is verified against the simulated chip, a stand-in serial port and a pseudo-terminal.
 
-**Why deferred:** this is a hardware product with months of firmware + supply chain work, not a studio milestone. See tasks/plan.md "Deferred — P13" for the architecture sketch.
+- [ ] Task P13-1: Pick the probe MCU + rig (supply chain) — the reference firmware targets the Uno/Nano (ATmega328P), the chip the Studio can already simulate. The rig is still open.
+- [x] Task P13-2: Firmware — `studio/probe/zap_probe/` (`zap_probe.ino` + `zap_frame.h`): A0–A5 and D2–D13 at 100 frames/s over USB serial, 115200 baud; measures its own supply against the bandgap and reports it as the ADC reference.
+- [x] Task P13-3: Transports — `canvas/probelink.ts`: WebSerial (Chromium), a WebSocket relay for other browsers (`studio/probe/relay.js`, no dependencies, loopback only, origin-checked), and a simulated probe.
+- [x] Task P13-4: Receiver — the **Probe** tab in the panels dock (`canvas/ProbePanel.tsx`). The connection belongs to the workspace, so it survives tab switches; the lead-to-net map is browser-local per project and nothing touches the saved design (the run-scoped accessory the plan asked for).
+- [x] Task P13-5: Compare mode — `compareProbe()` in `canvas/probe.ts`: each lead's reading beside the solver's voltage for its net while the simulation runs; a divergence says what the reading suggests; a net the design drives outside 0–5 V is refused before anything is connected.
+- [x] Task P13-6: Mock-probe harness — `scripts/studio-p13-probe-bridge-verify.js` (simulated probe, a stand-in `navigator.serial` playing the firmware's byte stream, the real relay, the unsafe-net warning) plus `tests/probe.test.mts`, `probelink.test.mts`, `probe-firmware.test.mts` and `studio/probe/relay.test.js`.
+- [ ] Task P13-7: Recording → component-characterization dataset — recording to CSV ships (Record / Download CSV); nothing yet turns recordings into component models.
+
+**The protocol (ZP1):** one ASCII line per message, NMEA-style checksum — `$ZPH,1,<firmware>,<vref mV>,<frames/s>,<adc bits>*CS` and `$ZPF,<seq>,<ms>,<a0>…<a5>,<digital mask hex>*CS`. Text rather than binary so any serial monitor reads it and a damaged byte costs one line.
+
+**Open before it is a product** (see `studio/probe/README.md`):
+- A real Uno/Nano on a real board: ADC accuracy, the bandgap calibration, USB latency, the WebSerial permission flow.
+- The relay in Firefox and Safari. Chromium asks the user before a page may reach loopback; the other two are untested.
+- The studio host's CSP allows `ws://127.0.0.1:8787` from Express (`server/index.js`). `deploy/Caddyfile` sets its own CSP and was left alone: a proxy in front of the studio host must allow the same source or the relay is blocked there.
+- A reading is a half-second average at 100 frames/s: it is a multimeter, not an oscilloscope.
