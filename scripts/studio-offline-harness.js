@@ -7,6 +7,7 @@
 //
 //   const { open } = require('./studio-offline-harness');
 //   const h = await open({ design });        // → { page, project, saves, close }
+//   open({ design, init, launchArgs })       // init: a function to run in the page first; launchArgs: Chromium flags
 //
 // Needs a build first: npm run studio:build   (and: npx playwright install chromium)
 const fs = require('fs');
@@ -37,7 +38,7 @@ const checkRows = (design) => computeValidations(design || {}).map((v, i) => ({
   component_ids: v.componentIds || [], net_ids: v.netIds || [],
 }));
 
-async function open({ design, viewport = { width: 1440, height: 900 } } = {}) {
+async function open({ design, viewport = { width: 1440, height: 900 }, init, launchArgs = [] } = {}) {
   if (!fs.existsSync(path.join(DIST, 'index.html'))) {
     throw new Error('studio/app/dist is missing — run: npm run studio:build');
   }
@@ -80,8 +81,9 @@ async function open({ design, viewport = { width: 1440, height: 900 } } = {}) {
     return null;
   };
 
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: launchArgs });
   const context = await browser.newContext({ viewport });
+  if (init) await context.addInitScript(init);   // runs in the page before the app does
   const page = await context.newPage();
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e && e.message ? e.message : e)));
