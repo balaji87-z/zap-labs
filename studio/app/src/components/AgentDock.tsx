@@ -4,18 +4,26 @@
 // error + Retry. The agent itself is the deterministic scripted engine in
 // agent.ts backed by the server stub — no live LLM in P4d.
 //
+// The loop: every edit proposal is verified before it can be applied — the
+// design checks and a DC solve, board-as-is vs board-as-proposed
+// (agentverify.ts) — and once applied, whatever is still open and has a
+// remedy is offered as the next fix, which runs the same loop again.
+//
 // Run-loop state lives in a ref (mutable RunState) and is snapshotted into
 // React state per beat — the same StrictMode-safe pattern the frame prefs use
 // (updaters stay pure, no side effects inside setState).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { ApiError } from '../api';
+import type { ValidationRow } from '../api';
 import type { Design } from '../canvas/model';
 import { newId } from '../canvas/model';
 import {
-  makeRunState, runStep, stepTools, steerTo, mergeProposal,
+  makeRunState, runStep, stepTools, steerTo, mergeProposal, proposalHasEdits,
 } from '../agent';
 import type { RunState, Proposal, ToolCall } from '../agent';
+import { nextFixes, verifyChange } from '../agentverify';
+import type { Finding, VerifyReport } from '../agentverify';
 
 // A remembered fact (browser-local; the real store ships with accounts).
 interface Knowledge { id: string; text: string }
@@ -26,6 +34,9 @@ export interface Thread {
   bubbles: Array<{ id: string; role: 'user' | 'agent'; text: string; ts: number }>;
   run: RunState | null;
   diff: { tools: ToolCall[]; design: Design } | null;
+  verifying?: boolean;            // the verify beat is in flight
+  verify?: VerifyReport | null;   // what the proposed change does to the board
+  followed?: string[];            // next-fix prompts already sent from this thread
   approved?: boolean;
   rejected?: boolean;
   error?: string;
@@ -42,6 +53,54 @@ interface Props {
 }
 
 const STEP_ICON: Record<string, string> = { analyze: '◌', fetch: '⌕', edit: '✎', verify: '✓' };
+const TOOL_TAG: Record<ToolCall['kind'], string> = {
+  'read-design': 'READ', catalog: 'CAT', place: 'PLACE', wire: 'WIRE', unwire: 'LIFT', validate: 'CHECK',
+};
+const isEdit = (t: ToolCall) => t.kind === 'place' || t.kind === 'wire' || t.kind === 'unwire';
+
+// The verification readout: what the change resolves, introduces and leaves
+// open, plus the solver's per-LED outcome and what the scenario assumed.
+function VerifyCard({ report, verifying }: { report?: VerifyReport | null; verifying?: boolean }) {
+  if (verifying && !report) {
+    return <p className="agent-verify-wait" role="status">Verifying the change — design checks and a DC solve…</p>;
+  }
+  if (!report) return null;
+  const row = (f: Finding, cls: string, mark: string, label: string) => (
+    <li key={`${cls}-${f.key}`} className={`agent-verify-${cls}`}>
+      <span className="agent-verify-mark" aria-hidden="true">{mark}</span>
+      <span><span className="sr-only">{label}: </span>{f.text}</span>
+    </li>
+  );
+  return (
+    <div className="agent-verify" role="group" aria-label="Verification of the proposed change" data-clean={report.clean ? 'true' : 'false'}>
+      <p className="agent-verify-title">Verified against the board</p>
+      <ul>
+        {report.resolved.map((f) => row(f, 'resolved', '✓', 'Resolved'))}
+        {report.introduced.map((f) => row(f, 'introduced', '✕', 'New problem'))}
+        {report.remaining.map((f) => row(f, 'remaining', '•', 'Still open'))}
+        {report.clean && (
+          <li className="agent-verify-resolved">
+            <span className="agent-verify-mark" aria-hidden="true">✓</span>
+            <span>Nothing is left open after this change.</span>
+          </li>
+        )}
+      </ul>
+      {report.sim.ran && report.sim.readings.length > 0 && (
+        <ul className="agent-verify-sim" aria-label="Simulation readout">
+          {report.sim.readings.map((r) => (
+            <li key={r.ref} className={`agent-verify-sim-${r.tone}`}>{r.text}</li>
+          ))}
+        </ul>
+      )}
+      <p className="agent-verify-note">
+        {report.sim.ran
+          ? `Simulated${report.sim.assumptions.length ? ` assuming ${report.sim.assumptions.join('; ')}` : ''}.`
+          : `Not simulated: ${report.sim.reason || 'the solver could not run'}`}
+        {!report.checksRan && ' The design checks could not be reached — only the simulation was verified.'}
+      </p>
+    </div>
+  );
+}
 
 export default function AgentDock({ projectId, design, readOnly, seedPrompt, onSeedConsumed, onApplyDesign }: Props) {
   const [threads, setThreads] = useState<Thread[]>([]);
@@ -90,21 +149,35 @@ export default function AgentDock({ projectId, design, readOnly, seedPrompt, onS
   const finishPlan = useCallback((tid: string) => {
     const st = runRef.current.get(tid);
     if (!st) return;
-    const hasEdits = (st.proposal?.components?.length || 0) + (st.proposal?.connections?.length || 0) > 0;
-    if (hasEdits) {
+    if (proposalHasEdits(st.proposal)) {
       st.phase = 'awaiting-approval';
-      const merged = mergeProposal(designRef.current, st.proposal!);
+      const before = designRef.current;
+      const merged = mergeProposal(before, st.proposal!);
       setThreads((ts) => ts.map((t) => (t.id === tid ? {
         ...t,
         run: { ...st, lines: [...st.lines], tools: [...st.tools], plan: st.plan.map((s) => ({ ...s })), checkIns: st.checkIns.map((c) => ({ ...c })) },
         diff: { tools: merged.tools, design: merged.design },
+        verifying: true,
+        verify: null,
       } : t)));
+      // The verify beat: the same rules the Checks panel runs, dry, on both
+      // boards — and the solver on both. A checks outage still leaves the
+      // simulation half of the report.
+      void (async () => {
+        let checks: { before: ValidationRow[]; after: ValidationRow[] } | null = null;
+        try {
+          const [b, a] = await Promise.all([api.previewChecks(projectId, before), api.previewChecks(projectId, merged.design)]);
+          checks = { before: b.validations, after: a.validations };
+        } catch { /* reported in the card */ }
+        const report = verifyChange(before, merged.design, checks);
+        setThreads((ts) => ts.map((t) => (t.id === tid ? { ...t, verifying: false, verify: report } : t)));
+      })();
     } else {
       st.phase = 'done';
       snapshotThread(tid, st);
     }
     setWorking(false);
-  }, [snapshotThread]);
+  }, [snapshotThread, projectId]);
 
   const tick = useCallback((tid: string) => {
     const st = runRef.current.get(tid);
@@ -304,7 +377,7 @@ export default function AgentDock({ projectId, design, readOnly, seedPrompt, onS
               <div className="agent-tools" aria-label="Tool calls">
                 {active.run.tools.slice(-8).map((tc, i) => (
                   <span key={i} className={`agent-tool agent-tool-${tc.kind}`} title={tc.detail || tc.label}>
-                    {tc.kind === 'read-design' ? 'READ' : tc.kind === 'catalog' ? 'CAT' : tc.kind === 'place' ? 'PLACE' : tc.kind === 'wire' ? 'WIRE' : 'CHECK'}
+                    {TOOL_TAG[tc.kind] || 'CHECK'}
                     <b>{tc.label}</b>
                   </span>
                 ))}
@@ -386,10 +459,11 @@ export default function AgentDock({ projectId, design, readOnly, seedPrompt, onS
               <div className="agent-diff" aria-label="Proposed changes">
                 <p className="agent-diff-title">Proposed changes</p>
                 <ul>
-                  {active.diff.tools.filter((t) => t.kind === 'place' || t.kind === 'wire').map((t, i) => (
-                    <li key={i}><code>{t.kind === 'place' ? '+' : '~'}</code> {t.label}{t.detail ? ` — ${t.detail}` : ''}</li>
+                  {active.diff.tools.filter(isEdit).map((t, i) => (
+                    <li key={i}><code>{t.kind === 'place' ? '+' : t.kind === 'unwire' ? '−' : '~'}</code> {t.label}{t.detail ? ` — ${t.detail}` : ''}</li>
                   ))}
                 </ul>
+                <VerifyCard report={active.verify} verifying={active.verifying} />
                 <div className="agent-diff-acts">
                   <button type="button" className="btn btn-primary btn-sm" onClick={() => approve(active.id)}>Apply</button>
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => reject(active.id)}>Discard</button>
@@ -397,6 +471,33 @@ export default function AgentDock({ projectId, design, readOnly, seedPrompt, onS
               </div>
             )}
             {active.approved && <p className="agent-status agent-status-ok" role="status">Applied to the board ✓</p>}
+            {/* The verification stays with the applied change — it is the record
+                of what the change did (and what the solver read afterwards). */}
+            {active.approved && <VerifyCard report={active.verify} verifying={active.verifying} />}
+            {/* The loop's next turn: what is still open and has a remedy. */}
+            {active.approved && active.verify && (() => {
+              const next = nextFixes(active.verify).filter((f) => !(active.followed || []).includes(f.fix!));
+              if (!next.length) {
+                return active.verify.clean
+                  ? <p className="agent-status agent-status-ok" role="status">Checks and simulation are clean ✓</p>
+                  : null;
+              }
+              return (
+                <div className="agent-next" role="group" aria-label="Fix what is still open">
+                  <p>Still open — fix next:</p>
+                  {next.map((f) => (
+                    <button key={f.key} type="button" className="btn btn-soft btn-sm" disabled={readOnly || working}
+                      title={f.fix}
+                      onClick={() => {
+                        setThreads((ts) => ts.map((x) => (x.id === active.id ? { ...x, followed: [...(x.followed || []), f.fix!] } : x)));
+                        submit(f.fix!);
+                      }}>
+                      {f.text.length > 64 ? `${f.text.slice(0, 63)}…` : f.text}
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
             {active.rejected && <p className="agent-status" role="status">Proposal discarded.</p>}
 
             {/* Error + Retry */}

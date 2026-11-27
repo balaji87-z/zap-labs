@@ -141,6 +141,11 @@ export const api = {
   validations: (id: string) =>
     req<{ ok: true; validations: ValidationRow[] }>(`/api/studio/projects/${encodeURIComponent(id)}/validation`),
 
+  // Dry run of the same checks on a design that is not saved yet — how the
+  // agent verifies a proposed change before the user approves it.
+  previewChecks: (id: string, design: unknown) =>
+    req<{ ok: true; validations: ValidationRow[] }>(`/api/studio/projects/${encodeURIComponent(id)}/checks/preview`, { method: 'POST', body: JSON.stringify({ design }) }),
+
   // Scripted agent (P4d · §10.10): proposal is stored server-side; changes
   // are merged into the design client-side and marked applied on approval.
   propose: (id: string, prompt: string) =>

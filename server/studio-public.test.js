@@ -274,3 +274,60 @@ test('PATCH /projects/:id — invalid visibility rejected (400)', async () => {
   assert.equal(res.statusCode, 400);
   assert.match(res.body.error, /visibility/);
 });
+
+// ── design checks, dry run (the agent's verify step) ────────────────────────
+
+const PREVIEW_DESIGN = {
+  components: [
+    { id: 'c1', type: 'esp32', name: 'U1' },
+    { id: 'c2', type: 'led', name: 'LED1' },
+  ],
+  nets: [
+    { id: 'n1', name: 'DATA', connections: [{ componentId: 'c1', pinId: 'GPIO4' }, { componentId: 'c2', pinId: 'Anode' }] },
+    { id: 'n2', name: 'GND', connections: [{ componentId: 'c1', pinId: 'GND' }, { componentId: 'c2', pinId: 'Cathode' }] },
+  ],
+};
+
+test('POST /projects/:id/checks/preview — checks the supplied design, touches no database', async () => {
+  const f = withFetch(() => { assert.fail('a dry run must not call Supabase'); });
+  const res = fakeRes();
+  await drive(hw, fakeReq('/projects/p1/checks/preview', { method: 'POST', body: { design: PREVIEW_DESIGN } }), res);
+  f.restore();
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.ok, true);
+  const rows = res.body.validations;
+  const led = rows.find((v) => v.category === 'protection');
+  assert.ok(led, JSON.stringify(rows));
+  assert.match(led.message, /LED on net "DATA" has no series resistor/);
+  assert.deepEqual(led.component_ids, ['c2']);
+  assert.deepEqual(led.net_ids, ['n1']);
+  assert.ok(rows.every((v) => typeof v.id === 'string' && v.id), 'rows carry ids like stored ones');
+});
+
+test('POST /projects/:id/checks/preview — refuses a missing or malformed design', async () => {
+  const f = withFetch(() => { assert.fail('must not call Supabase on invalid input'); });
+  const none = fakeRes();
+  await drive(hw, fakeReq('/projects/p1/checks/preview', { method: 'POST', body: {} }), none);
+  const bad = fakeRes();
+  await drive(hw, fakeReq('/projects/p1/checks/preview', { method: 'POST', body: { design: [1, 2] } }), bad);
+  f.restore();
+  assert.equal(none.statusCode, 400);
+  assert.equal(bad.statusCode, 400);
+  assert.match(bad.body.error, /design must be an object/);
+});
+
+test('checks: the LED-resistor rule reads signal nets only — rails are not a drive', () => {
+  const rows = hardwareRoutes.computeValidations(PREVIEW_DESIGN);
+  const leds = rows.filter((v) => v.category === 'protection');
+  assert.equal(leds.length, 1, 'DATA is flagged; the shared GND rail is not');
+  // In series, the same LED is clean on every net.
+  const fixed = {
+    components: [...PREVIEW_DESIGN.components, { id: 'c3', type: 'resistor', name: 'R1' }],
+    nets: [
+      { id: 'n1', name: 'DATA', connections: [{ componentId: 'c1', pinId: 'GPIO4' }, { componentId: 'c3', pinId: 'Pin1' }] },
+      { id: 'n3', name: 'R1-to-LED1', connections: [{ componentId: 'c3', pinId: 'Pin2' }, { componentId: 'c2', pinId: 'Anode' }] },
+      PREVIEW_DESIGN.nets[1],
+    ],
+  };
+  assert.equal(hardwareRoutes.computeValidations(fixed).filter((v) => v.category === 'protection').length, 0);
+});

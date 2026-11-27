@@ -4,6 +4,12 @@
 // (components/connections to merge client-side, a plan the Agent dock renders
 // as an editable card, warnings, citations). Same prompt + same design always
 // yields the same proposal, so browser tests can pin every beat.
+//
+// The Agent dock closes the loop on every edit proposal: it merges the change,
+// re-runs the design checks and the DC solver on the result, and hands any
+// finding it can remedy back here as a `Fix: …` prompt. Those prompts must
+// land on an intent that really resolves the finding — a fix that only looks
+// plausible sends the loop round again.
 // Future: replace the intent matcher with a real LLM call + schema validation.
 
 /**
@@ -52,6 +58,9 @@ async function propose(prompt, context = {}) {
     project_requirements: { prompt: String(prompt || ''), targetPlatform: context.targetPlatform || 'esp32' },
     components: [],
     connections: [],
+    // [{ componentId, pinId?, net }] — pins to lift off a net BEFORE the
+    // connections are made (inserting a part in series needs it).
+    disconnections: [],
     power_domains: [],
     firmware_targets: [],
     simulation_scenarios: [],
@@ -67,6 +76,17 @@ async function propose(prompt, context = {}) {
   });
 
   const planStep = (id, title, kind, detail) => ({ id, title, kind, ...(detail ? { detail } : {}) });
+  // `Fix: …` hand-offs (Checks panel, the agent's own verification) quote the
+  // finding's text, which may well say "connect … to …" — they are remedies,
+  // never a request to wire two named parts.
+  const fixShaped = /^\s*fix\b/.test(p);
+  // Pins already on a net, as "componentId|pinId" — a remedy never ties a pin
+  // that is in use to a second net.
+  const wiredPins = new Set();
+  nets.forEach((n) => connsOf(n).forEach((cn) => {
+    if (cn && cn.componentId) wiredPins.add(cn.componentId + '|' + String(cn.pinId || ''));
+  }));
+  const pinFree = (c, pin) => !wiredPins.has(c.id + '|' + pin);
   const boardNote = () => `Board currently has ${comps.length} part${comps.length === 1 ? '' : 's'} and ${nets.length} net${nets.length === 1 ? '' : 's'}`;
 
   // ── intent: explain / review / suggest-values → analysis, no edits ────────
@@ -110,12 +130,15 @@ async function propose(prompt, context = {}) {
     Object.entries(pinNets).forEach(([pin, names]) => {
       if (names.length > 1) out.warnings.push(`Controller pin ${pin} is on multiple nets (${names.join(', ')}) — short risk.`);
     });
-    // LED on a controller net without a series resistor.
+    // LED on a controller signal net without a series resistor (the ground
+    // and power rails are not a drive — same rule as the server checks).
+    const railName = /^(gnd|ground|vss|vcc|vdd|vin|3v3|3\.3v|5v|\+5v|\+3v3|power)$/i;
     nets.forEach((n) => {
+      if (railName.test(String(n.name || ''))) return;
       const conns = connsOf(n);
       const hasLed = conns.some((cn) => cn && /^led$/.test(typeOf(compById[cn.componentId])));
       const hasRes = conns.some((cn) => cn && /resistor/.test(typeOf(compById[cn.componentId])));
-      const hasCtrl = conns.some((cn) => cn && ctrl && cn.componentId === ctrl.id);
+      const hasCtrl = conns.some((cn) => cn && ctrl && cn.componentId === ctrl.id && !railName.test(String(cn.pinId || '')));
       if (hasLed && hasCtrl && !hasRes) {
         out.warnings.push(`LED on ${String(n.name || 'a net')} has no series resistor — add one (150 Ω at 3V3).`);
       }
@@ -148,7 +171,7 @@ async function propose(prompt, context = {}) {
 
   // ── intent: wire / connect A to B ──────────────────────────────────────────
   const wireM = /(?:wire|connect)\s+(.+?)\s+(?:to|with|and)\s+(.+)/.exec(p);
-  if (wireM && !/led|resistor|sensor/.test(wireM[1] + wireM[2])) {
+  if (wireM && !fixShaped && !/led|resistor|sensor/.test(wireM[1] + wireM[2])) {
     const out = base();
     const aName = wireM[1].trim().replace(/^the\s+/, '');
     const bName = wireM[2].trim().replace(/^the\s+/, '');
@@ -171,28 +194,79 @@ async function propose(prompt, context = {}) {
     return out;
   }
 
-  // ── intent: series resistor for an LED (Checks → Fix) ──────────────────────
+  // ── intent: series resistor for an LED (Checks → Fix, sim overcurrent) ────
   // Fix-shaped prompts only — “add an LED with a series resistor” is a full
   // LED request and must fall through to the add-LED intent below.
-  if (/series resistor|current.?limit/.test(p) && /fix|resolve|address|missing|no /.test(p)) {
+  if (/series resistor|current.?limit|overcurrent/.test(p) && /fix|resolve|address|missing|no |insert|overcurrent/.test(p)) {
     const out = base();
     const resRef = nextRef('R');
+    const raw = String(prompt || '');
     // “Fix: LED on net "DATA" has…” — carry the net name through when present.
-    const netM = /\bon (?:net )?"?([A-Za-z0-9_-]+)"?/.exec(String(prompt || ''));
-    const netName = netM ? netM[1] : '';
-    out.summary = `Add a series resistor (${resRef}) on the LED’s net${netName ? ` (${netName})` : ''}.`;
-    out.plan = [
-      planStep('sr1', 'Find the LED and its net', 'analyze', boardNote()),
-      planStep('sr2', `Place ${resRef} (150 Ω)`, 'edit'),
-      planStep('sr3', `Wire it into the LED net${netName ? ` ${netName}` : ''}`, 'edit'),
-      planStep('sr4', 'Verify the LED net has its resistor', 'verify'),
-    ];
-    out.components.push({ type: 'resistor', name: resRef, value: '150Ω' });
-    if (netName) {
-      out.connections.push({ from: { name: resRef, pinId: 'Pin1' }, to: { net: netName } });
-      out.notes.push(`Wiring ${resRef} into net ${netName}`);
+    const netM = /\bon net "([^"]+)"|\bon net ([A-Za-z0-9_.+-]+)/i.exec(raw);
+    const netName = netM ? (netM[1] || netM[2]) : '';
+    // “LED LED1 is overcurrent…” — the part the simulation named.
+    const refM = /\bled\s+"?([A-Za-z]+\d+)"?/i.exec(raw);
+    // “…of at least 150 Ω” — the value the solver worked out; 150 Ω otherwise.
+    const valM = /at least\s+(\d+(?:\.\d+)?)\s*(k)?\s*(?:Ω|ohms?\b)/i.exec(raw);
+    const value = valM ? `${valM[1]}${valM[2] ? 'k' : ''}Ω` : '150Ω';
+    const leds = comps.filter((c) => /^led$/.test(typeOf(c)));
+    const namedNet = netName ? nets.find((n) => String(n.name || '').toLowerCase() === netName.toLowerCase()) : null;
+    const onNet = (n, c) => connsOf(n).find((cn) => cn && cn.componentId === c.id);
+    let led = null;
+    if (namedNet) led = leds.find((c) => onNet(namedNet, c)) || null;
+    if (!led && refM) led = leds.find((c) => nameOf(c).toLowerCase() === refM[1].toLowerCase()) || null;
+    if (!led && !namedNet && leds.length === 1) led = leds[0];
+    // The net feeding the LED: the named one, else its anode's, else any
+    // net it sits on that is not ground.
+    let feed = null;
+    if (led) {
+      feed = (namedNet && onNet(namedNet, led) && namedNet)
+        || nets.find((n) => connsOf(n).some((cn) => cn && cn.componentId === led.id && /^anode$/i.test(String(cn.pinId || ''))))
+        || nets.find((n) => onNet(n, led) && !/^(gnd|ground|vss)$/i.test(String(n.name || '')))
+        || null;
+    }
+    const ledName = led ? nameOf(led) : 'the LED';
+    out.components.push({ type: 'resistor', name: resRef, value });
+    if (led && feed) {
+      // In series: lift the LED off its feed net, land the resistor there,
+      // and join the resistor's other leg to the LED pin that was lifted.
+      const feedName = String(feed.name || '');
+      const pin = String(onNet(feed, led).pinId || '');
+      out.summary = `Put ${resRef} (${value}) in series with ${ledName} on net ${feedName}.`;
+      out.plan = [
+        planStep('sr1', `Find ${ledName} and the net that feeds it`, 'analyze', boardNote()),
+        planStep('sr2', `Place ${resRef} (${value})`, 'edit'),
+        planStep('sr3', `Move ${ledName} off ${feedName} and wire ${resRef} between them`, 'edit'),
+        planStep('sr4', `Verify ${ledName}’s current through ${resRef}`, 'verify'),
+      ];
+      out.disconnections.push({ componentId: led.id, ...(pin ? { pinId: pin } : {}), net: feedName });
+      out.connections.push({ from: { name: resRef, pinId: 'Pin1' }, to: { net: feedName } });
+      out.connections.push({ from: { name: resRef, pinId: 'Pin2' }, to: { componentId: led.id, pinId: pin || 'Anode' } });
+      out.notes.push(`${resRef} sits between net ${feedName} and ${ledName}${pin ? `:${pin}` : ''}`);
+    } else if (led) {
+      out.summary = `Add a series resistor (${resRef}, ${value}) on ${ledName}’s anode.`;
+      out.plan = [
+        planStep('sr1', `Find ${ledName}`, 'analyze', boardNote()),
+        planStep('sr2', `Place ${resRef} (${value})`, 'edit'),
+        planStep('sr3', `Wire ${resRef} to ${ledName}’s anode`, 'edit'),
+        planStep('sr4', 'Verify the LED has its resistor', 'verify'),
+      ];
+      out.connections.push({ from: { name: resRef, pinId: 'Pin2' }, to: { componentId: led.id, pinId: 'Anode' } });
+      out.assumptions.push(`${ledName} is not wired to anything yet — ${resRef}’s other leg is left for the drive signal.`);
     } else {
-      out.assumptions.push('Couldn’t tell which net the LED sits on — the resistor is placed but unwired.');
+      out.summary = `Add a series resistor (${resRef}) on the LED’s net${netName ? ` (${netName})` : ''}.`;
+      out.plan = [
+        planStep('sr1', 'Find the LED and its net', 'analyze', boardNote()),
+        planStep('sr2', `Place ${resRef} (${value})`, 'edit'),
+        planStep('sr3', `Wire it into the LED net${netName ? ` ${netName}` : ''}`, 'edit'),
+        planStep('sr4', 'Verify the LED net has its resistor', 'verify'),
+      ];
+      if (netName) {
+        out.connections.push({ from: { name: resRef, pinId: 'Pin1' }, to: { net: netName } });
+        out.notes.push(`Wiring ${resRef} into net ${netName}`);
+      } else {
+        out.assumptions.push('Couldn’t tell which LED this is about — the resistor is placed but unwired.');
+      }
     }
     out.citations.push({ kind: 'datasheet', label: 'Series resistor: (Vsupply − Vf) / If — 150 Ω at 3V3, 20 mA class' });
     return out;
@@ -220,6 +294,13 @@ async function propose(prompt, context = {}) {
       out.notes.push(`${nameOf(ctrl)}: using ${gpio} (first free GPIO)`);
     } else {
       out.assumptions.push('No controller on the board yet — LED placed unconnected.');
+    }
+    // The return path: without it the LED can never light, however it is driven.
+    const gndNet = netByName(/^(gnd|ground|vss)$/i);
+    if (gndNet) {
+      out.connections.push({ from: { name: ledRef, pinId: 'Cathode' }, to: { net: String(gndNet.name) } });
+    } else if (ctrl) {
+      out.assumptions.push('No ground net yet — the LED’s cathode stays open until one exists.');
     }
     out.citations.push({ kind: 'catalog', label: 'LED — Basic' }, { kind: 'catalog', label: 'Resistor — Passive' });
     out.assumptions.push('150 Ω at 3V3 → (3.3 − 2.0)/150 ≈ 8.7 mA — visible and safe.');
@@ -254,16 +335,32 @@ async function propose(prompt, context = {}) {
       if (/pushbutton|button|switch/.test(s)) return 'Pin1';
       return 'VCC';
     };
-    out.summary = `Create the ${netName} net and connect every part to it.`;
+    // Only parts with a dedicated supply pin join the rail, and only when
+    // that pin is still free: tying a resistor leg (or a pin already on a
+    // signal net) to the rail would short whatever it is wired to. An LED's
+    // open cathode is the one two-terminal exception — ground is where it goes.
+    const railPart = (t) => {
+      const s = String(t || '');
+      if (/^led$/.test(s)) return gnd;
+      return !/resistor|capacitor|pushbutton|button|switch/.test(s);
+    };
+    const joins = comps
+      .filter((c) => railPart(typeOf(c)))
+      .map((c) => ({ c, pin: pinFor(typeOf(c)) }))
+      .filter(({ c, pin }) => pinFree(c, pin));
+    out.summary = `Create the ${netName} net and connect each part’s free ${gnd ? 'ground' : 'supply'} pin to it.`;
     out.plan = [
       planStep('n1', 'Inventory parts and their supply pins', 'analyze', boardNote()),
       planStep('n2', `Create net ${netName}`, 'edit'),
-      planStep('n3', `Connect ${comps.length || 'the'} part${comps.length === 1 ? '' : 's'} to ${netName}`, 'edit'),
+      planStep('n3', `Connect ${joins.length || 'the'} part${joins.length === 1 ? '' : 's'} to ${netName}`, 'edit'),
       planStep('n4', 'Verify one supply pin per part', 'verify'),
     ];
-    comps.forEach((c) => {
-      out.connections.push({ from: { componentId: c.id, pinId: pinFor(typeOf(c)) }, to: { net: netName } });
+    joins.forEach(({ c, pin }) => {
+      out.connections.push({ from: { componentId: c.id, pinId: pin }, to: { net: netName } });
     });
+    if (!joins.length) {
+      out.unresolved_questions.push(`No part has a free ${gnd ? 'ground' : 'supply'} pin to start net ${netName} from — place a controller or supply first, or tell me which pin to use.`);
+    }
     out.notes.push(boardNote());
     out.citations.push({ kind: 'datasheet', label: `Common-${netName} reference: every module ties its supply pin to the rail` });
     return out;
@@ -383,6 +480,7 @@ function validateProposal(proposal) {
   }
   if (!Array.isArray(proposal.components)) errors.push('components must be an array');
   if (!Array.isArray(proposal.connections)) errors.push('connections must be an array');
+  if ('disconnections' in proposal && !Array.isArray(proposal.disconnections)) errors.push('disconnections must be an array');
   return { valid: errors.length === 0, errors };
 }
 

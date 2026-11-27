@@ -8,11 +8,13 @@
 //   • resolves connections by { componentId } (existing part) or { name }
 //     (newly added part), and by { net } (existing net) vs { name } on the
 //     to- side creating a net named after the *from* endpoint when absent,
+//   • lifts `disconnections` off their nets first, so a part can be inserted
+//     in series (the pin moves from its old net onto the new part),
 //   • never drops unknown fields, so extended Inspector fields survive.
 // Same prompt + same design → same resulting design (pinned by harness).
 
-import { newId } from './canvas/model';
-import type { Design, CComp, CNet } from './canvas/model';
+import { newId } from './canvas/model.ts';
+import type { Design, CComp, CNet } from './canvas/model.ts';
 
 // ── proposal shapes (mirror of server/hardware-ai.js) ───────────────────────
 
@@ -30,6 +32,9 @@ export interface Proposal {
     from: { componentId?: string; name?: string; pinId?: string };
     to: { componentId?: string; name?: string; pinId?: string; net?: string };
   }>;
+  /** Pins to lift off a named net before the connections are made. Without a
+   *  pinId, every connection the part has on that net is lifted. */
+  disconnections?: Array<{ componentId?: string; name?: string; pinId?: string; net: string }>;
   power_domains: any[];
   firmware_targets: any[];
   simulation_scenarios: any[];
@@ -45,7 +50,7 @@ export interface Proposal {
 
 // A single tool call the agent "ran" during a run (chips in the transcript).
 export interface ToolCall {
-  kind: 'read-design' | 'catalog' | 'place' | 'wire' | 'validate';
+  kind: 'read-design' | 'catalog' | 'place' | 'wire' | 'unwire' | 'validate';
   label: string;
   detail?: string;
 }
@@ -133,6 +138,21 @@ export function mergeProposal(design: Design, proposal: Proposal): { design: Des
   // wiring U1:GPIO2 → R1 creates net "U1"… but the stub always pairs with
   // {net} or two new-part hops, so derive: name = from-part refdes + '/' +
   // pin when no explicit net, keeping it stable + readable).
+  // Lift first: a pin being moved must be off its old net before the new
+  // connections land, or the part would end up bridging both.
+  (proposal.disconnections || []).forEach((dc) => {
+    const compId = existing(dc);
+    const net = nets.find((n) => n.name.toLowerCase() === netKey(String(dc.net || '')));
+    if (!compId || !net) return;
+    const kept = net.connections.filter((c) => !(c.componentId === compId && (!dc.pinId || c.pinId === dc.pinId)));
+    if (kept.length === net.connections.length) return;   // nothing to lift
+    net.connections = kept;
+    const comp = comps.find((c) => c.id === compId)!;
+    tools.push({ kind: 'unwire', label: `${comp.name}${dc.pinId ? `:${dc.pinId}` : ''} off ${net.name}` });
+  });
+  // A net the lift emptied is gone, not left behind as a dangling name.
+  for (let i = nets.length - 1; i >= 0; i--) if (!nets[i].connections.length) nets.splice(i, 1);
+
   const pending: Array<{ fromId: string; fromPin?: string; toId?: string; toPin?: string; netName: string }> = [];
   proposal.connections.forEach((conn) => {
     const fromId = existing(conn.from || {});
@@ -175,6 +195,11 @@ export function mergeProposal(design: Design, proposal: Proposal): { design: Des
   });
 
   return { design: base, tools };
+}
+
+/** Does the proposal change the board at all (vs. an analysis-only answer)? */
+export function proposalHasEdits(p: Proposal | null | undefined): boolean {
+  return (p?.components?.length || 0) + (p?.connections?.length || 0) + (p?.disconnections?.length || 0) > 0;
 }
 
 // ── the run loop ────────────────────────────────────────────────────────────
@@ -224,7 +249,7 @@ export function runStep(st: RunState, _design: Design): boolean {
 
   // After the first edit step (and only for edit proposals): the one scripted
   // check-in (§10.10) — the loop pauses here until the dock answers it.
-  const hasEdits = (st.proposal?.components?.length || 0) + (st.proposal?.connections?.length || 0) > 0;
+  const hasEdits = proposalHasEdits(st.proposal);
   if (step.kind === 'edit' && hasEdits && !st.checkIns.length) {
     st.checkIns.push({
       id: `ci-${st.threadId}`,
@@ -255,7 +280,7 @@ export function stepTools(st: RunState, design: Design): ToolCall[] {
     case 'edit': {
       // The merge runs once per run (first edit beat); later edit steps are
       // the same staged change — no duplicate tool chips.
-      if (st.tools.some((t) => t.kind === 'place' || t.kind === 'wire')) return [];
+      if (st.tools.some((t) => t.kind === 'place' || t.kind === 'wire' || t.kind === 'unwire')) return [];
       const merged = mergeProposal(design, st.proposal!);
       return merged.tools;
     }

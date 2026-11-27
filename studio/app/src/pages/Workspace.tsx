@@ -461,7 +461,9 @@ export default function Workspace({ id }: { id: string }) {
       const st = ledBrightness(d.amps);
       states[comp.id] = { ref: d.ref, kind: d.kind, amps: d.amps, led: st.state };
       if (st.state === 'overcurrent' && !ignored.includes(d.ref)) {
-        faults.push({ ref: d.ref, text: ledFaultText(d.ref, d.amps), prompt: ledFixPrompt(d.ref, d.amps) });
+        // The banner speaks the refdes the canvas shows; the agent hand-off
+        // names the part, which is what the agent can look up on the board.
+        faults.push({ ref: d.ref, text: ledFaultText(d.ref, d.amps), prompt: ledFixPrompt(comp.name || d.ref, d.amps) });
       }
     }
     for (const pc of r.partCurrents) {

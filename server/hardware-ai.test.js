@@ -60,8 +60,14 @@ test('wire intent: connects two named parts via the catalog pinout', async () =>
 });
 
 test('review intent mirrors the server checks (power, pins, LED-resistor)', async () => {
-  const out = await propose('Review the design for risks', { design });
-  assert.ok(out.warnings.some((w) => /LED/i.test(w)), JSON.stringify(out.warnings));
+  // LED1 driven straight from a GPIO: the signal net is the finding. Its
+  // cathode sharing GND with the controller's GND pin is not.
+  const d2 = JSON.parse(JSON.stringify(design));
+  d2.nets.push({ id: 'net-4', name: 'LED_DRIVE', connections: [{ componentId: 'comp-1', pinId: 'GPIO5' }, { componentId: 'comp-3', pinId: 'Anode' }] });
+  const out = await propose('Review the design for risks', { design: d2 });
+  const led = out.warnings.filter((w) => /LED/i.test(w));
+  assert.equal(led.length, 1, JSON.stringify(out.warnings));
+  assert.match(led[0], /LED_DRIVE/);
   assert.ok(out.plan.length >= 3);
 });
 
@@ -121,4 +127,97 @@ test('add-LED-with-resistor phrasing stays the full LED intent (not the Fix bran
   assert.equal(fix.components.length, 1);
   assert.equal(fix.components[0].type, 'resistor');
   assert.equal(fix.connections[0].to.net, 'DATA');
+});
+
+// ── the loop's remedies: a `Fix: …` prompt must land on an intent that really
+// resolves the finding it quotes (the Agent dock re-verifies after each one) ──
+
+const bare = {
+  components: [
+    { id: 'c1', type: 'esp32', name: 'U1', x: 0, y: 0 },
+    { id: 'c2', type: 'led', name: 'LED1', x: 300, y: 0 },
+    { id: 'c3', type: 'resistor', name: 'R9', x: 300, y: 200, value: '10kΩ' },
+  ],
+  nets: [
+    { id: 'n1', name: 'DATA', connections: [{ componentId: 'c1', pinId: 'GPIO4' }, { componentId: 'c2', pinId: 'Anode' }] },
+  ],
+};
+
+test('fix-shaped prompts are remedies — never the wire intent, whatever the finding says', async () => {
+  // The ground check's own text says "connect all modules to a common ground".
+  const out = await propose('Fix: No ground (GND) net found — connect all modules to a common ground.', { design: bare });
+  assert.match(out.summary, /GND/);
+  assert.equal(out.unresolved_questions.length, 0, JSON.stringify(out.unresolved_questions));
+  assert.ok(out.connections.every((c) => c.to.net === 'GND'));
+  // …while a real wiring request still wires.
+  const wire = await propose('Connect U2 to U1', { design });
+  assert.equal(wire.connections.length, 1);
+});
+
+test('ground fix joins only free supply pins — never a resistor leg or a pin in use', async () => {
+  const out = await propose('Fix: No ground (GND) net found — connect all modules to a common ground.', { design: bare });
+  const pins = out.connections.map((c) => `${c.from.componentId}:${c.from.pinId}`).sort();
+  assert.deepEqual(pins, ['c1:GND', 'c2:Cathode'], 'controller GND + the LED\'s open cathode; R9 is left alone');
+  // A cathode that is already wired stays where it is.
+  const wired = JSON.parse(JSON.stringify(bare));
+  wired.nets.push({ id: 'n2', name: 'SINK', connections: [{ componentId: 'c2', pinId: 'Cathode' }, { componentId: 'c3', pinId: 'Pin1' }] });
+  const out2 = await propose('Fix: No ground (GND) net found — connect all modules to a common ground.', { design: wired });
+  assert.deepEqual(out2.connections.map((c) => `${c.from.componentId}:${c.from.pinId}`), ['c1:GND']);
+});
+
+test('power fix never ties an LED or a passive to the rail', async () => {
+  const out = await propose('Fix: No power rail (VCC / 3V3 / 5V) net found.', { design: bare });
+  assert.deepEqual(out.connections.map((c) => `${c.from.componentId}:${c.from.pinId}`), ['c1:VCC']);
+  assert.ok(out.connections.every((c) => c.to.net === 'VCC'));
+});
+
+test('series-resistor fix inserts the resistor IN SERIES: lift the LED, land the resistor', async () => {
+  const out = await propose('Fix: LED on net "DATA" has no series resistor — add one to limit current.', { design: bare });
+  const r = out.components[0];
+  assert.equal(r.type, 'resistor');
+  assert.equal(r.name, 'R10', 'refdes continues past R9');
+  assert.deepEqual(out.disconnections, [{ componentId: 'c2', pinId: 'Anode', net: 'DATA' }]);
+  assert.deepEqual(out.connections, [
+    { from: { name: 'R10', pinId: 'Pin1' }, to: { net: 'DATA' } },
+    { from: { name: 'R10', pinId: 'Pin2' }, to: { componentId: 'c2', pinId: 'Anode' } },
+  ]);
+  assert.equal(validateProposal(out).valid, true);
+});
+
+test('overcurrent hand-off: the named LED, the solver\'s resistor value', async () => {
+  const out = await propose('Fix: LED LED1 is overcurrent at 38 mA (limit 20 mA) — insert a series resistor of at least 68 Ω.', { design: bare });
+  assert.equal(out.components[0].value, '68Ω');
+  assert.equal(out.disconnections[0].componentId, 'c2');
+  assert.equal(out.disconnections[0].net, 'DATA');
+  // The fault banner's older wording (refdes, not name) still finds the only LED.
+  const banner = await propose("LED D1 is overcurrent at 38 mA (limit 20 mA). Insert a series resistor of at least 150 Ω between the supply and the LED anode, keeping the LED's anode/cathode orientation unchanged.", { design: bare });
+  assert.equal(banner.components[0].value, '150Ω');
+  assert.equal(banner.disconnections.length, 1);
+  assert.equal(banner.connections.length, 2);
+});
+
+test('add-LED wires the cathode to ground when a ground net exists', async () => {
+  const out = await propose('Add an LED', { design });   // `design` has a GND net
+  assert.ok(out.connections.some((c) => c.from.name === 'LED2' && c.from.pinId === 'Cathode' && c.to.net === 'GND'), JSON.stringify(out.connections));
+  const noGnd = await propose('Add an LED', { design: bare });
+  assert.ok(!noGnd.connections.some((c) => c.from.pinId === 'Cathode'));
+  assert.ok(noGnd.assumptions.some((a) => /No ground net/.test(a)));
+});
+
+test('review: a controller\'s GND pin sharing the ground rail with an LED is not a missing resistor', async () => {
+  const d = JSON.parse(JSON.stringify(bare));
+  d.nets = [
+    { id: 'n1', name: 'DATA', connections: [{ componentId: 'c1', pinId: 'GPIO4' }, { componentId: 'c3', pinId: 'Pin1' }] },
+    { id: 'n2', name: 'R9-to-LED1', connections: [{ componentId: 'c3', pinId: 'Pin2' }, { componentId: 'c2', pinId: 'Anode' }] },
+    { id: 'n3', name: 'GND', connections: [{ componentId: 'c1', pinId: 'GND' }, { componentId: 'c2', pinId: 'Cathode' }] },
+  ];
+  const out = await propose('Review the design', { design: d });
+  assert.ok(!out.warnings.some((w) => /series resistor/.test(w)), JSON.stringify(out.warnings));
+});
+
+test('validateProposal: disconnections are optional but must be an array', () => {
+  const ok = { project_requirements: {}, components: [], connections: [], power_domains: [], firmware_targets: [], simulation_scenarios: [], pcb_constraints: [], assumptions: [], warnings: [], unresolved_questions: [] };
+  assert.equal(validateProposal(ok).valid, true);
+  assert.equal(validateProposal({ ...ok, disconnections: [] }).valid, true);
+  assert.equal(validateProposal({ ...ok, disconnections: 'x' }).valid, false);
 });

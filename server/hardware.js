@@ -57,6 +57,9 @@ function validateDesign(design) {
   return null;
 }
 
+// Ground and supply names — as a net's name or a controller pin's.
+const RAIL_NAME = /^(gnd|ground|vss|vcc|vdd|vin|3v3|3\.3v|5v|\+5v|\+3v3|power)$/i;
+
 // Rules-based design checks (no LLM). Deterministic, safe on any input shape.
 function computeValidations(design) {
   const comps = Array.isArray(design && design.components) ? design.components.filter(Boolean) : [];
@@ -92,12 +95,15 @@ function computeValidations(design) {
     }
   });
 
-  // LED without series resistor on the same net as a controller pin
+  // LED without series resistor on the same net as a controller SIGNAL pin.
+  // The controller's supply pins sharing a ground or power rail with an LED
+  // leg is ordinary wiring, not an unprotected drive.
   nets.forEach(n => {
+    if (RAIL_NAME.test(String(n.name || ''))) return;
     const conns = connsOf(n);
     const hasLed = conns.some(cn => cn && /^led$/.test(typeOf[cn.componentId] || ''));
     const hasRes = conns.some(cn => cn && /resistor/.test(typeOf[cn.componentId] || ''));
-    const hasCtrl = conns.some(cn => cn && ctrlIds.has(cn.componentId));
+    const hasCtrl = conns.some(cn => cn && ctrlIds.has(cn.componentId) && !RAIL_NAME.test(String(cn.pinId || '')));
     if (hasLed && hasCtrl && !hasRes) {
       const ledConn = conns.find(cn => cn && /^led$/.test(typeOf[cn.componentId] || ''));
       out.push({ severity: 'warning', category: 'protection', message: `LED on net "${n.name}" has no series resistor — add one to limit current.`, netIds: [n.id], componentIds: ledConn ? [ledConn.componentId] : [] });
@@ -665,6 +671,36 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
     }
   });
 
+  // ── design checks, dry run ───────────────────────────────────────────────────
+  // The same rules as /validate, run on a design the client supplies instead
+  // of the saved one, and stored nowhere. The Agent dock uses it to verify a
+  // proposed change BEFORE the user approves it (board as it is vs. board as
+  // it would be), so it reads nothing from the project either.
+  r.post('/projects/:id/checks/preview', mutationLimiter, async (req, res) => {
+    const userId = await auth(req, res);
+    if (!userId) return;
+    const id = safeIdParam(req.params.id);
+    if (!id) return res.status(400).json({ ok: false, error: 'Invalid project id' });
+    const { design } = req.body || {};
+    if (design === undefined) return res.status(400).json({ ok: false, error: 'design is required' });
+    const bad = validateDesign(design);
+    if (bad) return res.status(400).json({ ok: false, error: bad });
+    try {
+      const validations = computeValidations(design).map((v, i) => ({
+        id: `preview-${i}`,
+        severity: v.severity,
+        category: v.category,
+        message: v.message,
+        component_ids: v.componentIds || [],
+        net_ids: v.netIds || [],
+      }));
+      res.json({ ok: true, validations });
+    } catch (e) {
+      console.error('[hardware] checks preview exception:', e.message);
+      res.status(500).json({ ok: false, error: 'Failed to run design checks: ' + e.message });
+    }
+  });
+
   // ── AI propose/apply ─────────────────────────────────────────────────────────
 
   const { propose, validateProposal } = require('./hardware-ai');
@@ -755,3 +791,7 @@ module.exports = function hardwareRoutes(resolveUserId, { SUPABASE_URL, SERVICE_
 
   return r;
 };
+
+// The rules on their own (tests, and the agent-loop test that drives the
+// scripted agent against them without a database).
+module.exports.computeValidations = computeValidations;
