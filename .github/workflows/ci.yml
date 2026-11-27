@@ -18,9 +18,16 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          # The Studio tests are .mts files run by node directly, which needs
+          # built-in TypeScript type stripping (Node 22.18+).
+          node-version: '26'
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            studio/app/package-lock.json
       - run: npm ci
+      - name: Install Studio app dependencies (its unit tests import them)
+        run: npm ci --prefix studio/app
       - run: npm test
       - name: Lint (server + client + tooling)
         run: npm run lint
