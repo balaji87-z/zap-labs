@@ -802,7 +802,6 @@ export async function createRangeScene(canvas, opts = {}) {
   }
 
   let qualityLow = false;
-  let lastFrameTime = 0;
   let renderNeeded = true;
 
   function tick(now) {
@@ -813,7 +812,6 @@ export async function createRangeScene(canvas, opts = {}) {
     // blocks the main thread (~2.4s/4s measured).
     if (qualityLow && !renderNeeded) return;
     renderNeeded = false;
-    lastFrameTime = now;
     const dt = Math.min(clock.getDelta(), 0.05);
     const t = frozen ? 0 : clock.elapsedTime;
 

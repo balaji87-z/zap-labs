@@ -194,29 +194,6 @@ export function init(container) {
         b.addEventListener('click', () => {
           if (state.tags.has(tag)) state.tags.delete(tag); else state.tags.add(tag);
           if (!REDUCED() && window.gsap) animate(b, { scale: [1, 0.9, 1] }, { type: 'spring', stiffness: 520, damping: 18 });
-          applyFilters(true);
-        });
-        host.appendChild(b);
-      });
-      resetBtn.hidden = !(state.q || state.tags.size);
-    };
-    mk(chipsEl);
-    mk(emptyTagsEl);
-  }
-
-  function renderChips() {
-    const mk = (host) => {
-      host.innerHTML = '';
-      state.popular.forEach(({ tag, count }) => {
-        const on = state.tags.has(tag);
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = `chip chip-filter${on ? ' chip-on' : ''}`;
-        b.setAttribute('aria-pressed', String(on));
-        b.innerHTML = `<span class="chip-hash" aria-hidden="true">#</span>${esc(tag)} <span class="chip-count" aria-hidden="true">${count}</span>`;
-        b.addEventListener('click', () => {
-          if (state.tags.has(tag)) state.tags.delete(tag); else state.tags.add(tag);
-          if (!REDUCED() && window.gsap) animate(b, { scale: [1, 0.9, 1] }, { type: 'spring', stiffness: 520, damping: 18 });
           applyFilters();
         });
         host.appendChild(b);

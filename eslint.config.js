@@ -35,7 +35,7 @@ module.exports = [
   {
     // Verification harnesses: plain Node scripts that ALSO evaluate code in a
     // real browser via Playwright — window/document exist there, node ones don't.
-    files: ['scripts/*.js'],
+    files: ['scripts/*.js', 'scripts/*.cjs'],
     languageOptions: { sourceType: 'commonjs', ecmaVersion: 2023, globals: { ...globals.node, ...globals.browser } },
   },
   {

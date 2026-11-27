@@ -7,7 +7,6 @@ const http = require('http');
 const { chromium } = require('/var/labsstorage/home/Kavinharish/zap-labs/node_modules/playwright');
 
 const BASE = 'http://studio.zaplabs.me:3000';
-const RANGE = 'http://zaplabs.me:3000';
 const DEMO = { email: 'kavinchris007@gmail.com', password: 'Cyberr@40' };
 
 const results = [];

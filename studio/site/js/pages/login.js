@@ -34,7 +34,6 @@
   var form = $('auth-form');
   var email = $('a-email');
   var password = $('a-password');
-  var passwordField = $('a-password-field');
   var passwordLabel = $('a-password-label');
   var passwordHelp = $('a-password-help');
   var submit = $('auth-submit');

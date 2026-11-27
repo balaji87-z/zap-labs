@@ -23,7 +23,6 @@ const express = require('express');
 const { rateLimiter } = require('./ratelimit');
 const {
   parseCookies, encodeSessionValue, isSecureRequest, REMEMBER_MAX_AGE,
-  readSessionCookie, bearerOrSessionToken,
 } = require('./session');
 
 const STUDIO_COOKIE = 'studio_session';
@@ -269,7 +268,7 @@ module.exports = function makeStudioAuth({ SUPABASE_URL, SERVICE_KEY, CONFIGURED
     location.replace('/login?error=' + encodeURIComponent('Network error — try again.'));
   }
 })();
-<\/script></body></html>`;
+</script></body></html>`;
 
   router.get('/callback', async (req, res) => {
     if (!CONFIGURED) return res.redirect(302, '/login?error=' + encodeURIComponent('Auth is not configured.'));

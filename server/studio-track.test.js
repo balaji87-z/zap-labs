@@ -15,7 +15,7 @@ async function makeApp(deps = {}) {
   const app = express();
   app.use('/api/studio/track', createTrackRouter({ log, ...deps }));
   // Mirror the production error path: express.json throws with a status.
-  app.use((err, req, res, next) => {   // eslint-disable-line no-unused-vars
+  app.use((err, req, res, next) => {
     res.status(err.status || 500).json({ ok: false, error: err.message });
   });
   const server = await new Promise((resolve) => {

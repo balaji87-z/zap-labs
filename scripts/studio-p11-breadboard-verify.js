@@ -15,7 +15,6 @@ const EMAIL = 'kavinchris007@gmail.com';
 const PASSWORD = 'Cyberr@40';
 const COOKIE = 'studio_session';
 const PREFIX = `p11-${Date.now()}`;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fail = 0;
 let total = 0;
 const ok = (c, label) => { total++; console.log((c ? '  ✓ ' : '  ✗ ') + label); if (!c) fail++; };

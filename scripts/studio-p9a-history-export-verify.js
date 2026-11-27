@@ -56,8 +56,6 @@ const d2 = {
   const created = await req('POST', '/api/studio/projects', { name: `${PREFIX} board`, mode: 'manual', design: { components: [], nets: [], wires: [], texts: [] } }, cookie);
   const boardId = created.json()?.project?.id;
   ok(created.status === 200 && !!boardId, `board created (${(boardId || '').slice(0, 8)}…, ${created.status})`);
-  let cleaned = true;
-  if (!boardId) cleaned = false;
   if (!boardId) process.exit(1);
 
   try {
@@ -235,7 +233,6 @@ const d2 = {
     let dropped = 0;
     for (const p of mine) { const d = await req('DELETE', `/api/studio/projects/${p.id}`, null, cookie); if (d.status === 200) dropped++; }
     ok(dropped === mine.length, `cleanup: ${dropped}/${mine.length} P9a harness boards deleted`);
-    if (dropped !== mine.length) cleaned = false;
   }
 
   console.log(fail ? `${fail} FAILED (${total - fail}/${total})` : `ALL PASS (${total}/${total})`);
