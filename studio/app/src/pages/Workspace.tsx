@@ -58,6 +58,9 @@ import { roleOf, solveDc } from '../canvas/solver';
 import type { PinSource } from '../canvas/solver';
 // §5.4 — the Live controls tray: a card per controllable part while Running.
 const ControlCards = lazy(() => import('../canvas/ControlCards'));
+// P13: the physical probe — its connection belongs to the workspace, not the panel.
+import ProbePanel from '../canvas/ProbePanel';
+import { probe, useProbe } from '../canvas/probelink';
 import { checkKey } from '../components/ChecksPanel';
 import type { Waiver } from '../components/ChecksPanel';
 import ObjectsTree from '../panels/ObjectsTree';
@@ -75,6 +78,7 @@ const RAIL = 48;
 const LEFT = { min: 300, max: 560 };
 const RIGHT = { min: 260, max: 480 };
 const LIB_MAX = 640;      // Library's temporary widen (§10.1)
+const TABS_ROOMY = 372;   // below this dock width the five panel tabs tighten up
 const EDIT_W = 1280;
 const EDIT_H = 720;
 
@@ -652,6 +656,16 @@ export default function Workspace({ id }: { id: string }) {
     const iv = setInterval(() => useSim.getState().tick(STEP_MS * useSim.getState().speed), STEP_MS);
     return () => clearInterval(iv);
   }, [simPhase]);
+
+  // P13: the probe compares against the solve the canvas is showing. With the
+  // simulation stopped there is no solve, so there is nothing to compare with.
+  const probeLive = useProbe((s) => s.phase === 'on' && s.snap?.status === 'live');
+  const probeDiverges = useProbe((s) => s.tally.diverges);
+  const solving = (simPhase === 'running' || simPhase === 'paused') && Object.keys(simVolts).length > 0;
+  useEffect(() => {
+    if (project) probe.setContext(project.id, project.design, solving ? simVolts : null);
+  }, [project, solving, simVolts]);
+  useEffect(() => () => { void probe.disconnect(); }, []);
 
   // §5.2: physical-safe property edits (resistor value…) re-solve live.
   useEffect(() => {
@@ -1277,11 +1291,11 @@ export default function Workspace({ id }: { id: string }) {
               </div>
 
               {/* §10.1: Library | Objects tablist; Inspector collapses (opens on selection). */}
-              <div className="panel-tabs" role="tablist" aria-label="Panel"
+              <div className={`panel-tabs${frame.rightW < TABS_ROOMY ? ' compact' : ''}`} role="tablist" aria-label="Panel"
                 onKeyDown={(e) => {
                   if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
                     e.preventDefault();
-                    const order: FramePrefs['panel'][] = ['library', 'objects', 'layers', 'checks'];
+                    const order: FramePrefs['panel'][] = ['library', 'objects', 'layers', 'checks', 'probe'];
                     const i = order.indexOf(frame.panel);
                     const next = order[(i + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
                     patchFrame({ panel: next });
@@ -1304,6 +1318,11 @@ export default function Workspace({ id }: { id: string }) {
                   className={`panel-tab${checkCounts.error ? ' has-errors' : ''}`}
                   title="Design checks — ERC-style findings with Explain / Fix / Waive"
                   onClick={() => patchFrame({ panel: 'checks' })}>Checks{checkCounts.total > 0 ? ` · ${checkCounts.total}` : ''}</button>
+                <button type="button" role="tab" id="ptab-probe" aria-controls="ppanel-probe"
+                  aria-selected={frame.panel === 'probe'} tabIndex={frame.panel === 'probe' ? 0 : -1}
+                  className={`panel-tab${probeLive && solving && probeDiverges ? ' has-errors' : ''}${probeLive ? ' is-live' : ''}`}
+                  title="Probe — read the real board next to the simulation"
+                  onClick={() => patchFrame({ panel: 'probe' })}>Probe{probeLive && solving && probeDiverges ? ` · ${probeDiverges}` : ''}</button>
                 <button type="button" className="btn btn-ghost btn-icon panel-insp-toggle"
                   aria-label={frame.inspector ? 'Collapse Inspector' : 'Expand Inspector'}
                   aria-expanded={frame.inspector} aria-controls="ws-inspector"
@@ -1337,6 +1356,8 @@ export default function Workspace({ id }: { id: string }) {
                       onWaive={onWaive}
                       onUnwaive={onUnwaive}
                     />
+                  ) : frame.panel === 'probe' && project ? (
+                    <ProbePanel design={project.design} name={project.name} solving={solving} />
                   ) : (
                     <p className="dock-note">Loading board…</p>
                   )}
