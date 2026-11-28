@@ -8,6 +8,16 @@
 //   const { open } = require('./studio-offline-harness');
 //   const h = await open({ design });        // → { page, project, saves, close }
 //   open({ design, init, launchArgs })       // init: a function to run in the page first; launchArgs: Chromium flags
+//   open({ project, boards, history, start, waitFor })
+//     project  fields to set on the board (name, mode, targetPlatform, …)
+//     boards   more boards for the dashboard: [{ name, design, … }]
+//     history  true: every design save leaves a restore point, and the
+//              revision routes answer the way server/hardware.js does
+//     start    the path to open (default: the board); waitFor: the selector
+//              that says the page is up (default: the canvas; null: do not wait)
+//   The handle also carries context, origin, projects (id → board) and
+//   api(method, path, body) → { status, body } to seed the stand-in from Node.
+//   Seed with it; never assert on what it returns: that would test the stand-in.
 //
 // Needs a build first: npm run studio:build   (and: npx playwright install chromium)
 const fs = require('fs');
@@ -38,7 +48,14 @@ const checkRows = (design) => computeValidations(design || {}).map((v, i) => ({
   component_ids: v.componentIds || [], net_ids: v.netIds || [],
 }));
 
-async function open({ design, viewport = { width: 1440, height: 900 }, init, launchArgs = [] } = {}) {
+const STATUS = Symbol('status');
+const reply = (status, body) => ({ [STATUS]: status, body });
+const notFound = (what) => reply(404, { ok: false, error: `${what} not found` });
+
+async function open({
+  design, viewport = { width: 1440, height: 900 }, init, launchArgs = [],
+  project: fields, boards = [], history = false, start, waitFor = '.stage-svg',
+} = {}) {
   if (!fs.existsSync(path.join(DIST, 'index.html'))) {
     throw new Error('studio/app/dist is missing — run: npm run studio:build');
   }
@@ -46,39 +63,100 @@ async function open({ design, viewport = { width: 1440, height: 900 }, init, lau
   const project = {
     id: PROJECT_ID, name: 'Offline harness board', description: '', mode: 'hybrid',
     targetPlatform: 'esp32', powerSource: 'usb', design: design || {}, revision: 1,
-    visibility: 'private', createdAt: now, updatedAt: now,
+    visibility: 'private', createdAt: now, updatedAt: now, ...(fields || {}),
   };
   const saves = [];          // every design the page PATCHed, in order
   const unhandled = [];      // API calls the stand-in had no answer for
   const errors = [];         // console errors + page errors
   let changeSeq = 0;
+  let boardSeq = 0;
+  const projects = new Map([[project.id, project]]);
+  const snapshots = new Map();   // board id → restore points, oldest first (history only)
+  const newBoard = (body, seeded = {}) => {
+    boardSeq += 1;
+    const at = new Date().toISOString();
+    const made = {
+      id: `00000000-0000-4000-8000-${String(100000000000 + boardSeq)}`, name: String(body.name).trim(),
+      description: body.description || '', mode: body.mode || 'manual', targetPlatform: body.targetPlatform || 'esp32',
+      powerSource: body.powerSource || 'usb', design: body.design !== undefined ? body.design : {}, revision: 1,
+      visibility: 'private', createdAt: at, updatedAt: at, ...seeded,
+    };
+    projects.set(made.id, made);
+    return made;
+  };
+  for (const b of boards) newBoard({ name: 'Board', ...b }, b);
+  const snapshot = (p, summary, snap) => {
+    if (!history) return;
+    const rows = snapshots.get(p.id) || [];
+    rows.push({ id: `rev-${p.id.slice(-4)}-${p.revision}`, revisionNumber: p.revision, changeSummary: summary, createdAt: p.updatedAt, design: snap });
+    snapshots.set(p.id, rows);
+  };
+
+  // What the board routes answer; the shapes are server/hardware.js's.
+  const board = async (method, p, rest, body) => {
+    if (rest === '' && method === 'GET') return { ok: true, project: p };
+    if (rest === '' && method === 'PATCH') {
+      if (body && body.design !== undefined) { p.design = body.design; saves.push(body.design); }
+      for (const k of ['name', 'description', 'visibility']) if (body && body[k] !== undefined) p[k] = body[k];
+      p.revision += 1;
+      p.updatedAt = new Date().toISOString();
+      if (body && body.design !== undefined) snapshot(p, 'Schematic saved', body.design);
+      return { ok: true, project: p };
+    }
+    if (rest === '' && method === 'DELETE') { projects.delete(p.id); return { ok: true }; }
+    if (rest === '/validate' || rest === '/validation') return { ok: true, validations: checkRows(p.design) };
+    if (rest === '/checks/preview') return { ok: true, validations: checkRows(body && body.design) };
+    if (rest === '/ai/propose') {
+      changeSeq += 1;
+      const change_set = await propose(String((body && body.prompt) || ''), { targetPlatform: p.targetPlatform, design: p.design });
+      return { ok: true, proposal: { id: `chg-${changeSeq}`, project_id: p.id, status: 'pending', change_set } };
+    }
+    if (rest === '/ai/apply') return { ok: true, change: { id: body && body.changeId, status: 'applied' } };
+    if (rest === '/revisions' && method === 'GET') {
+      const rows = (snapshots.get(p.id) || []).slice().reverse().slice(0, 50);
+      return { ok: true, revisions: rows.map((r) => ({ id: r.id, revisionNumber: r.revisionNumber, changeSummary: r.changeSummary, createdAt: r.createdAt })) };
+    }
+    const rev = /^\/revisions\/([^/]+)(\/restore)?$/.exec(rest);
+    if (rev && history && ((!rev[2] && method === 'GET') || (rev[2] && method === 'POST'))) {
+      const n = Number(rev[1]);
+      if (!Number.isInteger(n) || n < 1) return reply(400, { ok: false, error: 'Invalid revision number' });
+      const row = (snapshots.get(p.id) || []).find((r) => r.revisionNumber === n);
+      if (!row) return notFound('Revision');
+      if (!rev[2]) return { ok: true, revision: { revisionNumber: row.revisionNumber, changeSummary: row.changeSummary, createdAt: row.createdAt, design: row.design } };
+      p.design = row.design;
+      p.revision += 1;
+      p.updatedAt = new Date().toISOString();
+      snapshot(p, `Restored revision ${n}`, row.design);
+      return { ok: true, project: p };
+    }
+    if (rest === '/activity') return { ok: true, events: [] };
+    return null;
+  };
 
   const api = async (method, p, body) => {
-    const proj = `/api/studio/projects/${PROJECT_ID}`;
     if (p === '/api/studio/auth/me') return { authenticated: true, user: { id: 'u-offline', email: 'harness@offline.test', username: 'harness' } };
-    if (p === '/api/studio/projects' && method === 'GET') return { ok: true, projects: [project] };
-    if (p === proj && method === 'GET') return { ok: true, project };
-    if (p === proj && method === 'PATCH') {
-      if (body && body.design !== undefined) { project.design = body.design; saves.push(body.design); }
-      for (const k of ['name', 'description', 'visibility']) if (body && body[k] !== undefined) project[k] = body[k];
-      project.revision += 1;
-      project.updatedAt = new Date().toISOString();
-      return { ok: true, project };
+    if (p === '/api/studio/projects' && method === 'GET') {
+      return { ok: true, projects: [...projects.values()].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0)) };
     }
-    if (p === `${proj}/validate` || p === `${proj}/validation`) return { ok: true, validations: checkRows(project.design) };
-    if (p === `${proj}/checks/preview`) return { ok: true, validations: checkRows(body && body.design) };
-    if (p === `${proj}/ai/propose`) {
-      changeSeq += 1;
-      const change_set = await propose(String((body && body.prompt) || ''), { targetPlatform: project.targetPlatform, design: project.design });
-      return { ok: true, proposal: { id: `chg-${changeSeq}`, project_id: PROJECT_ID, status: 'pending', change_set } };
+    if (p === '/api/studio/projects' && method === 'POST') {
+      if (!body || typeof body.name !== 'string' || !body.name.trim()) return reply(400, { ok: false, error: 'Name is required' });
+      return { ok: true, project: newBoard(body) };
     }
-    if (p === `${proj}/ai/apply`) return { ok: true, change: { id: body && body.changeId, status: 'applied' } };
-    if (p === `${proj}/revisions`) return { ok: true, revisions: [] };
-    if (p === `${proj}/activity`) return { ok: true, events: [] };
+    const m = /^\/api\/studio\/projects\/([^/]+)(\/.*)?$/.exec(p);
+    if (m) {
+      const target = projects.get(m[1]);
+      if (!target) return notFound('Project');
+      return board(method, target, m[2] || '', body);
+    }
     if (p === '/api/studio/components') return { ok: true, components: [] };
     if (p === '/api/studio/compile') return { ok: true, hex: D13_HIGH_HEX, stderr: '', flashBytes: 6, fitsTarget: true };
     if (p.startsWith('/api/studio/track')) return {};
     return null;
+  };
+  const answer = async (method, p, body) => {
+    const out = await api(method, p, body);
+    if (out === null) return null;
+    return out[STATUS] ? { status: out[STATUS], body: out.body } : { status: 200, body: out };
   };
 
   const browser = await chromium.launch({ args: launchArgs });
@@ -96,16 +174,16 @@ async function open({ design, viewport = { width: 1440, height: 900 }, init, lau
     if (p.startsWith('/api/')) {
       let body = null;
       try { body = req.postDataJSON(); } catch { /* no body */ }
-      const out = await api(req.method(), p, body);
+      const out = await answer(req.method(), p, body);
       if (out === null) {
         unhandled.push(`${req.method()} ${p}`);
         return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'Not found' }) });
       }
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(out) });
+      return route.fulfill({ status: out.status, contentType: 'application/json', body: JSON.stringify(out.body) });
     }
     // /app/assets + /app/blockly-media from the build; any other /app/* is the SPA shell.
     let file;
-    if (p.startsWith('/app/')) {
+    if (p === '/app' || p.startsWith('/app/')) {
       file = path.join(DIST, p.slice('/app/'.length));
       if (!file.startsWith(DIST) || !fs.existsSync(file) || !fs.statSync(file).isFile()) file = path.join(DIST, 'index.html');
     } else {
@@ -115,21 +193,36 @@ async function open({ design, viewport = { width: 1440, height: 900 }, init, lau
     return route.fulfill({ status: 200, contentType: TYPES[path.extname(file)] || 'application/octet-stream', body: fs.readFileSync(file) });
   });
 
-  await page.goto(`${ORIGIN}/app/p/${PROJECT_ID}`);
-  await page.waitForSelector('.stage-svg', { timeout: 15000 });
-  return { page, project, saves, unhandled, errors, close: () => browser.close() };
+  await page.goto(`${ORIGIN}${start || `/app/p/${PROJECT_ID}`}`);
+  if (waitFor) await page.waitForSelector(waitFor, { timeout: 15000 });
+  return { page, context, project, projects, saves, unhandled, errors, origin: ORIGIN, api: answer, close: () => browser.close() };
 }
 
-/** A tiny check counter in the house style of the other harnesses. */
+/** A tiny check counter in the house style of the other harnesses.
+ *  skip(label) prints a "-" line: something the harness does not cover, and why. */
 function tally() {
   let total = 0;
   let fail = 0;
   const ok = (cond, label) => { total += 1; if (!cond) fail += 1; console.log((cond ? '  ✓ ' : '  ✗ ') + label); return !!cond; };
+  const skip = (label) => { console.log('  - ' + label); };
   const done = (name) => {
     console.log(`\n${name}: ${total - fail}/${total}`);
     return fail === 0;
   };
-  return { ok, done };
+  return { ok, skip, done };
 }
 
-module.exports = { open, tally, PROJECT_ID, checkRows };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Poll until cond() is truthy; false when it never is. */
+async function until(cond, ms = 15000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (await cond()) return true; await sleep(100); }
+  return false;
+}
+
+/** One of the Studio's own modules (TypeScript, loaded by Node's type stripping):
+ *  what the app's model says the page must show. */
+const studio = (file) => import(path.join(ROOT, 'studio', 'app', file));
+
+module.exports = { open, tally, sleep, until, studio, PROJECT_ID, ORIGIN, checkRows };
