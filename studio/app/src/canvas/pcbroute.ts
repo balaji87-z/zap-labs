@@ -299,12 +299,13 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     for (const p of pads) {
       if (p.drill > 0 || p.shape !== 'rect' || (p.w > p.h) !== alongX || Math.min(p.w, p.h) >= NARROW_PAD) continue;
       const off = alongX ? p.y - outline.minY : p.x - outline.minX;
-      const um = Math.round((off - Math.floor(off / g) * g) * 1000) % Math.round(g * 1000);
-      votes.set(um, (votes.get(um) || 0) + 1);
+      // Counted in tenths of a micron, finer than any pad position in the library.
+      const step = Math.round((off - Math.floor(off / g) * g) * 1e4) % Math.round(g * 1e4);
+      votes.set(step, (votes.get(step) || 0) + 1);
     }
     let best = 0;
-    for (const [um, n] of votes) if (n > (votes.get(best) || 0) || (n === votes.get(best) && um < best)) best = um;
-    return best / 1000;
+    for (const [step, n] of votes) if (n > (votes.get(best) || 0) || (n === votes.get(best) && step < best)) best = step;
+    return best / 1e4;
   };
   const offX = lineUp(false);
   const offY = lineUp(true);
