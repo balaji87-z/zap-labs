@@ -11,13 +11,17 @@
 // The stackup is the board the Studio designs for: BOARD_THICKNESS overall,
 // COPPER_THICKNESS on each outer layer, the dielectric the rest.
 //
+// A part number goes where the schema puts one: the BOM item names the part by
+// the Studio's own key (OEMDesignNumberRef), and the approved-vendor list (Avl)
+// gives that key its part number and, through an Enterprise, its manufacturer.
+// A part with no part number has no Avl entry.
+//
 // The schema requires some values the Studio has no basis for. Each takes the
 // schema's neutral value and is listed in studio/FABRICATION.md:
 //   every tolerance (stackup, holes) is 0; the stackup is PROPOSED and
-//   measured OTHER; the enterprise and person are UNKNOWN; every package is
-//   type OTHER with pinOneOrientation OTHER; a BOM item's OEMDesignNumberRef
-//   is the Studio's own key for the group (value and package), not a
-//   manufacturer's number.
+//   measured OTHER; the sender's enterprise and person are UNKNOWN, and so is
+//   the vendor of a part number with no manufacturer; every package is type
+//   OTHER with pinOneOrientation OTHER.
 //
 // Names: IPC-2581 names allow at most one colon and must not be empty, and
 // net, package and designator names are keys, so a name is cleaned and, where
@@ -42,9 +46,11 @@ export const IPC2581_LAYERS = {
 export const IPC2581_STEP = 'board';
 export const IPC2581_BOM = 'bom';
 export const IPC2581_STACKUP = 'stackup';
+export const IPC2581_AVL = 'avl';
 export const IPC2581_SOFTWARE = { name: 'ZapLabs Studio', vendor: 'ZapLabs', revision: 'P22' } as const;
 const NAMESPACE = 'http://webstds.ipc.org/2581';
 const ROLE = 'sender';
+const UNKNOWN = 'UNKNOWN';
 
 export interface Ipc2581Meta {
   name: string;        // project name
@@ -119,8 +125,11 @@ const viaStackName = (d: number, drill: number): string => `VIA_${ipcNum(d)}_D${
 /** Two footprints are one package only when their pads and body are the same. */
 const geometryOf = (fp: FootprintDef): string => JSON.stringify([fp.pads, fp.body, fp.rows || null, fp.mount]);
 
-/** What a BOM line groups by: the Studio knows a part's type, name, value and package, no part number. */
-const bomKeyOf = (p: BoardPart): string => JSON.stringify([p.type, p.name, p.value, p.fp.id, p.fp.generic]);
+/** What a BOM line groups by: two parts that differ in part number or manufacturer are not one line. */
+const bomKeyOf = (p: BoardPart): string => JSON.stringify([p.type, p.name, p.value, p.fp.id, p.fp.generic, p.partNumber, p.manufacturer]);
+
+/** A part number the Avl can carry: AvlMpn names it, and a name holds at most one colon. */
+const avlNumber = (p: BoardPart): string => (p.partNumber && ipcName(p.partNumber, '') === p.partNumber ? p.partNumber : '');
 
 const natural = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true });
 
@@ -155,7 +164,7 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
   });
   uniqueNames(packages.map((p, i) => ipcName(p.fp.id, `PACKAGE${i + 1}`))).forEach((name, i) => { packages[i].name = name; });
 
-  // BOM items: parts of one type, name, value and package.
+  // BOM items: parts of one type, name, value, package, part number and manufacturer.
   const itemOf = new Map<string, number[]>();
   board.parts.forEach((p, i) => { const k = bomKeyOf(p); if (!itemOf.has(k)) itemOf.set(k, []); itemOf.get(k)!.push(i); });
   const items = [...itemOf.values()].map((parts) => [...parts].sort((a, b) => natural(refs[a], refs[b]))).sort((a, b) => natural(refs[a[0]], refs[b[0]]));
@@ -165,6 +174,17 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
   }));
   const itemOfPart: string[] = [];
   items.forEach((parts, i) => { for (const p of parts) itemOfPart[p] = itemNames[i]; });
+
+  // The approved-vendor list: one entry per BOM item that has a part number,
+  // and one Enterprise per manufacturer those items name.
+  const makers: string[] = [];
+  const avl = items.flatMap((parts, i) => {
+    const p = board.parts[parts[0]];
+    const number = avlNumber(p);
+    if (!number) return [];
+    if (p.manufacturer && !makers.includes(p.manufacturer)) makers.push(p.manufacturer);
+    return [{ item: itemNames[i], number, vendor: p.manufacturer ? `MANUFACTURER_${makers.indexOf(p.manufacturer) + 1}` : UNKNOWN }];
+  });
 
   // ── dictionary shapes and padstacks, collected as they are used ───────────
   const shapes = new Map<string, { shape: PadShape; w: number; h: number }>();
@@ -364,6 +384,7 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
     x.leaf('StepRef', { name: IPC2581_STEP });
     for (const name of [L.topCopper, L.core, L.bottomCopper, L.topMask, L.bottomMask, L.topSilk, L.drill]) x.leaf('LayerRef', { name });
     if (board.parts.length) x.leaf('BomRef', { name: IPC2581_BOM });
+    if (avl.length) x.leaf('AvlRef', { name: IPC2581_AVL });
     x.within('DictionaryStandard', { units: 'MILLIMETER' }, () => {
       for (const [id, s] of shapes) {
         x.within('EntryStandard', { id }, () => {
@@ -377,8 +398,9 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
 
   x.within('LogisticHeader', {}, () => {
     x.leaf('Role', { id: ROLE, roleFunction: 'SENDER' });
-    x.leaf('Enterprise', { id: 'UNKNOWN', code: 'NONE' });
-    x.leaf('Person', { name: 'UNKNOWN', enterpriseRef: 'UNKNOWN', roleRef: ROLE });
+    x.leaf('Enterprise', { id: UNKNOWN, code: 'NONE' });
+    makers.forEach((name, i) => x.leaf('Enterprise', { id: `MANUFACTURER_${i + 1}`, name, code: 'NONE' }));
+    x.leaf('Person', { name: UNKNOWN, enterpriseRef: UNKNOWN, roleRef: ROLE });
   });
 
   x.within('HistoryRecord', { number: '1', origination: meta.timestamp, software: IPC2581_SOFTWARE.name, lastChange: meta.timestamp }, () => {
@@ -399,6 +421,11 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
             if (p.value) textual('Value', p.value);
             textual('Package', packages[packageOfPart[list[0]]].name);
             if (p.fp.generic) textual('Note', 'generic pin header');
+            // What the Avl cannot carry stays readable here: a part number that is not a name, a manufacturer with no part number.
+            if (!avlNumber(p)) {
+              if (p.partNumber) textual('Part number', p.partNumber);
+              if (p.manufacturer) textual('Manufacturer', p.manufacturer);
+            }
           });
         });
       });
@@ -433,6 +460,18 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
       });
     });
   });
+
+  if (avl.length) {
+    x.within('Avl', { name: IPC2581_AVL }, () => {
+      x.leaf('AvlHeader', { title: project, source: IPC2581_SOFTWARE.name, author: UNKNOWN, datetime: meta.timestamp, version: String(Math.max(1, Math.floor(Number(revision)))) });
+      for (const entry of avl) {
+        x.within('AvlItem', { OEMDesignNumber: entry.item }, () => x.within('AvlVmpn', {}, () => {
+          x.leaf('AvlMpn', { name: entry.number });
+          x.leaf('AvlVendor', { enterpriseRef: entry.vendor });
+        }));
+      }
+    });
+  }
 
   x.close('IPC-2581');
   return `${x.lines.join('\n')}\n`;

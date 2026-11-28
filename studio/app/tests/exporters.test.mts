@@ -80,6 +80,7 @@ test('fabrication formats: every one is offered and says what it holds', () => {
   // IPC-2581 says what it carries and what it does not state.
   assert.match(byKey.get('ipc2581')!.note, /IPC-2581 revision C/);
   assert.match(byKey.get('ipc2581')!.note, /Millimetres; origin at the lower-left corner/);
+  assert.match(byKey.get('ipc2581')!.note, /a BOM with the part numbers and manufacturers the design has/);
   assert.match(byKey.get('ipc2581')!.note, /It specifies a 1\.6 mm board with 1 oz copper on both layers\. It states no material, finish or tolerance/);
   assert.doesNotMatch(byKey.get('ipc2581')!.note, /Not offered/);
   for (const f of FAB_FORMATS) {

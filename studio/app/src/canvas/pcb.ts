@@ -46,6 +46,8 @@ export interface BoardPart {
   name: string;
   value: string;
   type: string;
+  partNumber: string;      // the manufacturer's part number as the design has it, '' when it has none
+  manufacturer: string;    // '' when the design names none
   fp: FootprintDef;
   x: number;
   y: number;
@@ -268,6 +270,7 @@ export function boardOf(design: Design | undefined, refs: Map<string, string>): 
     const h = turned ? size.w : size.h;
     const part: BoardPart = {
       id: c.id, ref: refOf(c), name: c.name || '', value: c.value || '', type: c.type || '',
+      partNumber: String(c.partNumber || '').trim(), manufacturer: String(c.manufacturer || '').trim(),
       fp, x: p.x, y: p.y, rot: p.rot, auto: p.auto, reason,
       box: { minX: p.x - w / 2, minY: p.y - h / 2, maxX: p.x + w / 2, maxY: p.y + h / 2 },
       body: { ...fp.body, w: turned ? fp.body.h : fp.body.w, h: turned ? fp.body.w : fp.body.h },
