@@ -458,4 +458,6 @@ def main():
     sys.exit(0 if failed == 0 else 1)
 
 
-main()
+# scripts/studio-p22-ipc2581-verify.py imports the Gerber checks from this file.
+if __name__ == '__main__':
+    main()

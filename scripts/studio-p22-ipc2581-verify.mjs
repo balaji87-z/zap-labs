@@ -1,0 +1,486 @@
+// P22 IPC-2581 export: read back by tools that are not the Studio.
+//
+//   node scripts/studio-p22-ipc2581-verify.mjs [--keep] [--tools DIR] [--python /path/to/python] [--offline]
+//
+// Builds the IPC-2581 file for the shared test boards
+// (studio/app/tests/fab-fixtures.mts) with the Studio's own exporter and hands
+// it to readers that share no code with it:
+//   1 xmllint         every file validates against the IPC-2581 revision C
+//                     schema, key and keyref constraints included
+//   2 pcbc            Diode's IPC-2581 tools (an independent parser) read each
+//                     file: `info`, `bom`, `cpl` and `assembly` must agree with
+//                     the board model on layers, stackup, drills, every part's
+//                     package, position, rotation and side, the BOM, and where
+//                     each package pin lands once the part is placed
+//   3 pcbc + Python   `pcbc ipc2581 gerber` turns each file back into Gerber
+//                     and drill files; scripts/studio-p22-ipc2581-verify.py
+//                     compares those with the board model the way the P18
+//                     verifier compares the Studio's own Gerbers, netlist
+//                     extracted from the copper included
+//   4 pcbc dfm check  with the `standard` and `jlc` (JLCPCB) design kits.
+//                     Advisory: what it says is printed, it fails nothing here.
+//                     One control: the board the Studio refuses for clearance
+//                     is built anyway and the check must flag its clearance
+//   5 mutations       the file is broken on purpose in eight ways and each
+//                     must be noticed by one of the checks above
+//
+// Nothing it needs is stored in this repository. The schema and the pcbc
+// binary are fetched at run time into --tools DIR (default /tmp/ipc2581) from
+// github.com/diodeinc/pcb at v0.4.105, MIT licensed, and their SHA-256 is
+// checked; the IPC-2581 Consortium's own host refuses the schema download.
+// The Python readers are the P18 ones:
+//   uv venv --python 3.13 /tmp/fab-verify/venv
+//   uv pip install --python /tmp/fab-verify/venv/bin/python gerbonara pygerber shapely
+// When a tool is missing and cannot be fetched (--offline, no network, a
+// platform pcbc is not built for) the script says what was NOT CHECKED and
+// exits 0; `npm test` never depends on it.
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const src = (p) => path.join(ROOT, 'studio', 'app', p);
+const { FIXTURES, P19_FIXTURES, P20_FIXTURES, P22_FIXTURES } = await import(src('tests/fab-fixtures.mts'));
+const { listComps, refdesMap } = await import(src('src/canvas/model.ts'));
+const { fabOf } = await import(src('src/canvas/fab.ts'));
+const { boardSize, exportX, exportY } = await import(src('src/canvas/pcb.ts'));
+const { IPC2581_LAYERS } = await import(src('src/canvas/ipc2581.ts'));
+const exporters = await import(src('src/panels/exporters.ts'));
+const { expectations } = await import('./studio-fab-expected.mjs');
+
+const args = process.argv.slice(2);
+const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
+const keep = args.includes('--keep');
+const offline = args.includes('--offline');
+const toolsDir = option('--tools') || process.env.IPC2581_TOOLS || '/tmp/ipc2581';
+const out = fs.mkdtempSync(path.join(os.tmpdir(), 'zaplabs-ipc2581-'));
+
+const PCB_TAG = 'v0.4.105';
+const XSD = {
+  file: 'IPC-2581C.xsd',
+  url: `https://raw.githubusercontent.com/diodeinc/pcb/${PCB_TAG}/crates/ipc2581/IPC-2581C.xsd`,
+  sha256: '17dd88489762b733a22fd235ccb0183126324c156903056d725d11fb4c996602',
+};
+const PCBC = {
+  'darwin-arm64': ['pcbc-aarch64-apple-darwin', '479badf6281b6308e9d4584cec323694ece30da1ad7b3766c7280d05cae8e036'],
+  'linux-arm64': ['pcbc-aarch64-unknown-linux-gnu', 'c0e3e1823a0ed5134da6a1efba49394626d7ec0ec6796a2aecc6c301e4b3f2c2'],
+  'linux-x64': ['pcbc-x86_64-unknown-linux-gnu', 'e35d6f3804a2188e9e160a25e42249dd0801b27b4d095c525bec62ece0fce3c4'],
+};
+const PDKS = ['standard', 'jlc'];
+// The Studio states no copper weight (the file has 0 mm copper). For a second,
+// labelled DFM run this script writes 1 oz in, to see what the design kits say
+// about the copper itself.
+const ONE_OZ_MM = 0.035;
+
+let total = 0;
+let failed = 0;
+const ok = (cond, label) => { total += 1; if (!cond) failed += 1; console.log((cond ? '  ✓ ' : '  ✗ ') + label); return !!cond; };
+const note = (text) => console.log(`  - ${text}`);
+const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol;
+const sha256 = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+
+// ── tools ───────────────────────────────────────────────────────────────────────
+
+/** A file in the tools directory with the pinned SHA-256, fetched if it is not there. Returns its path or a reason. */
+async function tool(file, url, digest, executable = false) {
+  const at = path.join(toolsDir, file);
+  if (fs.existsSync(at) && sha256(at) === digest) return { path: at };
+  if (fs.existsSync(at)) return { why: `${at} is not the pinned file (SHA-256 ${sha256(at).slice(0, 12)}…, expected ${digest.slice(0, 12)}…)` };
+  if (offline) return { why: `${at} is missing and --offline was given` };
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return { why: `${url} answered ${res.status}` };
+    const bytes = Buffer.from(await res.arrayBuffer());
+    const got = createHash('sha256').update(bytes).digest('hex');
+    if (got !== digest) return { why: `${url} is not the pinned file (SHA-256 ${got.slice(0, 12)}…, expected ${digest.slice(0, 12)}…)` };
+    fs.mkdirSync(path.dirname(at), { recursive: true });
+    fs.writeFileSync(at, bytes);
+    if (executable) fs.chmodSync(at, 0o755);
+    return { path: at };
+  } catch (error) {
+    return { why: `could not fetch ${url}: ${error.message}` };
+  }
+}
+
+const xmllintBin = ['/usr/bin/xmllint', 'xmllint'].find((p) => spawnSync(p, ['--version'], { stdio: 'ignore' }).status === 0);
+const xsd = await tool(XSD.file, XSD.url, XSD.sha256);
+const asset = PCBC[`${process.platform}-${process.arch}`];
+const pcbcTool = asset
+  ? await tool(path.join('bin', asset[0]), `https://github.com/diodeinc/pcb/releases/download/${PCB_TAG}/${asset[0]}`, asset[1], true)
+  : { why: `pcbc ${PCB_TAG} is not built for ${process.platform}-${process.arch}` };
+const pcbcWorks = pcbcTool.path && spawnSync(pcbcTool.path, ['ipc2581', '--help'], { stdio: 'ignore' }).status === 0;
+if (pcbcTool.path && !pcbcWorks) pcbcTool.why = `${pcbcTool.path} does not run on this machine`;
+const pythonCandidates = [option('--python'), process.env.FAB_PYTHON, '/tmp/fab-verify/venv/bin/python', 'python3'].filter(Boolean);
+const python = pythonCandidates.find((p) => spawnSync(p, ['-c', 'import gerbonara, shapely'], { stdio: 'ignore' }).status === 0);
+
+const can = { xsd: !!(xmllintBin && xsd.path), pcbc: !!pcbcWorks, gerbers: !!(pcbcWorks && python) };
+
+const xmllint = (file) => {
+  const r = spawnSync(xmllintBin, ['--noout', '--schema', xsd.path, file], { encoding: 'utf8' });
+  return { ok: r.status === 0, text: (r.stderr || '').trim().split('\n').filter((l) => !/ (validates|fails to validate)$/.test(l)).slice(0, 2).join(' | ') };
+};
+const pcbc = (...argv) => spawnSync(pcbcTool.path, ['ipc2581', ...argv], { encoding: 'utf8', maxBuffer: 1 << 29 });
+const json = (run) => { try { return JSON.parse(run.stdout); } catch { return null; } };
+
+// ── what the model says ────────────────────────────────────────────────────────────
+
+const STAMP = '2026-11-27T12:00:00Z';
+const REVISION = 3;
+const sizesOf = (list) => {
+  const counts = new Map();
+  for (const d of list) counts.set(d, (counts.get(d) || 0) + 1);
+  return [...counts].sort((a, b) => a[0] - b[0]).map(([d, n]) => `${d}x${n}`).join(' ');
+};
+
+/** The net, pin and track facts pcbc must hand back, by the names the model uses. */
+function netFacts(fab) {
+  const { board, routing } = fab;
+  const name = (i) => (i >= 0 ? board.nets[i].name : null);
+  const layer = (l) => {
+    const tracks = {};
+    for (const t of routing.tracks) {
+      if (t.layer !== l) continue;
+      tracks[name(t.net)] = (tracks[name(t.net)] || 0) + t.pts.slice(1).reduce((s, p, i) => s + Math.hypot(p.x - t.pts[i].x, p.y - t.pts[i].y), 0);
+    }
+    return {
+      pads: board.pads.filter((p) => l === 0 || p.drill > 0).map((p) => [exportX(board, p.x), exportY(board, p.y), board.parts[p.part].ref, p.num, name(p.net)]),
+      vias: routing.vias.map((v) => [exportX(board, v.x), exportY(board, v.y), name(v.net)]),
+      tracks,
+    };
+  };
+  return { top: layer(0), bottom: layer(1) };
+}
+
+// ── the readers ────────────────────────────────────────────────────────────────────
+// Each takes the IPC-2581 file and the board it should describe and reports
+// through `say(cond, label)`, so the same checks run on the real files (and
+// print) and on the broken ones (and are only counted).
+
+function csvRows(text) {
+  const rows = [];
+  for (const line of text.trim().split('\n')) {
+    const cells = [];
+    const re = /(?:^|,)(?:"((?:[^"]|"")*)"|([^,]*))/g;
+    let m;
+    while ((m = re.exec(line))) cells.push(m[1] !== undefined ? m[1].replace(/""/g, '"') : m[2]);
+    rows.push(cells);
+  }
+  const head = rows.shift() || [];
+  return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]])));
+}
+
+function readByPcbc(file, fab, say) {
+  const { board, routing } = fab;
+  const size = boardSize(board);
+  const byRef = new Map(board.parts.map((p) => [p.ref, p]));
+  const L = IPC2581_LAYERS;
+
+  const info = json(pcbc('info', '-f', 'json', file));
+  if (!say(!!info, 'pcbc ipc2581 info reads the file')) return;
+  say(info.revision === 'C' && info.mode === 'ASSEMBLY' && info.source_units === 'MILLIMETER', `info: IPC-2581 revision ${info.revision}, ${info.mode}, ${info.source_units}`);
+  const stack = (info.stackup_details?.layers || []).map((l) => `${l.name}:${l.kind}:${l.thickness_mm}`).join(' ');
+  say(info.layers?.copper === 2 && info.layers?.total === 7 && stack === `${L.topCopper}:copper:0 ${L.core}:core:${board.thickness} ${L.bottomCopper}:copper:0` && near(info.stackup?.overall_thickness_mm, board.thickness),
+    `info: 7 layers, 2 of them copper; stackup ${stack}; ${info.stackup?.overall_thickness_mm} mm overall`);
+  say(near(info.board_dimensions?.width_mm, size.w) && near(info.board_dimensions?.height_mm, size.h), `info: board ${info.board_dimensions?.width_mm} x ${info.board_dimensions?.height_mm} mm, the model's outline`);
+  const smt = board.parts.filter((p) => p.fp.mount === 'smd').length;
+  say(info.components?.total === board.parts.length && info.components?.smt === smt && info.components?.tht === board.parts.length - smt && info.nets?.count === board.nets.filter((n) => n.pads.length).length,
+    `info: ${info.components?.total} components (${info.components?.smt} SMT, ${info.components?.tht} through-hole), ${info.nets?.count} nets`);
+  const drills = Object.fromEntries((info.drills?.distribution || []).map((d) => [d.type, d.sizes.map((s) => `${s.diameter_mm}x${s.count}`).join(' ')]));
+  const want = {
+    Via: sizesOf(routing.vias.map((v) => v.drill)), Plated: sizesOf(board.pads.filter((p) => p.drill > 0).map((p) => p.drill)), NonPlated: sizesOf(board.holes.map((h) => h.d)),
+  };
+  say(['Via', 'Plated', 'NonPlated'].every((k) => (drills[k] || '') === want[k]),
+    `info: holes by kind and size: via ${drills.Via || 'none'}; plated ${drills.Plated || 'none'}; non-plated ${drills.NonPlated || 'none'}`);
+  const placed = info.component_placements || [];
+  say(placed.length === board.parts.length && placed.every((c) => {
+    const p = byRef.get(c.designator);
+    return p && c.package === p.fp.id && c.pin_count === p.pads.length && c.side === 'TOP' && c.layer_ref === L.topCopper && c.mount_type === (p.fp.mount === 'smd' ? 'SMT' : 'THT') && c.dnp === false;
+  }), `info: every designator with its package, pin count and mount type, on the top side (${placed.length})`);
+  // Parts are one BOM item exactly when the Studio groups them: same type, name, value and package.
+  const group = (p) => JSON.stringify([p.type, p.name, p.value, p.fp.id, p.fp.generic]);
+  const itemOf = new Map(placed.map((c) => [c.designator, c.mpn]));
+  say(board.parts.every((a) => board.parts.every((b) => (group(a) === group(b)) === (itemOf.get(a.ref) === itemOf.get(b.ref)))) && placed.every((c) => c.mpn),
+    `info: parts share a BOM item exactly when the model groups them (${new Set(itemOf.values()).size} items)`);
+
+  const bom = json(pcbc('bom', '--offline', '-f', 'json', file));
+  say(Array.isArray(bom) && bom.length === board.parts.length && bom.every((row) => {
+    const p = byRef.get(row.designator);
+    return p && row.package === p.fp.id && (row.value || '') === p.value && (row.description || '') === p.name && (row.Note || '') === (p.fp.generic ? 'generic pin header' : '');
+  }), `pcbc ipc2581 bom: ${bom?.length} rows, each designator with the model's value, package and name; generic headers noted`);
+
+  const cpl = csvRows(pcbc('cpl', file).stdout || '');
+  say(cpl.length === board.parts.length && cpl.every((row) => {
+    const p = byRef.get(row.Designator);
+    return p && near(Number(row['Mid X']), exportX(board, p.x)) && near(Number(row['Mid Y']), exportY(board, p.y))
+      && near(((Number(row.Rotation) % 360) + 360) % 360, p.rot) && row.Layer === 'top' && row.Val === p.value && row.Package === p.fp.id;
+  }), `pcbc ipc2581 cpl: ${cpl.length} placements, each at the model's centre and rotation, on top (${board.parts.filter((p) => p.rot).length} turned)`);
+
+  const asm = json(pcbc('assembly', file));
+  if (!say(!!asm && asm.readiness === 'ready' && asm.diagnostics.length === 0, `pcbc ipc2581 assembly: readiness ${asm?.readiness}, ${asm?.diagnostics?.length} diagnostics`)) return;
+  const smdPads = board.pads.filter((p) => !(p.drill > 0)).length;
+  say(asm.summary.terminations.total === board.pads.length && asm.summary.terminations.surface_on_included_populated_components === smdPads
+    && asm.summary.terminations.through_on_included_populated_components === board.pads.length - smdPads && asm.summary.packages === new Set(board.parts.map((p) => p.fp.id)).size,
+  `assembly: ${asm.summary.terminations.total} terminations (${smdPads} surface, ${board.pads.length - smdPads} through), ${asm.summary.packages} packages`);
+  // pcbc's own reading of package pin, component transform and pad: the pin, moved by the transform, must be the pad.
+  const packages = new Map(asm.packages.map((p) => [p.id, p]));
+  const terminations = new Map(asm.terminations.map((t) => [t.id, t]));
+  let worst = 0;
+  let pins = 0;
+  let model = true;
+  for (const c of asm.components) {
+    const [m11, m12, m21, m22, tx, ty] = c.transform;
+    const local = new Map((packages.get(c.package_id)?.pins || []).map((p) => [p.number, p.location_mm]));
+    const part = byRef.get(c.reference_designator);
+    for (const id of c.termination_ids) {
+      const t = terminations.get(id);
+      const p = local.get(t.pin);
+      if (!p) { worst = Infinity; continue; }
+      pins += 1;
+      worst = Math.max(worst, Math.abs(m11 * p.x + m12 * p.y + tx - t.location_mm.x), Math.abs(m21 * p.x + m22 * p.y + ty - t.location_mm.y));
+      const pad = part && part.pads.map((i) => board.pads[i]).find((q) => q.num === t.pin);
+      model = model && !!pad && near(exportX(board, pad.x), t.location_mm.x) && near(exportY(board, pad.y), t.location_mm.y);
+    }
+  }
+  say(pins === board.pads.length && worst < 1e-6 && model,
+    `assembly: each of the ${pins} package pins, moved by its part's position and rotation as pcbc reads them, lands on that pin's pad, where the model has it (worst ${worst.toExponential(1)} mm)`);
+}
+
+const FILE_FUNCTIONS = {
+  topCopper: 'Copper,L1,Top', bottomCopper: 'Copper,L2,Bot', topMask: 'Soldermask,Top', bottomMask: 'Soldermask,Bot',
+  topSilk: 'Legend,Top', outline: 'Profile,NP', plated: 'Plated,1,2,PTH', nonPlated: 'NonPlated,1,2,NPTH',
+};
+
+/** pcbc turns the file into Gerber and drill files; returns where each layer went, for the Python readers. */
+function gerbersByPcbc(file, fab, dir, say) {
+  const gerbers = path.join(dir, 'gerbers');
+  const run = pcbc('gerber', file, '-o', gerbers);
+  if (!say(run.status === 0, `pcbc ipc2581 gerber exports the file${run.status === 0 ? '' : `: ${(run.stderr || '').trim().split('\n').pop()}`}`)) return false;
+  let job = null;
+  try { job = JSON.parse(fs.readFileSync(path.join(gerbers, 'job.gbrjob'), 'utf8')); } catch { /* reported below */ }
+  const files = new Map((job?.FilesAttributes || []).map((f) => [f.FileFunction, f.Path]));
+  const names = Object.fromEntries(Object.entries(FILE_FUNCTIONS).map(([key, fn]) => [key, files.get(fn)]));
+  const complete = files.size === 8 && Object.values(names).every((n) => n && fs.existsSync(path.join(gerbers, n)));
+  say(complete, `it writes the layers the model has and no others: ${[...files.keys()].join('; ')}`);
+  if (!complete) return false;
+  fs.writeFileSync(path.join(dir, 'expected.json'), JSON.stringify({ ...expectations(fab), names, ipc: netFacts(fab) }));
+  return true;
+}
+
+/** The Python readers over a list of board directories: { name: [{ ok, label }] }. */
+function readGerbers(names, print) {
+  const run = spawnSync(python, [path.join(ROOT, 'scripts', 'studio-p22-ipc2581-verify.py'), out, ...names], { encoding: 'utf8', maxBuffer: 1 << 28 });
+  if (print) process.stdout.write(run.stdout);
+  if (run.stderr.trim() && (print || run.status === null)) process.stderr.write(run.stderr);
+  const by = {};
+  let current = null;
+  for (const line of run.stdout.split('\n')) {
+    const head = /^\u25b8 ([^:]+):/.exec(line);
+    if (head) { current = head[1]; by[current] = []; continue; }
+    const m = /^ {2}([\u2713\u2717]) (.*)$/.exec(line);
+    if (m && current) by[current].push({ ok: m[1] === '\u2713', label: m[2] });
+  }
+  const tally = /independent readers: (\d+)\/(\d+)/.exec(run.stdout);
+  return { by, passed: tally ? Number(tally[1]) : 0, total: tally ? Number(tally[2]) : 0, crashed: !tally };
+}
+
+const DFM = [];
+function dfm(name, file) {
+  const oneOz = path.join(path.dirname(file), 'one-oz.xml');
+  const text = fs.readFileSync(file, 'utf8');
+  const copper = (layer) => `layerOrGroupRef="${layer}" thickness="0"`;
+  fs.writeFileSync(oneOz, text.replace(copper(IPC2581_LAYERS.topCopper), copper(IPC2581_LAYERS.topCopper).replace('"0"', `"${ONE_OZ_MM}"`))
+    .replace(copper(IPC2581_LAYERS.bottomCopper), copper(IPC2581_LAYERS.bottomCopper).replace('"0"', `"${ONE_OZ_MM}"`)));
+  let ran = true;
+  for (const pdk of PDKS) {
+    for (const [label, input] of [['as exported', file], ['with 1 oz copper written in by this script', oneOz]]) {
+      const report = json(pcbc('dfm', 'check', '--pdk', pdk, input));
+      const s = report?.summary;
+      if (!s) { ran = false; note(`dfm ${pdk}, ${label}: no report`); continue; }
+      const open = report.rules.filter((r) => r.status !== 'pass' && r.status !== 'not_applicable');
+      note(`dfm ${pdk} (profile ${report.pdk.profile}), ${label}: verdict ${report.verdict}; ${s.rules_configured} rules: ${s.rules_passed} passed, ${s.rules_warned} warned, ${s.rules_failed} failed, `
+        + `${s.rules_not_applicable} not applicable, ${s.rules_incomplete} not evaluated; ${s.findings} findings (${s.errors} errors, ${s.warnings} warnings)`);
+      for (const r of open) note(`    ${r.status}: ${r.id}, "${r.finding_title}", ${r.finding_count} finding${r.finding_count === 1 ? '' : 's'}, limit ${r.limit?.pdk_value}${r.skip_reason ? ` (${r.skip_reason})` : ''}`);
+      DFM.push({ name, pdk, label, verdict: report.verdict, ...s, open: open.map((r) => `${r.status} ${r.id} x${r.finding_count}`) });
+    }
+  }
+  ok(ran, `pcbc ipc2581 dfm check ran with the ${PDKS.join(' and ')} design kits (advisory: printed above, nothing it finds fails this script)`);
+}
+
+// ── the file, broken on purpose ────────────────────────────────────────────────────
+// Each returns the changed text, or null when the file has nothing to break
+// that way. `schema` says whether the result must still be valid IPC-2581 (so
+// the fault is one only a reader that understands the board can see).
+
+const num = (v) => String(Math.round(v * 1e6) / 1e6);
+const MUTATIONS = [
+  {
+    key: 'pad-net', what: 'one pad loses its net', schema: true,
+    apply: (x) => {
+      const m = /( *)<Set net="[^"]*" padUsage="TERMINATION">\n( *<Pad [\s\S]*?<\/Pad>\n)(?= *<Pad )/.exec(x);
+      return m && `${x.slice(0, m.index)}${m[1]}<Set padUsage="TERMINATION">\n${m[2]}${m[1]}</Set>\n${m[0].slice(0, m[0].length - m[2].length)}${x.slice(m.index + m[0].length)}`;
+    },
+  },
+  {
+    key: 'via-shift', what: 'a via moves 0.3 mm (both pads and its hole)', schema: true,
+    apply: (x) => {
+      const m = /<Set net="[^"]*" padUsage="VIA">\s*<Pad [^>]*>\s*<Location x="([^"]*)" y="([^"]*)"\/>/.exec(x);
+      if (!m) return null;
+      const moved = num(Number(m[1]) + 0.3);
+      return x.split(`<Location x="${m[1]}" y="${m[2]}"/>`).join(`<Location x="${moved}" y="${m[2]}"/>`)
+        .replace(new RegExp(`(platingStatus="VIA" plusTol="0" minusTol="0" x=")${m[1].replace('.', '\\.')}(" y="${m[2].replace('.', '\\.')}")`), `$1${moved}$2`);
+    },
+  },
+  {
+    key: 'pour-lost', what: 'the ground pour is left out', schema: true,
+    apply: (x) => { const m = / *<Set net="[^"]*">\n *<Features>\n *<Contour>[\s\S]*?\n *<\/Set>\n/.exec(x); return m && x.replace(m[0], ''); },
+  },
+  {
+    key: 'track-net', what: 'a track is put on another net', schema: true,
+    apply: (x) => {
+      const m = /<Set net="([^"]*)">\s*<Features>\s*<Polyline>/.exec(x);
+      const other = m && [...x.matchAll(/<LogicalNet name="([^"]*)"/g)].map((n) => n[1]).find((n) => n !== m[1]);
+      return m && other ? x.replace(m[0], m[0].replace(`net="${m[1]}"`, `net="${other}"`)) : null;
+    },
+  },
+  {
+    key: 'track-moved', what: 'a track starts 1 mm from where it should', schema: true,
+    apply: (x) => { const m = /(<Polyline>\s*<PolyBegin x=")([^"]*)(")/.exec(x); return m && x.replace(m[0], `${m[1]}${num(Number(m[2]) + 1)}${m[3]}`); },
+  },
+  {
+    key: 'part-turned', what: 'a part is turned a quarter turn', schema: true,
+    apply: (x) => {
+      const m = /(<Component [^>]*>\n)( *)(<Xform rotation="([^"]*)"\/>\n *)?(<Location )/.exec(x);
+      return m && x.replace(m[0], `${m[1]}${m[2]}<Xform rotation="${(Number(m[4] || 0) + 90) % 360}"/>\n${m[2]}${m[5]}`);
+    },
+  },
+  {
+    key: 'hole-unplated', what: 'a plated hole is marked non-plated', schema: true,
+    apply: (x) => { const m = /(<Hole name="[^"]*" diameter="[^"]*" platingStatus=")PLATED"/.exec(x); return m && x.replace(m[0], `${m[1]}NONPLATED"`); },
+  },
+  {
+    key: 'pin-dangling', what: 'a net names a part the BOM does not have', schema: false,
+    apply: (x) => { const m = /(<LogicalNet [^>]*>\s*<PinRef componentRef=")[^"]*"/.exec(x); return m && x.replace(m[0], `${m[1]}NOT_A_PART"`); },
+  },
+];
+
+// ── run ─────────────────────────────────────────────────────────────────────────
+
+const exported = [];     // { name, fab, xml, dir, file }
+let refused = 0;
+for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES, ...P22_FIXTURES })) {
+  const design = make();
+  const refs = refdesMap(listComps(design));
+  const fab = fabOf(design, refs);
+  const checklist = exporters.exportChecklist(design, refs, fab);
+  const blocked = exporters.fabBlocked(checklist, 'ipc2581');
+  console.log(`\n\u25b8 ${name}: ${fab.board.parts.length} parts, ${fab.routing.routed}/${fab.routing.connections} connections routed, check ${fab.check.ok ? 'passed' : 'FAILED'}`);
+  if (blocked) {
+    refused += 1;
+    ok(blocked === exporters.fabBlocked(checklist, 'gerber') && (fab.routing.unrouted.length > 0 || !fab.check.ok), `IPC-2581 is refused, with the reason the Gerbers are refused for: ${blocked.slice(0, 90)}${blocked.length > 90 ? '…' : ''}`);
+    // A control for the advisory DFM run: built here although the Studio refuses it, the board with pads too close must be flagged.
+    if (can.pcbc && !fab.check.ok) {
+      const dir = path.join(out, name);
+      fs.mkdirSync(dir);
+      const file = path.join(dir, 'refused.xml');
+      fs.writeFileSync(file, exporters.boardIpc2581(fab, name, REVISION, STAMP).replace(/(layerOrGroupRef="(?:F_Cu|B_Cu)" thickness=")0"/g, `$1${ONE_OZ_MM}"`));
+      const report = json(pcbc('dfm', 'check', '--pdk', 'standard', file));
+      const hits = (report?.rules || []).filter((r) => r.status === 'fail');
+      ok(report?.verdict === 'fail' && hits.some((r) => /clearance/.test(r.id)),
+        `built anyway with 1 oz copper, pcbc dfm (standard) flags it too: ${hits.map((r) => `${r.id}, ${r.finding_count} finding${r.finding_count === 1 ? '' : 's'}, limit ${r.limit?.pdk_value}`).join('; ') || 'nothing'}`);
+    }
+    continue;
+  }
+  const xml = exporters.boardIpc2581(fab, name, REVISION, STAMP);
+  const dir = path.join(out, name);
+  fs.mkdirSync(dir);
+  const file = path.join(dir, exporters.ipc2581Filename(name));
+  fs.writeFileSync(file, xml);
+  ok(exporters.fabBlocked(checklist, 'gerber') === null && xml === exporters.boardIpc2581(fabOf(make(), refs), name, REVISION, STAMP), `the Studio offers the file and builds the same ${xml.length} bytes twice`);
+  if (can.xsd) { const v = xmllint(file); ok(v.ok, `xmllint: valid against ${XSD.file}${v.ok ? '' : `: ${v.text}`}`); }
+  if (can.pcbc) {
+    readByPcbc(file, fab, ok);
+    const made = gerbersByPcbc(file, fab, dir, ok);
+    dfm(name, file);
+    exported.push({ name, fab, xml, dir, file, gerbers: made });
+  } else exported.push({ name, fab, xml, dir, file, gerbers: false });
+}
+
+let py = { passed: 0, total: 0 };
+if (can.gerbers) {
+  py = readGerbers(exported.filter((b) => b.gerbers).map((b) => b.name), true);
+  if (py.crashed) ok(false, 'the Python readers ran to the end');
+}
+
+// Mutations: on the board with a pour and vias, and on the one with turned parts.
+let caught = 0;
+let tried = 0;
+if (can.xsd && can.gerbers) {
+  console.log('\n\u25b8 the file broken on purpose: each fault must be noticed');
+  const mutants = [];
+  for (const base of exported.filter((b) => ['mixedPour', 'turned'].includes(b.name))) {
+    for (const mutation of MUTATIONS) {
+      const xml = mutation.apply(base.xml);
+      if (!xml || xml === base.xml) continue;
+      const name = `${base.name}-${mutation.key}`;
+      const dir = path.join(out, name);
+      fs.mkdirSync(dir);
+      const file = path.join(dir, 'mutant.xml');
+      fs.writeFileSync(file, xml);
+      const fails = [];
+      const say = (cond, label) => { if (!cond) fails.push(label); return !!cond; };
+      const valid = xmllint(file);
+      if (!valid.ok) fails.push(`xmllint: ${valid.text}`);
+      let gerbers = false;
+      if (valid.ok) {
+        readByPcbc(file, base.fab, say);
+        gerbers = gerbersByPcbc(file, base.fab, dir, say);
+      }
+      mutants.push({ name, base: base.name, mutation, valid: valid.ok, fails, gerbers });
+    }
+  }
+  const read = readGerbers(mutants.filter((m) => m.gerbers).map((m) => m.name), false);
+  for (const m of mutants) {
+    const fails = [...m.fails, ...(read.by[m.name] || []).filter((r) => !r.ok).map((r) => r.label)];
+    tried += 1;
+    const good = fails.length > 0 && m.valid === m.mutation.schema;
+    if (good) caught += 1;
+    ok(good, `${m.base}, ${m.mutation.what}: ${m.valid ? 'still valid against the schema; ' : ''}${fails.length ? `noticed by ${fails.length} check${fails.length === 1 ? '' : 's'}, first: ${fails[0].slice(0, 150)}` : 'NOT NOTICED'}`);
+  }
+  ok(MUTATIONS.every((mu) => mutants.some((m) => m.mutation === mu)), `all ${MUTATIONS.length} kinds of fault were tried (${tried} broken files)`);
+}
+
+// ── summary ─────────────────────────────────────────────────────────────────────
+
+if (DFM.length) {
+  console.log('\npcbc dfm check, all boards (advisory)');
+  for (const pdk of PDKS) {
+    for (const label of [...new Set(DFM.map((d) => d.label))]) {
+      const rows = DFM.filter((d) => d.pdk === pdk && d.label === label);
+      const kinds = new Map();
+      for (const r of rows) for (const o of r.open) kinds.set(o, (kinds.get(o) || 0) + 1);
+      console.log(`  ${pdk}, ${label}: ${rows.filter((r) => r.verdict === 'pass').length} of ${rows.length} boards pass; ${rows.reduce((n, r) => n + r.errors, 0)} errors, ${rows.reduce((n, r) => n + r.warnings, 0)} warnings, `
+        + `${rows.reduce((n, r) => n + r.rules_incomplete, 0)} rules not evaluated`);
+      for (const [kind, n] of kinds) console.log(`      on ${n} board${n === 1 ? '' : 's'}: ${kind}`);
+    }
+  }
+}
+
+const missing = [];
+if (!can.xsd) missing.push(`the schema check (${xmllintBin ? xsd.why : 'xmllint is not installed'})`);
+if (!can.pcbc) missing.push(`pcbc info, bom, cpl, assembly, gerber and dfm (${pcbcTool.why})`);
+if (can.pcbc && !python) missing.push('the Gerbers pcbc makes, read back by gerbonara and shapely (no Python with them was found; see the top of this file)');
+if (!(can.xsd && can.gerbers)) missing.push('the mutation check');
+if (missing.length) {
+  console.log('\nNOT CHECKED:');
+  for (const m of missing) console.log(`  - ${m}`);
+}
+
+console.log(`\nP22 IPC-2581: ${exported.length} boards exported, ${refused} refused${tried ? `, ${caught} of ${tried} broken files noticed` : ''}`);
+console.log(`P22 IPC-2581, Studio side${can.xsd ? ', schema' : ''}${can.pcbc ? ', pcbc readers' : ''}: ${total - failed}/${total}`);
+if (can.gerbers) console.log(`P22 IPC-2581, Gerbers from pcbc, independent readers: ${py.passed}/${py.total}`);
+console.log(`P22 IPC-2581${missing.length ? ' (incomplete, see NOT CHECKED)' : ''}: ${total - failed + py.passed}/${total + py.total}`);
+if (keep) console.log(`Files kept in ${out}`); else fs.rmSync(out, { recursive: true, force: true });
+process.exit(failed === 0 && py.passed === py.total ? 0 : 1);

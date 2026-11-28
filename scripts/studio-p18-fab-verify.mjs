@@ -33,11 +33,8 @@ const src = (p) => path.join(ROOT, 'studio', 'app', p);
 const { FIXTURES, P19_FIXTURES, P20_FIXTURES } = await import(src('tests/fab-fixtures.mts'));
 const { listComps, refdesMap } = await import(src('src/canvas/model.ts'));
 const { fabOf } = await import(src('src/canvas/fab.ts'));
-const { boardSize, exportX, exportY } = await import(src('src/canvas/pcb.ts'));
-const { GERBER_NAMES, MASK_EXPANSION, holesOf } = await import(src('src/canvas/gerber.ts'));
-const { silkOf } = await import(src('src/canvas/silk.ts'));
-const { FACETS, meshOf, solidsOf, volumeOf } = await import(src('src/canvas/solid.ts'));
 const exporters = await import(src('src/panels/exporters.ts'));
+const { expectations } = await import('./studio-fab-expected.mjs');
 
 const args = process.argv.slice(2);
 const keep = args.includes('--keep');
@@ -47,50 +44,6 @@ const out = fs.mkdtempSync(path.join(os.tmpdir(), 'zaplabs-fab-'));
 let total = 0;
 let failed = 0;
 const ok = (cond, label) => { total += 1; if (!cond) failed += 1; console.log((cond ? '  ✓ ' : '  ✗ ') + label); return !!cond; };
-
-// What the model says each file must hold, in the export frame.
-function expectations(fab) {
-  const { board, routing } = fab;
-  const at = (x, y) => [exportX(board, x), exportY(board, y)];
-  const layer = (l) => {
-    const pads = board.pads.filter((p) => l === 0 || p.drill > 0);
-    const tracks = routing.tracks.filter((t) => t.layer === l);
-    return {
-      flashes: [
-        ...pads.map((p) => [...at(p.x, p.y), p.shape === 'circle' ? 'C' : 'R', p.w, p.h]),
-        ...routing.vias.map((v) => [...at(v.x, v.y), 'C', v.d, v.d]),
-      ],
-      segments: tracks.reduce((n, t) => n + t.pts.length - 1, 0),
-      length: tracks.reduce((n, t) => n + t.pts.slice(1).reduce((s, p, i) => s + Math.hypot(p.x - t.pts[i].x, p.y - t.pts[i].y), 0), 0),
-      mask: pads.map((p) => [...at(p.x, p.y), p.shape === 'circle' ? 'C' : 'R', p.w + 2 * MASK_EXPANSION, p.h + 2 * MASK_EXPANSION]),
-    };
-  };
-  const silk = silkOf(board);
-  const solids = solidsOf(board);
-  // A pad's net by name; a pad on no net is its own net.
-  const netKey = (p) => (p.net >= 0 ? `net:${p.net}:${board.nets[p.net].name}` : `pad:${p.index}`);
-  return {
-    size: boardSize(board),
-    pads: board.pads.map((p) => [...at(p.x, p.y), netKey(p), p.drill > 0]),
-    clearance: Object.fromEntries(board.pads.map((p) => [netKey(p), p.net >= 0 ? routing.rules.nets[p.net].clearance : routing.rules.clearance])),
-    defaultClearance: routing.rules.clearance,
-    minTrace: routing.rules.minTrace,
-    pour: Object.fromEntries((routing.pours || []).map((p) => [p.layer === 0 ? 'top' : 'bottom', {
-      net: netKey({ net: p.net }), name: board.nets[p.net].name, rects: p.rects.length, area: p.area, thermalGap: p.thermalGap, relieved: p.relieved,
-    }])),
-    edge: routing.rules.edge,
-    overlaps: board.overlaps.length,
-    names: GERBER_NAMES,
-    top: layer(0),
-    bottom: layer(1),
-    silk: { segments: silk.lines.length, dots: silk.dots.map((d) => [...at(d.x, d.y), 'C', d.d, d.d]) },
-    plated: holesOf(board, routing, true).map((h) => [...at(h.x, h.y), 'C', h.d, h.d]),
-    nonPlated: holesOf(board, routing, false).map((h) => [...at(h.x, h.y), 'C', h.d, h.d]),
-    parts: board.parts.map((p) => ({ ref: p.ref, x: exportX(board, p.x), y: exportY(board, p.y), rot: p.rot, mount: p.fp.mount === 'smd' ? 'SMD' : 'THT', pkg: p.fp.id })),
-    solids: solids.map((s) => ({ name: s.name, kind: s.kind, exact: volumeOf(s), faceted: volumeOf(s, FACETS), triangles: meshOf(s).length, holes: s.kind === 'plate' ? s.holes.length : 0 })),
-    step: typeof exporters.boardStep === 'function',
-  };
-}
 
 const boards = [];
 for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES })) {
