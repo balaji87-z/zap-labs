@@ -136,6 +136,8 @@ type. Pad 1 is square on through-hole parts.
 | Potentiometer | `THT` or empty | trimmer, 3 pins at 2.54 mm | 1.44 | 0.8 |
 | | `Panel` | 16 mm pot, 3 pins at 5.0 mm | 3.0 | 1.2 |
 | Supply | any | 1×2 pin header, 2.54 mm | 1.7 | 1.0 |
+| An IC | a package name, see [IC packages](#ic-packages) | DIP, SOIC, SOT-23, TO-220, TO-92 | | |
+| A dev board | a board name, see [Dev boards](#dev-boards) | Arduino Uno R3, Arduino Nano, ESP32-DevKitC V4 | 1.6 or 1.7 | 1.0 |
 | Anything else | any | **generic** 1×N pin header, 2.54 mm | 1.7 | 1.0 |
 
 All dimensions are millimetres. The chip patterns are the IPC-7351 nominal
@@ -146,24 +148,208 @@ with IPC-SM-782 body sizes); the through-hole patterns are that library's
 `LED_D3.0mm`, `C_Disc_D5.0mm_W2.5mm_P2.50mm` (drawn here at 2.54 mm),
 `CP_Radial_D10.0mm_P5.00mm`, `SW_PUSH_6mm`, `Potentiometer_Bourns_3296W`,
 `Potentiometer_Alps_RK163` and `PinHeader_1xNN_P2.54mm`. The numbers are in
-`studio/app/src/canvas/footprints.ts`. Chip pads are plain rectangles; KiCad
-rounds their corners.
+`studio/app/src/canvas/footprints.ts`.
 
 Pin to pad: on a diode or LED pad 1 is the cathode. On the tactile switch, pins
 1 and 3 are one terminal and pins 2 and 4 the other, as the schematic symbol
 draws them.
 
+### IC packages
+
+Type the package into the part's Footprint field. Patterns are the KiCad
+footprint library's, drawn as that library draws them: seen from above, pad 1
+at the top left, numbers running down the left side and back up the right.
+That is also rotation 0 in the pick & place file.
+
+| Footprint field | Library file | Pads | Drill |
+| --- | --- | --- | --- |
+| `DIP-4`, `-6`, `-8`, `-10`, `-12`, `-14`, `-16`, `-18`, `-20`, `-22`, `-24`, `-28` | `DIP-NN_W7.62mm`: rows 7.62 mm apart (300 mil), 2.54 mm pitch | 1.6 round, pad 1 square | 0.8 |
+| `DIP-24 wide`, `DIP-28 wide`, `DIP-32`, `DIP-40`, `DIP-48` | `DIP-NN_W15.24mm`: rows 15.24 mm apart (600 mil) | 1.6 round, pad 1 square | 0.8 |
+| `SOIC-8`, `SOIC-14`, `SOIC-16` | `SOIC-NN_3.9x…mm_P1.27mm`: narrow 3.9 mm body, 1.27 mm pitch | 1.95 × 0.6 at ±2.475, 0.67 apart | – |
+| `SOT-23` | `SOT-23`: pads 1 and 2 on the left, 3 on the right | 1.475 × 0.6 at ±0.9375 | – |
+| `SOT-23-5`, `SOT-23-6` | `SOT-23-5`, `SOT-23-6`: 0.95 mm pitch | 1.325 × 0.6 at ±1.1375, 0.35 apart | – |
+| `TO-220` | `TO-220-3_Vertical`: 3 leads at 2.54 mm, upright | 1.905 round, pad 1 1.905 × 2.0 | 1.1 |
+| `TO-92` | `TO-92_Inline_Wide`: 3 leads **spread to 2.54 mm**, in a line | 1.5 round, pad 1 square | 0.8 |
+
+- Other spellings that mean the same are read: `DIP8`, `PDIP-8`,
+  `DIP-28_W15.24mm`, `DIP-24-600mil`, `SO-8`, `SOT23-5`, `TO-220-3`, and the
+  library's full names. A name that means another package is not: `SOIC-16W`,
+  `SOP-8`, `TSSOP-14`, `TO-220-5` get a generic header.
+- Up to 28 pins a DIP is the 300 mil one unless the field says `wide`,
+  `600mil` or `W15.24mm`. Above 28 pins only the 600 mil pattern exists here.
+  DIP-24 and DIP-28 parts are sold in both widths: check the datasheet.
+- `TO-92` is the pattern with the leads bent out to 2.54 mm. The straight
+  1.27 mm pattern is not offered: its pads are 0.22 mm apart with a 0.15 mm
+  ring.
+- For TO-220 the part's centre (and its pick & place position) is the centre
+  of the body, 0.95 mm behind the row of leads.
+
+**Pins go to pads by number, and only by number.** A pin named `1`, `Pin1` or
+`pin 1` lands on pad 1. The Studio has no pinout for any IC, and the same
+package carries different pinouts (a 2N3904 and a BC547 are both TO-92 and are
+not wired alike), so a pin called `VCC` or `OUT` is never placed by guessing.
+If any wired pin of the part has a name instead of a number, the whole part
+keeps the generic header and the reason names the pins. Number the pins from
+the datasheet's package drawing to get the real pattern. Pins that are not
+wired are simply unconnected pads, and a part whose Footprint field names a
+package or a board is placed even before any of its pins is wired.
+
+### Dev boards
+
+A board pattern is the rows of holes the board's headers go into. Name the
+exact board in the Footprint field.
+
+| Footprint field | Matches | Pattern |
+| --- | --- | --- |
+| `Arduino_UNO_R3_Shield` (also `Arduino_UNO_R3`, `Uno R3`, `Uno shield`), or Part number `A000066` | Arduino Uno R3 and boards with its header layout | The four shield headers, 32 pins, **seen from above a shield sitting on the Uno**: USB end to the left, digital pins along the top, power and analog along the bottom, the two rows 48.26 mm apart. The digital header beside AREF is 4.064 mm (0.160 in) from the D0 to D7 header, off the 2.54 mm grid of the others. |
+| `Arduino_Nano` | Arduino Nano (the classic ATmega328 board) | 2×15 pins, rows 15.24 mm apart, the Nano plugged in from above, component side up. Pad 1 is D1/TX at the top left, so the USB socket is at the bottom. |
+| `ESP32-DevKitC-V4` (also `ESP32-DevKitC`, `DevKitC V4`) | **Espressif ESP32-DevKitC V4 only** | 2×19 pins, rows 25.4 mm apart, the board plugged in from above. Pad 1 is 3V3 at the top left, at the antenna end. |
+
+Pads are 1.6 mm (Arduino) or 1.7 mm (DevKitC) round with a 1.0 mm drill, pad 1
+square.
+
+**ESP32 boards.** The pattern fits Espressif's own ESP32-DevKitC V4 (38 pins).
+It does not fit other ESP32 boards: the 30-pin "DevKit V1" boards, NodeMCU-32S,
+the ESP32-S3 and -C3 DevKits and most unbranded boards have other pin counts,
+row spacings or pin orders. The part called "ESP32 Dev Board" in the Studio's
+library is listed as an ESP32-DEVKIT-V1, which is one of those, so it keeps a
+generic header unless you set the Footprint field yourself. Measure the board
+in hand before you do.
+
+**The Uno pattern is a shield's view.** KiCad's `Module:Arduino_UNO_R3` holds
+the same holes seen from the Uno's underside (it is meant for a board the Uno
+is plugged onto face down). The Studio's pattern is that file mirrored top to
+bottom, which is why its id says `_Shield`; it agrees with Arduino's pinout
+diagram and with SparkFun's shield footprint. The Uno's four mounting holes are
+not drilled.
+
+**Pin names.** A pin reaches a pad by the name the vendor prints for it:
+
+| Board | Names |
+| --- | --- |
+| Uno R3 | `D0`–`D13` (`RX`, `TX` for D0, D1), `A0`–`A5` (also `D14`–`D19`), `5V`, `3V3`, `VIN`, `GND`, `AREF`, `IOREF`, `RESET`, `SDA`, `SCL`, `NC`. `SDA` and `SCL` are the two pins beside AREF; on the board they are the same nets as A4 and A5. |
+| Nano | `D0`–`D13`, `A0`–`A7`, `5V`, `3V3`, `VIN`, `GND`, `AREF`, `RESET` |
+| ESP32-DevKitC V4 | `GPIO0`–`GPIO39` as the board has them (also `IO4`), `3V3`, `5V`, `GND`, `EN`, `VP`, `VN`, `TX`, `RX`, `CMD`, `CLK` |
+
+- `GND` lands on the first ground pin of the board. The board joins its ground
+  pins itself; the others stay unconnected pads unless a pin is named `GND2` or
+  `GND3` (`RESET2` for the Nano's second reset pin).
+- A name the board does not print keeps the whole part on the generic header,
+  with the reason: `VCC` (which rail?), a bare number such as `13`, and on the
+  DevKitC `SDA`/`SCL` (chosen in software there) and `D0`–`D3` (the board
+  prints those on its flash pins, GPIO7 to GPIO10). The "ESP32 sensor node"
+  template uses `SDA` and `VCC`, so it stays generic until those pins are
+  renamed.
+- A board pattern has no body: nothing is drawn or exported for it in 3D, and
+  the board between its header rows is free. Only a part placed on a header
+  row is reported as overlapping. The Studio does not know how high a plugged-in
+  Nano or DevKitC sits: check the height of anything placed under one.
+- On the PCB tab, drag a board pattern by one of its pads.
+
+### Pad shapes
+
+Pads are rectangles and circles only; the copper check, the Gerber apertures
+and the independent Gerber reader are exact for those two.
+
+- A KiCad rounded rectangle (chip pads, SOIC, SOT-23, pad 1 of a DIP) becomes
+  the plain rectangle of the same width and height. Its sides, which are what
+  face the next pad, do not move; only the corners are square.
+- A KiCad oval (TO-220 leads 2 and 3) becomes the circle of its smaller
+  extent, which lies inside the oval: 1.905 × 2.0 becomes 1.905 round.
+- No pad is wider or taller than the library's.
+- The ESP32-DevKitC is the one pattern that does not use its source's pads.
+  Espressif's file has 2.0 × 1.2 mm ovals with a 0.8 mm drill; the Studio keeps
+  Espressif's positions and uses the 1.7 mm, 1.0 mm drill pad of the 2.54 mm
+  pin-header pattern, because header pins or a socket strip are what is
+  soldered there.
+
+### How the patterns were checked
+
+```
+node scripts/studio-p19-footprints-verify.mjs      # needs the network; --verbose lists every pad
+```
+
+The script downloads the library files, reads pad number, position, size,
+shape and drill out of them with its own parser, and compares every pad of
+every IC and board pattern with the Studio's definition. Nothing it downloads
+is stored in this repository, and `npm test` does not run it. Result on
+27 November 2026: **798 of 798 checks passed.**
+
+| Source | What was compared | Result |
+| --- | --- | --- |
+| KiCad footprint library, 25 files | Every pad of the 17 DIP, 3 SOIC, 3 SOT-23, TO-220 and TO-92 patterns: number, position to 0.000001 mm, shape, size, drill. Body outline against the library's fabrication layer. Smallest gap between two pads | all agree; smallest gaps 0.35 mm (SOT-23-5/6), 0.635 mm (TO-220), 0.67 mm (SOIC) |
+| KiCad `Module:Arduino_UNO_R3` | 32 pads, mirrored top to bottom, to 0.005 mm (the file rounds the offset header to 0.01 mm). Unmirrored, 18 pads are on the wrong side | agree |
+| SparkFun `UNO_R3_SHIELD` (Eagle) | The 32 Uno pads matched by pin name to a footprint drawn for a shield, turned but never mirrored, to 0.000001 mm | agree, including the 4.064 mm offset |
+| KiCad `Module:Arduino_Nano` | 30 pads | agree |
+| Espressif `ESP32-DevKitC` footprint, KiCad `PinHeader_1x19` | 38 positions to 0.005 mm (Espressif's file has two pads 0.004 mm off the grid); pad and drill against the pin-header pattern | agree |
+| Espressif's ESP32-DevKitC V4 dimension drawing (DXF) | Row spacing 25.40 mm and pitch 2.54 mm are dimensions on the drawing | agree |
+| KiCad symbols `Arduino_UNO_R3`, `Arduino_Nano_v3.x`; Espressif's `ESP32-DevKitC` symbol; the J2 and J3 tables of Espressif's V4 user guide | Every pad's name: 32, 30, 38 and 38 pads | agree |
+
+Also done:
+
+- Arduino's pinout diagrams for the Uno Rev3 and the Nano and Espressif's
+  pin-layout diagram for the DevKitC V4 were read by eye to confirm which way
+  up each pattern is. Only the Uno's handedness is checked by the script.
+- The four test boards that use the new patterns (`soicTimer`, `dipTimer`,
+  `unoShield`, `carrier` in `studio/app/tests/fab-fixtures.mts`) route
+  completely and pass the clearance check, in the unit tests and in the
+  browser. Their exported files were also put through the independent readers
+  of `scripts/studio-p18-fab-verify.mjs` once, by hand: 140 of 140 reader
+  checks and 8 of 8 zip checks passed; smallest gap between nets 0.227 mm
+  (rule 0.2 mm). Those four are not in that script's standing list.
+- 600 random boards mixing these patterns with chip parts (10,204
+  connections): 93.5 % of connections routed, no fault in any routed track or
+  via, no auto-placed board failing the check.
+
+What the router does with them:
+
+- SOIC at 1.27 mm pitch routes on the 0.25 mm grid. With each pad led to a
+  header pin 8 to 16 mm away, SOIC-8, -14, -16 and the three-lead SOT-23 got
+  every pad out at all four quarter turns (192 of 192 boards).
+- SOT-23-5 and SOT-23-6 do not always. The router reaches a pad from the four
+  grid points around its centre, and it never rips up a track: a neighbour's
+  track laid first can take all four points of a middle pad (pad 2 or 5), and
+  that connection is then reported as unrouted. In the same test 60 of 96
+  boards routed completely; the other 36 (SOT-23-5 at 270°, SOT-23-6 at 90°
+  and 270°) left one or two middle pads unrouted. Turning the part a quarter
+  usually fixes it. Nothing wrong is ever drawn: the clearance check passed on
+  all 288 boards.
+- A whole bus between two large parts can be left partly unrouted for the
+  usual reason (no rip-up): for example 24 of 28 connections between a DIP-28
+  and a wide DIP-28 placed side by side.
+
+Not verified:
+
+- Body heights (DIP 3.8, SOIC 1.75, SOT-23 1.1, SOT-23-5/6 1.45, TO-220 19,
+  TO-92 7 mm) are typical seated heights, not taken from any file. They only
+  shape the 3D envelopes.
+- No real IC, Uno, Nano or DevKitC has been put into a board made from these
+  patterns.
+- Uno clones and the Uno R4 are assumed to keep the R3 header positions; only
+  the R3 was checked. Boards older than the R3 have no SCL, SDA, IOREF and NC
+  sockets, so pins fitted in those four holes have nowhere to go.
+
 ### Generic headers
 
-A module (Arduino Uno, ESP32 dev board), a sensor, an IC, or any part whose
-Footprint field names a package that is not in the table gets a **single row of
-pins at 2.54 mm**, one pin per pin of the part: the pins the symbol declares,
-then the others the nets use, in natural order.
+A part still gets a **single row of pins at 2.54 mm**, one pin per pin of the
+part (the pins the symbol declares, then the others the nets use, in natural
+order), when:
 
-**The real part will not drop into these holes.** Dev-board header positions
-differ by vendor and the Studio does not guess them. Wire the part to the
-header, or fit a socket and jumper leads. The checklist, the README in the zip
-and the `Note` column of the pick & place file all name these parts.
+- its Footprint field is empty or names something not in the tables above (a
+  sensor, a display, a module such as the DHT22 or an OLED);
+- it is a dev board and the Footprint field does not name one of the three
+  boards. The part's name alone ("Arduino Uno", "ESP32 Dev Board") picks
+  nothing, because boards of one name differ by vendor;
+- it names an IC package but has a pin with a name instead of a number;
+- it names a board but has a pin the board does not print.
+
+Each such part carries the reason on the board model (`BoardPart.reason`), for
+example “pin “VCC” is not on the headers of the Arduino Uno R3: use D0 to D13,
+…”. The Export checklist names the part and does not show that reason yet.
+
+**The real part will not drop into these holes.** Wire the part to the header,
+or fit a socket and jumper leads. The checklist, the README in the zip and the
+`Note` column of the pick & place file all name these parts.
 
 ## The autorouter
 
