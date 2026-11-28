@@ -52,7 +52,8 @@ Open a board, choose the **Probe** tab in the panels dock, then:
 
 - **Connect USB probe** (Chrome or Edge): pick the probe's serial port. Close
   the Arduino IDE's Serial Monitor first; a port can only be open once.
-- **Use relay** (Firefox, Safari): see below.
+- **Use relay** (a browser without serial ports: Firefox, and Safari when the
+  Studio is served over http): see "The relay" below.
 - **Simulated probe**: no hardware. It reads back the solver's own voltages
   with ADC noise, and lets you break a lead to see a divergence.
 
@@ -264,11 +265,106 @@ command from the page (a hello request, or a `$ZPC` line whose checksum
 holds). Anything else a page sends is dropped and logged. With `--stdin` it
 has no port to write to, so a fast capture cannot be asked for.
 
-The browser must be allowed to reach it:
+### Which browsers reach the relay
 
-- The studio host's Content-Security-Policy allows `ws://127.0.0.1:8787`
-  (`server/index.js`). A reverse proxy that sets its own policy must allow it too.
-- Chromium browsers ask the user before a site may connect to this machine.
+Checked 2026-11-28 (P13-12). Three things each have to allow the connection:
+the site's Content-Security-Policy, the browser's rule about an https page
+opening an unencrypted connection, and, in Chromium and Firefox, the user's
+permission for a public site to reach this computer.
+
+| Engine, version, and what ran it | http page | https page | https page at a public address (the hosted Studio) |
+|---|---|---|---|
+| Chromium 151.0.7922.34 and 159.0.8154.6. Playwright's headless builds, macOS arm64 | connects | connects | Asks the user first. Unanswered or refused: blocked. Allowed: connects |
+| Firefox 153.0 and 159.0. Playwright's patched builds, Linux arm64 | connects | connects | 159: the connection waits behind a prompt that nothing could answer. 153: connects without asking; with `network.lna.*` switched on, as 159 |
+| Firefox 161.0. Mozilla's release build, Linux arm64, driven by geckodriver 0.37.1 | connects | connects | Waits behind the prompt. Permission set to allow: connects. Set to block: refused at once |
+| WebKit 26.5 and 27.2. Playwright's builds (the WPE port), Linux arm64 | connects | **refused** as insecure content | not run separately: WebKit has no check of its own for this, and the https refusal comes first |
+| Safari, any version | not tried | not tried | not tried |
+| Firefox on macOS or Windows | not tried | not tried | not tried |
+
+What the cells mean, and what they do not:
+
+- The pages were served from `127.0.0.1` by a local server with the
+  Content-Security-Policy that `server/index.js` sends for the studio host.
+  The https page used a certificate made for the run and accepted by a flag.
+  "At a public address" is the same page with the browser told that its
+  server is public (Chromium `--ip-address-space-overrides`, Firefox
+  `network.lna.address_space.public.override`): that is what decides whether
+  it asks. No browser loaded the hosted Studio itself; the host was
+  answering 530 that day.
+- Every cell is a bare `new WebSocket('ws://127.0.0.1:8787')` from a blank
+  page against the real relay. The Studio's own Probe tab was then run by
+  `scripts/studio-p13-relay-browsers-verify.js`: in Chromium 151 all of it
+  (25 checks, on macOS and on Linux); in Firefox 153 the http page, the https
+  page, the page with no relay in its policy, and the note shown while Firefox
+  waits (16 checks); in WebKit not at all. What the Probe tab says in WebKit is
+  tested only against a stand-in socket that fails the way WebKit's was seen
+  to (`studio/app/tests/probelink.test.mts`).
+- Firefox and WebKit ran on Linux in a throwaway virtual machine, because
+  Playwright's macOS builds of them need a desktop session and the machine
+  this was done on had none. That machine was removed before the WebKit run of
+  the script, and before one Firefox question was settled: with its prompt
+  unanswered, the attempt ended by itself within a second of the note, and it
+  is not known whether Firefox gave up or let it through.
+- Playwright's WebKit is not Safari. On Linux it is the WPE port: the same
+  engine rule about insecure content, a different network stack from Safari's.
+  WebKit printed: "The page at https://… requested insecure content from
+  ws://127.0.0.1:8787/. This content was blocked and must be served over
+  HTTPS." It refused `ws://localhost:8787` and `ws://[::1]:8787` the same way.
+- `safaridriver` needs "Allow Remote Automation" switched on in Safari, which
+  was left alone, so Safari itself was not driven. To try it by hand:
+  1. `node studio/probe/relay.js --stdin` in a terminal, and leave it running.
+     No board is needed.
+  2. In Safari open a board on the hosted Studio (https), Probe tab, **Use
+     relay**. Write down the sentence that appears under the buttons, and
+     whether the terminal printed `page connected`.
+  3. The same with the Studio served from this computer over http.
+  4. Note the version from Safari → About Safari. Expected from WebKit: step
+     2 is refused, step 3 connects ("Connected. Waiting for the probe…").
+
+What the Probe tab says in each case:
+
+| The browser | The Probe tab |
+|---|---|
+| finds nothing listening, or its prompt was dismissed | "No relay answered at ws://127.0.0.1:8787. Start it with: node studio/probe/relay.js. If it is running, the browser is blocking the connection: …" |
+| will not let an https page open `ws://` (WebKit) | "This browser does not let an https page connect to a program on this computer, … Use Chrome or Edge with Connect USB probe, use the relay from Firefox, or open the Studio locally over http." |
+| is stopped by the site's policy | "The browser blocked the connection to ws://127.0.0.1:8787: this site's Content-Security-Policy does not allow that address, …" |
+| has been told to block this site | "This browser has been told not to let this site connect to programs on this computer. Allow it in the site's permissions …" |
+| is waiting for an answer to its prompt | "Connecting…", and after four seconds: "Still waiting for the browser. If it is asking whether this site may connect to apps or devices on this computer, allow it. Cancel stops waiting." |
+
+In the second and third cases the browser reports an error and never a close
+(Chromium under a policy, WebKit for insecure content), or throws (Firefox and
+WebKit under a policy). Before P13-12 the tab waited for the close and stayed
+on "Connecting…".
+
+Not done, and why:
+
+- WebKit from an https page cannot be made to work by changing the address:
+  `localhost` is refused like `127.0.0.1`. It would take `wss://` with a
+  certificate the browser trusts for a name that points at this computer.
+  The relay has no TLS and none was added. The address and the policy are
+  unchanged.
+- The relay still binds to 127.0.0.1 only and still checks the page's origin.
+
+### The site's policy
+
+The page may connect only if the Content-Security-Policy that reaches the
+browser lists `ws://127.0.0.1:8787` under `connect-src`.
+
+- Behind the Cloudflare tunnel (`start.sh`) the platform's own header is the
+  only one. `server/index.js` adds the relay for the studio host and for no
+  other. Not observed on the live host.
+- Behind Caddy (`deploy/Caddyfile`) the proxy's header **replaces** the
+  platform's: measured with Caddy 2.11.9 in front of a stand-in sending the
+  platform's two policies, one header reached the client, Caddy's, for every
+  host. That policy had no relay in it, so the relay was blocked there. The
+  Caddyfile now adds the one source for the studio host only (`STUDIO_HOST`,
+  default `studio.zaplabs.me`; `ZAPLABS_DOMAIN` has to list that host for
+  Caddy to serve it). Checked with the same Caddy and `curl`: the studio host
+  gets the source, four other host names do not. This takes effect when the
+  front is redeployed. The production proxy and the Docker Compose file were
+  not run.
+- `studio/probe/csp.test.js` fails if the page, the relay, the platform and
+  the Caddyfile stop agreeing on the address.
 
 ## Protocol (ZP1)
 
@@ -381,6 +477,7 @@ Computed or simulated so far, and unconfirmed until a probe is on the bench:
 ```sh
 npm test                                              # protocol, decoder, compare, controller, relay, self-test, measuring parts, fast capture, part library
 npm run studio:build && node scripts/studio-p13-probe-bridge-verify.js   # the panel in a real browser
+node scripts/studio-p13-relay-browsers-verify.js                          # the relay from Chromium, Firefox and WebKit, http and https page; a browser that is not installed is reported as not run
 node scripts/studio-p13-characterise-verify.js                           # Measure parts, fast capture, the part library and Settings in a real browser
 ```
 

@@ -178,9 +178,13 @@ In each browser: Probe tab → **Use relay**. Note whether it connects, and any
 prompt or console error if it does not. With the capacitor circuit of step 5
 still built, make one fast capture through the relay: the request goes from
 the page through the relay to the port, which nothing but a pseudo-terminal
-has carried so far. On the hosted Studio the reverse proxy
-must allow `ws://127.0.0.1:8787` in its Content-Security-Policy
-(`deploy/Caddyfile` does not yet).
+has carried so far. What to expect, and what has and has not been tried
+without a board, is in `README.md` under "Which browsers reach the relay":
+Firefox should ask once and connect; Safari should connect from a Studio
+served over http and be refused from the hosted (https) one, with the Probe
+tab saying so. Safari itself has never been tried. On the hosted Studio a
+Caddy front allows the relay only once the current `deploy/Caddyfile` is
+deployed.
 
 ## What to write down
 
