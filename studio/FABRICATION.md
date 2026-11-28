@@ -43,7 +43,10 @@ are drawn as seen from the top (not mirrored).
 Gerber details: RS-274X with X2 file attributes (`TF.FileFunction`,
 `TF.FilePolarity`, `TF.SameCoordinates`), format 4.6, absolute coordinates,
 standard circle and rectangle apertures only, straight strokes only, no arcs,
-no aperture macros. A ground pour is the only thing drawn as regions
+no aperture macros. A pad with rounded corners (the fine-pitch packages have
+them) is flashed as the two rectangles and four circles that together are
+exactly its shape: six flashes on the copper layer and six on the mask, not
+one. A ground pour is the only thing drawn as regions
 (`G36`/`G37`, one closed rectangle each); a board without one has none. Vias are covered by soldermask. Drill files are
 Excellon with explicit decimal points; plating is stated by the X2 file
 function, by each tool's `TA.AperFunction` and by a `;TYPE=` comment, because
@@ -91,7 +94,7 @@ the Gerber package, and describes the same copper shape for shape.
 
 | In the file | Holds |
 | --- | --- |
-| `Content` | The step, the seven layers and the BOM it refers to; a dictionary of the circles and rectangles the pads, vias, mask openings and pin-1 dots use |
+| `Content` | The step, the seven layers and the BOM it refers to; a dictionary of the circles, rectangles and rounded rectangles (`RectRound`) the pads, vias, mask openings and pin-1 dots use |
 | `LogisticHeader`, `HistoryRecord` | Who sent it (see neutral values below); the time of the download, the project's name and revision, and "ZapLabs Studio" as the software, certification status `SELFTEST` |
 | `Bom` | One item per group of parts with the same type, name, value, package, part number and manufacturer; each part's designator, package and `populate="true"`; the value, the package and "generic pin header" where that applies |
 | `Avl` | The part number and manufacturer of each BOM item that has a part number in the design. Left out when no part has one |
@@ -247,7 +250,9 @@ type. Pad 1 is square on through-hole parts.
 | | `Panel` | 16 mm pot, 3 pins at 5.0 mm | 3.0 | 1.2 |
 | Supply | any | 1×2 pin header, 2.54 mm | 1.7 | 1.0 |
 | An IC | a package name, see [IC packages](#ic-packages) | DIP, SOIC, SOT-23, TO-220, TO-92 | | |
-| A dev board | a board name, see [Dev boards](#dev-boards) | Arduino Uno R3, Arduino Nano, ESP32-DevKitC V4 | 1.6 or 1.7 | 1.0 |
+| | a library file name, see [Fine-pitch packages](#fine-pitch-packages) | TQFP, LQFP, QFN, TSSOP, SSOP, MSOP | 0.2 to 0.55 wide | – |
+| A dev board | a board name, see [Dev boards](#dev-boards) | Arduino Uno R3, Arduino Nano, ESP32-DevKitC V4, the 30-pin DOIT ESP32 DEVKIT V1 | 1.6 or 1.7 | 1.0 |
+| A breakout board | a board name, see [Breakout boards](#breakout-boards) | Adafruit BMP280, Adafruit 1.3 inch SSD1306 OLED, EastRising 0.91 inch OLED | 1.7 | 1.0 |
 | DHT11, DHT22, buzzer | a part name, see [Sensors and the buzzer](#sensors-and-the-buzzer) | 4 pins in a row at 2.54 mm; 2 pins 7.6 mm apart | 1.5; 2.0 | 0.8; 1.0 |
 | Anything else | any | **generic** 1×N pin header, 2.54 mm | 1.7 | 1.0 |
 
@@ -285,7 +290,7 @@ That is also rotation 0 in the pick & place file.
 - Other spellings that mean the same are read: `DIP8`, `PDIP-8`,
   `DIP-28_W15.24mm`, `DIP-24-600mil`, `SO-8`, `SOT23-5`, `TO-220-3`, and the
   library's full names. A name that means another package is not: `SOIC-16W`,
-  `SOP-8`, `TSSOP-14`, `TO-220-5` get a generic header.
+  `SOP-8`, `SOT-223`, `TO-220-5` get a generic header.
 - Up to 28 pins a DIP is the 300 mil one unless the field says `wide`,
   `600mil` or `W15.24mm`. Above 28 pins only the 600 mil pattern exists here.
   DIP-24 and DIP-28 parts are sold in both widths: check the datasheet.
@@ -305,6 +310,143 @@ the datasheet's package drawing to get the real pattern. Pins that are not
 wired are simply unconnected pads, and a part whose Footprint field names a
 package or a board is placed even before any of its pins is wired.
 
+### Fine-pitch packages
+
+Quad flat packs, QFNs and the small-outline packages finer than 1.27 mm.
+Each pattern is **one file of the KiCad footprint library**
+(`Package_QFP.pretty`, `Package_DFN_QFN.pretty`, `Package_SO.pretty`), found
+by that file's name and drawn as the library draws it: seen from above, pad 1
+at the top of the left side, numbers running counter-clockwise. Pins go to
+pads by number only, as for every IC.
+
+| Family | Files | Pin counts | Pitch (mm) | Pads (mm) |
+| --- | --- | --- | --- | --- |
+| `TQFP`, `LQFP` | 15 | 32, 44, 48, 64, 100 | 0.8, 0.5; one file at 0.4 | 1.475 to 1.6 long, 0.55 to 0.2 wide |
+| `QFN` with one exposed pad | 72 | 16, 20, 24, 28, 32, 40, 44, 48, 56 | 0.8, 0.65, 0.5, 0.4 | 0.6 to 1.1 long, 0.35 to 0.2 wide, and the exposed pad |
+| `TSSOP` | 14 | 8, 14, 16, 20, 24, 28 | 0.65, 0.5 | 1.1 to 1.55 long, 0.4 or 0.3 wide |
+| `SSOP` | 9 | 16, 20, 24, 28 | 0.65, 0.635 | 1.0 to 1.9 long, 0.4 wide |
+| `MSOP` | 1 | 8 | 0.65 | 1.625 × 0.4 |
+
+That is 111 files: 7 at 0.8 mm pitch, 34 at 0.65 or 0.635 mm, 57 at 0.5 mm
+and 13 at 0.4 mm. The list, with each file's numbers, is `FINE_ROWS` in
+`studio/app/src/canvas/footprints.ts`. The file names KiCad's own symbols give
+seven common parts (checked by the script below):
+
+| Part | Footprint field |
+| --- | --- |
+| ATmega328P in TQFP (-AU) | `TQFP-32_7x7mm_P0.8mm` |
+| ATmega328P in QFN (-MU) | `QFN-32-1EP_5x5mm_P0.5mm_EP3.1x3.1mm` |
+| ATmega32U4 in QFN (-MU) | `QFN-44-1EP_7x7mm_P0.5mm_EP5.2x5.2mm` |
+| STM32F103C8T6 | `LQFP-48_7x7mm_P0.5mm` (or `LQFP48`) |
+| RP2040 | `QFN-56-1EP_7x7mm_P0.4mm_EP3.2x3.2mm` |
+| FT232RL | `SSOP-28_5.3x10.2mm_P0.65mm` |
+| CP2102N, 24 pins | `QFN-24-1EP_4x4mm_P0.5mm_EP2.6x2.6mm` |
+
+A part number's suffix decides the package, and a QFN's exposed pad differs
+from part to part: take the name from the data sheet of the part in hand.
+
+**Names.** The library's file name always works, in any case. A shorter name
+is taken **only when exactly one file of the library fits it**:
+
+- `LQFP48`, `TQFP-44`, `LQFP-100`, `MSOP-8`: the library has one such file.
+- A body size, a pitch or an exposed pad narrows a name down:
+  `TQFP-32 7x7`, `TQFP-32 P0.8`, `TSSOP-14 0.65mm`, `QFN-40 6x6`,
+  `QFN-32 5x5 EP3.1`.
+- A name that fits several files is **not resolved**. The part keeps the
+  generic header and the reason lists what the name could mean: `TQFP-32` is
+  5 × 5 mm at 0.5 mm pitch or 7 × 7 mm at 0.8 mm; `QFN-32` is 4 × 4, 5 × 5 or
+  7 × 7 mm with exposed pads of several sizes; `QFN-32 5x5` still leaves six
+  exposed pads from 3.1 to 3.7 mm. The Studio does not pick one.
+- `TSSOP-14` and `TSSOP-16` are also not resolved, although the Studio has one
+  file of each: the library has a second at 0.4 mm pitch, which is left out
+  (below). `TSSOP-14 0.65mm` or the full name says which.
+
+**Left out, by name.** 28 files of these families and pin counts are in the
+library and not in the Studio; naming one gives the generic header and the
+reason:
+
+- 10 whose pads are 0.15 mm apart, under the 0.2 mm the Studio keeps between
+  copper: `LQFP-64` and `TQFP-64` 7 × 7 mm at 0.4 mm pitch, `MSOP-10`,
+  `SSOP-16_5.3x6.2mm`, the four TSSOPs at 0.4 mm pitch, and one QFN-28 and one
+  QFN-40 at 0.4 mm pitch with 0.25 mm pads.
+- 18 QFNs that are not a ring of identical pads round a square body with one
+  exposed pad: rectangular bodies (3 × 4, 4 × 5 mm and so on), files whose
+  corner pads are cut at an angle, one with pulled-back pads, one with
+  fourteen pads on two sides and ten on the other two (the ESP32's own
+  QFN-48, at 0.35 mm pitch), and `QFN-28_4x4mm_P0.5mm`, which has no exposed
+  pad.
+
+Not offered at all: the library's `_ThermalVias` variants (the same lands with
+vias drilled in the exposed pad), TQFP, LQFP, TSSOP and MSOP **with** an
+exposed pad, QFN-64 and larger, DFN, other pin counts, BGA.
+
+**The exposed pad** is the pad after the last pin, as in the library: pad 33
+of a QFN-32, pad 57 of the RP2040. Wire a pin named by that number, or `EP`
+(`EPAD`, `Exposed pad`, `Thermal pad`), to the net it belongs on, which for
+most parts is ground: the data sheet says. The name is the package's, not one
+chip's, so it is the one pin name of an IC the Studio reads.
+
+- Not wired, it is still copper under the chip, on no net.
+- It lies inside the ring of pins, so the router can reach it in two ways
+  only: **from a pin of the ring on the same net**, by a short track inwards
+  (a pin in the middle of a side; beside a corner the next side's first pad
+  is too close), or, where the ring stands far enough from the pad
+  (1.4 mm on the RP2040's QFN-56), **through a via between the two**.
+- Where neither is there, the connection is left unrouted and reported, like
+  any other. Draw it by hand: [Routing by hand](#routing-by-hand) starts on
+  the pad, and a layer change there puts a via in the pad.
+- The router itself never puts a via in a pad, this one included, and the
+  Studio places no thermal vias.
+
+**Solder paste.** These packages are assembled by printing paste through a
+stencil, and a stencil is cut from a paste layer. **The Studio exports no
+paste layer**, in the Gerbers or in IPC-2581, so a stencil cannot be ordered
+from its files as they are. The library's files do hold one: an opening over
+each pin pad, of the pad's own size, and the exposed pad's paste cut into
+windows (nine 0.83 mm squares on the 3.1 mm pad of the QFN-32, four 1.29 mm
+squares on the RP2040's 3.2 mm pad: 65 % of the pad in both). A paste layer
+made by copying the copper would be right for the pins and put half as much
+paste again on the exposed pad. Soldering by hand needs no layer: an iron for
+the gull-wing packages, paste from a syringe and hot air for a QFN.
+
+**What the router does with them**, measured the way the SOIC and SOT-23
+patterns were: the package alone above a pin header, every pad led to the
+header pin that keeps the nets from crossing, at all four quarter turns, at
+the default 0.25 mm track and 0.2 mm clearance. All 111 files, 444 boards, on
+28 November 2026; the copper check passed on every one:
+
+| Pitch | Files | Boards with every pad out | Pads out |
+| --- | --- | --- | --- |
+| 0.8 mm | 7 | 28 of 28 | 1,184 of 1,184 |
+| 0.65 and 0.635 mm | 34 | 136 of 136 | 3,096 of 3,096 |
+| 0.5 mm | 57 | 220 of 228 | 8,292 of 8,320 |
+| 0.4 mm | 13 | 0 of 52 | 0 of 2,512 |
+
+- The eight boards short at 0.5 mm are the two 100-pin packages: 97 and 96 of
+  their 100 pads reach the header. A hundred nets round one header is more
+  than two layers carry; what is left is reported.
+- Before P23 the router reached a pad only through the grid nodes round its
+  centre, and at 0.5 mm pitch got 8 of the 48 pads of an LQFP-48 out and 8 of
+  32 of the QFN-32 (the corner pads), 10 of 14 of a TSSOP-14. What changed is
+  under [The autorouter](#the-autorouter).
+- **At 0.4 mm pitch a 0.25 mm track fits between no two pads**: the pads
+  beside it are 0.3 mm from the middle of its own, which leaves 0.175 mm
+  where the rule asks 0.2 mm. No router can do that, and this one leaves
+  every such pad unrouted, draws nothing, and the checklist says why and what
+  fits: "U1 pad 49 has 0.2 mm to the pads beside it: a 0.25 mm track cannot
+  leave it and stay 0.2 mm clear of them. In Design rules give its net a
+  width of 0.18 mm or less, and a minimum track that allows it". The Gerbers
+  and IPC-2581 are refused with that sentence.
+- With the minimum track set to a fabricator's 0.127 mm and a width rule for
+  the nets, the RP2040's QFN-56 gets 56 of 56 pads to the header at 0.127 mm
+  and 46 of 56 at 0.15 mm (0.4 mm is not a multiple of the 0.25 mm grid, so
+  the tracks cannot all run straight out). The design rules are the user's:
+  the Studio does not narrow a track by itself.
+
+Body heights are each family's usual maximum (TQFP and TSSOP 1.2, LQFP 1.6,
+SSOP 2.0, MSOP 1.1, QFN 0.9 mm); they are not in the footprint files and only
+shape the 3D envelopes.
+
 ### Dev boards
 
 A board pattern is the rows of holes the board's headers go into. Name the
@@ -315,17 +457,36 @@ exact board in the Footprint field.
 | `Arduino_UNO_R3_Shield` (also `Arduino_UNO_R3`, `Uno R3`, `Uno shield`), or Part number `A000066` | Arduino Uno R3 and boards with its header layout | The four shield headers, 32 pins, **seen from above a shield sitting on the Uno**: USB end to the left, digital pins along the top, power and analog along the bottom, the two rows 48.26 mm apart. The digital header beside AREF is 4.064 mm (0.160 in) from the D0 to D7 header, off the 2.54 mm grid of the others. |
 | `Arduino_Nano` | Arduino Nano (the classic ATmega328 board) | 2×15 pins, rows 15.24 mm apart, the Nano plugged in from above, component side up. Pad 1 is D1/TX at the top left, so the USB socket is at the bottom. |
 | `ESP32-DevKitC-V4` (also `ESP32-DevKitC`, `DevKitC V4`) | **Espressif ESP32-DevKitC V4 only** | 2×19 pins, rows 25.4 mm apart, the board plugged in from above. Pad 1 is 3V3 at the top left, at the antenna end. |
+| `ESP32-DEVKIT-V1-30` (also `DOIT ESP32 DEVKIT V1 30pin`) | **The DOIT ESP32 DEVKIT V1 with 30 pins only** | 2×15 pins, rows 25.4 mm apart, the board plugged in from above. Pad 1 is EN at the top left, at the antenna end; the USB socket is at the bottom. |
 
-Pads are 1.6 mm (Arduino) or 1.7 mm (DevKitC) round with a 1.0 mm drill, pad 1
-square.
+Pads are 1.6 mm (Arduino) or 1.7 mm (DevKitC, DOIT) round with a 1.0 mm drill,
+pad 1 square.
 
-**ESP32 boards.** The pattern fits Espressif's own ESP32-DevKitC V4 (38 pins).
-It does not fit other ESP32 boards: the 30-pin "DevKit V1" boards, NodeMCU-32S,
-the ESP32-S3 and -C3 DevKits and most unbranded boards have other pin counts,
-row spacings or pin orders. The part called "ESP32 Dev Board" in the Studio's
-library is listed as an ESP32-DEVKIT-V1, which is one of those, so it keeps a
-generic header unless you set the Footprint field yourself. Measure the board
-in hand before you do.
+**ESP32 boards.** Two have a pattern: Espressif's own ESP32-DevKitC V4 (38
+pins) and the 30-pin DOIT ESP32 DEVKIT V1. Neither fits the other, and neither
+fits NodeMCU-32S, the ESP32-S3 and -C3 DevKits or most unbranded boards, which
+have other pin counts, row spacings or pin orders. **"ESP32 DEVKIT V1" is sold
+with 30 pins and with 36**, so that name without the pin count picks nothing,
+and neither does the part called "ESP32 Dev Board" in the Studio's library,
+which is listed as an ESP32-DEVKIT-V1 with a 38-pin Footprint. Count the pins
+and measure the rows of the board in hand, then set the Footprint field.
+
+**Where the DOIT pattern comes from.** It is the one pattern here that is not
+taken from the maker or from a curated library, because there is no such
+source: DOIT publishes no footprint, and the board is in neither KiCad's
+`Module` library nor Espressif's. It rests on **two footprints drawn
+independently of each other**, `esp32_devkit_v1_doit` in
+`github.com/tyme2tb/doit-esp32-devkit-v1` and `ESP32_30pin` in
+`github.com/syauqibilfaqih/ESP32-DevKit-V1-DOIT` (from the KiCad forum), each
+with a symbol. They number the pads differently and agree on every hole
+(2×15 at 2.54 mm, rows 25.4 mm apart, exactly) and on the name at every hole.
+Those names are the ones printed along the two edges of the board in the
+photograph in the first repository (`pinoutDOIT32devkitv1.png`), which was
+read by eye. Both footprints drill 0.76 to 0.8 mm, too small for a 0.64 mm
+square header pin; the Studio keeps their positions and uses the pin-header
+pad, as for the DevKitC. A third footprint under the same board name,
+`github.com/davidkleymann/doit-esp32-devkit-kicad`, has 36 pads: it is the
+other board.
 
 **The Uno pattern is a shield's view.** KiCad's `Module:Arduino_UNO_R3` holds
 the same holes seen from the Uno's underside (it is meant for a board the Uno
@@ -341,6 +502,7 @@ not drilled.
 | Uno R3 | `D0`–`D13` (`RX`, `TX` for D0, D1), `A0`–`A5` (also `D14`–`D19`), `5V`, `3V3`, `VIN`, `GND`, `AREF`, `IOREF`, `RESET`, `SDA`, `SCL`, `NC`. `SDA` and `SCL` are the two pins beside AREF; on the board they are the same nets as A4 and A5. |
 | Nano | `D0`–`D13`, `A0`–`A7`, `5V`, `3V3`, `VIN`, `GND`, `AREF`, `RESET` |
 | ESP32-DevKitC V4 | `GPIO0`–`GPIO39` as the board has them (also `IO4`), `3V3`, `5V`, `GND`, `EN`, `VP`, `VN`, `TX`, `RX`, `CMD`, `CLK` |
+| DOIT ESP32 DEVKIT V1, 30 pins | As printed: `D2`, `D4`, `D5`, `D12`–`D15`, `D18`, `D19`, `D21`–`D23`, `D25`–`D27`, `D32`–`D35`, `VP`, `VN`, `TX0`, `RX0`, `TX2`, `RX2`, `EN`, `VIN`, `3V3`, `GND`. Also by GPIO number (`GPIO4`, `IO4`; `GPIO16` and `GPIO17` are RX2 and TX2, `GPIO1` and `GPIO3` TX0 and RX0, `GPIO36` and `GPIO39` VP and VN) |
 
 - `GND` lands on the first ground pin of the board. The board joins its ground
   pins itself; the others stay unconnected pads unless a pin is named `GND2` or
@@ -348,7 +510,10 @@ not drilled.
 - A name the board does not print keeps the whole part on the generic header,
   with the reason: `VCC` (which rail?), a bare number such as `13`, and on the
   DevKitC `SDA`/`SCL` (chosen in software there) and `D0`–`D3` (the board
-  prints those on its flash pins, GPIO7 to GPIO10). The "ESP32 sensor node"
+  prints those on its flash pins, GPIO7 to GPIO10). On the DOIT board `SDA`
+  and `SCL` are refused for the same reason, and so are `5V` (the pin is
+  `VIN`), `D16` and `D17` (it prints `RX2` and `TX2`) and the flash pins,
+  which it does not bring out. The "ESP32 sensor node"
   template uses `SDA` and `VCC`, so it stays generic until those pins are
   renamed.
 - A board pattern has no body: nothing is drawn or exported for it in 3D, and
@@ -356,6 +521,38 @@ not drilled.
   row is reported as overlapping. The Studio does not know how high a plugged-in
   Nano or DevKitC sits: check the height of anything placed under one.
 - On the PCB tab, drag a board pattern by one of its pads.
+
+### Breakout boards
+
+A sensor or a display on a small board with one row of header pins. The same
+chip is sold on boards with different pin orders, so a pattern is for **one
+named board of one maker**, chosen by the Footprint field only. The pattern
+is the row of holes; pad 1 is at the left with the board's printed side up.
+
+| Footprint field | Board | Taken from | Pattern | Pin names |
+| --- | --- | --- | --- | --- |
+| `Adafruit_BMP280` | Adafruit BMP280 breakout (product 2651) and its STEMMA QT successor, which keeps the header | Adafruit's own board files, `github.com/adafruit/Adafruit-BMP280-Breakout-PCB` (`Adafruit BMP280.brd`, `Adafruit BMP280 STEMMA QT.brd`) | 1×7 at 2.54 mm along the bottom edge of the board: the board lies above the row | `VIN`, `3Vo`, `GND`, `SCK`, `SDO`, `SDI`, `CS`. `SCL` is `SCK`, `SDA` is `SDI`, `ADR` is `SDO`, as Adafruit's nets name them; `3V3` is `3Vo` |
+| `Adafruit_SSD1306` (also `Adafruit_SSD1306_No_Mounting_Holes`) | Adafruit 1.3 inch 128×64 SSD1306 OLED (product 938) | KiCad `Display:Adafruit_SSD1306`; names from Adafruit's own board file, `github.com/adafruit/Adafruit-1.3inch-128x64-Mono-OLED-PCB` (`Adafruit_1.3_128x64_OLED_Original.brd`) | 1×8 at 2.54 mm along the top edge, seen from the display side: the board lies below the row | `Data`, `Clk`, `DC` (or `SA0`), `Rst`, `CS`, `3v3`, `Vin`, `GND`. `SDA` and `MOSI` are `Data`; `SCL`, `SCK` and `SCLK` are `Clk` |
+| `ER_OLEDM0.91_1x-I2C` | EastRising ER-OLEDM0.91-1x-I2C, a 0.91 inch 128×32 SSD1306 module | KiCad `Display:ER_OLEDM0.91_1x-I2C` and the symbol of that name | 1×4 at 2.54 mm at one end of a 12 × 38 mm board, which lies below the row | `GND`, `VCC`, `SCL`, `SDA`, in that order |
+
+Pads are the 1.7 mm, 1.0 mm drill pads of the pin-header pattern, pad 1
+square. Adafruit's own pads are 1.778 mm with the same drill.
+
+- **The board in hand has to be that board.** A BMP280 board from another
+  maker often has six pins, or these in another order; an OLED with four pins is not
+  Adafruit's. Compare the printing on the board with the table.
+- A name the board does not print keeps the part on the generic header with
+  the reason: `VCC` on Adafruit's BMP280 (it has `VIN` and `3Vo`), `CSB`
+  (it prints `CS`), `VIN` on the EastRising module.
+- The board that stands on the row is not modelled: nothing is drawn or
+  exported for it in 3D, its mounting holes are not drilled, and a part
+  placed under it is not reported. Leave room on the side the table names.
+- **The unbranded 0.96 inch four-pin OLED has no pattern.** Those modules are
+  sold with GND first and with VCC first, and no maker's drawing of one was
+  found to take a pattern from. It keeps the generic header.
+- The Studio's catalog parts "BMP280" and "0.96\" I2C OLED" name a chip, not
+  a board, so they keep the generic header until the Footprint field names
+  the board; see [The part catalog](#the-part-catalog).
 
 ### Sensors and the buzzer
 
@@ -394,11 +591,14 @@ Library. A dropped part keeps the catalog's Footprint text and part number.
 | Push Button | `BTN-6MM` | 6 × 6 mm tactile switch |
 | 5V Supply, 3.3V Supply | `RAIL` | 1×2 pin header for the supply |
 | GND | `RAIL` | no part: a net label |
-| ESP32 Dev Board | `DIP-38`, `ESP32-DEVKIT-V1` | **generic** 1×N header. The ESP32-DEVKIT-V1 is not in KiCad's or Espressif's footprint library, and the row itself gives 38 pins, which is the DevKitC's count, not that board's. See [Dev boards](#dev-boards) |
-| BMP280 | `LGA-8`, `BMP280` | **generic** 1×N header. The chip is a 2.0 × 2.5 mm LGA; the catalog's six pins are a breakout board's, and breakouts differ by maker (Adafruit's has seven pins) |
-| 0.96" I2C OLED | `OLED-28`, `SSD1306` | **generic** 1×4 header. These modules are sold with GND first and with VCC first |
+| ESP32 Dev Board | `DIP-38`, `ESP32-DEVKIT-V1` | **generic** 1×N header. Boards are sold as "ESP32 DEVKIT V1" with 30 pins and with 36, and the row itself says 38, so the part number picks nothing. If the board in hand is the 30-pin DOIT one, set Footprint to `ESP32-DEVKIT-V1-30` and name the pins as the board prints them; the catalog's `SCL` and `SDA` are not pins of that board (wire `D22` and `D21`). See [Dev boards](#dev-boards) |
+| BMP280 | `LGA-8`, `BMP280` | **generic** 1×N header. The chip is a 2.0 × 2.5 mm LGA; the catalog's six pins are a breakout board's, and breakouts differ by maker. If the board is Adafruit's (seven pins), set Footprint to `Adafruit_BMP280` and rename `VCC` to `VIN` and `CSB` to `CS`. See [Breakout boards](#breakout-boards) |
+| 0.96" I2C OLED | `OLED-28`, `SSD1306` | **generic** 1×4 header. These modules are sold with GND first and with VCC first, and the unbranded ones have no pattern. `Adafruit_SSD1306` and `ER_OLEDM0.91_1x-I2C` are two other boards |
 | Buzzer | `BZ-12MM` | **generic** 1×2 header. 12 mm buzzers are made with pins 7.6 mm and 5.0 mm apart; measure the part and set Footprint to `Buzzer_12x9.5RM7.6` if it is the first |
 | Potentiometer | `POT-6MM` | **generic** 1×3 header. The text names neither of the Studio's two patterns; clear the Footprint field for the 3296W trimmer or set it to `Panel` |
+
+The reason each of these three carries now names the patterns there are. The
+catalog's seed (`server/hardware-schema.sql`) is unchanged.
 
 **On the BMP280 and OLED headers the pin order is the Studio's, not the
 module's.** The header has the pins in the order of the Studio's symbol (OLED:
@@ -408,12 +608,27 @@ with VCC and GND the other way round will be powered backwards.
 
 ### Pad shapes
 
-Pads are rectangles and circles only; the copper check, the Gerber apertures
-and the independent Gerber reader are exact for those two.
+Pads are circles and rectangles, and a rectangle may have rounded corners;
+the copper check, the Gerber apertures and the independent Gerber reader are
+exact for all three.
 
-- A KiCad rounded rectangle (chip pads, SOIC, SOT-23, pad 1 of a DIP) becomes
-  the plain rectangle of the same width and height. Its sides, which are what
-  face the next pad, do not move; only the corners are square.
+- **The fine-pitch packages keep the library's rounded corners**: a radius of
+  a quarter of the pad's width (0.05 to 0.1375 mm), none on the few files the
+  library draws square and none on an exposed pad. This is not for looks. The
+  last pad of one side of a QFN and the first of the next meet corner to
+  corner: on the QFN-32 5 × 5 mm they are 0.229 mm apart as the library draws
+  them and would be 0.177 mm apart with square corners, under the 0.2 mm
+  clearance, so the board would fail its own check with nothing routed. 16
+  of the 111 files are in that position.
+- Such a pad is rounded everywhere: on the PCB tab, in the copper check (the
+  gap is measured to the arc), in the router, in the Gerbers (two rectangles
+  and four circles a pad, and the same for its mask opening with 0.05 mm more
+  radius) and in IPC-2581 (`RectRound`).
+- **The older patterns are unchanged.** For them a KiCad rounded rectangle
+  (chip pads, SOIC, SOT-23, pad 1 of a DIP) is still the plain rectangle of
+  the same width and height. Its sides, which are what face the next pad, do
+  not move; only the corners are square, and none of those patterns has pads
+  that meet at a corner.
 - A KiCad oval (TO-220 leads 2 and 3) becomes the circle of its smaller
   extent, which lies inside the oval: 1.905 × 2.0 becomes 1.905 round.
 - No pad is wider or taller than the library's.
@@ -433,7 +648,10 @@ The script downloads the library files, reads pad number, position, size,
 shape and drill out of them with its own parser, and compares every pad of
 every IC, board, sensor and buzzer pattern with the Studio's definition.
 Nothing it downloads is stored in this repository, and `npm test` does not run
-it. Result on 27 November 2026: **847 of 847 checks passed.**
+it. `--cache DIR` keeps the downloads (about 225 files, 9 MB) for the next
+run. Result on 27 November 2026, before the fine-pitch packages: 847 of 847
+checks. Result on 28 November 2026, with them: **5,747 of 5,747 checks
+passed.**
 
 | Source | What was compared | Result |
 | --- | --- | --- |
@@ -450,6 +668,16 @@ it. Result on 27 November 2026: **847 of 847 checks passed.**
 | KiCad `Buzzer_TDK_PS1240P02BT_D12.2mm_H6.5mm` | Its pins are 5.0 mm apart, so a 12 mm diameter alone names no pattern | as stated |
 | KiCad `LED_THT:LED_D5.0mm`, `Button_Switch_THT:SW_PUSH_6mm` | What the catalog's `LED-5MM` and `BTN-6MM` select: every pad's position, size and drill, and which switch pins share a terminal. The switch's pad 1 is square here and round in the library | agree |
 | File lists of KiCad `Module.pretty` and `Espressif.pretty` | Neither has a footprint for the ESP32-DEVKIT-V1 | none |
+| KiCad `Package_QFP`, `Package_DFN_QFN` and `Package_SO`, 111 files | Every pad of every fine-pitch pattern: number, position to 0.000001 mm, size, corner radius (the file's ratio times the pad's smaller side), surface-mount. The exposed pad: its number, size, and that the library draws it square. That the file is what the Studio draws, a plain ring of identical pads, judged from the file alone. Body outline against the fabrication layer. The smallest gap between two pads, corners rounded, against the same measure of the library's pads | all agree. Smallest gap 0.2 mm on 42 files, 0.214 to 0.235 mm on 23, 0.25 mm or more on 46 |
+| The same three libraries, the 28 files left out | Each is downloaded and judged for the reason the Studio gives | 10 are plain rings with pads 0.15 mm apart; 18 are not plain rings |
+| The file lists of the three libraries (102, 779 and 403 files) | Every file of the Studio's families and pin counts is one the Studio has, or one it leaves out by name, or a `_ThermalVias` variant, or a gull-wing package with an exposed pad; and every file the Studio names is still there | 138 files accounted for (17, 92 and 29); none missing |
+| Short names, against those lists | Every family and pin count with one library file resolves to it; every one with more is refused with a reason | 31 family and pin-count names, and seven spelled-out cases |
+| KiCad symbols of seven parts (ATmega328P-A and -M, ATmega32U4-M, STM32F103C8Tx, RP2040, FT232RL, CP2102N) | The Footprint each symbol names is one of the Studio's files; the RP2040's exposed pad is pin 57 (GND), the CP2102N's pin 25; a pin named `57` or `EP` lands on it | agree |
+| Adafruit's board files for the BMP280 breakout and its STEMMA QT successor (Eagle) | 7 header pads: positions, order, drill; pad 1 at the left of the file's top view; each pad's name against the file's nets and, for the first board, the words on its silkscreen beside the header | agree on both boards. Adafruit's pads are 1.778 mm, the Studio's 1.7 mm, both drilled 1.0 mm |
+| KiCad `Display:Adafruit_SSD1306` and `…_No_Mounting_Holes`; Adafruit's board file for the 1.3 inch OLED | 8 pads against the library file. Against Adafruit's file: positions and order; that the display and the header are on the file's top side and the header 3.07 mm from the top edge, so both drawings are the display side with the header on top; each pad's name against the nets and the silkscreen | agree |
+| KiCad `Display:ER_OLEDM0.91_1x-I2C` and the symbol of that name | 4 pads; pins 1 to 4 are GND, VCC, SCL, SDA | agree |
+| Two footprints of the 30-pin DOIT board with their symbols (`tyme2tb/doit-esp32-devkit-v1`, `syauqibilfaqih/ESP32-DevKit-V1-DOIT`), at fixed commits | Each of the 30 holes of each footprint is within 0.05 mm of a Studio pad, matched by place from the top left hole; the name each symbol gives that hole is one the Studio gives that pad; the two footprints agree with each other hole by hole and name by name; rows 25.4 mm apart; pads as KiCad `PinHeader_1x15` | agree: the holes coincide exactly. Their drills are 0.76 and 0.8 mm |
+| `davidkleymann/doit-esp32-devkit-kicad`, "DOIT Esp32 DevKit v1" | It has 36 pads, so that name without a pin count names two boards | as stated; the Studio picks nothing for it |
 
 Also done:
 
@@ -458,6 +686,19 @@ Also done:
   up each pattern is. Only the Uno's handedness is checked by the script.
 - Aosong's "DHT11 User Manual" and its DHT22 data sheet are PDFs and were
   read by eye: both give pin 1 VDD, 2 DATA, 3 not connected, 4 GND.
+- The photograph of the 30-pin DOIT board with its pin names
+  (`pinoutDOIT32devkitv1.png` in `tyme2tb/doit-esp32-devkit-v1`) was read by
+  eye: seen from above with the USB socket at the bottom, the left edge reads
+  EN, VP, VN, D34, D35, D32, D33, D25, D26, D27, D14, D12, D13, GND, VIN from
+  the top and the right edge D23, D22, TX0, RX0, D21, D19, D18, D5, TX2, RX2,
+  D4, D2, D15, GND, 3V3. That is the Studio's pattern. The script does not
+  read the picture.
+- Five boards that use the fine-pitch packages and the new boards
+  (`megaQfp`, `megaQfn`, `stm32Lqfp`, `breakouts`, `rp2040Thin`) route
+  completely and pass the clearance check in the unit tests, and `megaQfn`
+  and the two `rp2040` boards in the browser. All six P23 boards are in the
+  standing lists of the independent readers; see
+  [How it was verified](#how-it-was-verified).
 - The four test boards that use the IC and board patterns (`soicTimer`,
   `dipTimer`, `unoShield`, `carrier` in `studio/app/tests/fab-fixtures.mts`)
   route completely and pass the clearance check, in the unit tests and in the
@@ -489,6 +730,9 @@ What the router does with them:
 - SOT-23-5 and SOT-23-6 (0.35 mm between pads) route too: all 96 boards of
   the same test, at all four quarter turns. The clearance check passed on all
   288 boards.
+- The fine-pitch packages: every pad out down to 0.5 mm pitch except on the
+  two 100-pin packages, none at 0.4 mm at the default track. The table is
+  under [Fine-pitch packages](#fine-pitch-packages).
 - A whole bus between two large parts placed side by side can still be left
   partly unrouted on a crowded board: rip-up is bounded. What is left is
   reported and blocks the Gerbers; see [The autorouter](#the-autorouter).
@@ -496,10 +740,25 @@ What the router does with them:
 Not verified:
 
 - Body heights (DIP 3.8, SOIC 1.75, SOT-23 1.1, SOT-23-5/6 1.45, TO-220 19,
-  TO-92 7, DHT11 15.5, DHT22 25.1 mm) are typical heights, not taken from any
-  file. They only shape the 3D envelopes.
-- No real IC, Uno, Nano, DevKitC, DHT sensor or buzzer has been put into a
-  board made from these patterns.
+  TO-92 7, DHT11 15.5, DHT22 25.1 mm, and the fine-pitch families' 0.9 to
+  2.0 mm) are typical heights, not taken from any file. They only shape the
+  3D envelopes.
+- No real IC, Uno, Nano, DevKitC, DOIT board, breakout, DHT sensor or buzzer
+  has been put into a board made from these patterns. In particular no
+  fine-pitch part has been soldered to one, with or without a stencil.
+- The DOIT pattern rests on two hobbyists' footprints and a photograph, not
+  on the maker's drawing. Boards sold as "ESP32 DEVKIT V1" come from many
+  factories; that every 30-pin one has its rows 25.4 mm apart was not
+  checked. Measure the board.
+- Adafruit's two board revisions were compared with the pattern; a clone of
+  either that prints the same names was not looked at. Whether Adafruit's
+  0.96 inch OLED, which has the same eight names, has the same row was read
+  in its board file (it has) but that board has no pattern of its own.
+- The EastRising module's pin order is KiCad's symbol's; the maker's data
+  sheet would not download (HTTP 403) and was not read.
+- The escape test is one arrangement: a package alone, a header 18 mm away.
+  A real board with parts round the package will route fewer pads than the
+  table says, and what it does not route it reports.
 - Which face of a DHT22 looks which way was not checked against a part: the
   body's offset from the pin row is the library's.
 - Uno clones and the Uno R4 are assumed to keep the R3 header positions; only
@@ -513,14 +772,16 @@ part (the pins the symbol declares, then the others the nets use, in natural
 order), when:
 
 - its Footprint field is empty or names something not in the tables above (a
-  display, a breakout module such as a BMP280 board or an OLED);
+  display or a breakout module other than the three boards named);
+- it names a fine-pitch package by a name that fits more than one file of the
+  library (`TQFP-32`, `QFN-32`), or a file the Studio leaves out;
 - it is a dev board, a DHT sensor or a buzzer and neither the Footprint field
   nor the part number names one of the patterns above. The part's name alone
   ("Arduino Uno", "ESP32 Dev Board", "DHT22") picks nothing, because parts of
   one name differ by vendor;
 - it names an IC package but has a pin with a name instead of a number;
-- it names a board, a DHT sensor or the buzzer but has a pin that part does
-  not have.
+- it names a board, a breakout, a DHT sensor or the buzzer but has a pin that
+  part does not have.
 
 **The order of the pins on a generic header is the Studio's, not the part's.**
 It says nothing about the order on a module's own header. Where the part is
@@ -546,6 +807,21 @@ back to a pad that has moved.
 
 - Two layers, a 0.25 mm grid, tracks in eight directions, vias 0.8 mm pad /
   0.4 mm hole (larger if the fab's minimum drill is larger).
+- **The grid is lined up with fine-pitch pads.** It starts at the corner of
+  the outline, moved by less than one step each way so that its lines run
+  down the middle of the board's surface-mount pads narrower than 0.5 mm
+  (where pads disagree, the offset most of them share). A board with no such
+  pad keeps the corner itself and routes exactly as it did before P23.
+- **A track may leave a fine-pitch pad along the pad's own axis.** Between the
+  pads of a 0.5 mm pitch package no grid node is far enough from the
+  neighbours to centre a track on, yet a track down the middle of the pad
+  clears them by 0.225 mm. When none of the nodes round a surface-mount pad's
+  centre can be used, the track runs along the pad's long axis to up to 1 mm
+  beyond its end and joins the grid there. That run is measured against the
+  copper beside it every 0.05 mm, to the same rule as every other track.
+  The search that lays stored copper again to a pad that has moved (see
+  [Copper follows its part](#copper-follows-its-part)) is on the same grid
+  and leaves a fine-pitch pad the same way.
 - Track width is the net's width rule or its own width, otherwise 0.25 mm;
   clearance is the net's clearance rule, otherwise 0.2 mm. Neither goes under
   the minimums set in Design rules.
@@ -577,7 +853,25 @@ Limits to know:
   against another net's pad (the placement is already a short), a pad fenced in
   by other pads so that no track fits between them at the net's clearance, and
   a track wider than its pad beside a net whose clearance it would break. The
-  track is never narrowed to fit.
+  track is never narrowed to fit. Every pad of a 0.4 mm pitch package is of
+  the third kind at the default 0.25 mm track; the checklist then names the
+  pad, the gap and a width that fits (0.18 mm), and the width is set in Design
+  rules.
+- The grid can be lined up with one offset each way. Two fine-pitch packages
+  whose pads fall on different offsets cannot both be on it: the pads that
+  are off it need a step sideways beside their neighbours, and at 0.5 mm
+  pitch some of those do not route. Measured with two packages each led to a
+  header of its own: both on the 0.5 mm grid a dragged part sits on, two
+  LQFP-48 route 96 of 96 pads and two QFN-32 64 of 64; with the second
+  0.05 to 0.2 mm off that grid, 91 to 96 of 96 and 54 to 56 of 64. A part
+  placed automatically is not on that grid; drag it once to put it there.
+- Nets thrown at random across two or three fine-pitch packages do not all
+  fit on two layers. On 60 such boards (packages of 0.5 to 0.8 mm pitch up
+  to 64 pins, placed automatically, 596 connections) 553 were routed
+  (92.8 %) and 31 boards were complete; the copper check passed on all 60.
+  What is left is reported and blocks the Gerbers.
+- An exposed pad is reached only from a pin on its own net or through a via
+  beside it; see [Fine-pitch packages](#fine-pitch-packages).
 - No length or impedance matching, no differential pairs. Every net is routed
   the same way.
 - The search has a budget (4 million steps per board, 400,000 per connection).
@@ -624,7 +918,8 @@ the Gerbers with that reason, exactly as a fault in routed copper would.
 **While a track is being drawn it is measured.** The piece between the last
 point and the cursor, and every piece already placed, is measured against the
 pads, the hand-drawn and locked copper of other nets, the board edge and the
-mounting holes, with the same distances the check uses. A piece that would
+mounting holes, with the same distances the check uses, to the rounded corner
+of a pad that has one. A piece that would
 fail is drawn red, the banner says why ("from here the track is 0.1 mm from R1
 pad 2; the rule is 0.2 mm"), and it is announced once when it turns bad. The
 point can still be placed: the note for it repeats the reason, and Backspace
@@ -749,7 +1044,8 @@ copper joined to the ground net (`studio/app/src/canvas/pcbpour.ts`). It is
 
 After routing, a separate check (`studio/app/src/canvas/pcbcheck.ts`) measures
 the finished copper from its shapes alone, with exact distances between
-circles, rectangles and round-ended strokes. It shares no code path with the
+circles, rectangles (to the arc of the corner where a pad has rounded ones)
+and round-ended strokes. It shares no code path with the
 router's grid. It reports, by pad name and distance:
 
 - copper of two nets closer than their clearance, on either layer,
@@ -812,6 +1108,27 @@ pins where no track can reach it). The Gerbers of `caged`, `overlapped` and
 Result on 28 November 2026: 36 of 36 zip checks and 687 of 687 reader checks
 passed.
 
+P23 added six boards to the list: `megaQfp` (an ATmega328P in TQFP-32 with a
+74HC595 in TSSOP-16), `megaQfn` (the same chip in QFN-32 with its exposed pad
+on ground, and an MSOP-8), `stm32Lqfp` (an STM32F103 in LQFP-48 with an
+FT232RL in SSOP-28), `breakouts` (the 30-pin DOIT board with the three
+breakout boards on its I2C pins), `rp2040` (an RP2040 in QFN-56 at the
+default track: refused) and `rp2040Thin` (the same at 0.15 mm). Result on
+28 November 2026 for all twenty-seven: **46 of 46 zip checks and 872 of 872
+reader checks passed.** What the readers found on the new boards:
+
+- A rounded pad comes back as its six flashes, each of the model's size and
+  place: `megaQfn` has 262 flashes on the top layer for 51 pads and 11 vias.
+  Where the tables below count pads, on these boards they count flashes.
+- shapely, from the Gerbers alone, measures 0.2286 mm between the corner pads
+  of the QFN-32 on `megaQfn`: the rounded gap, not the 0.1768 mm of square
+  corners. The smallest gap between nets is 0.2286 mm on `megaQfp` as well,
+  0.2000 mm on `stm32Lqfp` and `rp2040Thin` (neighbouring pads of the LQFP-48
+  and the QFN-56, which the library draws 0.2 mm apart) and 0.2500 mm on
+  `breakouts`.
+- Every net of each board is one piece of copper and no piece carries two,
+  the exposed pad's ground among them.
+
 | Tool | What it checked | Result |
 | --- | --- | --- |
 | `unzip -t`, `unzip -Z1` | The zip opens, every CRC holds, nine entries | 18 packages, no errors |
@@ -856,7 +1173,14 @@ that was laid again measured on its own; old copper with no attachments; that
 the same design gives
 the same copper as an object and as a JSON copy; that the stored result
 derives exactly what was shown; and the wording of a piece being drawn against
-what the check says once it is stored.
+what the check says once it is stored. For the two steps together
+(`pcb-p23.test.mts`): a locked track on a pad of a TSSOP-20 at 0.5 mm pitch,
+the package then moved half a grid step off the grid at three places and two
+turns, is laid again each time along the pad's axis, by the same points the
+autorouter uses on that board, where a track to any of the four nodes round
+the pad's centre would pass a neighbouring pad at under 0.15 mm; and a piece
+drawn 0.205 mm from the rounded corner of a QFN-32 pad is clear, where a
+square corner would be 0.179 mm from it.
 
 The independent readers were also turned on bad files once by hand, to see
 that they notice: a pour region laid across another net's pad (reported as a
@@ -864,7 +1188,11 @@ short), one 0.1 mm from it (reported as a 0.1 mm gap against the 0.2 mm rule)
 and a lone region (reported as floating copper). That run is not part of the
 script.
 
-The browser harness (161 checks) confirms that the PCB tab draws the model's
+The browser harness (183 checks; 22 of them are P23's, on `megaQfn` and the
+two `rp2040` boards: rounded pads on the PCB tab, the exposed pad on ground,
+six flashes a rounded pad in the downloaded Gerber, `RectRound` in the
+downloaded IPC-2581, and the refusal of the RP2040 at the default track with
+the width that fits) confirms that the PCB tab draws the model's
 copper, that panning and zooming do not route again, that the downloads are the
 exporters' bytes (the IPC-2581 file among them, on a plain board, a poured one
 and a hand-routed one), that an unrouted or failing board is refused with the
@@ -910,6 +1238,11 @@ pcbc's reading of them, the faults put in on purpose) and 588 on the Gerbers
 pcbc made from them. 18 boards were exported; `caged` and `overlapped` were
 refused with the Gerbers' reason.
 
+With the six P23 boards, on 28 November 2026: **1,209 of 1,209 checks
+passed** (466 on the files, 743 on pcbc's Gerbers). 23 boards were exported
+and three refused, `rp2040` among them, with the sentence about the track
+width. The numbers in the table are those of the first eighteen.
+
 | Tool | What it checked | Result |
 | --- | --- | --- |
 | xmllint (libxml2 2.9.13) against `IPC-2581C.xsd` | Every exported file is valid revision C, the schema's key and key-reference rules included (every pin names a part of the BOM, every pad a padstack, every feature a layer) | 18 files valid. A file with one pin moved to a part the BOM lacks is rejected |
@@ -919,9 +1252,23 @@ refused with the Gerbers' reason.
 | `pcbc ipc2581 gerber`, then gerbonara 1.6.3, shapely 2.2.0 and pygerber 2.4.3 | pcbc writes six Gerber layers and two drill files from the IPC-2581 file alone. They are put through the checks the Studio's own Gerbers get above: every flash's shape, size and position, the tracks, mask openings, silkscreen, outline, holes plated and not, the pour's regions and thermal reliefs, and the netlist extracted from the copper with no knowledge of nets | every check passes on all 18 boards, with the numbers of the first table: `mixed` 47 top and 37 bottom flashes, 290.911 and 239.641 mm of track, gap 0.255 mm; `mixedPour` 426 regions, 2,876.88 mm², gap 0.206 mm |
 | the same Gerbers, their X2 attributes | pcbc labels each pad with its part, pin and net, and each via and stroke with its net, from the IPC-2581 file. Compared pad by pad, via by via, and by length of track per net | agreed on every board |
 
-Three differences from how the Studio's own Gerbers are read, each because the
+Four differences from how the Studio's own Gerbers are read, each because the
 files are pcbc's:
 
+- pcbc draws a pad with rounded corners (`RectRound`) as a region: a polygon
+  with three chords to each corner, on a 1 micron grid. It is one object a
+  pad, where the Studio's Gerber has six flashes, and it carries the pad's
+  part, pin and net. The script compares each with the model's rounded
+  rectangle as a shape: the polygon may not reach outside it, and may fall
+  short of it by no more than three chords to a quarter circle do. 40 pads on
+  `megaQfn`, 76 on `stm32Lqfp`, 56 on `rp2040Thin`, all as the model. From
+  pcbc's Gerber the QFN's corner pads are 0.2319 mm apart: the chords cut a
+  little off each corner.
+- pygerber reports the extent of a region with the current aperture round
+  it, so on the two layers that hold such pads its extents are only required
+  to contain gerbonara's and to exceed them by no more than half an aperture.
+  On every other layer, and on every board without rounded pads, the two
+  parsers still have to agree to a micron.
 - pcbc joins two strokes of one net that continue each other in a straight
   line into a single stroke (`mixed`, bottom layer: 42 strokes for the model's
   43 segments). The copper is the same. Strokes are therefore compared by
@@ -972,6 +1319,15 @@ fabricator's checker these boards have been put through, and it is not one.
   Studio's footprints or its router came out of it.
 - As a control, `overlapped` (which the Studio refuses) is built anyway: the
   `standard` kit flags its 0.1 mm pad gap against a 5 mil limit.
+- **The fine-pitch boards.** `megaQfp`, `megaQfn`, `stm32Lqfp`, `breakouts`
+  and `rp2040Thin` pass both kits the same way: 0 errors, 0 warnings, nothing
+  unevaluated (`standard` 44 of 61 rules passed and 17 not applicable, `jlc`
+  37 of 82 and 45). That covers the 0.2 mm between the pads of the LQFP-48
+  and of the QFN-56, the soldermask web between them (pads 0.2 mm apart with
+  openings 0.05 mm larger a side leave 0.1 mm of mask), the 0.15 mm tracks of
+  `rp2040Thin`, and the via beside the RP2040's exposed pad. pcbc has no rule
+  about solder paste and was given no paste layer, so it says nothing about
+  the one thing these boards lack.
 
 The unit tests (`studio/app/tests/ipc2581.test.mts`) read the document with a
 small XML reader of their own and compare it with the board model and with
@@ -1015,6 +1371,13 @@ rip-up for the rest, and for most of the gain on packed boards (21 left by one
 pass against 5, and 291 against 65 on the large ones). On the large boards
 rip-up costs about 30 % more time than one pass.
 
+**After P23** (28 November 2026) the same random run leaves 1,086 of 34,685
+unrouted, two fewer: 1,083 blocked and 3 with no path. No fine-pitch package
+is in that run, so the grid starts where it did; the two are connections
+that were blocked at a surface-mount pad with no usable node round its
+centre, which now leave along the pad's axis. The mean time a board
+was 6.7 ms.
+
 ### Not verified
 
 - No board has been made from these files, and no fabricator's own checker
@@ -1037,7 +1400,8 @@ rip-up costs about 30 % more time than one pass.
   IPC-2581 files were not built or read.
 - Copper following a footprint change or a shift of auto-placed parts is
   covered by unit tests, not by the browser harness, which only drags and
-  turns.
+  turns. So is stored copper on a fine-pitch package that is moved: the
+  harness drags no such part.
 - Dropping a part re-shapes its copper on the main thread, before the design
   is saved. On one machine (an Apple M-series laptop) that took about 30 ms
   for one connection on a 250 x 290 mm board, near the largest the 0.25 mm
@@ -1046,6 +1410,11 @@ rip-up costs about 30 % more time than one pass.
   machine.
 - The footprints were copied from published patterns and compared by number in
   the tests; no real part has been soldered to one.
+- A rounded pad as six flashes was read by gerbonara, shapely and pygerber.
+  How a fabricator's CAM counts or shows such a pad was not looked at; an
+  aperture macro would make it one flash, and the Studio writes none.
+- No solder paste layer exists, so nothing about stencils or paste was
+  verified. See [Fine-pitch packages](#fine-pitch-packages).
 - STEP was read by OpenCASCADE only. No other CAD kernel was tried.
 - Whether a given placement machine accepts the pick & place columns as they
   are was not tested.
@@ -1079,14 +1448,17 @@ rip-up costs about 30 % more time than one pass.
   part numbers, part heights. See [IPC-2581](#ipc-2581).
 - Any board other than 1.6 mm, two layers, 1 oz copper. The three are fixed;
   no setting changes them.
-- Solder paste layers, bottom silkscreen, a fabrication drawing, a drill map.
+- Solder paste layers (which the fine-pitch packages need for a stencil),
+  bottom silkscreen, a fabrication drawing, a drill map.
 - Parts on the bottom side.
 - Board shapes other than the rectangle, cut-outs, slots, panels.
 - Dragging or re-shaping a track by hand, tracks that end on another track,
   keeping the drawn shape of a connection whose part moved (it is laid again),
   pours other than ground on the bottom layer, 4- and 6-layer routing.
-- Footprints beyond the tables: QFN, QFP, SOT-223, wide SOIC, connectors, and
-  dev boards other than the three named.
+- Footprints beyond the tables: QFN-64 and larger, DFN, BGA, gull-wing
+  packages with an exposed pad, anything at 0.4 mm pitch with pads 0.15 mm
+  apart, SOT-223, wide SOIC, connectors, and boards other than the seven
+  named. Thermal vias in an exposed pad, and vias in pads generally.
 - Text on the silkscreen other than designators; designators print capitals,
   digits and `- + _` only.
 
