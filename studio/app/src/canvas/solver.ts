@@ -50,7 +50,7 @@ export function parseVolts(v: string | undefined | null): number | null {
 // conductance + source; Vd steps through a SPICE pn-junction limiter. gmin
 // bridges the junction only — never node-to-ground, so a floating island
 // with no junction still reports honestly instead of quietly reading 0 V.
-const VT = 0.02585;
+export const VT = 0.02585;
 const GMIN = 1e-12;
 const LED_IF = 0.020;
 const DIODE_VF = 0.7;
@@ -166,6 +166,46 @@ export function roleOf(c: Pick<CComp, 'type' | 'name'>): PartRole {
   if (['mcu', 'module', 'microcontroller'].includes(t)
     || /arduino|esp32|esp8266|rp2040|stm32|microcontroller|\bcpu\b/i.test(n)) return 'mcu';
   return 'unsupported';
+}
+
+// ── Measured models (P13) ───────────────────────────────────────────────────
+// A part characterised on the real board (canvas/characterise.ts) carries what
+// was measured in its simModel: "measured 1.81V", "measured 9.1µF". The solver
+// then models the part as measured. `value` is what the BOM orders and is
+// never rewritten.
+const MEASURED = /^measured[:\s]+(\S.*)$/i;
+export const measuredModel = (text: string): string => `measured ${text}`;
+
+/** The measured value a part's simModel carries, when it is one this part can use. */
+export function measuredValue(c: Pick<CComp, 'type' | 'name' | 'simModel'>): string | null {
+  const m = String(c.simModel || '').trim().match(MEASURED);
+  if (!m) return null;
+  const text = m[1].trim();
+  const role = roleOf(c);
+  if (role === 'led' || role === 'diode') {
+    const v = parseVolts(text);
+    const [lo, hi] = role === 'led' ? [0.5, 6] : [0.1, 3];
+    return v !== null && v > lo && v < hi ? text : null;
+  }
+  if (role === 'resistor' || role === 'capacitor' || role === 'inductor') {
+    const v = parseValue(text);
+    return Number.isFinite(v) && v > 0 ? text : null;
+  }
+  return null;
+}
+
+const asMeasured = (c: CComp): CComp => {
+  const text = measuredValue(c);
+  return text ? { ...c, value: text } : c;
+};
+
+function measuredNotes(placed: CComp[], refOf: (id: string) => string): string[] {
+  const out: string[] = [];
+  for (const c of placed) {
+    const text = measuredValue(c);
+    if (text) out.push(`${refOf(c.id)} is modelled as measured on the board (${text}), not from its design value${c.value ? ` "${c.value}"` : ''}`);
+  }
+  return out;
 }
 
 /** A driven MCU pin: the firmware's output becomes a voltage source on the
@@ -298,7 +338,8 @@ export function elim(rows: Row[]): Float64Array | null {
 }
 
 export function solveDc(design: Design | undefined, refs: Map<string, string>, opts?: SolveOpts): SolveResult {
-  const comps = Array.isArray(design?.components) ? design!.components!.filter(Boolean) : [];
+  const placed = Array.isArray(design?.components) ? design!.components!.filter(Boolean) : [];
+  const comps = placed.map(asMeasured);
   const nets = Array.isArray(design?.nets) ? design!.nets!.filter(Boolean) : [];
   if (!comps.length) return { ok: false, kind: 'empty', reason: 'The board has no components — nothing to solve.' };
   const refOf = (id: string): string => refs.get(id) || comps.find((c) => c.id === id)?.name || id;
@@ -362,7 +403,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   }
 
   // 3 ▸ build elements (with honest warnings — never silent reinterpretation)
-  const warnings: string[] = [];
+  const warnings: string[] = measuredNotes(placed, refOf);
   if (unsupported.length) {
     warnings.push(`These parts have no DC behaviour yet, so the solver treats them as open and invents no numbers for them: ${unsupported.join(', ')}.`);
   }
@@ -771,7 +812,8 @@ export function solveTransient(design: Design | undefined, refs: Map<string, str
   if (!Number.isFinite(stop) || !Number.isFinite(dt) || stop <= 0 || dt <= 0 || dt > stop) {
     return { ok: false, kind: 'bad-opts', reason: 'Transient needs a positive stop time and a step no longer than it.' };
   }
-  const comps = Array.isArray(design?.components) ? design!.components!.filter(Boolean) : [];
+  const placed = Array.isArray(design?.components) ? design!.components!.filter(Boolean) : [];
+  const comps = placed.map(asMeasured);
   const nets = Array.isArray(design?.nets) ? design!.nets!.filter(Boolean) : [];
   if (!comps.length) return { ok: false, kind: 'empty', reason: 'The board has no components — nothing to solve.' };
   const refOf = (id: string): string => refs.get(id) || comps.find((c) => c.id === id)?.name || id;
@@ -809,7 +851,7 @@ export function solveTransient(design: Design | undefined, refs: Map<string, str
   // position while the run holds them.
   const controls = opts?.controls;
 
-  const warnings: string[] = [];
+  const warnings: string[] = measuredNotes(placed, refOf);
   if (unsupportedWarn) warnings.push(unsupportedWarn);
   interface ResElem { a: string; b: string; g: number; }
   interface CapElem { a: string; b: string; c: number; ref: string; }
@@ -1228,7 +1270,8 @@ export function parseAcSource(v: string | undefined | null): { vpk: number; freq
 /** §4.3 — the AC small-signal sweep. Complex MNA per frequency, log-spaced.
  *    The probe is the named net; the source is the named AC supply. */
 export function solveAc(design: Design | undefined, refs: Map<string, string>, opts: AcOpts): AcResult {
-  const comps = Array.isArray(design?.components) ? design!.components!.filter(Boolean) : [];
+  const placed = Array.isArray(design?.components) ? design!.components!.filter(Boolean) : [];
+  const comps = placed.map(asMeasured);
   const nets = Array.isArray(design?.nets) ? design!.nets!.filter(Boolean) : [];
   if (!comps.length) return { ok: false, kind: 'empty', reason: 'The board has no components — nothing to solve.' };
   const { probe, source, fStart, fStop, perDecade } = opts;
@@ -1281,7 +1324,7 @@ export function solveAc(design: Design | undefined, refs: Map<string, string>, o
   const grounded = new Set<string>();
   for (const { c, role } of roles) if (role === 'ground') for (const nid of memberOf.get(c.id) || []) grounded.add(nid);
 
-  const warnings: string[] = [];
+  const warnings: string[] = measuredNotes(placed, refOf);
   if (unsupported.length) {
     warnings.push(`These parts have no model yet, so the AC solver treats them as open and invents no numbers for them: ${unsupported.join(', ')}.`);
   }
