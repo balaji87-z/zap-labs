@@ -11,6 +11,10 @@
 //   recording recovers them; the measured LED is put to use, the simulation
 //   then agrees with the board, and the part's value is untouched.
 // Part 3 — a capacitor read from the edges of an RC node.
+// Part 4 — a potentiometer: the board's wiper position is read and the running
+//   simulation's control is set to it, without touching the saved design.
+// Part 5 — the part library: a measurement saved from one recording, a library
+//   that came from another board put to use on this one, and Settings.
 //
 // The "board" is the Studio's own solver run on an as-built design. The maths
 // is covered without a browser by studio/app/tests/characterise.test.mts.
@@ -314,9 +318,180 @@ async function capacitor() {
   }
 }
 
+// CW on the rail, CCW on ground, the wiper on the Uno's A0. A1 is on the rail.
+const potBoard = () => ({
+  components: [
+    { id: 'v1', type: 'generic', name: '5V', x: 120, y: 40 },
+    { id: 'u1', type: 'module', name: 'Arduino Uno', x: 120, y: 200 },
+    { id: 'p1', type: 'potentiometer', name: 'Potentiometer', value: '10k', x: 360, y: 200 },
+    { id: 'g1', type: 'generic', name: 'GND', x: 120, y: 420 },
+  ],
+  nets: [
+    { id: 'vcc', name: 'VCC', connections: [{ componentId: 'v1', pinId: 'VCC' }, { componentId: 'p1', pinId: 'CW' }, { componentId: 'u1', pinId: 'A1' }] },
+    { id: 'wiper', name: 'WIPER', connections: [{ componentId: 'p1', pinId: 'Wiper' }, { componentId: 'u1', pinId: 'A0' }] },
+    { id: 'gnd', name: 'GND', connections: [{ componentId: 'g1', pinId: 'GND' }, { componentId: 'p1', pinId: 'CCW' }] },
+  ],
+  wires: [], texts: [],
+});
+
+async function pot() {
+  console.log('\n▸ Part 4 — a potentiometer: the board\u2019s wiper position sets the simulation\u2019s control');
+  const { encodeFrame, encodeHello } = await import('../studio/app/src/canvas/probe.ts');
+  // the knob on the board sits where the wiper reads 3.5 V of a 5.0 V rail: 30 % in the simulation's terms
+  const lines = [encodeHello({ proto: 1, firmware: 'zap-probe/1.0', vrefMv: VREF, hz: 100, adcBits: 10 })];
+  for (let seq = 0; seq < 3000; seq++) lines.push(encodeFrame({ seq, ms: seq * 10, analog: [toCounts(3.5) + (seq % 3) - 1, toCounts(5.0), 0, 0, 0, 0], dmask: 0 }));
+
+  const h = await open({ design: potBoard(), init: fakeSerial });
+  const { page } = h;
+  try {
+    await openProbeTab(page);
+    const title = /wiper position/;
+    ok(await fState(page, title) === 'ready' && /Record with .*knob where you want it read/.test(await fLine(page, title)), 'the potentiometer is listed, with what to record');
+    await page.getByRole('button', { name: 'Connect USB probe' }).click();
+    await until(async () => /Waiting for the probe/.test(await state(page)));
+    await page.evaluate(({ text }) => window.__play(text), { text: lines });
+    await until(async () => /Live/.test(await state(page)));
+    await page.getByRole('button', { name: /Run/ }).first().click();
+    ok(await until(async () => await status(page, 'A0') === 'diverges'), `Run: the simulation\u2019s wiper starts at 50 % (${await solverCol(page, 'A0')}), the board reads ${await boardCol(page, 'A0')}`);
+
+    await page.getByRole('button', { name: 'Record', exact: true }).click();
+    await until(async () => await recordedCount(page) >= 120);
+    await page.getByRole('button', { name: /Stop recording/ }).click();
+    ok(await until(async () => await fState(page, title) === 'measured'), 'recorded: the wiper is placed');
+    ok(/^The wiper sits at (29|30|31) %, ±1 %, when the recording ends\.$/.test(await fLine(page, title)), `at 30 % (${await fLine(page, title)})`);
+    const set = finding(page, title).getByRole('button', { name: /^Set the simulation’s wiper to (29|30|31) %$/ });
+    ok(await set.count() === 1 && await set.isEnabled(), 'and the running simulation can be set to it');
+    await set.click();
+    ok(await until(async () => await status(page, 'A0') === 'match'), `the simulation now agrees with the board (${await boardCol(page, 'A0')} against ${await solverCol(page, 'A0')})`);
+    ok(h.saves.length === 0, 'the saved design is untouched: the position is a live control');
+
+    await page.getByRole('button', { name: /Stop/ }).first().click();
+    ok(await until(async () => await set.isDisabled()), 'with the simulation stopped there is no control to set, and the button says so');
+    ok(h.errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${[...h.errors, ...h.unhandled].join(' | ') || 'clean'})`);
+  } finally {
+    await h.close();
+  }
+}
+
+async function library() {
+  console.log('\n▸ Part 5 — the part library, and Settings');
+  const { encodeFrame, encodeHello } = await import('../studio/app/src/canvas/probe.ts');
+  const { solveDc } = await import('../studio/app/src/canvas/solver.ts');
+  const lib = (page) => page.locator('[data-testid=probe-library]');
+  const stored = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('zs-part-library') || 'null'));
+
+  // (a) a library that came from another board: this browser has measured a red LED before
+  const seeded = {
+    format: 'zaplabs-part-library/1',
+    entries: [{
+      key: 'led:red:', label: 'LED red', quantity: 'forward-voltage',
+      samples: [
+        { boardId: 'other-1', board: 'Lamp', ref: 'D1', partId: 'x1', at: '2026-11-20T10:00:00.000Z', value: 1.84, plusMinus: 0.01 },
+        { boardId: 'other-2', board: 'Sign', ref: 'D4', partId: 'x2', at: '2026-11-21T10:00:00.000Z', value: 1.88, plusMinus: 0.01 },
+      ],
+    }],
+  };
+  let h = await open({ design: board(), init: `localStorage.setItem('zs-part-library', ${JSON.stringify(JSON.stringify(seeded))});` });
+  let { page } = h;
+  try {
+    await openProbeTab(page);
+    ok(await lib(page).count() === 1 && /Part library · 1 part, 1 on this board/.test(await lib(page).locator('summary').innerText()), 'a board with a red LED opens with the library\u2019s red LED on offer');
+    const entry = lib(page).locator('li[data-entry="led:red:"]');
+    ok(/1\.86 V at its reference current, ±0\.02 V · 2 measurements on 2 boards/.test(await entry.innerText()), `the entry gives the mean, the spread and where it came from (${(await entry.locator('.probe-finding-line').innerText())})`);
+    await entry.getByRole('button', { name: 'Use 1.86 V for D1' }).click();
+    ok(await until(async () => h.saves.length === 1), 'using it saves the design once');
+    const led = h.saves[0].components.find((c) => c.id === 'd1');
+    ok(led.simModel === 'measured 1.86V' && led.value === 'red', `D1 keeps its value and carries the library value ("${led.simModel}")`);
+    ok(await until(async () => /in use by D1/.test(await entry.innerText())) && await entry.getByRole('button', { name: /^Use / }).count() === 0, 'the entry says D1 uses it, and offers nothing more');
+    ok(/measured model in use/.test(await finding(page, 'D1 forward voltage').innerText()), 'Measure parts shows D1 on a measured model');
+
+    const want = solveDc(board({ led: '1.86V' }), new Map(), {});
+    const leda = want.ok ? want.nodes.find((n) => n.net === 'LEDA').volts : NaN;
+    await page.getByRole('button', { name: /Run/ }).first().click();
+    ok(await until(async () => Math.abs(parseFloat(await solverCol(page, 'A0')) - leda) < 0.011), `Run: the simulation solves LEDA as a 1.86 V LED would (${await solverCol(page, 'A0')}, expected ${leda.toFixed(2)} V)`);
+    await page.getByRole('button', { name: /Stop/ }).first().click();
+
+    // Settings
+    await page.getByRole('button', { name: 'Project menu' }).click();
+    await page.getByRole('menuitem', { name: /Settings/ }).click();
+    const dlg = page.getByRole('dialog', { name: 'Settings' });
+    ok(await dlg.count() === 1, 'Project → Settings… opens (it was a disabled "ships later" item)');
+    ok(await dlg.getByRole('radio', { name: 'Match the system' }).isChecked(), 'the theme starts on Match the system');
+    await dlg.getByRole('radio', { name: 'Night' }).check();
+    ok(await page.evaluate(() => document.documentElement.dataset.theme === 'night' && localStorage.getItem('zs-theme') === 'night'), 'Night applies at once and is stored where the site reads it');
+    await dlg.getByRole('radio', { name: 'Match the system' }).check();
+    ok(await page.evaluate(() => document.documentElement.dataset.theme === 'day' && localStorage.getItem('zs-theme') === null), 'Match the system clears the stored choice and follows the system (day here)');
+    const gridOn = () => page.evaluate(() => document.querySelector('.canvas-area').classList.contains('grid-on'));
+    ok(await gridOn(), 'the dot grid is on');
+    await dlg.getByRole('checkbox', { name: 'Show the dot grid' }).uncheck();
+    ok(!await gridOn() && await page.getByRole('button', { name: 'Grid', exact: true }).getAttribute('aria-pressed') === 'false', 'unchecking it hides the grid, and the status bar chip follows');
+    await dlg.getByRole('checkbox', { name: 'Show the dot grid' }).check();
+    ok(/^1 measured part kept in this browser\.$/.test(await dlg.locator('[data-testid=settings-library]').innerText()), 'Settings counts the part library');
+    await dlg.getByRole('button', { name: 'Clear…' }).click();
+    await dlg.getByRole('button', { name: 'Delete all 1' }).click();
+    ok(/^No measured parts yet/.test(await dlg.locator('[data-testid=settings-library]').innerText()) && (await stored(page)).entries.length === 0, 'Clear, confirmed, empties it');
+    await page.keyboard.press('Escape');
+    ok(await dlg.count() === 0 && await lib(page).count() === 0, 'the dialog closes and the library section is gone from the Probe tab');
+    ok(/measured model in use/.test(await finding(page, 'D1 forward voltage').innerText()), 'D1 keeps the value it took from the library');
+    ok(h.errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${[...h.errors, ...h.unhandled].join(' | ') || 'clean'})`);
+  } finally {
+    await h.close();
+  }
+
+  // (b) saving a recording's measurements
+  const built = board({ led: '3.0V', r2: '10.3k', rail: '4.8V' });
+  const r = solveDc(built, new Map(), {});
+  if (!r.ok) throw new Error(r.reason);
+  const at = Object.fromEntries(r.nodes.map((n) => [n.net, n.volts]));
+  const lines = [encodeHello({ proto: 1, firmware: 'zap-probe/1.0', vrefMv: VREF, hz: 100, adcBits: 10 })];
+  for (let seq = 0; seq < 1500; seq++) lines.push(encodeFrame({ seq, ms: seq * 10, analog: [toCounts(at.LEDA), toCounts(at.MID), 0, toCounts(at.VCC), 0, 0], dmask: 0 }));
+  h = await open({ design: board(), init: fakeSerial });
+  page = h.page;
+  try {
+    await openProbeTab(page);
+    ok(await lib(page).count() === 0, 'a browser with no library shows no library section');
+    await page.getByRole('button', { name: 'Connect USB probe' }).click();
+    await until(async () => /Waiting for the probe/.test(await state(page)));
+    await page.evaluate(({ text }) => window.__play(text), { text: lines });
+    await until(async () => /Live/.test(await state(page)));
+    await page.getByRole('button', { name: 'Record', exact: true }).click();
+    await until(async () => await recordedCount(page) >= 150);
+    await page.getByRole('button', { name: /Stop recording/ }).click();
+    await until(async () => await fState(page, 'D1 forward voltage') === 'measured');
+    await page.getByRole('button', { name: 'Save to part library' }).click();
+    ok(/^Saved 1 measurement to the part library\.$/.test(await page.locator('[data-testid=probe-saved]').innerText()), 'Save to part library keeps the LED (the resistor ratio is not one part\u2019s property)');
+    const kept = await stored(page);
+    const sample = kept && kept.entries[0] && kept.entries[0].samples[0];
+    ok(kept && kept.format === 'zaplabs-part-library/1' && kept.entries.length === 1 && kept.entries[0].label === 'LED red' && Math.abs(sample.value - 3.0) < 0.03 && sample.board === 'Offline harness board' && sample.ref === 'D1', `it is stored in this browser under what the part is (${kept && kept.entries[0].label}: ${sample && sample.value.toFixed(3)} V from ${sample && sample.ref})`);
+    ok(await until(async () => await lib(page).count() === 1) && /LED red/.test(await lib(page).innerText()), 'and the library section appears with it');
+    await page.getByRole('button', { name: 'Save to part library' }).click();
+    ok((await stored(page)).entries[0].samples.length === 1, 'saving the same recording again does not count the part twice');
+
+    const [dl] = await Promise.all([page.waitForEvent('download'), lib(page).getByRole('button', { name: 'Download library' }).click()]);
+    const file = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
+    ok(dl.suggestedFilename() === 'zaplabs-part-library.json' && file.entries.length === 1, 'the library downloads as a file');
+    await lib(page).getByRole('button', { name: /Remove LED red/ }).click();
+    ok(await until(async () => await lib(page).count() === 0), 'Remove takes the part out');
+    // an empty library is refilled from a file through Settings
+    await page.getByRole('button', { name: 'Project menu' }).click();
+    await page.getByRole('menuitem', { name: /Settings/ }).click();
+    const dlg = page.getByRole('dialog', { name: 'Settings' });
+    await dlg.locator('[data-testid=settings-library-file]').setInputFiles({ name: 'notes.json', mimeType: 'application/json', buffer: Buffer.from('{"hello":"world"}') });
+    ok(await until(async () => /^That file is not a ZapLabs part library\.$/.test(await dlg.locator('[data-testid=settings-imported]').innerText().catch(() => ''))), 'importing a file that is not a library is refused, and says so');
+    await dlg.locator('[data-testid=settings-library-file]').setInputFiles({ name: 'zaplabs-part-library.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+    ok(await until(async () => /^Imported 1 part\.$/.test(await dlg.locator('[data-testid=settings-imported]').innerText().catch(() => ''))) && /^1 measured part kept/.test(await dlg.locator('[data-testid=settings-library]').innerText()), 'importing the downloaded file brings the part back');
+    await page.keyboard.press('Escape');
+    ok(await lib(page).count() === 1 && /Use 3\.0\d V for D1/.test(await lib(page).innerText()), 'and the Probe tab offers it to D1 again');
+    ok(h.saves.length === 0, 'none of it touched the saved design');
+    ok(h.errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${[...h.errors, ...h.unhandled].join(' | ') || 'clean'})`);
+  } finally {
+    await h.close();
+  }
+}
+
 // Run every part, or only the ones named: node scripts/studio-p13-characterise-verify.js 2 3
 (async () => {
-  const all = [simulated, usb, capacitor];
+  const all = [simulated, usb, capacitor, pot, library];
   const pick = process.argv.slice(2).map(Number);
   for (const [i, part] of all.entries()) if (!pick.length || pick.includes(i + 1)) await part();
   process.exit(done('P13 recordings to component models') ? 0 : 1);
