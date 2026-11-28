@@ -34,6 +34,7 @@ One harness, or a few: `node scripts/studio-e2e.js p7 p18` (after a build), or r
 | `studio-p9b-solver-`, `-p10a-`, `-p10c-run-`, `-p11-breadboard-`, `-p14c-controls-`, `-p16-ac-` | DC solver, part models, Run, breadboard, control cards, AC sweep |
 | `studio-p12b-code-`, `-p13-serial-` | Blockly → sketch → a running program (see fixtures below) |
 | `studio-p13-probe-bridge-`, `-p13-characterise-`, `-p15-realism-agentloop-`, `-p18-fab-export-` | probe bridge, measured part models, schematic realism and the agent loop, fabrication export |
+| `studio-p13-relay-browsers-verify.js` | the probe relay from each browser engine, from an http and an https page served by a real local server (`open({ browser, serve })`). Firefox and WebKit are reported as not run where Playwright cannot start them; `STUDIO_E2E_BROWSERS=firefox,webkit` makes that a failure |
 
 **`studio-site-harness.js`**: the public site from the real server (`server/index.js`), started on a free port with no database configured. Nothing is stood in for.
 
