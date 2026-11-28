@@ -7,27 +7,13 @@
 // while the connection is down. Clean phases assert zero errors; the
 // intentional-failure phases filter only "Failed to load resource" noise.
 // Harness boards are prefix-scoped and always deleted.
-const http = require('http');
-const { chromium } = require('/var/labsstorage/home/Kavinharish/zap-labs/node_modules/playwright');
-const BASE = 'http://studio.zaplabs.me:3000';
-const EMAIL = 'kavinchris007@gmail.com';
-const PASSWORD = 'Cyberr@40';
-const COOKIE = 'studio_session';
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let fail = 0;
-let total = 0;
-const ok = (c, label) => { total++; console.log((c ? '  ✓ ' : '  ✗ ') + label); if (!c) fail++; };
+//
+// Offline (scripts/studio-offline-harness.js): the built app over a stand-in
+// API, no server, database or credentials.
+//   npm run studio:build && node scripts/studio-p8a-states-verify.js
+const { open, tally, sleep } = require('./studio-offline-harness');
 
-const req = (method, path, body, cookie) => new Promise((resolve, reject) => {
-  const data = body ? JSON.stringify(body) : null;
-  const r = http.request({
-    hostname: '127.0.0.1', port: 3000, path, method,
-    headers: { 'Content-Type': 'application/json', Host: 'studio.zaplabs.me', ...(cookie ? { Cookie: cookie } : {}), ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}) },
-  }, (res) => { let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: b })); });
-  r.on('error', reject);
-  if (data) r.write(data);
-  r.end();
-});
+const { ok, skip, done } = tally();
 
 const baseDesign = (wires) => ({
   components: [
@@ -44,38 +30,31 @@ const baseDesign = (wires) => ({
 });
 
 (async () => {
-  const signin = await req('POST', '/api/studio/auth/signin', { email: EMAIL, password: PASSWORD });
-  const token = (((signin.headers['set-cookie'] || []).join(';')).match(new RegExp(COOKIE + '=([^;]+)')) || [])[1];
-  ok(!!token, `session (${signin.status})`);
-  if (!token) process.exit(1);
-  const cookie = `${COOKIE}=${token}`;
+  skip('not covered offline: sign-in, and creating and deleting the boards (server routes)');
+  const h = await open({ design: { components: [], nets: [], wires: [], texts: [] } });
+  const { page } = h;
+  const errors = h.errors;
+  const BASE = h.origin;
+  // No connection: the browser reports offline and every API request fails.
+  // (The harness answers requests itself, so going offline alone would not stop them.)
+  let offline = false;
+  await page.route('**/api/**', (r) => (offline ? r.abort('internetdisconnected') : r.fallback()));
+  const setOffline = async (on) => { offline = on; await h.context.setOffline(on); };
 
   // Large: 3 parts + 2 nets + 1000 wires = 1005 objects (≥ DEGRADED_AT).
   const wires = Array.from({ length: 1000 }, (_, i) => ({
     id: `w${i}`,
     points: [100 + (i % 25) * 16, 600 + Math.floor(i / 25) * 8, 116 + (i % 25) * 16, 600 + Math.floor(i / 25) * 8],
   }));
-  const big = await req('POST', '/api/studio/projects', {
+  const bigId = (await h.api('POST', '/api/studio/projects', {
     name: 'P8a State harness', description: 'degraded large', mode: 'manual',
     design: baseDesign(wires),
-  }, cookie);
-  const bigId = (JSON.parse(big.text || '{}').project || {}).id;
-  ok(!!bigId, `large board seeded (${big.status})`);
-  const small = await req('POST', '/api/studio/projects', {
+  })).body.project.id;
+  const smallId = (await h.api('POST', '/api/studio/projects', {
     name: 'P8a Small harness', description: 'degraded small', mode: 'manual',
     design: baseDesign([]),
-  }, cookie);
-  const smallId = (JSON.parse(small.text || '{}').project || {}).id;
-  ok(!!smallId, `small board seeded (${small.status})`);
-  if (!bigId || !smallId) process.exit(1);
+  })).body.project.id;
 
-  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP studio.zaplabs.me 127.0.0.1', '--no-sandbox'] });
-  const ctx = await browser.newContext();
-  await ctx.addCookies([{ name: COOKIE, value: token, domain: '.zaplabs.me', path: '/' }]);
-  const page = await ctx.newPage();
-  const errors = [];
-  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
 
   const pushTo = (path) => page.evaluate((p) => {
     window.history.pushState({}, '', p);
@@ -106,7 +85,7 @@ const baseDesign = (wires) => ({
   });
   ok(durSmall !== '0s', `normal boards keep their net transitions (${durSmall})`);
 
-  ok(errors.length === 0, 'clean phase: no console/page errors');
+  ok(errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${[...errors, ...h.unhandled].join(' | ') || 'clean'})`);
   errors.length = 0;   // from here on, intentional failures log resource noise
 
   /* ── permission-limited: 401 vs 403 ───────────────────────────────────── */
@@ -159,7 +138,7 @@ const baseDesign = (wires) => ({
   await page.unroute(list);
   await page.goto(`${BASE}/app`, { waitUntil: 'networkidle' });
   await page.waitForSelector('.pcard', { timeout: 8000 });
-  await ctx.setOffline(true);
+  await setOffline(true);
   await pushTo(`/app/p/${bigId}`);
   await page.waitForSelector('.ws-message', { timeout: 8000 });
   const tOff = await page.textContent('.ws-title');
@@ -170,7 +149,7 @@ const baseDesign = (wires) => ({
   const dashOff = await page.textContent('.inline-alert.danger');
   ok(dashOff.includes('You’re offline') && dashOff.includes('Retry'),
     `dashboard offline shows its own alert (${dashOff.slice(0, 40)}…)`);
-  await ctx.setOffline(false);
+  await setOffline(false);
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await page.waitForSelector('.pcard', { timeout: 8000 });
   ok((await page.locator('.pcard').count()) >= 2, 'reconnect auto-retries and the boards come back');
@@ -179,17 +158,6 @@ const baseDesign = (wires) => ({
   ok(real.length === 0, 'no unexpected console/page errors');
   real.slice(0, 4).forEach((e) => console.log('    ' + e.slice(0, 160)));
 
-  await browser.close();
-
-  /* ── cleanup (both harness boards) ────────────────────────────────────── */
-  const del1 = await req('DELETE', `/api/studio/projects/${bigId}`, null, cookie);
-  const gone1 = await req('GET', `/api/studio/projects/${bigId}`, null, cookie);
-  const del2 = await req('DELETE', `/api/studio/projects/${smallId}`, null, cookie);
-  const gone2 = await req('GET', `/api/studio/projects/${smallId}`, null, cookie);
-  const cleaned = del1.status < 300 && gone1.status >= 400 && del2.status < 300 && gone2.status >= 400;
-  ok(cleaned, `cleanup: both harness boards deleted (${del1.status}/${gone1.status}, ${del2.status}/${gone2.status})`);
-  if (!cleaned) { await req('DELETE', `/api/studio/projects/${bigId}`, null, cookie); await req('DELETE', `/api/studio/projects/${smallId}`, null, cookie); }
-
-  console.log(fail ? `${fail} FAILED (${total - fail}/${total})` : `ALL PASS (${total}/${total})`);
-  process.exit(fail ? 1 : 0);
+  await h.close();
+  process.exit(done('P8a panel states') ? 0 : 1);
 })().catch((e) => { console.error(e); process.exit(1); });
