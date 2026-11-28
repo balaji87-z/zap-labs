@@ -519,7 +519,7 @@ test('an inductor at rest is read as its winding resistance; its inductance is n
   assert.ok(m.uncertainty > 0.05 && m.uncertainty < 0.12, 'the ± is the resistor\u2019s 5 % plus what the leads resolve');
   assert.ok(Math.abs(m.amps - 5 / 112) < 0.002);
   assert.match(f.line, /^1[12](\.\d+)? Ω, ±\d(\.\d)? %\. The simulation treats L1 as a plain wire at rest\.$/);
-  assert.ok(f.notes.includes('The inductance itself settles far faster than 100 frames/s can follow, so it is not measured.'));
+  assert.ok(f.notes.includes('The inductance itself settles far faster than 100 frames/s can follow, so a recording does not measure it. That takes a fast capture.'));
   assert.equal(f.apply, null);
 
   // a winding too small for the leads is given as an upper bound, not as a number

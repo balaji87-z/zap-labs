@@ -205,7 +205,7 @@ export default function ProbePanel({ design, name, solving, readOnly, onChange, 
 
       {measure.findings.length > 0 && (
         <MeasureParts measure={measure} recording={recording} recorded={recorded} captured={captured} readOnly={readOnly} solving={solving}
-          fast={fast} live={live} simulatedProbe={source === 'sim'} viaRelay={source === 'relay'} firmware={snap?.hello?.firmware || ''}
+          fast={fast} connected={on} live={live} simulatedProbe={source === 'sim'} viaRelay={source === 'relay'} firmware={snap?.hello?.firmware || ''}
           onFast={(key) => probe.fastCapture(key)}
           onModel={(partId, model) => onChange(withMeasuredModel(design, partId, model))}
           onControl={onControl}
@@ -294,6 +294,7 @@ interface MeasureProps {
   recorded: boolean;
   captured: boolean;
   fast: FastState;
+  connected: boolean;
   /** a probe is connected and delivering frames */
   live: boolean;
   simulatedProbe: boolean;
@@ -309,8 +310,9 @@ interface MeasureProps {
 }
 
 /** Why a fast capture cannot be asked for right now, or null when it can. */
-function fastBlocked(fast: FastState, live: boolean, recording: boolean, firmware: string, viaRelay: boolean): string | null {
-  if (!live) return 'Connect a probe to make a fast capture.';
+function fastBlocked(fast: FastState, connected: boolean, live: boolean, recording: boolean, firmware: string, viaRelay: boolean): string | null {
+  if (!connected) return 'Connect a probe to make a fast capture.';
+  if (!live) return 'Waiting for the probe to answer.';
   if (fast.support === 'unknown') return 'Asking the probe whether its firmware has a fast capture\u2026';
   if (fast.support === 'no') {
     return `This firmware${firmware ? ` (${firmware})` : ''} has no fast capture: it did not answer when asked. Upload the current zap_probe sketch (studio/probe) to the probe, then connect again.`
@@ -322,7 +324,7 @@ function fastBlocked(fast: FastState, live: boolean, recording: boolean, firmwar
 }
 
 function MeasureParts({
-  measure, recording, recorded, captured, fast, live, simulatedProbe, viaRelay, firmware, onFast, readOnly, solving, onModel, onControl, onSave, onDownload,
+  measure, recording, recorded, captured, fast, connected, live, simulatedProbe, viaRelay, firmware, onFast, readOnly, solving, onModel, onControl, onSave, onDownload,
 }: MeasureProps) {
   const measured = measure.findings.filter((f) => f.measured).length;
   // what the library keeps: one part's own property, not a ratio or a knob position; never what the simulated probe gave
@@ -388,7 +390,7 @@ function MeasureParts({
             )}
             {f.fast && (() => {
               const plan = f.fast;
-              const blocked = fastBlocked(fast, live, recording, firmware, viaRelay);
+              const blocked = fastBlocked(fast, connected, live, recording, firmware, viaRelay);
               const busy = fast.busy === f.key;
               const error = fast.error && fast.error.key === f.key ? fast.error.text : null;
               return (

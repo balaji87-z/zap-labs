@@ -43,7 +43,7 @@ static const uint8_t LAST_DIGITAL = 13;
 static const uint32_t BURST_RATE = F_CPU / 16 / 14;
 static const uint8_t BURST_BITS = 10;
 // Two bytes a sample. With the serial buffers and the line buffer this leaves
-// about 600 of the Uno's 2048 bytes for the stack.
+// about 570 of the Uno's 2048 bytes for the stack.
 static const uint16_t BURST_MAX = ZP_HAS_BURST ? 512 : 0;
 static const uint16_t BURST_REST_MAX_MS = 5000;
 static const uint32_t BURST_LEAD_MAX_US = 400000UL;

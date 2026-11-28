@@ -11,7 +11,8 @@
 //             each edge in the recording gives the capacitance
 //   dcr       an inductor in series with a resistor: at rest the inductor is
 //             only its winding, whose drop against the resistor's gives its
-//             resistance (the inductance itself is far too fast to follow)
+//             resistance (the inductance itself is far too fast for a
+//             recording to follow)
 //   pot       a potentiometer whose wiper nothing loads: where the wiper
 //             sits, from the last steady reading
 //
@@ -719,7 +720,7 @@ function dcrFinding(t: Topo, leads: Leads, c: CComp, ops: OperatingPoints | null
     unc += Math.abs(vr) * (tolR + lErr / Math.abs(vl) + rErr / Math.abs(vr));
     w += Math.abs(vr); n++; amps = Math.max(amps, i);
   }
-  const speed = `The inductance itself settles far faster than ${hz} frames/s can follow, so it is not measured.`;
+  const speed = `The inductance itself settles far faster than ${hz} frames/s can follow, so a recording does not measure it. That takes a fast capture.`;
   if (!n) {
     return {
       ...base, state: 'no-data',
