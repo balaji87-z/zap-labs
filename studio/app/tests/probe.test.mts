@@ -1,15 +1,16 @@
-// P13 — the telemetry bridge's pure half: the ZP1 wire protocol, the stream
-// decoder, the rolling summary, the lead-to-net map and the comparison
-// against the solver.
+// P13 — the telemetry bridge's pure half: the ZP1 wire protocol (the stream,
+// and the fast capture a host can ask for), the stream decoder, the rolling
+// summary, the lead-to-net map and the comparison against the solver.
 // Run: node --test studio/app/tests/probe.test.mts
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   checksum, encodeFrame, encodeHello, parseLine, ProbeDecoder, ProbeSession, countsToVolts, summarise,
   suggestMap, cleanMap, compareProbe, tallyCompare, toleranceFor, recordingCsv,
-  PROBE_CHANNELS, PROBE_STALE_MS, PROBE_WINDOW_MS,
+  encodeAsk, encodeBurst, encodeBurstHead, encodeBurstRequest, parseCommand, burstRequestError, BurstAssembler,
+  PROBE_CHANNELS, PROBE_STALE_MS, PROBE_WINDOW_MS, BURST_REFUSED, BURST_BUSY,
 } from '../src/canvas/probe.ts';
-import type { ProbeFrame, ProbeHello } from '../src/canvas/probe.ts';
+import type { Burst, BurstCaps, BurstRequest, ProbeEvent, ProbeFrame, ProbeHello } from '../src/canvas/probe.ts';
 import { solveDc } from '../src/canvas/solver.ts';
 import type { Design } from '../src/canvas/model.ts';
 
@@ -124,6 +125,135 @@ test('a line with no end is discarded and the stream recovers', () => {
   const after = d.push(encodeFrame(frame(1)));
   assert.equal(after.length, 1);
   assert.equal(after[0].kind, 'frame');
+});
+
+// ── fast capture: what the host asks and what the probe answers ───────────────
+
+const CAPS: BurstCaps = { maxSamples: 512, rate: 71428, bits: 10 };
+const REQUEST: BurstRequest = { id: 9, channel: 2, samples: 40, pin: 8, idle: 0, first: 1, restMs: 20, leadUs: 0, flipAt: 12 };
+const BURST: Burst = {
+  id: 9, status: 0, channel: 2, samples: 40, pin: 8, idle: 0, first: 1, flipAt: 12, elapsedUs: 560, bits: 10,
+  data: Array.from({ length: 40 }, (_, i) => (i * 37) % 1024),
+};
+
+test('a hello may say what the probe\u2019s fast capture can do; one that does not is firmware without it', () => {
+  const fast: ProbeHello = { ...HELLO, firmware: 'zap-probe/1.1', burst: CAPS };
+  assert.equal(encodeHello(fast), `$ZPH,1,zap-probe/1.1,5000,100,10,512,71428,10*${checksum('ZPH,1,zap-probe/1.1,5000,100,10,512,71428,10')}\r\n`);
+  assert.deepEqual(parseLine(encodeHello(fast)), { kind: 'hello', hello: fast });
+  const old = parseLine(encodeHello(HELLO));
+  assert.ok(old.kind === 'hello' && old.hello.burst === undefined, 'firmware 1.0\u2019s hello still reads, with no capability');
+  const seal = (body: string) => `$${body}*${checksum(body)}`;
+  const none = parseLine(seal('ZPH,1,other-board/1.1,5000,100,10,0,0,10'));
+  assert.ok(none.kind === 'hello' && none.hello.burst === undefined, 'a probe that states no samples has no fast capture');
+  assert.equal(parseLine(seal('ZPH,1,x,5000,100,10,512')).kind, 'bad', 'half the capability fields');
+  assert.equal(parseLine(seal('ZPH,1,x,5000,100,10,512,71428,ten')).kind, 'bad');
+  assert.equal(parseLine(seal('ZPH,1,x,5000,100,10,99999,71428,10')).kind, 'bad', 'more samples than any probe holds');
+});
+
+test('the host\u2019s commands: the question, a capture request, and nothing else', () => {
+  assert.equal(encodeAsk(), '$ZPC,H*2D\r\n');
+  assert.deepEqual(parseCommand(encodeAsk()), { kind: 'ask' });
+  assert.deepEqual(parseCommand('?'), { kind: 'hello' });
+  const line = encodeBurstRequest(REQUEST);
+  assert.equal(line, `$ZPC,B,9,2,40,8,0,1,20,0,12*${checksum('ZPC,B,9,2,40,8,0,1,20,0,12')}\r\n`);
+  assert.ok(line.length <= 48, 'a command fits the firmware\u2019s buffer');
+  assert.ok(encodeBurstRequest({ id: 65535, channel: 5, samples: 512, pin: 13, idle: 1, first: 1, restMs: 5000, leadUs: 400000, flipAt: 512 }).trim().length <= 47, 'so does the longest one');
+  assert.ok(!/\?/.test(line + encodeAsk()), 'no command holds a \u201c?\u201d, which firmware 1.0 answers with a hello');
+  assert.deepEqual(parseCommand(line), { kind: 'burst', request: REQUEST });
+  assert.equal(parseCommand(line.replace(',40,', ',41,')), null, 'a changed byte is not a command: a command drives a pin');
+  assert.equal(parseCommand(line.slice(0, 20)), null);
+  assert.equal(parseCommand('$ZPF,1,2,0,0,0,0,0,0,0*00'), null);
+  assert.equal(parseCommand('hello'), null);
+});
+
+test('a request is checked against what the probe says it can do', () => {
+  assert.equal(burstRequestError(REQUEST, CAPS), null);
+  assert.equal(burstRequestError({ ...REQUEST, pin: 0 }, CAPS), null, 'a capture that drives nothing');
+  assert.match(burstRequestError({ ...REQUEST, samples: 513 }, CAPS)!, /at most 512 samples/);
+  assert.match(burstRequestError({ ...REQUEST, samples: 0 }, CAPS)!, /at most 512/);
+  assert.match(burstRequestError({ ...REQUEST, channel: 6 }, CAPS)!, /A0 to A5/);
+  assert.match(burstRequestError({ ...REQUEST, pin: 1 }, CAPS)!, /D2 to D13/);
+  assert.match(burstRequestError({ ...REQUEST, pin: 14 }, CAPS)!, /D2 to D13/);
+  assert.match(burstRequestError({ ...REQUEST, restMs: 5001 }, CAPS)!, /0 to 5000 ms/);
+  assert.match(burstRequestError({ ...REQUEST, leadUs: 400001 }, CAPS)!, /0 to 400000/);
+  assert.match(burstRequestError({ ...REQUEST, flipAt: 41 }, CAPS)!, /past the end/);
+  assert.match(burstRequestError({ ...REQUEST, id: 70000 }, CAPS)!, /request id/);
+});
+
+test('a capture is a head, lines of sixteen samples and an end; it survives being cut anywhere', () => {
+  const text = encodeBurst(BURST);
+  const lines = text.trimEnd().split('\r\n');
+  assert.equal(lines.length, 5, 'a head, three lines of data, an end');
+  assert.match(lines[0], /^\$ZPB,9,0,2,40,8,0,1,12,560,10\*[0-9A-F]{2}$/);
+  assert.match(lines[1], /^\$ZPD,9,0,[0-9A-F]{48}\*[0-9A-F]{2}$/);
+  assert.match(lines[3], /^\$ZPD,9,32,[0-9A-F]{24}\*[0-9A-F]{2}$/);
+  assert.match(lines[4], /^\$ZPE,9,40,[0-9A-F]{1,4}\*[0-9A-F]{2}$/);
+  assert.ok(lines.every((l) => l.length <= 70), 'every line fits the decoder and the firmware\u2019s buffer');
+  for (const size of [1, 5, 64, 4096]) {
+    const d = new ProbeDecoder();
+    const a = new BurstAssembler();
+    const out: Burst[] = [];
+    const stream = encodeHello(HELLO) + encodeFrame(frame(0)) + text + encodeFrame(frame(1));
+    for (let i = 0; i < stream.length; i += size) {
+      for (const ev of d.push(stream.slice(i, i + size))) { const r = a.push(ev); if (r && 'burst' in r) out.push(r.burst); }
+    }
+    assert.deepEqual(out, [BURST], `chunk ${size}`);
+    assert.equal(d.frames, 2, 'the frames either side still count');
+    assert.equal(d.bad + d.dropped, 0);
+  }
+});
+
+test('a capture with a line missing or damaged is a failure with a reason, never a shorter capture', () => {
+  const lines = encodeBurst(BURST).split(/(?<=\n)/);
+  const feed = (text: string) => {
+    const d = new ProbeDecoder();
+    const a = new BurstAssembler();
+    return d.push(text).map((ev: ProbeEvent) => a.push(ev)).filter(Boolean);
+  };
+  assert.deepEqual(feed(lines.join('')), [{ burst: BURST }]);
+  assert.deepEqual(feed([lines[0], lines[1], lines[3], lines[4]].join('')), [{ failure: { id: 9, reason: 'part of the capture was lost on the way' } }], 'a line never arrived');
+  assert.deepEqual(feed([lines[0], lines[1], lines[2].replace('ZPD,9,16', 'ZPD,9,17'), lines[3], lines[4]].join('')),
+    [{ failure: { id: 9, reason: 'part of the capture was lost on the way' } }], 'a line failed its checksum');
+  assert.deepEqual(feed(lines.slice(0, 3).join('') + encodeHello(HELLO)), [{ failure: { id: 9, reason: 'the probe restarted during the capture' } }]);
+  assert.deepEqual(feed(lines.slice(0, 3).join('') + encodeBurst({ ...BURST, id: 10 })),
+    [{ failure: { id: 9, reason: 'the capture was cut short by the next one' } }, { burst: { ...BURST, id: 10 } }]);
+  // every line intact, but the sum the probe sent is of other samples
+  const wrongSum = lines.slice(0, 4).join('') + `$ZPE,9,40,1*${checksum('ZPE,9,40,1')}\r\n`;
+  assert.deepEqual(feed(wrongSum), [{ failure: { id: 9, reason: 'part of the capture was lost on the way' } }]);
+  // data with no head is ignored: it belongs to a capture this page did not see start
+  assert.deepEqual(feed(lines.slice(1).join('')), []);
+  // a reading past ten bits
+  const over = encodeBurst({ ...BURST, data: BURST.data.map((v, i) => (i === 3 ? 2000 : v)) });
+  assert.deepEqual(feed(over), [{ failure: { id: 9, reason: 'the capture holds a reading past the converter\u2019s range' } }]);
+});
+
+test('a refusal is a head on its own, echoing the request whatever it asked for', () => {
+  const refused = { id: 4, status: BURST_REFUSED, channel: 9, samples: 60000, pin: 99, idle: 0 as const, first: 1 as const, flipAt: 65000, elapsedUs: 0, bits: 10 };
+  const line = encodeBurstHead(refused);
+  assert.deepEqual(parseLine(line), { kind: 'burst-head', head: refused });
+  assert.equal(encodeBurst({ ...refused, data: [] }), line, 'no data follows a refusal');
+  assert.deepEqual(new BurstAssembler().push(parseLine(line)), { burst: { ...refused, data: [] } });
+  const busy = parseLine(encodeBurstHead({ ...refused, status: BURST_BUSY }));
+  assert.ok(busy.kind === 'burst-head' && busy.head.status === BURST_BUSY);
+  const seal = (body: string) => `$${body}*${checksum(body)}`;
+  assert.equal(parseLine(seal('ZPB,4,0,9,40,8,0,1,12,560,10')).kind, 'bad', 'a capture that claims a channel the probe does not have');
+  assert.equal(parseLine(seal('ZPB,4,0,2,40,8,0,1,41,560,10')).kind, 'bad', 'or a flip past its own end');
+  assert.equal(parseLine(seal('ZPD,4,0,12')).kind, 'bad', 'data that is not whole samples');
+  assert.equal(parseLine(seal('ZPD,4,0,12g')).kind, 'bad');
+  assert.equal(parseLine(seal(`ZPD,4,0,${'0'.repeat(51)}`)).kind, 'bad', 'more than sixteen samples in a line');
+  assert.equal(parseLine(seal('ZPE,4,40')).kind, 'bad');
+});
+
+test('the session hands on finished captures once, and counts hellos', () => {
+  const s = new ProbeSession();
+  s.feed(encodeHello(HELLO) + encodeFrame(frame(0)) + encodeBurst(BURST).slice(0, 80), 0);
+  assert.deepEqual(s.takeCaptures(), [], 'half a capture is not one');
+  s.feed(encodeBurst(BURST).slice(80) + encodeFrame(frame(1)) + encodeHello(HELLO), 10);
+  assert.deepEqual(s.takeCaptures(), [{ burst: BURST }]);
+  assert.deepEqual(s.takeCaptures(), [], 'handed on once');
+  assert.equal(s.hellos, 2);
+  assert.equal(s.snapshot(10).frames, 2, 'the frames around it are unaffected');
+  assert.equal(s.snapshot(10).bad, 0);
 });
 
 // ── volts and the rolling summary ─────────────────────────────────────────────
