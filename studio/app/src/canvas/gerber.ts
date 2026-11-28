@@ -16,10 +16,15 @@
 //
 // One frame for every file: origin at the outline's lower-left corner seen
 // from the top, x right, y up. The bottom layers are NOT mirrored: they are
-// drawn as seen through the board from the top, which is the convention.
+// drawn as seen through the board from the top, which is the convention. So
+// the lettering in the bottom silkscreen file is mirrored in the file, and
+// reads the right way round on the board once it is turned over.
+//
+// A board with every part on the top has no bottom silkscreen file: there is
+// nothing to print there.
 
-import type { Board } from './pcb.ts';
-import { boardSize, COPPER_WEIGHT_OZ, exportX, exportY } from './pcb.ts';
+import type { Board, Side } from './pcb.ts';
+import { boardSize, COPPER_WEIGHT_OZ, exportX, exportY, padLayers } from './pcb.ts';
 import type { Routing } from './pcbroute.ts';
 import type { CheckReport } from './pcbcheck.ts';
 import { silkOf } from './silk.ts';
@@ -102,7 +107,7 @@ export function copperGerber(board: Board, routing: Routing, layer: 0 | 1): stri
   for (const pour of routing.pours || []) if (pour.layer === layer) g.regions(board.nets[pour.net].name, pour.rects);
   for (const t of routing.tracks) if (t.layer === layer) g.line(t.width, t.pts);
   for (const p of board.pads) {
-    if (layer === 1 && !(p.drill > 0)) continue;
+    if (!padLayers(p).includes(layer)) continue;
     g.pad(p);
   }
   for (const v of routing.vias) g.circle(v.x, v.y, v.d);
@@ -116,7 +121,7 @@ export function copperGerber(board: Board, routing: Routing, layer: 0 | 1): stri
 export function maskGerber(board: Board, layer: 0 | 1): string {
   const g = new Plot(board);
   for (const p of board.pads) {
-    if (layer === 1 && !(p.drill > 0)) continue;
+    if (!padLayers(p).includes(layer)) continue;
     g.pad(p, MASK_EXPANSION);
   }
   return g.text(layer === 0 ? 'Top soldermask openings' : 'Bottom soldermask openings', [
@@ -125,13 +130,19 @@ export function maskGerber(board: Board, layer: 0 | 1): string {
   ]);
 }
 
-export function silkGerber(board: Board): string {
+/** The print of one side. The bottom is drawn as seen from the top, like every bottom layer, so its lettering is mirrored. */
+export function silkGerber(board: Board, side: Side = 'top'): string {
   const g = new Plot(board);
-  const silk = silkOf(board);
+  const silk = silkOf(board, side);
   for (const [x1, y1, x2, y2] of silk.lines) g.line(silk.width, [{ x: x1, y: y1 }, { x: x2, y: y2 }]);
   for (const d of silk.dots) g.circle(d.x, d.y, d.d);
-  return g.text('Top silkscreen', ['%TF.FileFunction,Legend,Top*%', '%TF.FilePolarity,Positive*%']);
+  return side === 'bottom'
+    ? g.text('Bottom silkscreen, seen from the top', ['%TF.FileFunction,Legend,Bot*%', '%TF.FilePolarity,Positive*%'])
+    : g.text('Top silkscreen', ['%TF.FileFunction,Legend,Top*%', '%TF.FilePolarity,Positive*%']);
 }
+
+/** The parts mounted on the bottom of the board. */
+export const bottomParts = (board: Board) => board.parts.filter((p) => p.side === 'bottom');
 
 export function outlineGerber(board: Board): string {
   const g = new Plot(board);
@@ -189,6 +200,7 @@ export const GERBER_NAMES = {
   topMask: 'F_Mask.gts',
   bottomMask: 'B_Mask.gbs',
   topSilk: 'F_Silkscreen.gto',
+  bottomSilk: 'B_Silkscreen.gbo',
   outline: 'Edge_Cuts.gm1',
   plated: 'PTH.drl',
   nonPlated: 'NPTH.drl',
@@ -200,7 +212,7 @@ function pourLines(board: Board, routing: Routing): string[] {
   if (!routing.pours) return [];
   if (!routing.pours.length) return [`  Ground pour: asked for, not made: ${routing.pourNote || 'no reason given'}.`];
   return routing.pours.map((p) => `  Ground pour: ${p.layer === 0 ? 'top' : 'bottom'} layer, joined to ${board.nets[p.net].name}, ${mm(p.area)} mm2 in ${p.rects.length} rectangles, no strip under ${mm(p.minWidth)} mm. `
-    + `${p.relieved} through-hole pad${p.relieved === 1 ? '' : 's'} on thermal spokes (${mm(p.thermalGap)} mm gap, ${mm(p.spoke)} mm spokes); vias and tracks joined solid.`
+    + `${p.relievedSmd ? `${p.relieved} pad${p.relieved === 1 ? '' : 's'} (${p.relievedSmd} of them surface-mount)` : `${p.relieved} through-hole pad${p.relieved === 1 ? '' : 's'}`} on thermal spokes (${mm(p.thermalGap)} mm gap, ${mm(p.spoke)} mm spokes); vias and tracks joined solid.`
     + `${p.islands ? ` ${p.islands} area${p.islands === 1 ? '' : 's'} that reached no ${board.nets[p.net].name} copper ${p.islands === 1 ? 'was' : 'were'} left out.` : ''}`);
 }
 
@@ -210,12 +222,16 @@ export function fabReadme(board: Board, routing: Routing, check: CheckReport, pr
   const widths = [...new Set(routing.tracks.map((t) => mm(t.width)))].sort((a, b) => Number(a) - Number(b));
   const generic = board.parts.filter((p) => p.fp.generic);
   const byHand = routing.tracks.filter((t) => t.manual).length;
+  const below = bottomParts(board);
+  const natural = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true });
   const lines = [
     `${projectName || 'Board'}: fabrication files from ZapLabs Studio`,
     '',
     `Board: ${mm(size.w)} x ${mm(size.h)} mm, 2 copper layers, ${board.parts.length} parts, ${board.pads.length} pads.`,
+    ...(below.length ? [`${below.length} of the parts ${below.length === 1 ? 'is' : 'are'} on the bottom side: ${below.map((p) => p.ref).sort(natural).join(', ')}.`] : []),
     'Units: millimetres. Origin: the lower-left corner of the outline seen from the top; x right, y up.',
     'Bottom-side files are drawn as seen from the top (not mirrored).',
+    ...(below.length ? ['The lettering of the bottom silkscreen is therefore mirrored in its file; it reads the right way round on the board turned over.'] : []),
     '',
     'Files',
     `  ${GERBER_NAMES.topCopper}         top copper`,
@@ -223,6 +239,7 @@ export function fabReadme(board: Board, routing: Routing, check: CheckReport, pr
     `  ${GERBER_NAMES.topMask}       top soldermask openings (pads + ${mm(MASK_EXPANSION)} mm each side; vias are covered)`,
     `  ${GERBER_NAMES.bottomMask}       bottom soldermask openings`,
     `  ${GERBER_NAMES.topSilk} top silkscreen: part outlines, pin-1 dots, designators`,
+    ...(below.length ? [`  ${GERBER_NAMES.bottomSilk} bottom silkscreen: the same for the parts on the bottom`] : []),
     `  ${GERBER_NAMES.outline}    board outline, a ${mm(OUTLINE_PEN)} mm line centred on the edge`,
     `  ${GERBER_NAMES.plated}          plated holes (Excellon): ${holesOf(board, routing, true).length}`,
     `  ${GERBER_NAMES.nonPlated}         non-plated holes (Excellon): ${holesOf(board, routing, false).length} mounting holes of ${mm(board.holes[0]?.d || 0)} mm`,
@@ -253,7 +270,7 @@ export function fabReadme(board: Board, routing: Routing, check: CheckReport, pr
     lines.push(`Not on the board: ${board.labels.map((l) => l.name || l.ref).join(', ')} (net label${board.labels.length === 1 ? '' : 's'}, no footprint).`, '');
   }
   lines.push(
-    'Not in this package: solder paste, bottom silkscreen, a fabrication drawing.',
+    below.length ? 'Not in this package: solder paste for either side, a fabrication drawing.' : 'Not in this package: solder paste, bottom silkscreen, a fabrication drawing.',
     `The board is specified as ${mm(board.thickness)} mm, 2 layers, ${COPPER_WEIGHT_OZ} oz copper; choose the same when ordering.`,
     'Material, finish and colours are chosen when ordering.',
     `The copper was placed by an autorouter${byHand ? ', apart from the tracks drawn by hand or locked' : ''}. Look at it in a Gerber viewer before ordering.`,
@@ -271,6 +288,7 @@ export function gerberFiles(board: Board, routing: Routing, check: CheckReport, 
     { name: n(GERBER_NAMES.topMask), text: maskGerber(board, 0) },
     { name: n(GERBER_NAMES.bottomMask), text: maskGerber(board, 1) },
     { name: n(GERBER_NAMES.topSilk), text: silkGerber(board) },
+    ...(bottomParts(board).length ? [{ name: n(GERBER_NAMES.bottomSilk), text: silkGerber(board, 'bottom') }] : []),
     { name: n(GERBER_NAMES.outline), text: outlineGerber(board) },
     { name: n(GERBER_NAMES.plated), text: drillFile(board, routing, true) },
     { name: n(GERBER_NAMES.nonPlated), text: drillFile(board, routing, false) },

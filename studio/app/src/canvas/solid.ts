@@ -5,7 +5,9 @@
 // in closed form too. Nothing is approximated silently.
 //
 // Frame: the export frame of pcb.ts (origin at the outline's lower-left
-// corner, x right, y up) with z up from the bottom face of the board.
+// corner, x right, y up) with z up from the bottom face of the board. A part
+// on the top stands on the top face (z from the thickness up); a part on the
+// bottom hangs from the bottom face (z from 0 down to minus its height).
 //
 // Bodies are envelopes (a box or a cylinder of the package's nominal size),
 // not vendor models. Pads, copper, drilled pad holes and leads are not
@@ -32,8 +34,9 @@ export function solidsOf(board: Board): Solid[] {
     if (!(p.body.w > 0 && p.body.h > 0 && p.body.height > 0)) continue;
     const x = exportX(board, p.x);
     const y = exportY(board, p.y);
-    if (p.body.round) out.push({ kind: 'cylinder', name: p.ref, x, y, r: p.body.w / 2, z0: t, z1: t + p.body.height });
-    else out.push({ kind: 'plate', name: p.ref, x0: x - p.body.w / 2, y0: y - p.body.h / 2, x1: x + p.body.w / 2, y1: y + p.body.h / 2, z0: t, z1: t + p.body.height, holes: [] });
+    const [z0, z1] = p.side === 'bottom' ? [-p.body.height, 0] : [t, t + p.body.height];
+    if (p.body.round) out.push({ kind: 'cylinder', name: p.ref, x, y, r: p.body.w / 2, z0, z1 });
+    else out.push({ kind: 'plate', name: p.ref, x0: x - p.body.w / 2, y0: y - p.body.h / 2, x1: x + p.body.w / 2, y1: y + p.body.h / 2, z0, z1, holes: [] });
   }
   return out;
 }

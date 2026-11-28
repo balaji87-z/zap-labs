@@ -9,9 +9,9 @@
 import type { Design } from '../canvas/model.ts';
 import { bomGroups, missingGroups } from '../canvas/bom.ts';
 import type { Fab } from '../canvas/fab.ts';
-import type { Board } from '../canvas/pcb.ts';
+import type { Board, BoardPart } from '../canvas/pcb.ts';
 import { BOARD_THICKNESS, COPPER_WEIGHT_OZ, exportX, exportY } from '../canvas/pcb.ts';
-import { gerberFiles } from '../canvas/gerber.ts';
+import { bottomParts, gerberFiles } from '../canvas/gerber.ts';
 import { zipText } from '../canvas/zip.ts';
 import { solidsOf, stlOf } from '../canvas/solid.ts';
 import { stepOf } from '../canvas/step.ts';
@@ -60,6 +60,7 @@ const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n =
 const mm = (v: number): string => String(Math.round(v * 1000) / 1000);
 const listed = (items: string[], max = 4): string =>
   items.length <= max ? items.join(', ') : `${items.slice(0, max).join(', ')} and ${items.length - max} more`;
+const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 const EVERY_FAB: FabKey[] = ['gerber', 'pnp', 'stl', 'step', 'ipc2581'];
 // The files that carry copper: a fault in the copper stops these and nothing else.
 const COPPER_FAB: FabKey[] = ['gerber', 'ipc2581'];
@@ -115,8 +116,20 @@ export function fabChecklist(fab: Fab): ExportCheck[] {
   if (board.conflicts.length) {
     out.push({ key: 'conflicts', level: 'fail', blocks: COPPER_FAB, text: `${listed(board.conflicts, 2)}. A pad can only be on one net: fix the schematic` });
   }
+  const below = bottomParts(board);
+  if (below.length) {
+    const tht = below.filter((p) => p.fp.mount !== 'smd').length;
+    out.push({
+      key: 'sides', level: 'ok',
+      text: `${plural(below.length, 'part')} ${below.length === 1 ? 'is' : 'are'} on the bottom side: ${listed(below.map((p) => p.ref).sort(natural))}. `
+        + `${below.length === 1 ? 'It is' : 'They are'} mirrored in every file, printed on the bottom silkscreen and marked bottom in the pick & place file`
+        + `${tht ? `; ${tht === below.length ? (tht === 1 ? 'it is' : 'they are') : `${tht} of them ${tht === 1 ? 'is' : 'are'}`} through-hole and soldered from the top` : ''}`,
+    });
+  }
   if (board.overlaps.length) {
-    out.push({ key: 'overlaps', level: 'warn', text: `${listed(board.overlaps.map(([a, b]) => `${a} and ${b}`))} overlap on the PCB: move them apart on the PCB tab` });
+    const sideOfRef = new Map(board.parts.map((p) => [p.ref, p.side]));
+    const name = (ref: string) => (below.length ? `${ref} (${sideOfRef.get(ref) === 'bottom' ? 'bottom' : 'top'})` : ref);
+    out.push({ key: 'overlaps', level: 'warn', text: `${listed(board.overlaps.map(([a, b]) => `${name(a)} and ${name(b)}`))} overlap on the PCB: move them apart on the PCB tab${below.length ? '. Parts on opposite sides may share board, but not where a through-hole pad of one lies under the other' : ''}` });
   }
   if (!board.parts.length) return out;
 
@@ -141,7 +154,7 @@ export function fabChecklist(fab: Fab): ExportCheck[] {
   }
   if (routing.pours) {
     out.push(routing.pours.length
-      ? { key: 'pour', level: 'ok', text: `Ground pour on the bottom layer, joined to ${board.nets[routing.pours[0].net].name}: ${mm(routing.pours[0].area)} mm², ${plural(routing.pours[0].relieved, 'through-hole pad')} on thermal spokes` }
+      ? { key: 'pour', level: 'ok', text: `Ground pour on the bottom layer, joined to ${board.nets[routing.pours[0].net].name}: ${mm(routing.pours[0].area)} mm², ${routing.pours[0].relievedSmd ? `${plural(routing.pours[0].relieved, 'pad')} (${routing.pours[0].relievedSmd} of them surface-mount)` : plural(routing.pours[0].relieved, 'through-hole pad')} on thermal spokes` }
       : { key: 'pour', level: 'warn', text: `Ground pour asked for, not made: ${routing.pourNote || 'no reason given'}` });
   }
   out.push(check.ok
@@ -196,9 +209,9 @@ export function fabBlocked(checks: ExportCheck[], key: FabKey): string | null {
 export interface FabFormat { key: string; label: string; ready: boolean; note: string }
 
 export const FAB_FORMATS: FabFormat[] = [
-  { key: 'gerber', label: 'Gerber + drill (zip)', ready: true, note: 'RS-274X with X2 attributes: top and bottom copper, top and bottom soldermask, top silkscreen and the outline, plus Excellon files for plated and non-plated holes and a README. Millimetres; origin at the lower-left corner of the outline.' },
-  { key: 'pnp', label: 'Pick & place (CSV)', ready: true, note: 'Ref, Value, Package, X, Y, Rotation, Side, Mount for every part with a footprint. Millimetres from the lower-left corner of the outline, Y up, rotation counter-clockwise seen from the top. Through-hole parts are listed with Mount = THT; a placement machine wants the SMD rows.' },
-  { key: 'stl', label: 'STL (3D print)', ready: true, note: 'Binary STL in millimetres: the 1.6 mm board with its mounting holes and one closed box or cylinder per part body. Pads, copper and pad holes are not modelled.' },
+  { key: 'gerber', label: 'Gerber + drill (zip)', ready: true, note: 'RS-274X with X2 attributes: top and bottom copper, top and bottom soldermask, the silkscreen of each side that has parts and the outline, plus Excellon files for plated and non-plated holes and a README. Millimetres; origin at the lower-left corner of the outline.' },
+  { key: 'pnp', label: 'Pick & place (CSV)', ready: true, note: 'Ref, Value, Package, X, Y, Rotation, Side, Mount for every part with a footprint. Millimetres from the lower-left corner of the outline seen from the top, Y up, for both sides. Rotation is counter-clockwise seen from the top, as a KiCad position file states it (for a bottom part, 0 is the footprint flipped top to bottom). Through-hole parts are listed with Mount = THT; a placement machine wants the SMD rows.' },
+  { key: 'stl', label: 'STL (3D print)', ready: true, note: 'Binary STL in millimetres: the 1.6 mm board with its mounting holes and one closed box or cylinder per part body, below the board for a part on the bottom. Pads, copper and pad holes are not modelled.' },
   { key: 'step', label: 'STEP (3D board)', ready: true, note: 'AP214 B-rep solids in millimetres: the same board and part bodies as the STL, exact, with true round mounting holes. For checking the fit in mechanical CAD.' },
   { key: 'ipc2581', label: 'IPC-2581 (XML)', ready: true, note: `One IPC-2581 revision C file: the same copper, holes, soldermask and silkscreen as the Gerber package, with the parts, their packages and pins, the nets and a BOM with the part numbers and manufacturers the design has. Millimetres; origin at the lower-left corner of the outline. It specifies a ${BOARD_THICKNESS} mm board with ${COPPER_WEIGHT_OZ} oz copper on both layers. It states no material, finish or tolerance: choose those with the fabricator.` },
 ];
@@ -209,21 +222,29 @@ const csvCell = (v: unknown): string => {
   const s = String(v ?? '');
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
-const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
-
 export const PNP_HEADER = 'Ref,Value,Package,X(mm),Y(mm),Rotation(deg),Side,Mount,Note';
 
 /**
+ * A part's rotation as the pick and place file states it: the orientation
+ * KiCad's position file gives a footprint, which is what assembly houses
+ * read. Top: the board's own, counter-clockwise seen from the top, 0 = the
+ * footprint as drawn. Bottom: still counter-clockwise seen from the top, but
+ * 0 is the footprint flipped top to bottom, where the board model's 0 is the
+ * footprint mirrored left to right; the two differ by half a turn.
+ */
+export const pnpRotation = (part: Pick<BoardPart, 'rot' | 'side'>): number => (part.side === 'bottom' ? (part.rot + 180) % 360 : part.rot);
+
+/**
  * One row per part with a footprint, by designator. X and Y are the part's
- * centre in the export frame (origin at the outline's lower-left corner, Y
- * up); rotation is counter-clockwise seen from the top, 0 = pad 1 at the left.
- * Every part is on the top side.
+ * centre in the export frame (origin at the outline's lower-left corner seen
+ * from the top, Y up) for both sides: a bottom part's X is not negated.
+ * Rotation is pnpRotation; Side is top or bottom.
  */
 export function pnpCsv(board: Board): string {
   const rows = [...board.parts].sort((a, b) => natural(a.ref, b.ref)).map((p) => [
     p.ref, p.value, p.fp.id,
-    exportX(board, p.x).toFixed(3), exportY(board, p.y).toFixed(3), p.rot,
-    'top', p.fp.mount === 'smd' ? 'SMD' : 'THT',
+    exportX(board, p.x).toFixed(3), exportY(board, p.y).toFixed(3), pnpRotation(p),
+    p.side === 'bottom' ? 'bottom' : 'top', p.fp.mount === 'smd' ? 'SMD' : 'THT',
     p.fp.generic ? 'generic pin header' : '',
   ].map(csvCell).join(','));
   return `${PNP_HEADER}\n${rows.length ? `${rows.join('\n')}\n` : ''}`;

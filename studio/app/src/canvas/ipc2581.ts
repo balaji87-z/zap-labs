@@ -8,6 +8,14 @@
 // lower-left corner seen from the top, x right, y up. Rotation is degrees
 // counter-clockwise seen from the top.
 //
+// A part on the bottom is a Component on the bottom copper layer whose Xform
+// says mirror. A package is in its footprint's own frame, and a reader places
+// it by turning it first and mirroring it left to right second, where the
+// board model mirrors first and turns second by `rot`: the same placement is
+// rotation = -rot with mirror. A board with a bottom part has a bottom
+// silkscreen layer; a board with none is written as it was before parts had
+// sides.
+//
 // The stackup is the board the Studio designs for: BOARD_THICKNESS overall,
 // COPPER_THICKNESS on each outer layer, the dielectric the rest.
 //
@@ -28,8 +36,8 @@
 // two would collide, numbered.
 
 import type { Fab } from './fab.ts';
-import type { BoardPad, BoardPart } from './pcb.ts';
-import { boardSize, COPPER_THICKNESS, exportX, exportY } from './pcb.ts';
+import type { BoardPad, BoardPart, Side } from './pcb.ts';
+import { boardSize, COPPER_LAYERS, COPPER_THICKNESS, exportX, exportY, layerOfSide, padLayers } from './pcb.ts';
 import type { FootprintDef, PadShape } from './footprints.ts';
 import { MASK_EXPANSION } from './gerber.ts';
 import { partSilk } from './silk.ts';
@@ -41,6 +49,7 @@ export const IPC2581_LAYERS = {
   topMask: 'F_Mask',
   bottomMask: 'B_Mask',
   topSilk: 'F_Silkscreen',
+  bottomSilk: 'B_Silkscreen',
   drill: 'Drill',
 } as const;
 export const IPC2581_STEP = 'board';
@@ -117,10 +126,13 @@ class Xml {
 const shapeId = (shape: PadShape, w: number, h: number, r = 0): string =>
   (shape === 'circle' ? `CIRCLE_${ipcNum(w)}` : `RECT_${ipcNum(w)}x${ipcNum(h)}${r > 0 ? `_R${ipcNum(r)}` : ''}`);
 
-interface Stack { name: string; shape: PadShape; w: number; h: number; r: number; drill: number; via: boolean }
+interface Stack { name: string; shape: PadShape; w: number; h: number; r: number; drill: number; via: boolean; layers: readonly number[] }
 
-const padStackName = (shape: PadShape, w: number, h: number, r: number, drill: number): string =>
-  `${drill > 0 ? 'THT' : 'SMD'}_${shapeId(shape, w, h, r)}${drill > 0 ? `_D${ipcNum(drill)}` : ''}`;
+const padStackName = (shape: PadShape, w: number, h: number, r: number, drill: number, side: Side): string =>
+  `${drill > 0 ? 'THT' : side === 'bottom' ? 'SMD_BOTTOM' : 'SMD'}_${shapeId(shape, w, h, r)}${drill > 0 ? `_D${ipcNum(drill)}` : ''}`;
+
+/** A part's Xform rotation: the board's own on the top; on the bottom, where the reader mirrors after turning, the board's taken the other way. */
+export const ipcRotation = (part: Pick<BoardPart, 'rot' | 'side'>): number => (part.side === 'bottom' ? (360 - part.rot) % 360 : part.rot);
 const viaStackName = (d: number, drill: number): string => `VIA_${ipcNum(d)}_D${ipcNum(drill)}`;
 
 /** Two footprints are one package only when their pads and body are the same. */
@@ -143,6 +155,9 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
   const { board, routing } = fab;
   if (!DATE_TIME.test(meta.timestamp)) throw new Error(`IPC-2581 needs an ISO 8601 date and time, got "${meta.timestamp}"`);
   const L = IPC2581_LAYERS;
+  const copperName = (layer: number): string => (layer === layerOfSide('top') ? L.topCopper : L.bottomCopper);
+  const maskName = (layer: number): string => (layer === layerOfSide('top') ? L.topMask : L.bottomMask);
+  const twoSided = board.parts.some((p) => p.side === 'bottom');
   const X = (x: number) => exportX(board, x);
   const Y = (y: number) => exportY(board, y);
   const size = boardSize(board);
@@ -199,13 +214,13 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
     useShape(shape, w + 2 * MASK_EXPANSION, h + 2 * MASK_EXPANSION, r > 0 ? r + MASK_EXPANSION : 0);
   const stacks = new Map<string, Stack>();
   const padStack = (p: BoardPad): string => {
-    const name = padStackName(p.shape, p.w, p.h, p.r || 0, p.drill);
-    if (!stacks.has(name)) stacks.set(name, { name, shape: p.shape, w: p.w, h: p.h, r: p.r || 0, drill: p.drill, via: false });
+    const name = padStackName(p.shape, p.w, p.h, p.r || 0, p.drill, p.side);
+    if (!stacks.has(name)) stacks.set(name, { name, shape: p.shape, w: p.w, h: p.h, r: p.r || 0, drill: p.drill, via: false, layers: padLayers(p) });
     return name;
   };
   const viaStack = (d: number, drill: number): string => {
     const name = viaStackName(d, drill);
-    if (!stacks.has(name)) stacks.set(name, { name, shape: 'circle', w: d, h: d, r: 0, drill, via: true });
+    if (!stacks.has(name)) stacks.set(name, { name, shape: 'circle', w: d, h: d, r: 0, drill, via: true, layers: COPPER_LAYERS });
     return name;
   };
 
@@ -227,12 +242,12 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
     for (const [net, list] of groups) step.within('Set', { net: withNet ? netOf(net) : undefined, ...attrs }, () => { for (const p of list) padOf(p, shape(p)); });
   };
 
-  const copperLayer = (layer: 0 | 1) => {
-    const pads = board.pads.filter((p) => layer === 0 || p.drill > 0);
+  const copperLayer = (layer: number) => {
+    const pads = board.pads.filter((p) => padLayers(p).includes(layer));
     const tracks = routing.tracks.filter((t) => t.layer === layer);
     const pours = (routing.pours || []).filter((p) => p.layer === layer && p.rects.length);
     if (!pads.length && !tracks.length && !pours.length && !routing.vias.length) return;
-    step.within('LayerFeature', { layerRef: layer === 0 ? L.topCopper : L.bottomCopper }, () => {
+    step.within('LayerFeature', { layerRef: copperName(layer) }, () => {
       for (const pour of pours) {
         step.within('Set', { net: netOf(pour.net) }, () => {
           for (const r of pour.rects) {
@@ -262,20 +277,20 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
     });
   };
 
-  const maskLayer = (layer: 0 | 1) => {
-    const pads = board.pads.filter((p) => layer === 0 || p.drill > 0);
+  const maskLayer = (layer: number) => {
+    const pads = board.pads.filter((p) => padLayers(p).includes(layer));
     if (!pads.length) return;
-    step.within('LayerFeature', { layerRef: layer === 0 ? L.topMask : L.bottomMask }, () => {
+    step.within('LayerFeature', { layerRef: maskName(layer) }, () => {
       padSets(pads, { padUsage: 'MASK' }, (p) => maskShape(p.shape, p.w, p.h, p.r), false);
     });
   };
 
-  const silkLayer = () => {
-    const prints = board.parts.map((part) => partSilk(board, part));
-    if (!prints.some((s) => s.lines.length || s.dots.length)) return;
-    step.within('LayerFeature', { layerRef: L.topSilk }, () => {
+  const silkLayer = (side: Side) => {
+    const prints = board.parts.map((part) => (part.side === side ? partSilk(board, part) : null));
+    if (!prints.some((s) => s && (s.lines.length || s.dots.length))) return;
+    step.within('LayerFeature', { layerRef: side === 'bottom' ? L.bottomSilk : L.topSilk }, () => {
       prints.forEach((silk, i) => {
-        if (!silk.lines.length && !silk.dots.length) return;
+        if (!silk || (!silk.lines.length && !silk.dots.length)) return;
         step.within('Set', { componentRef: refs[i] }, () => {
           for (const [x1, y1, x2, y2] of silk.lines) {
             step.within('Features', {}, () => step.within('Line', { startX: X(x1), startY: Y(y1), endX: X(x2), endY: Y(y2) }, () => {
@@ -303,11 +318,10 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
     });
   };
 
-  copperLayer(0);
-  copperLayer(1);
-  maskLayer(0);
-  maskLayer(1);
-  silkLayer();
+  for (const layer of COPPER_LAYERS) copperLayer(layer);
+  for (const side of ['top', 'bottom'] as Side[]) maskLayer(layerOfSide(side));
+  silkLayer('top');
+  if (twoSided) silkLayer('bottom');
   drillLayer();
   const features = step.lines.splice(0);
 
@@ -344,8 +358,9 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
     });
   }
   board.parts.forEach((p, i) => {
-    step.within('Component', { refDes: refs[i], packageRef: packages[packageOfPart[i]].name, part: itemOfPart[i], layerRef: L.topCopper, mountType: p.fp.mount === 'smd' ? 'SMT' : 'THMT' }, () => {
-      if (p.rot) step.leaf('Xform', { rotation: p.rot });
+    step.within('Component', { refDes: refs[i], packageRef: packages[packageOfPart[i]].name, part: itemOfPart[i], layerRef: copperName(layerOfSide(p.side)), mountType: p.fp.mount === 'smd' ? 'SMT' : 'THMT' }, () => {
+      const rotation = ipcRotation(p);
+      if (rotation || p.side === 'bottom') step.leaf('Xform', { rotation: rotation || undefined, mirror: p.side === 'bottom' ? true : undefined });
       location(p.x, p.y);
     });
   });
@@ -366,12 +381,10 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
         step.leaf('StandardPrimitiveRef', { id });
       });
       const copper = useShape(s.shape, s.w, s.h, s.r);
-      land(L.topCopper, copper);
-      if (s.drill > 0) land(L.bottomCopper, copper);
-      // Vias are covered by soldermask: no opening.
+      for (const layer of s.layers) land(copperName(layer), copper);
+      // Vias are covered by soldermask: no opening. A pad is opened on each outer layer it is on.
       if (!s.via) {
-        land(L.topMask, maskShape(s.shape, s.w, s.h, s.r));
-        if (s.drill > 0) land(L.bottomMask, maskShape(s.shape, s.w, s.h, s.r));
+        for (const side of ['top', 'bottom'] as Side[]) if (s.layers.includes(layerOfSide(side))) land(maskName(layerOfSide(side)), maskShape(s.shape, s.w, s.h, s.r));
       }
     });
   }
@@ -385,7 +398,7 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
   x.within('Content', { roleRef: ROLE }, () => {
     x.leaf('FunctionMode', { mode: 'ASSEMBLY' });
     x.leaf('StepRef', { name: IPC2581_STEP });
-    for (const name of [L.topCopper, L.core, L.bottomCopper, L.topMask, L.bottomMask, L.topSilk, L.drill]) x.leaf('LayerRef', { name });
+    for (const name of [L.topCopper, L.core, L.bottomCopper, L.topMask, L.bottomMask, L.topSilk, ...(twoSided ? [L.bottomSilk] : []), L.drill]) x.leaf('LayerRef', { name });
     if (board.parts.length) x.leaf('BomRef', { name: IPC2581_BOM });
     if (avl.length) x.leaf('AvlRef', { name: IPC2581_AVL });
     x.within('DictionaryStandard', { units: 'MILLIMETER' }, () => {
@@ -421,7 +434,7 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
       items.forEach((list, i) => {
         const p = board.parts[list[0]];
         x.within('BomItem', { OEMDesignNumberRef: itemNames[i], quantity: String(list.length), pinCount: p.pads.length, category: 'ELECTRICAL', description: p.name || undefined }, () => {
-          for (const k of list) x.leaf('RefDes', { name: refs[k], packageRef: packages[packageOfPart[k]].name, populate: true, layerRef: L.topCopper });
+          for (const k of list) x.leaf('RefDes', { name: refs[k], packageRef: packages[packageOfPart[k]].name, populate: true, layerRef: copperName(layerOfSide(board.parts[k].side)) });
           x.within('Characteristics', { category: 'ELECTRICAL' }, () => {
             const textual = (name: string, value: string) => x.leaf('Textual', { definitionSource: IPC2581_SOFTWARE.name, textualCharacteristicName: name, textualCharacteristicValue: value });
             if (p.value) textual('Value', p.value);
@@ -447,6 +460,7 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
       x.leaf('Layer', { name: L.topMask, layerFunction: 'SOLDERMASK', side: 'TOP', polarity: 'POSITIVE' });
       x.leaf('Layer', { name: L.bottomMask, layerFunction: 'SOLDERMASK', side: 'BOTTOM', polarity: 'POSITIVE' });
       x.leaf('Layer', { name: L.topSilk, layerFunction: 'SILKSCREEN', side: 'TOP', polarity: 'POSITIVE' });
+      if (twoSided) x.leaf('Layer', { name: L.bottomSilk, layerFunction: 'SILKSCREEN', side: 'BOTTOM', polarity: 'POSITIVE' });
       x.within('Layer', { name: L.drill, layerFunction: 'DRILL', side: 'ALL', polarity: 'POSITIVE' }, () => x.leaf('Span', { fromLayer: L.topCopper, toLayer: L.bottomCopper }));
       x.within('Stackup', { name: IPC2581_STACKUP, overallThickness: board.thickness, tolPlus: 0, tolMinus: 0, whereMeasured: 'OTHER', stackupStatus: 'PROPOSED' }, () => {
         x.within('StackupGroup', { name: `${IPC2581_STACKUP}_group`, thickness: board.thickness, tolPlus: 0, tolMinus: 0 }, () => {
