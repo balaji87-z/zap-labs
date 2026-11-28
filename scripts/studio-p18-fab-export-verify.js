@@ -30,6 +30,14 @@
 //   keyboard alone a track is picked and deleted, the deletion undone, a net
 //   locked, and a track drawn across another net's pad, which the PCB tab
 //   shows as a fault and the Gerber download refuses until it is deleted.
+// Part 7 — stored copper follows its part (P24): a part with a hand-drawn
+//   connection is dragged and then turned; the design saved by each is the
+//   move and the re-shaped copper together, the board shows it and says so,
+//   and one undo takes both back. A connection between two pins of one part
+//   moves and turns with it unchanged. A part dragged where no track can
+//   reach it leaves its connection stretched, reported and stored as drawn.
+//   While a track is drawn, a piece that would fail the check is shown and
+//   named before it is placed, by mouse and by keyboard.
 //
 // The boards are the shared fixtures (studio/app/tests/fab-fixtures.mts). The
 // files' contents are read back by independent tools in
@@ -54,13 +62,14 @@ async function until(cond, ms = 15000) {
 // The Studio's own modules, for what the board model says the page must show.
 async function model() {
   const load = (p) => import(path.join(APP, p));
-  const [fixtures, m, fab, pcb, solid, exporters, gerber] = await Promise.all([
+  const [fixtures, m, fab, pcb, solid, exporters, gerber, manual] = await Promise.all([
     load('tests/fab-fixtures.mts'), load('src/canvas/model.ts'), load('src/canvas/fab.ts'),
     load('src/canvas/pcb.ts'), load('src/canvas/solid.ts'), load('src/panels/exporters.ts'), load('src/canvas/gerber.ts'),
+    load('src/canvas/pcbmanual.ts'),
   ]);
   const fabOf = (design) => fab.fabOf(design, m.refdesMap(m.listComps(design)));
   const fabOnce = (design) => fab.fabOf(design, m.refdesMap(m.listComps(design)), { ripup: 0 });
-  return { fixtures, fabOf, fabOnce, pcb, solid, exporters, gerber };
+  return { fixtures, fabOf, fabOnce, pcb, solid, exporters, gerber, manual };
 }
 
 const stage = (page) => page.locator('.pcb-stage[data-routed]');
@@ -578,10 +587,183 @@ async function byHandBoard(M) {
   }
 }
 
+async function followedBoard(M) {
+  console.log('\n▸ Part 7 — stored copper follows its part');
+  const attr = (page, name) => stage(page).getAttribute(name);
+  const note = (page) => page.locator('[data-testid=pcb-note]').innerText();
+  const tool = (page, text) => page.locator('.pcb-tool', { hasText: text });
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const near = (a, b) => Math.abs(a - b) < 1e-6;
+  const mm = (v) => String(Math.round(v * 1000) / 1000);
+  const pathOf = (pts) => pts.map((q, i) => `${i ? 'L' : 'M'}${mm(q.x)},${mm(q.y)}`).join(' ');
+  const drawn = (page, id) => page.locator(`.pcb-copper.pcb-manual[data-manual="${id}"]`).getAttribute('d');
+  // The design the PCB tab must save for a placement: the move, and the copper settled on it.
+  const settled = (design, pcb) => {
+    const moved = { ...design, pcb: { ...design.pcb, ...pcb } };
+    return M.manual.settleCopper(moved, M.fabOf(moved).board);
+  };
+  const at = async (page, x, y) => {
+    const t = await page.locator('.pcb-svg > g').getAttribute('transform');
+    const [, tx, ty, k] = /translate\(([-\d.]+) ([-\d.]+)\) scale\(([-\d.]+)\)/.exec(t).map(Number);
+    const box = await stage(page).boundingBox();
+    return { x: box.x + tx + x * k, y: box.y + ty + y * k };
+  };
+  const drag = async (page, from, to) => {
+    const a = await at(page, from.x, from.y);
+    const b = await at(page, to.x, to.y);
+    await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    await page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2, { steps: 4 });
+    await page.mouse.move(b.x, b.y, { steps: 4 });
+    await page.mouse.up();
+  };
+  // The page shows the board the model derives from this design: routed, checked, and the same stored copper.
+  const shows = async (page, design, followed) => {
+    const want = M.fabOf(design);
+    const mine = want.routing.tracks.filter((t) => t.manual);
+    return until(async () => await routedAttr(page) === `${want.routing.routed}/${want.routing.connections}` && await attr(page, 'data-check') === (want.check.ok ? 'pass' : 'fail')
+      && await attr(page, 'data-followed') === followed && await attr(page, 'data-fixed') === String(mine.length)
+      && (await Promise.all(mine.map(async (t) => await drawn(page, t.id) === pathOf(t.pts)))).every(Boolean));
+  };
+
+  // ── a connection drawn to a part: drag the part, turn it, undo ─────────────────────
+  const start = M.fixtures.byHandPlaced();
+  const h = await open({ design: start });
+  const { page } = h;
+  try {
+    await openPcb(page);
+    ok(await shows(page, start, '0/0/0') && !/followed/.test(await status(page)), `the board opens with D13 as it was drawn (${await status(page)})`);
+    const r1 = start.pcb.r1;
+    await drag(page, r1, { x: 20.5, y: 6.5 });
+    ok(await until(async () => h.saves.length === 1), 'dragging the resistor saves the design once');
+    const moved = settled(start, { r1: { x: 20.5, y: 6.5 } });
+    const pad = (design, id, num) => { const f = M.fabOf(design); return f.board.pads.find((q) => f.board.parts[q.part].id === id && q.num === num); };
+    ok(same(h.saves[0].pcb, moved.design.pcb) && same(h.saves[0].fab, moved.design.fab) && same(moved.followed, { moved: 0, rerouted: 1, stretched: 0 }),
+      'that one save holds the new place and the copper laid again to reach it, as the model settles it');
+    const t1 = h.saves[0].fab.tracks[0];
+    const p1 = pad(h.saves[0], 'r1', '1');
+    ok(t1.id === 't1' && t1.route === 'r1' && near(t1.pts[0].x, p1.x) && near(t1.pts[0].y, p1.y) && same(t1.ends, [{ part: 'r1', pad: '1' }, null])
+      && !same(t1.pts, start.fab.tracks[0].pts) && h.saves[0].fab.vias.length === 1 && h.saves[0].fab.vias[0].route === 'r1',
+    'the stored track starts on the pad where it now is, under the same ids and route, still attached to it');
+    ok(await shows(page, h.saves[0], '1/0/0'), `the board draws that copper, routes 3 of 3 around it and passes the check (${await status(page)})`);
+    ok(/ · 2 tracks drawn by hand or locked · hand-drawn or locked copper followed its pads: 1 connection re-routed$/.test(await status(page)), 'and the status line says a connection was re-routed to follow its pads');
+    ok(M.fabOf(h.saves[0]).routing.followed === undefined, 'stored like that, nothing is left for the next derivation to re-shape');
+
+    await page.keyboard.press('Control+z');
+    ok(await until(async () => h.saves.length === 2) && same(h.saves[1].pcb, start.pcb) && same(h.saves[1].fab, start.fab), 'one undo puts back the part and the copper as it was drawn');
+    ok(await shows(page, start, '0/0/0') && !/followed/.test(await status(page)), 'and the board shows the drawn track again, with nothing said about following');
+    await page.keyboard.press('Control+Shift+z');
+    ok(await until(async () => h.saves.length === 3) && same(h.saves[2], h.saves[0]) && await shows(page, h.saves[0], '1/0/0'), 'redo brings back the move with its re-routed copper, and the status says so again');
+
+    await page.locator('.pcb-pad[data-comp="r1"]').first().dblclick();
+    ok(await until(async () => h.saves.length === 4) && h.saves[3].pcb.r1.rot === 90 && h.saves[3].pcb.r1.x === 20.5 && h.saves[3].pcb.r1.y === 6.5, 'a double-click turns the resistor a quarter turn');
+    const turnedR1 = settled(h.saves[2], { r1: { x: 20.5, y: 6.5, rot: 90 } });
+    const p1t = pad(h.saves[3], 'r1', '1');
+    ok(same(h.saves[3].fab, turnedR1.design.fab) && near(h.saves[3].fab.tracks[0].pts[0].x, p1t.x) && near(h.saves[3].fab.tracks[0].pts[0].y, p1t.y) && !near(p1t.y, p1.y),
+      'the same save holds the copper laid again to where the pad went');
+    ok(await shows(page, h.saves[3], '1/0/0') && /1 connection re-routed$/.test(await status(page)), `the board passes the check with it (${await status(page)})`);
+    await page.keyboard.press('Control+z');
+    ok(await until(async () => h.saves.length === 5) && same(h.saves[4], h.saves[2]) && await shows(page, h.saves[2], '0/0/0'), 'undo takes back the turn and its copper together');
+
+    // ── while drawing: a piece that would fail the check is shown before it is placed ──
+    await page.keyboard.press('Control+z');
+    await until(async () => h.saves.length === 6);
+    ok(await shows(page, start, '0/0/0'), 'back on the board as drawn');
+    const f0 = M.fabOf(start);
+    const rules = f0.routing.rules;
+    const fixed = { tracks: f0.routing.tracks.filter((t) => t.manual), vias: f0.routing.vias.filter((v) => v.manual) };
+    const leda = f0.board.nets.findIndex((n) => n.name === 'LEDA');
+    const p2 = pad(start, 'r1', '2');
+    const fault = (a, b, layers = [0], width = 0.25) => M.manual.drawnFault(f0.board, rules, fixed, { net: leda, layers, a, b, width });
+    await tool(page, 'Route by hand').click();
+    await page.locator(`.pcb-pad[data-pad="${p2.index}"]`).click();
+    ok(await attr(page, 'data-draft') === '1' && await attr(page, 'data-draft-fault') === null, 'a track started on R1 pad 2 (LEDA); nothing is wrong yet');
+    const over = await at(page, 15, 3);
+    await page.mouse.move(over.x, over.y);
+    const said = fault(p2, { x: 15, y: 3 });
+    ok(/^touches /.test(said) && await until(async () => await attr(page, 'data-draft-fault') === said) && await page.locator('.pcb-rubber.is-fault').count() === 1,
+      `with the pointer across the next pad and the drawn D13 track, the piece being drawn is marked: it ${said}`);
+    ok((await page.locator('.pcb-mode-now').innerText()).endsWith(` · from here the track ${said}`) && await note(page) === `From here the track ${said}.`,
+      `the banner carries it and it is announced (${await note(page)})`);
+    const clear = await at(page, 20, 4);
+    await page.mouse.move(clear.x, clear.y);
+    ok(fault(p2, { x: 20, y: 4 }) === '' && await until(async () => await attr(page, 'data-draft-fault') === null) && await page.locator('.pcb-rubber.is-fault').count() === 0, 'moved to open board, the mark goes');
+    await page.mouse.click(clear.x, clear.y);
+    ok(await attr(page, 'data-draft') === '2' && /^Point 1 at [\d.]+, [\d.]+ mm on the top layer\.$/.test(await note(page)) && await attr(page, 'data-draft-faults') === '0', `a point placed there is clear (${await note(page)})`);
+    // By keyboard: eleven steps left bring the track onto the via of the drawn D13 connection.
+    for (let i = 0; i < 11; i++) await page.keyboard.press('ArrowLeft');
+    const cur = await page.locator('.pcb-cursor').evaluate((el) => ({ x: Number(el.getAttribute('data-x')), y: Number(el.getAttribute('data-y')) }));
+    const bad = fault({ x: 20, y: 4 }, cur);
+    ok(cur.x === 17.25 && cur.y === 4 && bad === 'touches a D13 via'
+      && await until(async () => await attr(page, 'data-draft-fault') === bad && await note(page) === `From here the track ${bad}.`),
+    `the arrow keys walk the cursor to ${cur.x}, ${cur.y} mm, where the track ${bad}: marked and announced before Enter`);
+    await page.keyboard.press('Enter');
+    ok(await until(async () => await attr(page, 'data-draft') === '3' && await attr(page, 'data-draft-faults') === '1') && await page.locator('.pcb-draft-fault').count() === 1
+      && (await note(page)).endsWith(` on the top layer. The track to it ${bad}.`), `placed all the same, the point is accepted, the piece stays marked and the note says why (${await note(page)})`);
+    const before = h.saves.length;
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    ok(await attr(page, 'data-draft') === '0' && await attr(page, 'data-mode') === 'move' && h.saves.length === before, 'Escape drops the track: nothing was stored');
+    ok(h.errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${[...h.errors, ...h.unhandled].join(' | ') || 'clean'})`);
+  } finally {
+    await h.close();
+  }
+
+  // ── both ends on one part: the connection goes with it as it is ────────────────────
+  const loop = M.fixtures.looped();
+  const g = await open({ design: loop });
+  try {
+    await openPcb(g.page);
+    ok(await shows(g.page, loop, '0/0/0'), 'a header with two of its pins joined by hand opens as drawn');
+    const j2 = (() => { const f = M.fabOf(loop); return f.board.pads.find((q) => f.board.parts[q.part].id === 'j1' && q.num === '2'); })();
+    await drag(g.page, j2, { x: j2.x + 5, y: j2.y - 1 });
+    ok(await until(async () => g.saves.length === 1) && same(g.saves[0].pcb.j1, { x: 15, y: 9 }), 'the header is dragged 5 mm right and 1 mm up');
+    const was = loop.fab.tracks[0].pts;
+    const now = g.saves[0].fab.tracks[0].pts;
+    ok(now.length === was.length && now.every((q, i) => near(q.x, was[i].x + 5) && near(q.y, was[i].y - 1)) && same(g.saves[0].fab.tracks[0].ends, loop.fab.tracks[0].ends),
+      'the stored loop is the drawn loop moved by the same amount, point for point');
+    ok(await shows(g.page, g.saves[0], '0/1/0') && /copper followed its pads: 1 connection moved whole$/.test(await status(g.page)), `the board shows it and says the connection moved whole (${await status(g.page)})`);
+    await g.page.locator('.pcb-pad[data-comp="j1"]').first().dblclick();
+    ok(await until(async () => g.saves.length === 2) && g.saves[1].pcb.j1.rot === 90, 'a double-click turns the header');
+    const carried = M.fabOf(M.fixtures.P24_FIXTURES.carried()).routing.tracks.find((t) => t.manual).pts;
+    const turnedLoop = g.saves[1].fab.tracks[0].pts;
+    ok(turnedLoop.length === carried.length && turnedLoop.every((q, i) => near(q.x, carried[i].x) && near(q.y, carried[i].y)), 'the stored loop is turned with it about the header\'s centre');
+    ok(await shows(g.page, g.saves[1], '0/1/0'), 'and the board passes the check with the turned loop');
+    await g.page.keyboard.press('Control+z');
+    await g.page.keyboard.press('Control+z');
+    ok(await until(async () => g.saves.length === 4) && same(g.saves[3].fab, loop.fab) && same(g.saves[3].pcb, loop.pcb) && await shows(g.page, loop, '0/0/0'), 'two undos put the header and its loop back where they were drawn');
+    ok(g.errors.length === 0 && g.unhandled.length === 0, `no console errors, no unanswered requests (${[...g.errors, ...g.unhandled].join(' | ') || 'clean'})`);
+  } finally {
+    await g.close();
+  }
+
+  // ── nowhere to go: stretched, reported, and stored as it was drawn ─────────────────
+  const fence = M.fixtures.fenced();
+  const k = await open({ design: fence });
+  try {
+    await openPcb(k.page);
+    ok(await shows(k.page, fence, '0/0/0') && await attr(k.page, 'data-check') === 'pass', 'the fenced board opens with SIG drawn by hand and the check passing');
+    await drag(k.page, fence.pcb.r1, { x: 30, y: 30 });
+    ok(await until(async () => k.saves.length === 1) && same(k.saves[0].pcb.r1, { x: 30, y: 30 }), 'the resistor is dragged into the cage of header pins');
+    const want = M.fabOf(k.saves[0]);
+    ok(same(k.saves[0].fab, fence.fab) && same(want.routing.followed, { moved: 0, rerouted: 0, stretched: 1 }), 'no track can follow it there: the stored copper is left as it was drawn');
+    ok(await shows(k.page, k.saves[0], '0/0/1') && await attr(k.page, 'data-check') === 'fail'
+      && / · hand-drawn or locked copper followed its pads: 1 connection stretched \(no clear path: see the check\)$/.test(await status(k.page)),
+    `the board draws it stretched to the pad, fails the check and says so (${await status(k.page)})`);
+    const listed = await k.page.locator('[data-testid=pcb-faults]').innerText();
+    ok(/SIG hand-drawn track/.test(listed) && listed.includes(want.check.violations[0].text), `the fault list names the stretched track (${want.check.violations[0].text})`);
+    await k.page.keyboard.press('Control+z');
+    ok(await until(async () => k.saves.length === 2) && await shows(k.page, fence, '0/0/0') && await attr(k.page, 'data-check') === 'pass', 'undo: the part is back and the drawn track is whole again');
+    ok(k.errors.length === 0 && k.unhandled.length === 0, `no console errors, no unanswered requests (${[...k.errors, ...k.unhandled].join(' | ') || 'clean'})`);
+  } finally {
+    await k.close();
+  }
+}
+
 // Run every part, or only the ones named: node scripts/studio-p18-fab-export-verify.js 2 3
 (async () => {
   const M = await model();
-  const all = [routedBoard, unroutedBoard, tooClose, rippedBoard, pouredBoard, byHandBoard];
+  const all = [routedBoard, unroutedBoard, tooClose, rippedBoard, pouredBoard, byHandBoard, followedBoard];
   const pick = process.argv.slice(2).map(Number);
   for (const [i, part] of all.entries()) if (!pick.length || pick.includes(i + 1)) await part(M);
   process.exit(done('P18 fabrication export') ? 0 : 1);
