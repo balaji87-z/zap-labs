@@ -663,8 +663,8 @@ export default function Workspace({ id }: { id: string }) {
   const probeDiverges = useProbe((s) => s.tally.diverges);
   const solving = (simPhase === 'running' || simPhase === 'paused') && Object.keys(simVolts).length > 0;
   useEffect(() => {
-    if (project) probe.setContext(project.id, project.design, solving ? simVolts : null);
-  }, [project, solving, simVolts]);
+    if (project) probe.setContext(project.id, project.design, solving ? simVolts : null, refdes);
+  }, [project, solving, simVolts, refdes]);
   useEffect(() => () => { void probe.disconnect(); }, []);
 
   // §5.2: physical-safe property edits (resistor value…) re-solve live.
@@ -1357,7 +1357,8 @@ export default function Workspace({ id }: { id: string }) {
                       onUnwaive={onUnwaive}
                     />
                   ) : frame.panel === 'probe' && project ? (
-                    <ProbePanel design={project.design} name={project.name} solving={solving} />
+                    <ProbePanel design={project.design} name={project.name} solving={solving}
+                      readOnly={small || !!preview} onChange={applyDesign} />
                   ) : (
                     <p className="dock-note">Loading board…</p>
                   )}

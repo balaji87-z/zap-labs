@@ -5,13 +5,17 @@
 // whenever another dock tab is showing.
 //
 // The probe is a run-scoped accessory: nothing here touches the saved design.
-// Only the lead-to-net map is kept, in this browser, per project.
+// Only the lead-to-net map is kept, in this browser, per project. The last
+// recording is kept in memory, and what it says about the board's parts
+// (characterise.ts) is published beside the comparison.
 import { create } from 'zustand';
 import {
   ProbeSession, encodeFrame, encodeHello, compareProbe, tallyCompare, suggestMap, cleanMap, recordingCsv, netKey,
   PROBE_BAUD, PROBE_ANALOG, PROBE_DIGITAL,
 } from './probe.ts';
-import type { ProbeSnapshot, ProbeMap, CompareRow, CompareTally, ProbeHello } from './probe.ts';
+import type { ProbeSnapshot, ProbeMap, CompareRow, CompareTally, ProbeHello, ProbeFrame } from './probe.ts';
+import { characterise, datasetJson } from './characterise.ts';
+import type { Characterisation } from './characterise.ts';
 import type { Design } from './model.ts';
 
 export type ProbeSource = 'serial' | 'relay' | 'sim';
@@ -225,13 +229,20 @@ export interface ProbeState {
   mapEdited: boolean;        // false: the map is the suggestion and follows the design
   rows: CompareRow[];
   tally: CompareTally;
+  /** The parts a recording can measure, and what the last recording says about them. */
+  measure: Characterisation;
+  /** A finished recording is held (it outlives the connection). */
+  recorded: boolean;
 }
 
 const EMPTY_TALLY: CompareTally = { mapped: 0, match: 0, diverges: 0, unsafe: 0 };
+const EMPTY_MEASURE: Characterisation = { findings: [], frames: 0, seconds: 0, points: 0, moving: 0, simulated: false };
+
+interface Recorded { frames: ProbeFrame[]; hello: ProbeHello; source: ProbeSource; at: string }
 
 export const useProbe = create<ProbeState>(() => ({
   phase: 'off', source: null, error: null, snap: null, openMs: 0, recording: false, fault: null,
-  map: {}, mapEdited: false, rows: [], tally: EMPTY_TALLY,
+  map: {}, mapEdited: false, rows: [], tally: EMPTY_TALLY, measure: EMPTY_MEASURE, recorded: false,
 }));
 
 const PUBLISH_MS = 100;
@@ -253,16 +264,20 @@ export class ProbeController {
   private timer: ReturnType<typeof setInterval> | null = null;
   private openedAt = 0;
   private design: Design = {};
+  private refs: Map<string, string> = new Map();
   private predicted: Record<string, number> | null = null;
   private projectId: string | null = null;
+  private recorded: Recorded | null = null;
+  private measuredFor: unknown[] = [];
   private now: () => number;
 
   constructor(now: () => number = () => performance.now()) { this.now = now; }
 
-  /** The board and the solver's latest net voltages (null: nothing is solved). */
-  setContext(projectId: string, design: Design, predicted: Record<string, number> | null): void {
+  /** The board, the solver's latest net voltages (null: nothing is solved) and the parts' reference designators. */
+  setContext(projectId: string, design: Design, predicted: Record<string, number> | null, refs: Map<string, string> = this.refs): void {
     if (projectId !== this.projectId) {
       this.projectId = projectId;
+      this.recorded = null;          // a recording belongs to the board it was made on
       const stored = loadStoredMap(projectId);
       useProbe.setState({ map: stored ? cleanMap(stored, design) : suggestMap(design), mapEdited: !!stored });
     } else {
@@ -270,8 +285,10 @@ export class ProbeController {
       useProbe.setState({ map: mapEdited ? cleanMap(map, design) : suggestMap(design) });
     }
     this.design = design;
+    this.refs = refs;
     this.predicted = predicted;
     this.refresh();
+    this.measure();
   }
 
   /** Puts a lead on a net, or takes it off (netId null). */
@@ -283,6 +300,7 @@ export class ProbeController {
       try { localStorage.setItem(mapKey(this.projectId), JSON.stringify(map)); } catch { /* best-effort */ }
     }
     this.refresh();
+    this.measure();
   }
 
   /** Back to the suggestion: each lead on the controller pin with its name. */
@@ -292,6 +310,7 @@ export class ProbeController {
     }
     useProbe.setState({ map: suggestMap(this.design), mapEdited: false });
     this.refresh();
+    this.measure();
   }
 
   async connect(transport: ProbeTransport): Promise<void> {
@@ -320,11 +339,13 @@ export class ProbeController {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     const t = this.transport;
+    this.keepRecording();              // a recording cut short by an unplugged cable is still a recording
     this.transport = null;
     this.session = null;
     if (t) await t.close().catch(() => {});
     useProbe.setState({ phase: 'off', source: null, snap: null, openMs: 0, recording: false, fault: null, error });
     this.refresh();
+    this.measure();
   }
 
   /** The simulated probe's leads: the solver's own voltage on each mapped net. */
@@ -343,9 +364,41 @@ export class ProbeController {
 
   setRecording(on: boolean): void {
     if (!this.session) return;
+    if (on) this.recorded = null; else this.keepRecording();
     this.session.setRecording(on);
     useProbe.setState({ recording: on });
     this.refresh();
+    this.measure();
+  }
+
+  /** Holds on to what the session has recorded, so it can be measured after the probe is gone. */
+  private keepRecording(): void {
+    const s = this.session;
+    const hello = s?.lastHello;
+    const source = useProbe.getState().source;
+    if (!s || !hello || !source || !s.isRecording || !s.recordedFrames().length) return;
+    this.recorded = { frames: s.recordedFrames(), hello, source, at: new Date().toISOString() };
+  }
+
+  /** Works out what the held recording says about the board's parts. Skipped when nothing it depends on changed. */
+  private measure(): void {
+    const map = useProbe.getState().map;
+    const key = [this.design, this.refs, this.recorded, JSON.stringify(map)];
+    if (key.every((v, i) => v === this.measuredFor[i])) return;
+    this.measuredFor = key;
+    const rec = this.recorded;
+    useProbe.setState({
+      measure: characterise(this.design, this.refs, map, rec ? { frames: rec.frames, hello: rec.hello, simulated: rec.source === 'sim' } : null),
+      recorded: !!rec,
+    });
+  }
+
+  /** The held recording's measurements as a dataset document, or null when it measured nothing. */
+  datasetJson(board: string): string | null {
+    const rec = this.recorded;
+    const { measure } = useProbe.getState();
+    if (!rec || !measure.findings.some((f) => f.measured)) return null;
+    return datasetJson(measure, this.design, this.refs, { board, recordedAt: rec.at, source: rec.source, hello: rec.hello });
   }
 
   /** The recording as CSV, or null when there is nothing recorded. */

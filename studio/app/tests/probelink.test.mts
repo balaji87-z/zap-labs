@@ -217,3 +217,91 @@ test('the simulated probe reads the solver\u2019s voltage on each mapped net, an
   await c.disconnect();
   assert.equal(c.recordingCsv(), null, 'the recording belongs to the connection');
 });
+
+test('the controller measures the board\u2019s parts from a finished recording, and keeps it past the connection', async () => {
+  // 5V \u2500\u2500 R1 \u2500\u2500 MID \u2500\u2500 R2 \u2500\u2500 GND with the Uno's A0 on MID
+  const pair: Design = {
+    components: [
+      { id: 'v', type: 'generic', name: '5V', x: 0, y: 0 },
+      { id: 'g', type: 'ground', name: 'GND', x: 0, y: 0 },
+      { id: 'r1', type: 'resistor', name: 'R1', value: '10k', x: 0, y: 0 },
+      { id: 'r2', type: 'resistor', name: 'R2', value: '10k', x: 0, y: 0 },
+      { id: 'u', type: 'module', name: 'Arduino Uno', x: 0, y: 0 },
+    ],
+    nets: [
+      { id: 'n-vcc', name: 'VCC', connections: [{ componentId: 'v', pinId: 'VCC' }, { componentId: 'r1', pinId: 'Pin1' }] },
+      { id: 'n-mid', name: 'MID', connections: [{ componentId: 'r1', pinId: 'Pin2' }, { componentId: 'r2', pinId: 'Pin1' }, { componentId: 'u', pinId: 'A0' }] },
+      { id: 'n-gnd', name: 'GND', connections: [{ componentId: 'g', pinId: 'GND' }, { componentId: 'r2', pinId: 'Pin2' }] },
+    ],
+  };
+  const refs = new Map([['r1', 'R1'], ['r2', 'R2'], ['u', 'U1']]);
+  let now = 0;
+  const c = new ProbeController(() => now);
+  c.setContext('p4', pair, null, refs);
+  const ratio = () => s().measure.findings.find((f) => f.kind === 'divider')!;
+  assert.equal(s().measure.findings.length, 1, 'the pair is listed before anything is connected');
+  assert.equal(ratio().title, 'R1 / R2 ratio');
+  assert.equal(ratio().state, 'ready');
+  assert.equal(s().recorded, false);
+  assert.equal(c.datasetJson('Pair'), null);
+
+  c.setLead('A0', null);
+  assert.equal(ratio().state, 'needs-leads', 'moving a lead re-reads what can be measured');
+  c.resetMap();
+  assert.equal(ratio().state, 'ready');
+
+  const t = new FakeTransport();
+  await c.connect(t);
+  t.send(encodeHello(HELLO));
+  c.setRecording(true);
+  let stream = '';
+  for (let i = 0; i < 100; i++) stream += frame(i, 2.4, 0);       // MID at 2.4 V: R1 is the larger of the two
+  t.send(stream);
+  now = 1000;
+  assert.equal(ratio().state, 'ready', 'nothing is measured while the recording runs');
+  c.setRecording(false);
+  assert.equal(s().recorded, true);
+  assert.equal(ratio().state, 'measured');
+  assert.match(ratio().line, /^1\.08\d measured, 1\.000 designed: 8\.\d % high, inside the pair\u2019s \u00b110 %\.$/);
+  assert.equal(s().measure.frames, 100);
+  const held = s().measure;
+  c.setContext('p4', pair, { MID: 2.5 }, refs);
+  assert.equal(s().measure, held, 'a new solve of the same board does not re-measure');
+
+  const doc = JSON.parse(c.datasetJson('Pair')!);
+  assert.equal(doc.board, 'Pair');
+  assert.equal(doc.probe.source, 'serial');
+  assert.equal(doc.measurements.length, 1);
+  assert.ok(!Number.isNaN(Date.parse(doc.recordedAt)));
+
+  // the design changes: the same recording is read against the new values
+  const edited: Design = { ...pair, components: pair.components!.map((p) => (p.id === 'r1' ? { ...p, value: '11k' } : p)) };
+  c.setContext('p4', edited, null, refs);
+  assert.match(ratio().line, /^1\.08\d measured, 1\.100 designed: 1\.\d % low/);
+
+  await c.disconnect();
+  assert.equal(s().recorded, true, 'the recording outlives the connection');
+  assert.equal(ratio().state, 'measured');
+  assert.ok(c.datasetJson('Pair'));
+
+  // a recording cut short by losing the probe is kept too
+  const t2 = new FakeTransport();
+  await c.connect(t2);
+  t2.send(encodeHello(HELLO));
+  c.setRecording(true);
+  assert.equal(s().recorded, false, 'a new recording replaces the old one');
+  assert.equal(ratio().state, 'ready');
+  let more = '';
+  for (let i = 0; i < 50; i++) more += frame(i, 2.5, 0);
+  t2.send(more);
+  t2.drop('The probe stopped responding.');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(s().phase, 'off');
+  assert.equal(s().recorded, true);
+  assert.equal(s().measure.frames, 50);
+  assert.match(ratio().line, /^(1\.00\d|0\.99\d) measured, 1\.100 designed/);
+
+  c.setContext('p5', pair, null, refs);
+  assert.equal(s().recorded, false, 'another board starts with no recording');
+  assert.equal(ratio().state, 'ready');
+});

@@ -1012,6 +1012,19 @@
 .probe-fault { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: center; font-size: 12px; color: var(--text-2); }
 .probe-foot { display: grid; gap: 6px; }
 .probe-counts { margin: 0; font-size: 11px; color: var(--text-3); }
+/* Measure parts: what a recording says each part really is. */
+.probe-parts { display: grid; gap: 6px; padding-top: var(--space-2); border-top: 1px solid var(--border); }
+.probe-parts-h { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--text); }
+.probe-findings { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.probe-finding { display: grid; gap: 4px; padding: 7px 9px; border: 1px solid var(--border); border-radius: var(--r-card); }
+.probe-finding.st-measured { border-color: var(--border-strong); }
+.probe-finding-title { margin: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; font-weight: 600; color: var(--text); }
+.probe-inuse { height: 18px; padding: 0 7px; font-size: 10.5px; font-weight: 500; }
+.probe-finding-line { margin: 0; font-size: 12px; line-height: 1.45; color: var(--text-2); }
+.probe-finding.st-measured .probe-finding-line { color: var(--text); }
+.probe-finding-notes { font-size: 11.5px; line-height: 1.45; color: var(--text-2); }
+.probe-finding-notes summary { cursor: pointer; color: var(--text-3); }
+.probe-finding-notes ul { margin: 4px 0 0; padding-left: 16px; display: grid; gap: 3px; }
 .statusbar .drc-err { color: var(--error, #B3261E); }
 .statusbar .drc-warn { color: var(--warning, #A16207); }
 .statusbar .chip[role="button"] { cursor: pointer; }

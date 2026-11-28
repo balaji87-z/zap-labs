@@ -3,12 +3,18 @@
 // simulation runs, every reading is compared with the solver's voltage for
 // that net and a divergence is flagged with what it suggests.
 //
+// A recording also says what the board's parts actually are (characterise.ts):
+// the Measure parts section lists them, and a measured value can be put to
+// use in the simulation, which is the one thing here that edits the design.
+//
 // The connection belongs to the workspace (probelink.ts), so it survives
 // switching dock tabs; this panel only renders the store.
 import { useState } from 'react';
 import { useProbe, probe, webSerialAvailable, WebSerialTransport, RelayTransport, SimulatedTransport, RELAY_URL } from './probelink';
 import { PROBE_TOL_ABS, PROBE_TOL_REL, netKey } from './probe';
 import type { CompareRow, CompareStatus } from './probe';
+import { withMeasuredModel } from './characterise';
+import type { Characterisation, Finding } from './characterise';
 import type { Design } from './model';
 
 const STATUS: Record<CompareStatus, { mark: string; label: string }> = {
@@ -21,11 +27,11 @@ const STATUS: Record<CompareStatus, { mark: string; label: string }> = {
   unmapped: { mark: '', label: 'not connected' },
 };
 
-const csvName = (project: string) =>
-  `${(project || 'board').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'board'}-probe.csv`;
+const fileName = (project: string, suffix: string) =>
+  `${(project || 'board').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'board'}-${suffix}`;
 
-function download(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+function download(name: string, text: string, type = 'text/csv') {
+  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
@@ -40,10 +46,12 @@ interface Props {
   name: string;
   /** the simulation is running, so the solver has voltages to compare with */
   solving: boolean;
+  readOnly: boolean;
+  onChange: (next: Design) => void;
 }
 
-export default function ProbePanel({ design, name, solving }: Props) {
-  const { phase, source, error, snap, openMs, recording, fault, mapEdited, rows, tally } = useProbe();
+export default function ProbePanel({ design, name, solving, readOnly, onChange }: Props) {
+  const { phase, source, error, snap, openMs, recording, fault, mapEdited, rows, tally, measure, recorded } = useProbe();
   const [allLeads, setAllLeads] = useState(false);
   const nets = design.nets || [];
   const on = phase === 'on';
@@ -173,12 +181,18 @@ export default function ProbePanel({ design, name, solving }: Props) {
             </button>
             {!recording && snap.recorded > 0 && (
               <button type="button" className="btn btn-ghost btn-sm"
-                onClick={() => { const csv = probe.recordingCsv(); if (csv) download(csvName(name), csv); }}>
+                onClick={() => { const csv = probe.recordingCsv(); if (csv) download(fileName(name, 'probe.csv'), csv); }}>
                 Download CSV ({snap.recorded.toLocaleString('en-US')} frames)
               </button>
             )}
           </div>
         </div>
+      )}
+
+      {measure.findings.length > 0 && (
+        <MeasureParts measure={measure} recording={recording} recorded={recorded} readOnly={readOnly}
+          onModel={(partId, model) => onChange(withMeasuredModel(design, partId, model))}
+          onDownload={() => { const json = probe.datasetJson(name); if (json) download(fileName(name, 'parts.json'), json, 'application/json'); }} />
       )}
 
       <p className="dock-note">
@@ -216,5 +230,73 @@ function ProbeRow({ row, nets }: { row: CompareRow; nets: NonNullable<Design['ne
         </tr>
       )}
     </>
+  );
+}
+
+interface MeasureProps {
+  measure: Characterisation;
+  recording: boolean;
+  recorded: boolean;
+  readOnly: boolean;
+  onModel: (partId: string, model: string | null) => void;
+  onDownload: () => void;
+}
+
+function MeasureParts({ measure, recording, recorded, readOnly, onModel, onDownload }: MeasureProps) {
+  const measured = measure.findings.filter((f) => f.measured).length;
+  let intro: string;
+  if (recording) intro = 'Recording. Stop to see what it measured.';
+  else if (!recorded) intro = 'A recording can work out what these parts really are. Record while the board runs, then stop.';
+  else {
+    const secs = measure.seconds < 10 ? measure.seconds.toFixed(1) : String(Math.round(measure.seconds));
+    const moving = measure.moving >= 0.05 ? `; the leads were moving for ${Math.round(measure.moving * 100)} % of it` : '';
+    intro = `From ${secs} s recorded: ${measure.points} steady reading${measure.points === 1 ? '' : 's'}${moving}.`;
+  }
+  return (
+    <section className="probe-parts" data-testid="probe-parts" aria-labelledby="probe-parts-h">
+      <h3 id="probe-parts-h" className="probe-parts-h">Measure parts</h3>
+      <p className="dock-note" data-testid="probe-parts-intro">{intro}</p>
+      {recorded && measure.simulated && (
+        <p className="dock-note" data-testid="probe-parts-sim">
+          This recording came from the simulated probe, so these are the solver’s own numbers, not measurements of a board.
+        </p>
+      )}
+      <ul className="probe-findings">
+        {measure.findings.map((f: Finding) => (
+          <li key={f.key} className={`probe-finding st-${f.state}`} data-finding={f.key} data-state={f.state}>
+            <p className="probe-finding-title">
+              {f.title}
+              {f.inUse && <span className="chip probe-inuse">measured model in use</span>}
+            </p>
+            <p className="probe-finding-line">{f.line}</p>
+            {f.notes.length > 0 && (
+              <details className="probe-finding-notes">
+                <summary>How it was read</summary>
+                <ul>{f.notes.map((n) => <li key={n}>{n}</li>)}</ul>
+              </details>
+            )}
+            {!readOnly && (f.apply || f.inUse) && (
+              <div className="probe-acts">
+                {f.apply && (
+                  <button type="button" className="btn btn-soft btn-sm" title="The simulation models this part as measured. Its value, and the BOM, stay as designed."
+                    onClick={() => onModel(f.apply!.partId, f.apply!.model)}>{f.apply.label} in the simulation</button>
+                )}
+                {f.inUse && (
+                  <button type="button" className="btn btn-ghost btn-sm" title="Remove the measured model: the simulation goes back to the design value"
+                    onClick={() => onModel(f.partIds[0], null)}>Back to the design value</button>
+                )}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {recorded && measured > 0 && (
+        <div className="probe-acts">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onDownload}>
+            Download dataset ({measured} part{measured === 1 ? '' : 's'}, JSON)
+          </button>
+        </div>
+      )}
+    </section>
   );
 }
