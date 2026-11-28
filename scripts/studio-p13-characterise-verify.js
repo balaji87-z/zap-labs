@@ -593,10 +593,9 @@ async function fastCapture() {
   try {
     await openProbeTab(page);
     const titles = await parts(page).locator('li[data-finding] .probe-finding-title').allInnerTexts();
-    ok(JSON.stringify(titles) === JSON.stringify(['C1 capacitance', 'C1 ESR', 'C2 capacitance', 'C2 ESR', 'U1 inductance', 'U1 winding resistance']), `each capacitor and the inductor is listed for what a recording and what a fast capture can read (${titles.join(', ')})`);
+    ok(JSON.stringify(titles) === JSON.stringify(['C1 capacitance', 'C1 ESR', 'C2 capacitance', 'C2 ESR', 'L1 inductance', 'L1 winding resistance']), `each capacitor and the inductor is listed for what a recording and what a fast capture can read (${titles.join(', ')})`);
     ok(await fState(page, 'C1 ESR') === 'ready' && /^Ready for a fast capture through R1: an ESR above about \d{3} mΩ will show\.$/.test(await fLine(page, 'C1 ESR')), `C1 can be captured, and the finding says how small an ESR will show (${await fLine(page, 'C1 ESR')})`);
-    // the Studio numbers an inductor as a U part, so the coil is U1 and the Uno U2
-    ok(await fState(page, 'U1 inductance') === 'ready' && await fLine(page, 'U1 inductance') === 'Ready for a fast capture through R3.', 'so can the inductor');
+    ok(await fState(page, 'L1 inductance') === 'ready' && await fLine(page, 'L1 inductance') === 'Ready for a fast capture through R3.', 'so can the inductor');
     ok(await fState(page, 'C2 ESR') === 'unmeasurable'
       && await fLine(page, 'C2 ESR') === 'C2 charges through R2 in about 24.5 µs; at 71,428 samples a second the probe needs 168 µs or more to follow it. R2 would have to be 1.7 kΩ or more, and through that an ESR under 25 Ω would not show.'
       && await fast(page, 'C2 ESR').count() === 0, 'C2 is refused before anything is connected: the limit is named, and what would bring it into range');
@@ -627,7 +626,7 @@ async function fastCapture() {
     // nothing is driven on one click
     await fastButton(page, 'C1 ESR').click();
     const warn = await fast(page, 'C1 ESR').locator('.probe-fast-warn').innerText();
-    ok(warn === 'The probe will drive DRV from lead D8: 0 V for 20 ms, the probe’s supply for 1.71 ms, then 0 V again. Nothing else may drive DRV meanwhile: U2.D8 must be an input, or the board’s controller unpowered.', `the control first says what the probe will drive and what must not (${warn})`);
+    ok(warn === 'The probe will drive DRV from lead D8: 0 V for 20 ms, the probe’s supply for 1.71 ms, then 0 V again. Nothing else may drive DRV meanwhile: U1.D8 must be an input, or the board’s controller unpowered.', `the control first says what the probe will drive and what must not (${warn})`);
     ok(bench.requests.length === 0, 'and nothing has been asked of the probe yet');
     await fast(page, 'C1 ESR').getByRole('button', { name: 'Cancel' }).click();
     ok(await fastButton(page, 'C1 ESR').count() === 1 && bench.requests.length === 0, 'Cancel backs out');
@@ -658,17 +657,17 @@ async function fastCapture() {
     ok(await until(async () => /measured model in use/.test(await finding(page, 'C1 ESR').innerText())), 'the finding is marked as using a measured model');
 
     // the inductor
-    await fastButton(page, 'U1 inductance').click();
-    ok(/^The probe will drive DRL from lead D7: 0 V for 20 ms, the probe’s supply for 3\.\d+ ms, then 0 V again\. Nothing else may drive DRL meanwhile: U2\.D7 must be an input/.test(await fast(page, 'U1 inductance').locator('.probe-fast-warn').innerText()), 'the inductor\u2019s control names its own net and lead');
-    await fast(page, 'U1 inductance').getByRole('button', { name: 'Drive D7 and capture' }).click();
-    ok(await until(async () => await fState(page, 'U1 inductance') === 'measured'), 'the inductor is captured and measured');
+    await fastButton(page, 'L1 inductance').click();
+    ok(/^The probe will drive DRL from lead D7: 0 V for 20 ms, the probe’s supply for 3\.\d+ ms, then 0 V again\. Nothing else may drive DRL meanwhile: U1\.D7 must be an input/.test(await fast(page, 'L1 inductance').locator('.probe-fast-warn').innerText()), 'the inductor\u2019s control names its own net and lead');
+    await fast(page, 'L1 inductance').getByRole('button', { name: 'Drive D7 and capture' }).click();
+    ok(await until(async () => await fState(page, 'L1 inductance') === 'measured'), 'the inductor is captured and measured');
     const r2 = bench.requests[1];
     ok(r2 && r2.channel === 1 && r2.pin === 7 && r2.idle === 0 && r2.first === 0 && r2.flipAt === 16, 'the request reads A1 at rest for sixteen samples, then drives D7 high');
-    const lLine = await fLine(page, 'U1 inductance');
+    const lLine = await fLine(page, 'L1 inductance');
     ok(/^8\d(\.\d)? mH ±\d(\.\d)? %: 1\d %? low against the 100 mH designed, inside its ±20 %\.$/.test(lLine), `the board\u2019s 82 mH (${lLine})`);
-    ok(/NL settles at 7\d %? of the drive, which puts the loop at 2\d\d Ω: R3 \(220 Ω ±5\.0 %\) plus \d\d(\.\d)? Ω of winding and probe pin/.test(await fNotes(page, 'U1 inductance')), 'with the loop resistance read from where the node settles');
-    ok(await plotPoints(page, 'U1 inductance') === r2.samples && await finding(page, 'U1 inductance').locator('line.probe-plot-edge').count() === 1, 'and its rise drawn');
-    await finding(page, 'U1 inductance').getByRole('button', { name: /^Use 8\d(\.\d)? mH in the simulation$/ }).click();
+    ok(/NL settles at 7\d %? of the drive, which puts the loop at 2\d\d Ω: R3 \(220 Ω ±5\.0 %\) plus \d\d(\.\d)? Ω of winding and probe pin/.test(await fNotes(page, 'L1 inductance')), 'with the loop resistance read from where the node settles');
+    ok(await plotPoints(page, 'L1 inductance') === r2.samples && await finding(page, 'L1 inductance').locator('line.probe-plot-edge').count() === 1, 'and its rise drawn');
+    await finding(page, 'L1 inductance').getByRole('button', { name: /^Use 8\d(\.\d)? mH in the simulation$/ }).click();
     ok(await until(async () => h.saves.length === 2), 'the solvers model an inductance, so it is offered and adopting it saves the design');
     const coil = h.saves[1].components.find((c) => c.id === 'l1');
     ok(/^measured 8\d(\.\d)?mH$/.test(coil.simModel) && coil.value === '100mH' && h.saves[1].components.find((c) => c.id === 'c1').simModel === cap.simModel, `the inductor keeps its 100 mH value and carries the model ("${coil.simModel}")`);
@@ -676,7 +675,7 @@ async function fastCapture() {
     ok(/^From fast captures only so far\./.test(await intro(page)), 'the section says nothing has been recorded: these came from fast captures');
     const { doc } = await downloadJson(page);
     const kinds = doc.measurements.map((m) => `${m.what}: ${m.method}`);
-    ok(JSON.stringify(kinds) === JSON.stringify(['C1 ESR: fast capture', 'U1 inductance: fast capture']) && doc.probe.fastCapture.samplesPerSecond === 71428 && doc.probe.firmware === 'zap-probe/1.1',
+    ok(JSON.stringify(kinds) === JSON.stringify(['C1 ESR: fast capture', 'L1 inductance: fast capture']) && doc.probe.fastCapture.samplesPerSecond === 71428 && doc.probe.firmware === 'zap-probe/1.1',
       `the dataset holds both, how they were made and what the probe\u2019s capture can do (${kinds.join('; ')})`);
     const dEsr = doc.measurements[0];
     ok(Math.abs(dEsr.ohms - 2.2) <= dEsr.plusMinus && Math.abs(dEsr.farads / 8.2e-6 - 1) <= dEsr.faradsUncertainty && Math.abs(doc.measurements[1].henries / 0.082 - 1) <= doc.measurements[1].uncertainty,

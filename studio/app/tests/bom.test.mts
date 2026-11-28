@@ -1,10 +1,11 @@
 // P7e BOM unit tests: grouping (designators, quantities, missing-MPN chips,
 // natural sort), CSV output + escaping, distributor/alternates URLs and the
-// agent hand-off prompt.
+// agent hand-off prompt; the designators the BOM groups by.
 // Run: node --test studio/app/tests/bom.test.mts
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Design } from '../src/canvas/model.ts';
+import { listComps, refdesMap } from '../src/canvas/model.ts';
 import {
   bomGroups, missingGroups, csvOf, csvFilename, CSV_HEADER,
   bomQuery, searchUrl, fixMpnPrompt,
@@ -99,4 +100,14 @@ test('fixMpnPrompt lists only the missing groups and forbids edits elsewhere', (
   assert.ok(!p.includes('R1'), 'keyed groups are not offered for filling');
   assert.match(p, /Keep every existing part number/);
   assert.equal(missingGroups(bomGroups(board(), refs)).length, 2);
+});
+
+test('designators: an inductor is L, not a U part, and takes no U number from the controller', () => {
+  const comps = [
+    { id: 'l', type: 'inductor', name: 'Inductor', x: 0, y: 0 },
+    { id: 'u', type: 'mcu', name: 'Arduino Uno', x: 100, y: 0 },
+    { id: 'r', type: 'resistor', name: 'Resistor', x: 200, y: 0 },
+  ];
+  const refs = refdesMap(listComps({ components: comps, nets: [] } as never));
+  assert.deepEqual([refs.get('l'), refs.get('u'), refs.get('r')], ['L1', 'U1', 'R1']);
 });

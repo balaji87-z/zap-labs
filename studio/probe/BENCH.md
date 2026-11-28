@@ -163,8 +163,7 @@ else connected to these nets, and no other board powered.
    between the inductor and the resistor. The resistor must be on the ground
    side: the Studio refuses the other way round, and says why. Draw it the
    same way (the Uno's D7 to the inductor, its A1 on the node) and capture.
-   The Studio numbers an inductor as a U part, so it is listed as
-   "U1 inductance" or similar. Note the inductance and its ±, the loop
+   It is listed as "L1 inductance". Note the inductance and its ±, the loop
    resistance in "How it was read", and the part's marked value. For a relay
    coil, measure its resistance with the meter and compare it with the loop
    resistance minus 220 Ω minus about 25 Ω.

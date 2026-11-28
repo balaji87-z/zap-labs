@@ -155,11 +155,12 @@ export function listTexts(d: Design | undefined): CText[] {
   return Array.isArray(d?.texts) ? d!.texts!.filter(Boolean) : [];
 }
 
-// Deterministic refdes by type prefix (R/C/D/U/…), numbered in board order
+// Deterministic refdes by type prefix (R/C/L/D/U/…), numbered in board order
 // (y then x) so labels are stable across re-renders and reloads.
 const PREFIX: Array<[RegExp, string]> = [
   [/resistor/i, 'R'],
   [/capacitor/i, 'C'],
+  [/inductor/i, 'L'],
   [/diode|led/i, 'D'],
   [/supply|regulator|battery/i, 'V'],
   [/gnd/i, 'GND'],
