@@ -3,30 +3,14 @@
 // it re-solves the board without touching the saved design: the wiper's net
 // voltage follows the slider, and the LED on the same divider dims/brightens.
 // Harness boards are prefix-scoped and always deleted.
-const http = require('http');
-const { chromium } = require('/var/labsstorage/home/Kavinharish/zap-labs/node_modules/playwright');
+//
+// Offline (scripts/studio-offline-harness.js): the built app over a stand-in
+// API, no server, database or credentials.
+//   npm run studio:build && node scripts/studio-p14c-controls-verify.js
+const { open, tally, sleep } = require('./studio-offline-harness');
 
-const BASE = 'http://studio.zaplabs.me:3000';
-const STUDIO = 'studio.zaplabs.me';
-const EMAIL = 'kavinchris007@gmail.com';
-const PASSWORD = 'Cyberr@40';
-const COOKIE = 'studio_session';
-const PREFIX = `p14c-${Date.now()}`;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let fail = 0;
-let total = 0;
-const ok = (c, label) => { total++; console.log((c ? '  ✓ ' : '  ✗ ') + label); if (!c) fail++; };
-
-const req = (method, p, body, cookie) => new Promise((resolve, reject) => {
-  const data = body ? JSON.stringify(body) : null;
-  const r = http.request({
-    hostname: '127.0.0.1', port: 3000, path: p, method,
-    headers: { 'Content-Type': 'application/json', Host: STUDIO, ...(cookie ? { Cookie: cookie } : {}), ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}) },
-  }, (res) => { let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, json: () => { try { return JSON.parse(b); } catch { return null; } } })); });
-  r.on('error', reject);
-  if (data) r.write(data);
-  r.end();
-});
+const { ok, skip, done } = tally();
+const PREFIX = 'P14c';
 
 // Uno + pot (A0 wiper) + LED on D9 + a fixed divider feeding nothing: the pot
 // is the live control; the LED lights from the PWM pin so a drag shows a
@@ -52,29 +36,17 @@ const board = {
 };
 
 (async () => {
-  const signin = await req('POST', '/api/studio/auth/signin', { email: EMAIL, password: PASSWORD });
-  const token = (((signin.headers['set-cookie'] || []).join(';')).match(new RegExp(COOKIE + '=([^;]+)')) || [])[1];
-  ok(!!token, `session (${signin.status})`);
-  if (!token) process.exit(1);
-  const cookie = `${COOKIE}=${token}`;
+  skip('not covered offline: sign-in, and creating and deleting the boards (server routes)');
+  const h = await open({ design: { components: [], nets: [], wires: [], texts: [] } });
+  const { page } = h;
+  const errors = h.errors;
+  const BASE = h.origin;
 
-  const mk = await req('POST', '/api/studio/projects', {
+  const boardId = (await h.api('POST', '/api/studio/projects', {
     name: `${PREFIX} controls`, mode: 'manual',
     design: board,
-  }, cookie);
-  const boardId = mk.json()?.project?.id;
-  ok(!!boardId, `board created (${(boardId || '').slice(0, 8)}…)`);
-  if (!boardId) process.exit(1);
+  })).body.project.id;
 
-  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP studio.zaplabs.me 127.0.0.1, MAP zaplabs.me 127.0.0.1', '--no-sandbox'] });
-  const ctx = await browser.newContext();
-  await ctx.addCookies([{ name: COOKIE, value: token, domain: '.zaplabs.me', path: '/' }]);
-  const page = await ctx.newPage();
-  const errors = [];
-  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
-  page.on('requestfailed', (r) => errors.push('reqfail: ' + r.url().slice(0, 120)));
-  page.on('response', (r) => { if (r.status() === 404) errors.push('404: ' + r.url().slice(0, 120)); });
 
   try {
     await page.goto(`${BASE}/app/p/${boardId}`, { waitUntil: 'domcontentloaded' });
@@ -115,26 +87,18 @@ const board = {
     ok(Math.abs(v2 - 0.5) < 0.05, `dragging to 10% moves the wiper to 0.5 V (read ${v2})`);
 
     /* ── the design is untouched: the saved part value is still 10k ────── */
-    const after = (await req('GET', `/api/studio/projects/${boardId}`, null, cookie)).json()?.project?.design;
+    const after = h.projects.get(boardId).design;
     const savedPot = after?.components?.find((c) => c.id === 'pot1');
-    ok(!!savedPot && savedPot.value === '10k', 'the control is transient — the saved design keeps its 10k value');
+    ok(h.saves.length === 0 && !!savedPot && savedPot.value === '10k', 'the control is transient — the saved design keeps its 10k value');
 
     /* ── Stop: the tray disappears ─────────────────────────────────────── */
     await page.click('.ws-run-toggle');
     await sleep(400);
     ok((await page.locator('.cc-tray').count()) === 0, 'Stop clears the tray');
 
-    ok(errors.length === 0, 'browser: zero console/page errors across the control path');
-    errors.slice(0, 6).forEach((e) => console.log('    ' + e.slice(0, 160)));
-    await browser.close();
+    ok(errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${[...errors, ...h.unhandled].join(' | ') || 'clean'})`);
   } finally {
-    const list = (await req('GET', '/api/studio/projects', null, cookie)).json()?.projects || [];
-    const mine = list.filter((p) => p.name.startsWith(PREFIX));
-    let dropped = 0;
-    for (const p of mine) { const d = await req('DELETE', `/api/studio/projects/${p.id}`, null, cookie); if (d.status === 200) dropped++; }
-    ok(dropped === mine.length, `cleanup: ${dropped}/${mine.length} P14c harness boards deleted`);
+    await h.close();
   }
-
-  console.log(fail ? `${fail} FAILED (${total - fail}/${total})` : `ALL PASS (${total}/${total})`);
-  process.exit(fail ? 1 : 0);
+  process.exit(done('P14 control cards') ? 0 : 1);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -6,19 +6,14 @@
 // at the corner must sit near −45°, the DC-only-supply and missing-probe
 // refusals must name what to fix, and no warnings are fabricated on a clean
 // circuit. Harness boards are prefix-scoped and always deleted.
-const http = require('http');
-const { chromium } = require('/var/labsstorage/home/Kavinharish/zap-labs/node_modules/playwright');
+//
+// Offline (scripts/studio-offline-harness.js): the built app over a stand-in
+// API, no server, database or credentials.
+//   npm run studio:build && node scripts/studio-p16-ac-verify.js
+const { open, tally, sleep } = require('./studio-offline-harness');
 
-const BASE = 'http://studio.zaplabs.me:3000';
-const STUDIO = 'studio.zaplabs.me';
-const EMAIL = 'kavinchris007@gmail.com';
-const PASSWORD = 'Cyberr@40';
-const COOKIE = 'studio_session';
-const PREFIX = `p16-${Date.now()}`;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let fail = 0;
-let total = 0;
-const ok = (c, label) => { total++; console.log((c ? '  ✓ ' : '  ✗ ') + label); if (!c) fail++; };
+const { ok, skip, done } = tally();
+const PREFIX = 'P16';
 
 /** Parse a cell that carries an SI unit: '158.50 Hz' → 158.5, '1.59 kHz'
  *  → 1590, '708.587 mV' → 0.708587, '-2.99 dB' → -2.99, '-44.9°' → -44.9. */
@@ -29,17 +24,6 @@ const num = (s) => {
   const u = m[2] || '';
   return v * ({ kHz: 1e3, MHz: 1e6, GHz: 1e9, mV: 1e-3, µV: 1e-6, nV: 1e-9 }[u] || 1);
 };
-
-const req = (method, p, body, cookie) => new Promise((resolve, reject) => {
-  const data = body ? JSON.stringify(body) : null;
-  const r = http.request({
-    hostname: '127.0.0.1', port: 3000, path: p, method,
-    headers: { 'Content-Type': 'application/json', Host: STUDIO, ...(cookie ? { Cookie: cookie } : {}), ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}) },
-  }, (res) => { let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: b, json: () => { try { return JSON.parse(b); } catch { return null; } } })); });
-  r.on('error', reject);
-  if (data) r.write(data);
-  r.end();
-});
 
 // 1V sine (1 kHz) ── R1(1k) ── OUT ── C1(1µF) ── GND  — an RC low-pass,
 // fc = 1/(2π·1k·1µF) = 159.15 Hz
@@ -58,24 +42,20 @@ const rcLowPass = {
 };
 
 (async () => {
-  const signin = await req('POST', '/api/studio/auth/signin', { email: EMAIL, password: PASSWORD });
-  const token = (((signin.headers['set-cookie'] || []).join(';')).match(new RegExp(COOKIE + '=([^;]+)')) || [])[1];
-  ok(!!token, `session (${signin.status})`);
-  if (!token) process.exit(1);
-  const cookie = `${COOKIE}=${token}`;
+  skip('not covered offline: sign-in, and creating and deleting the boards (server routes)');
+  const h = await open({ design: { components: [], nets: [], wires: [], texts: [] } });
+  const { page } = h;
+  const errors = h.errors;
+  const BASE = h.origin;
 
-  const mk = async (name, design) => {
-    const r = await req('POST', '/api/studio/projects', { name, mode: 'manual', design }, cookie);
-    return r.json()?.project?.id;
-  };
+  // Boards go into the stand-in directly; the page then opens them by id.
+  const mk = async (name, design) => (await h.api('POST', '/api/studio/projects', { name, mode: 'manual', design })).body.project.id;
   const rcId = await mk(`${PREFIX} rc-lowpass`, rcLowPass);
-  ok(!!rcId, `RC low-pass board created (${(rcId || '').slice(0, 8)}…)`);
   // a board whose only supply is DC — the sweep must refuse it by name
   const dcId = await mk(`${PREFIX} dc-only`, {
     ...rcLowPass,
     components: [{ id: 'v1', type: 'generic', name: '5V Supply', value: '5V', x: 60, y: 60 }, GND, R1, C1],
   });
-  ok(!!dcId, `DC-only board created (${(dcId || '').slice(0, 8)}…)`);
   // a board with a real DC supply — the DC regression check solves this one
   // (1k/1k divider → V(OUT) = 2.500 V, the reference the P9b harness uses)
   const dcSolveId = await mk(`${PREFIX} dc-solve`, {
@@ -87,16 +67,7 @@ const rcLowPass = {
     ],
     wires: [], texts: [],
   });
-  ok(!!dcSolveId, `DC-solve board created (${(dcSolveId || '').slice(0, 8)}…)`);
-  if (!rcId || !dcId || !dcSolveId) process.exit(1);
 
-  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP studio.zaplabs.me 127.0.0.1, MAP zaplabs.me 127.0.0.1', '--no-sandbox'] });
-  const ctx = await browser.newContext();
-  await ctx.addCookies([{ name: COOKIE, value: token, domain: '.zaplabs.me', path: '/' }]);
-  const page = await ctx.newPage();
-  const errors = [];
-  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
 
   const openSim = async (boardId) => {
     await page.goto(`${BASE}/app/p/${boardId}`, { waitUntil: 'domcontentloaded' });
@@ -209,15 +180,9 @@ const rcLowPass = {
     ok((await page.locator('.sim-run-tran').count()) === 1, 'the transient runner is still reachable');
 
     await page.keyboard.press('Escape');
-  } catch (e) {
-    console.log('  ✗ harness threw: ' + (e && e.message));
-    fail++;
+    ok(errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${[...errors, ...h.unhandled].join(' | ') || 'clean'})`);
   } finally {
-    await browser.close();
-    for (const id of [rcId, dcId, dcSolveId]) if (id) await req('DELETE', `/api/studio/projects/${id}`, null, cookie);
+    await h.close();
   }
-
-  console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'} (${total - fail}/${total})`);
-  if (errors.length) console.log('console/page errors:\n' + errors.join('\n'));
-  process.exit(fail === 0 ? 0 : 1);
-})();
+  process.exit(done('P16 AC sweep') ? 0 : 1);
+})().catch((e) => { console.error(e); process.exit(1); });

@@ -6,30 +6,20 @@
 // Compile returns real flash bytes, the blocks persist in design.meta.blocks,
 // and while Running the MCU worker's pin edges re-solve the board — the LED's
 // bloom turns on AND off. Harness boards are prefix-scoped and always deleted.
-const http = require('http');
-const { chromium } = require('/var/labsstorage/home/Kavinharish/zap-labs/node_modules/playwright');
+//
+// The sketch is not compiled here: the image the page runs is the compile
+// service's stored answer for exactly the sketch the page generates
+// (scripts/studio-sketch-fixtures.js). The service itself is proved by
+// scripts/studio-p12-compile-verify.js (live) and server/studio-compile.test.js.
+//
+// Offline (scripts/studio-offline-harness.js): the built app over a stand-in
+// API, no server, database or credentials.
+//   npm run studio:build && node scripts/studio-p12b-code-verify.js
+const { open, tally, sleep } = require('./studio-offline-harness');
+const { compiler } = require('./studio-sketch-fixtures');
 
-const BASE = 'http://studio.zaplabs.me:3000';
-const STUDIO = 'studio.zaplabs.me';
-const EMAIL = 'kavinchris007@gmail.com';
-const PASSWORD = 'Cyberr@40';
-const COOKIE = 'studio_session';
-const PREFIX = `p12b-${Date.now()}`;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let fail = 0;
-let total = 0;
-const ok = (c, label) => { total++; console.log((c ? '  ✓ ' : '  ✗ ') + label); if (!c) fail++; };
-
-const req = (method, p, body, cookie) => new Promise((resolve, reject) => {
-  const data = body ? JSON.stringify(body) : null;
-  const r = http.request({
-    hostname: '127.0.0.1', port: 3000, path: p, method,
-    headers: { 'Content-Type': 'application/json', Host: STUDIO, ...(cookie ? { Cookie: cookie } : {}), ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}) },
-  }, (res) => { let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, json: () => { try { return JSON.parse(b); } catch { return null; } } })); });
-  r.on('error', reject);
-  if (data) r.write(data);
-  r.end();
-});
+const { ok, skip, done } = tally();
+const PREFIX = 'P12b';
 
 // Uno → R1(150) → D1(red) → GND, LED on the Uno's D13 — the blink target.
 const blinkBoard = {
@@ -48,24 +38,15 @@ const blinkBoard = {
 };
 
 (async () => {
-  const signin = await req('POST', '/api/studio/auth/signin', { email: EMAIL, password: PASSWORD });
-  const token = (((signin.headers['set-cookie'] || []).join(';')).match(new RegExp(COOKIE + '=([^;]+)')) || [])[1];
-  ok(!!token, `session (${signin.status})`);
-  if (!token) process.exit(1);
-  const cookie = `${COOKIE}=${token}`;
+  skip('not covered offline: sign-in, and creating and deleting the boards (server routes)');
+  const h = await open({ design: { components: [], nets: [], wires: [], texts: [] } });
+  const { page } = h;
+  const errors = h.errors;
+  const BASE = h.origin;
+  const sketch = await compiler(page, 'p12b-blink');
 
-  const mk = await req('POST', '/api/studio/projects', { name: `${PREFIX} uno-blink`, mode: 'manual', design: blinkBoard }, cookie);
-  const boardId = mk.json()?.project?.id;
-  ok(!!boardId, `board created (${(boardId || '').slice(0, 8)}…)`);
-  if (!boardId) process.exit(1);
+  const boardId = (await h.api('POST', '/api/studio/projects', { name: `${PREFIX} uno-blink`, mode: 'manual', design: blinkBoard })).body.project.id;
 
-  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP studio.zaplabs.me 127.0.0.1, MAP zaplabs.me 127.0.0.1', '--no-sandbox'] });
-  const ctx = await browser.newContext();
-  await ctx.addCookies([{ name: COOKIE, value: token, domain: '.zaplabs.me', path: '/' }]);
-  const page = await ctx.newPage();
-  const errors = [];
-  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
   page.on('requestfailed', (r) => errors.push('reqfail: ' + r.url().slice(0, 120)));
   page.on('response', (r) => { if (r.status() === 404) errors.push('404: ' + r.url().slice(0, 120)); });
 
@@ -89,8 +70,7 @@ const blinkBoard = {
 
     // the blocks persist in design.meta.blocks (debounced save)
     await sleep(1200);
-    const persisted = await req('GET', `/api/studio/projects/${boardId}`, null, cookie);
-    const savedBlocks = persisted.json()?.project?.design?.meta?.blocks;
+    const savedBlocks = h.projects.get(boardId).design?.meta?.blocks;
     ok(savedBlocks?.blocks?.blocks?.[0]?.type === 'uno_program', 'the blocks persist in design.meta.blocks');
 
     /* ── Compile → real hex via the §14 compile service ─────────────────── */
@@ -98,6 +78,7 @@ const blinkBoard = {
     await page.waitForSelector('.code-flash-chip', { timeout: 20000 });
     const chip = await page.locator('.code-flash-chip').innerText();
     ok(/✓ [\d,]+ B flash · fits the Uno/.test(chip.trim()), `compile chip reports real flash bytes ("${chip.trim()}")`);
+    ok(sketch.calls >= 1 && sketch.refused.length === 0, 'the image is the one the compile service built from this very sketch (scripts/fixtures/p12b-blink)');
 
     /* ── Run: avr8js drives D13 — the canvas LED blinks ─────────────────── */
     await page.click('.ws-run-toggle');
@@ -145,17 +126,9 @@ const blinkBoard = {
     ok(bbOn && bbOff, 'the breadboard LED blinks too (the MCU drives every view)');
     await page.click('.ws-run-toggle');
 
-    ok(errors.length === 0, 'browser: zero console/page errors across the code path');
-    errors.slice(0, 6).forEach((e) => console.log('    ' + e.slice(0, 160)));
-    await browser.close();
+    ok(errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${[...errors, ...h.unhandled].join(' | ') || 'clean'})`);
   } finally {
-    const list = (await req('GET', '/api/studio/projects', null, cookie)).json()?.projects || [];
-    const mine = list.filter((p) => p.name.startsWith(PREFIX));
-    let dropped = 0;
-    for (const p of mine) { const d = await req('DELETE', `/api/studio/projects/${p.id}`, null, cookie); if (d.status === 200) dropped++; }
-    ok(dropped === mine.length, `cleanup: ${dropped}/${mine.length} P12b harness boards deleted`);
+    await h.close();
   }
-
-  console.log(fail ? `${fail} FAILED (${total - fail}/${total})` : `ALL PASS (${total}/${total})`);
-  process.exit(fail ? 1 : 0);
+  process.exit(done('P12b code path') ? 0 : 1);
 })().catch((e) => { console.error(e); process.exit(1); });

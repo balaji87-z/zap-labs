@@ -6,30 +6,14 @@
 // §5.3.1's sentence with the honest number and hands off to the agent; the
 // selected wire pins a probe chip; the sim clock ticks; Stop freezes. Harness
 // boards are prefix-scoped and always deleted.
-const http = require('http');
-const { chromium } = require('/var/labsstorage/home/Kavinharish/zap-labs/node_modules/playwright');
+//
+// Offline (scripts/studio-offline-harness.js): the built app over a stand-in
+// API, no server, database or credentials.
+//   npm run studio:build && node scripts/studio-p10c-run-verify.js
+const { open, tally, sleep } = require('./studio-offline-harness');
 
-const BASE = 'http://studio.zaplabs.me:3000';
-const STUDIO = 'studio.zaplabs.me';
-const EMAIL = 'kavinchris007@gmail.com';
-const PASSWORD = 'Cyberr@40';
-const COOKIE = 'studio_session';
-const PREFIX = `p10c-${Date.now()}`;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let fail = 0;
-let total = 0;
-const ok = (c, label) => { total++; console.log((c ? '  ✓ ' : '  ✗ ') + label); if (!c) fail++; };
-
-const req = (method, p, body, cookie) => new Promise((resolve, reject) => {
-  const data = body ? JSON.stringify(body) : null;
-  const r = http.request({
-    hostname: '127.0.0.1', port: 3000, path: p, method,
-    headers: { 'Content-Type': 'application/json', Host: STUDIO, ...(cookie ? { Cookie: cookie } : {}), ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}) },
-  }, (res) => { let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, json: () => { try { return JSON.parse(b); } catch { return null; } } })); });
-  r.on('error', reject);
-  if (data) r.write(data);
-  r.end();
-});
+const { ok, skip, done } = tally();
+const PREFIX = 'P10c';
 
 // 5V ── R1(330) ── MID ── SW ── LED_A ── D1(red) ── GND: the button gates the LED.
 const buttonLed = {
@@ -65,28 +49,17 @@ const noResistor = {
 };
 
 (async () => {
-  const signin = await req('POST', '/api/studio/auth/signin', { email: EMAIL, password: PASSWORD });
-  const token = (((signin.headers['set-cookie'] || []).join(';')).match(new RegExp(COOKIE + '=([^;]+)')) || [])[1];
-  ok(!!token, `session (${signin.status})`);
-  if (!token) process.exit(1);
-  const cookie = `${COOKIE}=${token}`;
+  skip('not covered offline: sign-in, and creating and deleting the boards (server routes)');
+  const h = await open({ design: { components: [], nets: [], wires: [], texts: [] } });
+  const { page } = h;
+  const errors = h.errors;
+  const BASE = h.origin;
 
-  const mk = async (name, design) => {
-    const r = await req('POST', '/api/studio/projects', { name, mode: 'manual', design }, cookie);
-    return r.json()?.project?.id;
-  };
+  // Boards go into the stand-in directly; the page then opens them by id.
+  const mk = async (name, design) => (await h.api('POST', '/api/studio/projects', { name, mode: 'manual', design })).body.project.id;
   const boardId = await mk(`${PREFIX} button-led`, buttonLed);
   const burnId = await mk(`${PREFIX} no-resistor`, noResistor);
-  ok(!!boardId && !!burnId, `boards created (${(boardId || '').slice(0, 8)}…, ${(burnId || '').slice(0, 8)}…)`);
-  if (!boardId || !burnId) process.exit(1);
 
-  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP studio.zaplabs.me 127.0.0.1, MAP zaplabs.me 127.0.0.1', '--no-sandbox'] });
-  const ctx = await browser.newContext();
-  await ctx.addCookies([{ name: COOKIE, value: token, domain: '.zaplabs.me', path: '/' }]);
-  const page = await ctx.newPage();
-  const errors = [];
-  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
 
   try {
     /* ── the Run lifecycle on the button→LED board ──────────────────────── */
@@ -112,8 +85,7 @@ const noResistor = {
     await page.locator('.c-part[aria-label*="Start Button"]').click();
     await page.waitForSelector('.c-led-state.lit', { timeout: 8000 });
     ok(true, 'press → the LED lights (bloom renders from the solved current)');
-    const pressed = await req('GET', `/api/studio/projects/${boardId}`, null, cookie);
-    ok(pressed.json()?.project?.design?.components?.find((c) => c.id === 'sw1')?.value === '',
+    ok(h.saves.length === 0 && h.projects.get(boardId).design.components.find((c) => c.id === 'sw1')?.value === '',
       'the press never touches the saved design (§5.2 controls are transient)');
 
     await page.locator('.c-part[aria-label*="Start Button"]').click();
@@ -158,17 +130,9 @@ const noResistor = {
     await page.waitForSelector('.ws-banner-fault', { state: 'detached', timeout: 8000 });
     ok(true, 'Ignore once dismisses the banner');
 
-    ok(errors.length === 0, 'browser: zero console/page errors across the run lifecycle');
-    errors.slice(0, 6).forEach((e) => console.log('    ' + e.slice(0, 160)));
-    await browser.close();
+    ok(errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${[...errors, ...h.unhandled].join(' | ') || 'clean'})`);
   } finally {
-    const list = (await req('GET', '/api/studio/projects', null, cookie)).json()?.projects || [];
-    const mine = list.filter((p) => p.name.startsWith(PREFIX));
-    let dropped = 0;
-    for (const p of mine) { const d = await req('DELETE', `/api/studio/projects/${p.id}`, null, cookie); if (d.status === 200) dropped++; }
-    ok(dropped === mine.length, `cleanup: ${dropped}/${mine.length} P10c harness boards deleted`);
+    await h.close();
   }
-
-  console.log(fail ? `${fail} FAILED (${total - fail}/${total})` : `ALL PASS (${total}/${total})`);
-  process.exit(fail ? 1 : 0);
+  process.exit(done('P10c Run lifecycle') ? 0 : 1);
 })().catch((e) => { console.error(e); process.exit(1); });
