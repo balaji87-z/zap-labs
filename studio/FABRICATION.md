@@ -31,7 +31,7 @@ are drawn as seen from the top (not mirrored).
 | File | Layer |
 | --- | --- |
 | `<project>-F_Cu.gtl` | Top copper: tracks, every pad, vias |
-| `<project>-B_Cu.gbl` | Bottom copper: tracks, through-hole pads, vias |
+| `<project>-B_Cu.gbl` | Bottom copper: tracks, through-hole pads, vias, and the ground pour when the board has one |
 | `<project>-F_Mask.gts` | Top soldermask openings: each pad grown 0.05 mm a side |
 | `<project>-B_Mask.gbs` | Bottom soldermask openings: through-hole pads |
 | `<project>-F_Silkscreen.gto` | Top silkscreen: part outlines, pin-1 dots, designators |
@@ -43,7 +43,8 @@ are drawn as seen from the top (not mirrored).
 Gerber details: RS-274X with X2 file attributes (`TF.FileFunction`,
 `TF.FilePolarity`, `TF.SameCoordinates`), format 4.6, absolute coordinates,
 standard circle and rectangle apertures only, straight strokes only, no arcs,
-no regions, no aperture macros. Vias are covered by soldermask. Drill files are
+no aperture macros. A ground pour is the only thing drawn as regions
+(`G36`/`G37`, one closed rectangle each); a board without one has none. Vias are covered by soldermask. Drill files are
 Excellon with explicit decimal points; plating is stated by the X2 file
 function, by each tool's `TA.AperFunction` and by a `;TYPE=` comment, because
 readers differ in which they honour.
@@ -470,8 +471,8 @@ Limits to know:
   by other pads so that no track fits between them at the net's clearance, and
   a track wider than its pad beside a net whose clearance it would break. The
   track is never narrowed to fit.
-- No copper pours, no ground plane, no length or impedance matching, no
-  differential pairs. Every net is routed the same way.
+- No length or impedance matching, no differential pairs. Every net is routed
+  the same way.
 - The search has a budget (4 million steps per board, 400,000 per connection).
   Past it the remaining connections are reported as unrouted; rip-up does not
   retry those.
@@ -480,6 +481,37 @@ Limits to know:
   unrouted.
 - The stackup presets for 4 and 6 layers are not used: routing is always on
   top and bottom.
+
+### The ground pour
+
+The "Ground pour" switch on the PCB tab fills the free bottom layer with
+copper joined to the ground net (`studio/app/src/canvas/pcbpour.ts`). It is
+**off unless switched on**, per board, and stored in the design as
+`design.fab.pour`; a board that had no pour yesterday has none today.
+
+- The ground net is the one net named GND, ground, VSS, 0V or earth (a ground
+  symbol names its net GND). With none, or more than one, nothing is poured and
+  the status and the checklist say why.
+- The pour is laid over the finished routing and only adds copper. No
+  connection the router made depends on it, and a ground connection the router
+  could not make stays reported as unrouted even where the pour happens to
+  join the two pads.
+- It is made of rectangles on a 0.25 mm raster. Every rectangle keeps the
+  larger of the two nets' clearances from all other copper on the layer,
+  0.5 mm from the board edge and 0.3 mm from the mounting holes, so its outline
+  is stepped and it stands up to one raster cell further back than the rule
+  asks.
+- **Through-hole ground pads get thermal reliefs**: the pour stops 0.5 mm
+  short of the pad except for four spokes 0.5 mm wide (fewer where another net
+  is in the way). These boards are soldered by hand, and a pad sitting solid in
+  a plane will not come up to temperature under an iron. Ground vias and
+  ground tracks are not soldered and are joined solid.
+- No strip of pour is narrower than the minimum track width, or 0.25 mm if
+  that is larger; areas that meet over less count as separate.
+- An area that reaches no ground pad, via or track would float. It is left
+  out, and the README says how many were.
+- Top layer pours, pours on other nets, and a keep-out the user draws are not
+  offered.
 
 ### The clearance check
 
@@ -493,7 +525,18 @@ router's grid. It reports, by pad name and distance:
 - two drilled holes less than 0.25 mm apart,
 - a net whose pads are not actually joined by touching copper where the router
   says they are,
-- a track or hole under the fab minimum.
+- a track or hole under the fab minimum,
+- pour copper too close to another net, the edge or a hole (it is measured
+  rectangle by rectangle like any other copper), and any area of pour that is
+  not joined to a pad, via or track of its net. Two rectangles count as one
+  area only where they overlap or share an edge at least the minimum track
+  width long, and a pour counts as joined to other copper only where it laps
+  it by half that width, so a hairline neck or a corner touching a pad is
+  reported as floating copper.
+
+The check does not know how the pour was made: it is handed rectangles. It
+does not measure the width of a strip of pour; the generator keeps that, and
+the independent readers below measure it on the Gerbers of the test boards.
 
 Its result is the "Clearance check" row of the checklist and the status line of
 the PCB tab. It also catches placement mistakes the router has no part in, such
@@ -512,23 +555,26 @@ npm test                                         # unit tests, no Python needed
 The first script needs Python packages (its header says how to install them)
 and says so and stops after the zip check when they are missing.
 
-It builds the files for ten test boards
+It builds the files for sixteen test boards
 (`studio/app/tests/fab-fixtures.mts`): `blink` (3 parts), `mixed` (14 parts,
 one of every footprint family, 25 connections), `crossed` (two 12-pin headers
 wired in reverse), `caged` (a resistor fenced in by header pins; 2 connections
 cannot be routed), `overlapped` (pads 0.1 mm apart), the four IC and dev-board
-boards (`soicTimer`, `dipTimer`, `unoShield`, `carrier`) and `boxed` (four
-parts packed 0.5 mm apart, which routes fully only with rip-up). The Gerbers of
-`caged` and `overlapped` are refused, as they should be. Result on 27 November
-2026: 16 of 16 zip checks and 298 of 298 reader checks passed.
+boards (`soicTimer`, `dipTimer`, `unoShield`, `carrier`), `boxed` (four
+parts packed 0.5 mm apart, which routes fully only with rip-up), and six of
+those again with the ground pour on (`blink`, `mixed` and the four IC and
+dev-board boards). The Gerbers of `caged` and `overlapped` are refused, as they
+should be. Result on 27 November 2026: 28 of 28 zip checks and 538 of 538
+reader checks passed.
 
 | Tool | What it checked | Result |
 | --- | --- | --- |
-| `unzip -t`, `unzip -Z1` | The zip opens, every CRC holds, nine entries | 8 packages, no errors |
-| gerbonara 1.6.3 | All 48 Gerber and 16 Excellon files parse; units and X2 file function of each; every flash has the model's shape, size and position; stroke counts and total track length; mask openings; silkscreen inside the outline; outline is the closed rectangle; holes at the model's positions and sizes, plated or not | `mixed`: 47 top and 37 bottom flashes, 96 and 43 strokes, 290.911 and 239.641 mm of track, 37 plated and 4 non-plated holes, all as the model |
+| `unzip -t`, `unzip -Z1` | The zip opens, every CRC holds, nine entries | 14 packages, no errors |
+| gerbonara 1.6.3 | All 84 Gerber and 28 Excellon files parse; units and X2 file function of each; every flash has the model's shape, size and position; stroke counts and total track length; mask openings; silkscreen inside the outline; outline is the closed rectangle; holes at the model's positions and sizes, plated or not | `mixed`: 47 top and 37 bottom flashes, 96 and 43 strokes, 290.911 and 239.641 mm of track, 37 plated and 4 non-plated holes, all as the model. With the pour on, the bottom layer also holds the model's regions and nothing else: 426 for `mixed` |
 | shapely 2.2.0 on gerbonara's parse | Rebuilt the copper with no knowledge of nets, joined layers at the plated holes, and extracted the netlist: no piece of copper carries two nets, none floats, every net is one piece. Then measured the smallest gap between nets and the distance to the edge | `blink` 4 nets, gap 0.295 mm; `mixed` 13 nets, gap 0.255 mm; `crossed` 12 nets, gap 0.241 mm; `soicTimer` 0.244 mm; `dipTimer` 0.227 mm; `unoShield` 0.312 mm; `carrier` 0.265 mm (rule 0.2 mm); `boxed` 0.434 mm between the pair that must keep 0.4 mm. Smallest annular ring 0.2 mm. Copper at least 5.6 mm inside the edge |
-| pygerber 2.4.3 | A second Gerber parser accepts all six layers of each package and reports the same extents | agreed |
-| Python `csv` | The pick & place file parses; each part at the model's centre, inside the board | 3, 14, 2, 6, 2, 8, 9, 6, 4 and 4 parts |
+| shapely, on the poured boards | The pour's regions are closed rectangles that do not overlap and have the model's area. Joined into areas, the pour is counted as connected to other copper only where it laps it by half the minimum track width, and the netlist is extracted again: no short, no open, no floating area. Opening the pour by a square just under the minimum track width removes nothing, so it has no thinner strip. In the ring 0.25 mm outside each through-hole ground pad the pour is only spokes | `blink` 80 regions, 495.06 mm², gap to other nets 0.209 mm; `mixed` 426, 2,876.88 mm², 0.206 mm; `soicTimer` 151, 0.229 mm; `dipTimer` 332, 0.206 mm; `unoShield` 471, 0.205 mm; `carrier` 637, 0.206 mm (rule 0.2 mm). 19 ground pads, 2 to 4 spokes each, the pour filling at most 33 % of the ring. Pour at least 0.54 mm inside the edge |
+| pygerber 2.4.3 | A second Gerber parser accepts all six layers of each package and reports the same extents. Its tokenizer reads the pour's regions: `.AperFunction` Conductor and `.N` with the net's name are set before the first region and deleted after the last, before any track or pad | agreed; attributes as stated on all six poured boards |
+| Python `csv` | The pick & place file parses; each part at the model's centre, inside the board | 3 to 14 parts a board |
 | trimesh 5.2.2 | The STL is watertight and consistently wound; one closed, outward-facing body per solid; each body has its analytic (faceted) volume | worst relative error 2.1 × 10⁻⁶ (STL stores 32-bit floats); `mixed`: 15 bodies, 1,452 triangles, 6,630.391 mm³ |
 | numpy-stl 4.1.4 | A second STL reader: triangle count, closed, same volume | agreed |
 | OpenCASCADE 8.0 (cadquery-ocp) | The STEP file loads; one valid closed solid per body; each solid's volume against the exact formula | worst relative error 1.2 × 10⁻¹⁴; `mixed` board 5,446.4302 mm³ |
@@ -542,13 +588,25 @@ seeded random ones; the check against deliberately broken copper (a deleted
 track, a track pulled off its pad, a track laid across another net, copper
 nudged 0.05 mm inside the rule, off the board, onto a mounting hole); rip-up
 on boards one pass cannot finish, on a board where a retry is taken back (the
-copper must be exactly what one pass gave), and its bounds; every builder's
-bytes.
+copper must be exactly what one pass gave), and its bounds; the pour's
+clearances, thermal reliefs and removed islands measured shape by shape, and
+the check against hand-made pour copper that is too close, off the board, on a
+mounting hole, floating, or joined only by a neck or a corner; 20 random
+boards with a ground net and the pour on; every builder's bytes.
 
-The browser harness (62 checks) confirms that the PCB tab draws the model's
+The independent readers were also turned on bad files once by hand, to see
+that they notice: a pour region laid across another net's pad (reported as a
+short), one 0.1 mm from it (reported as a 0.1 mm gap against the 0.2 mm rule)
+and a lone region (reported as floating copper). That run is not part of the
+script.
+
+The browser harness (78 checks) confirms that the PCB tab draws the model's
 copper, that panning and zooming do not route again, that the downloads are the
 exporters' bytes, that an unrouted or failing board is refused with the reason,
-and that a board that needs rip-up is routed the same way in the worker.
+that a board that needs rip-up is routed the same way in the worker, and that
+the ground pour switch works by mouse and keyboard, is saved in the design,
+can be undone, and puts on screen and in the downloaded Gerber the rectangles
+the model poured.
 
 ### What rip-up and exact clearances changed
 
@@ -585,7 +643,13 @@ rip-up costs about 30 % more time than one pass.
 - No board has been made from these files, and no fabricator's own checker
   (for example a JLCPCB or OSH Park upload) has been run on them.
 - No Gerber viewer was used by a person to look at the result apart from
-  pygerber's rendering during development.
+  pygerber's rendering during development. In particular, how a fabricator's
+  CAM shows a pour made of several hundred abutting rectangles was not looked
+  at: they are valid regions and two readers join them into solid areas, but a
+  viewer may draw hairlines between them.
+- That the server keeps `design.fab` on save was read in its code (a design is
+  stored whole; only its being an object is checked), not tried against a
+  running server.
 - The footprints were copied from published patterns and compared by number in
   the tests; no real part has been soldered to one.
 - STEP was read by OpenCASCADE only. No other CAD kernel was tried.
@@ -602,7 +666,8 @@ rip-up costs about 30 % more time than one pass.
 - Solder paste layers, bottom silkscreen, a fabrication drawing, a drill map.
 - Parts on the bottom side.
 - Board shapes other than the rectangle, cut-outs, slots, panels.
-- Manual track editing, copper pours, 4- and 6-layer routing.
+- Manual track editing, pours other than ground on the bottom layer, 4- and
+  6-layer routing.
 - Footprints beyond the table: SOIC, QFN, SOT-23, connectors, module outlines.
 - Text on the silkscreen other than designators; designators print capitals,
   digits and `- + _` only.
