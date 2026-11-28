@@ -3,6 +3,7 @@ import { SessionProvider } from './session';
 import { ToastProvider } from './components/Toast';
 import { matchRoute, navigate, usePath } from './router';
 import { useSim } from './canvas/simstore';
+import { showTheme, themeChoice } from './theme';
 
 // Routes ship as their own chunks (P7d budget pass): the shell — react,
 // router, session — stays in the entry chunk, so the app keeps headroom
@@ -42,12 +43,7 @@ function RouteView() {
 
 export default function App() {
   // Theme continuity with the marketing surface (chrome.js stores zs-theme).
-  useEffect(() => {
-    try {
-      const theme = localStorage.getItem('zs-theme');
-      if (theme === 'night' || theme === 'day') document.documentElement.dataset.theme = theme;
-    } catch { /* private mode */ }
-  }, []);
+  useEffect(() => { showTheme(themeChoice()); }, []);
 
   // The browser harnesses (scripts/studio-p*-verify.js) read the live sim
   // store through this handle — pin states, serial lines, the run phase.

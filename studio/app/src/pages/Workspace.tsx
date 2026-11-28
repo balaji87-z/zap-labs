@@ -60,6 +60,7 @@ import type { PinSource } from '../canvas/solver';
 const ControlCards = lazy(() => import('../canvas/ControlCards'));
 // P13: the physical probe — its connection belongs to the workspace, not the panel.
 import ProbePanel from '../canvas/ProbePanel';
+import SettingsDialog from '../panels/SettingsDialog';
 import { probe, useProbe } from '../canvas/probelink';
 import { checkKey } from '../components/ChecksPanel';
 import type { Waiver } from '../components/ChecksPanel';
@@ -113,6 +114,7 @@ export default function Workspace({ id }: { id: string }) {
   const [checksSeq, setChecksSeq] = useState(0);          // bumps re-run the panel
   const [waivers, setWaivers] = useState<Waiver>({});      // browser-local (P4d)
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [showRules, setShowRules] = useState(false);   // Design rules dialog (P7d §10.7)
   const [showBom, setShowBom] = useState(false);       // Bill of materials dialog (P7e §10.12)
   const [showSim, setShowSim] = useState(false);       // Simulation dialog (P7f §10.14)
@@ -889,7 +891,7 @@ export default function Workspace({ id }: { id: string }) {
     { key: 'dup', label: 'Duplicate', onPick: () => { void duplicate(); }, disabled: small, hint: small ? 'read-only' : '' },
     { key: 'publish', label: project?.visibility === 'public' ? 'Unpublish from gallery' : 'Publish to gallery', hint: project?.visibility === 'public' ? 'live' : '', onPick: () => { void togglePublish(); }, disabled: small || publishing },
     { key: 'share', label: shareUrl ? 'Copy public link' : 'Publish to share', hint: shareUrl ? 'copies the board link' : 'share needs publish', disabled: !shareUrl, onPick: () => { void copyShare(); } },
-    { key: 'settings', label: 'Settings…', hint: 'ships later', disabled: true },
+    { key: 'settings', label: 'Settings…', onPick: () => setShowSettings(true) },
     { key: 'keys', label: 'Keyboard shortcuts…', hint: '?', onPick: () => setShowShortcuts(true) },
     { key: 'help', label: 'Help & docs', href: '/docs', hint: 'site' },
   ];
@@ -1358,7 +1360,8 @@ export default function Workspace({ id }: { id: string }) {
                     />
                   ) : frame.panel === 'probe' && project ? (
                     <ProbePanel design={project.design} name={project.name} solving={solving}
-                      readOnly={small || !!preview} onChange={applyDesign} />
+                      readOnly={small || !!preview} onChange={applyDesign} refdes={refdes}
+                      onControl={(partId, control, value) => { useSim.getState().setControl(partId, control, value); solveNow(); }} />
                   ) : (
                     <p className="dock-note">Loading board…</p>
                   )}
@@ -1519,6 +1522,12 @@ export default function Workspace({ id }: { id: string }) {
               revision={project.revision}
             />
           </Suspense>
+        </Dialog>
+      )}
+
+      {showSettings && (
+        <Dialog title="Settings" onClose={() => setShowSettings(false)} size="m">
+          <SettingsDialog frame={frame} onFrame={patchFrame} />
         </Dialog>
       )}
 
