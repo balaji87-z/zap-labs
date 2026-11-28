@@ -125,3 +125,102 @@ export function overlapped(): Design {
 }
 
 export const FIXTURES: Record<string, () => Design> = { blink, mixed, crossed, caged, overlapped };
+
+// ── P19: IC packages and module header layouts ───────────────────────────────
+// Kept out of FIXTURES: the P18 harnesses count the copper of the boards above.
+
+/** An NE555 astable in SOIC-8, pins named by number, driving an 0805 LED. */
+export const soicTimer = (): Design => ({
+  components: [
+    { id: 'v1', type: 'supply', name: 'DC source', value: '5V', x: 60, y: 60 },
+    { id: 'g1', type: 'generic', name: 'GND', x: 60, y: 400 },
+    { id: 'u1', type: 'ic', name: 'NE555', footprint: 'SOIC-8', x: 300, y: 200 },
+    { id: 'r1', type: 'resistor', name: 'Resistor', value: '10k', footprint: '0603', x: 180, y: 100 },
+    { id: 'r2', type: 'resistor', name: 'Resistor', value: '47k', footprint: '0603', x: 180, y: 180 },
+    { id: 'c1', type: 'capacitor', name: 'Capacitor', value: '10µF', footprint: '0805', x: 180, y: 300 },
+    { id: 'c2', type: 'capacitor', name: 'Capacitor', value: '10nF', footprint: '0603', x: 420, y: 300 },
+    { id: 'r3', type: 'resistor', name: 'Resistor', value: '330', footprint: '0603', x: 440, y: 160 },
+    { id: 'd1', type: 'led', name: 'LED', value: 'red', footprint: '0805', x: 560, y: 160 },
+  ],
+  nets: [
+    net('vcc', 'VCC', [['v1', 'VCC'], ['u1', '8'], ['u1', '4'], ['r1', 'Pin1']]),
+    net('gnd', 'GND', [['g1', 'GND'], ['u1', '1'], ['c1', 'Negative'], ['c2', 'Pin2'], ['d1', 'Cathode']]),
+    net('dis', 'DIS', [['u1', '7'], ['r1', 'Pin2'], ['r2', 'Pin1']]),
+    net('thr', 'THR', [['u1', '6'], ['u1', '2'], ['r2', 'Pin2'], ['c1', 'Positive']]),
+    net('cv', 'CV', [['u1', '5'], ['c2', 'Pin1']]),
+    net('out', 'OUT', [['u1', '3'], ['r3', 'Pin1']]),
+    net('led', 'LEDA', [['r3', 'Pin2'], ['d1', 'Anode']]),
+  ],
+  wires: [], texts: [],
+});
+
+/** The same astable in DIP-8 with through-hole parts, and a SOT-23 and a TO-220 on the output. */
+export const dipTimer = (): Design => ({
+  components: [
+    { id: 'v1', type: 'supply', name: 'DC source', value: '9V', x: 60, y: 60 },
+    { id: 'g1', type: 'generic', name: 'GND', x: 60, y: 400 },
+    { id: 'u1', type: 'ic', name: 'NE555', footprint: 'DIP-8', x: 300, y: 200 },
+    { id: 'r1', type: 'resistor', name: 'Resistor', value: '10k', footprint: 'THT', x: 180, y: 100 },
+    { id: 'r2', type: 'resistor', name: 'Resistor', value: '47k', footprint: 'THT', x: 180, y: 180 },
+    { id: 'c1', type: 'capacitor', name: 'Capacitor', value: '10µF', footprint: 'THT', x: 180, y: 300 },
+    { id: 'q1', type: 'ic', name: 'Transistor', footprint: 'SOT-23', x: 440, y: 160 },
+    { id: 'q2', type: 'ic', name: 'Power transistor', footprint: 'TO-220', x: 560, y: 160 },
+    { id: 'q3', type: 'ic', name: 'Transistor', footprint: 'TO-92', x: 560, y: 300 },
+    { id: 'r3', type: 'resistor', name: 'Resistor', value: '1k', footprint: '0603', x: 440, y: 300 },
+  ],
+  nets: [
+    net('vcc', 'VCC', [['v1', 'VCC'], ['u1', '8'], ['u1', '4'], ['r1', 'Pin1'], ['q2', '1']]),
+    net('gnd', 'GND', [['g1', 'GND'], ['u1', '1'], ['c1', 'Negative'], ['q1', '2'], ['q2', '2'], ['q3', '3']]),
+    net('dis', 'DIS', [['u1', '7'], ['r1', 'Pin2'], ['r2', 'Pin1']]),
+    net('thr', 'THR', [['u1', '6'], ['u1', '2'], ['r2', 'Pin2'], ['c1', 'Positive']]),
+    net('out', 'OUT', [['u1', '3'], ['r3', 'Pin1']]),
+    net('base', 'BASE', [['r3', 'Pin2'], ['q1', '1'], ['q3', '2']]),
+    net('load', 'LOAD', [['q1', '3'], ['q2', '3'], ['q3', '1']]),
+  ],
+  wires: [], texts: [],
+});
+
+/** An Uno R3 shield: a button on D2, an LED on D13 and a trimmer on A0, placed between the headers. */
+export const unoShield = (): Design => ({
+  components: [
+    { id: 'u1', type: 'module', name: 'Arduino Uno', footprint: 'Arduino_UNO_R3_Shield', x: 120, y: 200 },
+    { id: 'r1', type: 'resistor', name: 'Resistor', value: '220', footprint: '0603', x: 360, y: 120 },
+    { id: 'd1', type: 'led', name: 'LED', value: 'red', footprint: '0805', x: 480, y: 120 },
+    { id: 's1', type: 'button', name: 'Button', x: 360, y: 240 },
+    { id: 'r2', type: 'resistor', name: 'Resistor', value: '10k', footprint: '0603', x: 480, y: 240 },
+    { id: 'p1', type: 'potentiometer', name: 'Potentiometer', value: '10k', footprint: 'THT', x: 360, y: 360 },
+    { id: 'g1', type: 'generic', name: 'GND', x: 560, y: 380 },
+  ],
+  nets: [
+    net('sig', 'D13', [['u1', 'D13'], ['r1', 'Pin1']]),
+    net('led', 'LEDA', [['r1', 'Pin2'], ['d1', 'Anode']]),
+    net('btn', 'BTN', [['u1', 'D2'], ['s1', 'Pin1'], ['r2', 'Pin1']]),
+    net('vcc', '5V', [['u1', '5V'], ['r2', 'Pin2'], ['p1', 'Pin1']]),
+    net('wiper', 'WIPER', [['u1', 'A0'], ['p1', 'Wiper']]),
+    net('gnd', 'GND', [['g1', 'GND'], ['u1', 'GND'], ['d1', 'Cathode'], ['s1', 'Pin2'], ['p1', 'Pin3']]),
+  ],
+  wires: [], texts: [],
+  // The Uno pattern's centre, and the parts in the free board between its header rows.
+  pcb: { u1: { x: 40, y: 40 }, r1: { x: 30, y: 28 }, d1: { x: 36, y: 28 }, s1: { x: 50, y: 34 }, r2: { x: 50, y: 42 }, p1: { x: 36, y: 50 } },
+} as Design);
+
+/** An Arduino Nano and an ESP32-DevKitC V4 in their sockets, joined by a serial link through two resistors. */
+export const carrier = (): Design => ({
+  components: [
+    { id: 'a1', type: 'module', name: 'Arduino Nano', footprint: 'Arduino_Nano', x: 120, y: 200 },
+    { id: 'e1', type: 'module', name: 'ESP32 Dev Board', footprint: 'ESP32-DevKitC-V4', x: 420, y: 200 },
+    { id: 'r1', type: 'resistor', name: 'Resistor', value: '1k', footprint: '0603', x: 280, y: 160 },
+    { id: 'r2', type: 'resistor', name: 'Resistor', value: '2k', footprint: '0603', x: 280, y: 240 },
+    { id: 'g1', type: 'generic', name: 'GND', x: 280, y: 380 },
+  ],
+  nets: [
+    net('tx', 'NANO_TX', [['a1', 'D1'], ['r1', 'Pin1']]),
+    net('div', 'ESP_RX', [['r1', 'Pin2'], ['r2', 'Pin1'], ['e1', 'GPIO16']]),
+    net('rx', 'NANO_RX', [['a1', 'D0'], ['e1', 'GPIO17']]),
+    net('vcc', '5V', [['a1', '5V'], ['e1', '5V']]),
+    net('gnd', 'GND', [['g1', 'GND'], ['a1', 'GND'], ['e1', 'GND'], ['r2', 'Pin2']]),
+  ],
+  wires: [], texts: [],
+});
+
+export const P19_FIXTURES: Record<string, () => Design> = { soicTimer, dipTimer, unoShield, carrier };

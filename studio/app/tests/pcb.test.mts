@@ -1,19 +1,31 @@
-// P18 board model unit tests: the land patterns carry the published numbers,
-// each part gets the footprint its package calls for (or a header that says
-// it is generic), pins land on the right pads, labels are not parts, stored
-// placements are centres, and the outline and holes follow the placement.
+// Board model unit tests (P18, P19): the land patterns carry the published
+// numbers, each part gets the footprint its package calls for (or a header
+// that says it is generic), pins land on the right pads, labels are not parts,
+// stored placements are centres, and the outline and holes follow the
+// placement. P19 adds the IC packages and the module header layouts: a pin
+// reaches a pad only by its number or by a sourced pinout, and boards that
+// use the new patterns route with a passing copper check.
 // Run: node --test studio/app/tests/pcb.test.mts
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { CComp, Design } from '../src/canvas/model.ts';
 import { listComps, refdesMap } from '../src/canvas/model.ts';
-import { chipFootprint, footprintFor, pinHeader } from '../src/canvas/footprints.ts';
-import { autoPlace, boardOf, boardSize, connectionCount, courtyardOf, exportX, exportY, rotate } from '../src/canvas/pcb.ts';
-import { blink, caged, mixed, overlapped } from './fab-fixtures.mts';
+import {
+  ARDUINO_NANO, ARDUINO_UNO_R3_SHIELD, DEVKITC_V4_PINS, ESP32_DEVKITC_V4, NANO_PINS, TO220, TO92, UNO_R3_PINS,
+  chipFootprint, dipFootprint, footprintFor, moduleNamed, packageNamed, pinHeader, soicFootprint, sot23Footprint,
+} from '../src/canvas/footprints.ts';
+import { autoPlace, boardOf, boardSize, connectionCount, courtyardOf, exportX, exportY, partAreas, rotate } from '../src/canvas/pcb.ts';
+import { fabOf } from '../src/canvas/fab.ts';
+import { partSilk } from '../src/canvas/silk.ts';
+import { solidsOf } from '../src/canvas/solid.ts';
+import { blink, caged, carrier, dipTimer, mixed, overlapped, soicTimer, unoShield } from './fab-fixtures.mts';
 
 const comp = (over: Partial<CComp>): CComp => ({ id: 'x', type: 'resistor', name: 'Resistor', x: 0, y: 0, ...over });
 const board = (d: Design) => boardOf(d, refdesMap(listComps(d)));
 const near = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
+const fab = (d: Design) => fabOf(d, refdesMap(listComps(d)));
+const ic = (footprint: string, over: Partial<CComp> = {}): CComp => comp({ type: 'ic', name: 'IC', footprint, ...over });
+const nums = (n: number) => Array.from({ length: n }, (_, i) => String(i + 1));
 
 test('chip land patterns are the IPC-7351 nominal ones', () => {
   const r = chipFootprint('resistor', '0603');
@@ -220,4 +232,369 @@ test('autoPlace lays rows on a shared centre line and never overlaps', () => {
   const c = courtyardOf(chipFootprint('resistor', '0603'));
   near(c.w, 2 * (0.825 + 0.4 + 0.25));
   near(c.h, 0.95 + 0.5);
+});
+
+// ── P19: IC packages ──────────────────────────────────────────────────────────
+
+test('IC packages carry the KiCad library numbers, pad 1 at the top left', () => {
+  const dip = dipFootprint(8)!;
+  assert.deepEqual(dip.pads.map((p) => [p.num, p.x, p.y, p.shape, p.w, p.drill]), [
+    ['1', -3.81, -3.81, 'rect', 1.6, 0.8], ['2', -3.81, -1.27, 'circle', 1.6, 0.8], ['3', -3.81, 1.27, 'circle', 1.6, 0.8], ['4', -3.81, 3.81, 'circle', 1.6, 0.8],
+    ['5', 3.81, 3.81, 'circle', 1.6, 0.8], ['6', 3.81, 1.27, 'circle', 1.6, 0.8], ['7', 3.81, -1.27, 'circle', 1.6, 0.8], ['8', 3.81, -3.81, 'circle', 1.6, 0.8],
+  ]);
+  assert.deepEqual([dip.id, dip.mount, dip.generic, dip.body.w, dip.body.h], ['DIP-8_W7.62mm', 'tht', false, 6.35, 10.16]);
+  const wide = dipFootprint(28, true)!;
+  assert.deepEqual([wide.id, wide.pads.length, wide.pads[0].x, wide.pads[27].x, wide.pads[14].y], ['DIP-28_W15.24mm', 28, -7.62, 7.62, 16.51]);
+  assert.equal(dipFootprint(9), null);
+  assert.equal(dipFootprint(40), null);            // 40 pins exist at 600 mil only
+  assert.equal(dipFootprint(40, true)!.pads.length, 40);
+
+  const soic = soicFootprint(8)!;
+  assert.deepEqual(soic.pads.map((p) => [p.num, p.x, p.y, p.w, p.h, p.shape, p.drill]), [
+    ['1', -2.475, -1.905, 1.95, 0.6, 'rect', 0], ['2', -2.475, -0.635, 1.95, 0.6, 'rect', 0], ['3', -2.475, 0.635, 1.95, 0.6, 'rect', 0], ['4', -2.475, 1.905, 1.95, 0.6, 'rect', 0],
+    ['5', 2.475, 1.905, 1.95, 0.6, 'rect', 0], ['6', 2.475, 0.635, 1.95, 0.6, 'rect', 0], ['7', 2.475, -0.635, 1.95, 0.6, 'rect', 0], ['8', 2.475, -1.905, 1.95, 0.6, 'rect', 0],
+  ]);
+  assert.deepEqual([soic.id, soic.mount, soic.body.w, soic.body.h], ['SOIC-8_3.9x4.9mm_P1.27mm', 'smd', 3.9, 4.9]);
+  assert.deepEqual([soicFootprint(14)!.id, soicFootprint(16)!.id, soicFootprint(10)], ['SOIC-14_3.9x8.7mm_P1.27mm', 'SOIC-16_3.9x9.9mm_P1.27mm', null]);
+  // Neighbouring SOIC pads are 0.67 mm apart: the 0.2 mm rule holds with room to spare.
+  near(soic.pads[1].y - soic.pads[0].y - soic.pads[0].h, 0.67);
+
+  assert.deepEqual(sot23Footprint(3)!.pads.map((p) => [p.num, p.x, p.y, p.w, p.h]), [['1', -0.9375, -0.95, 1.475, 0.6], ['2', -0.9375, 0.95, 1.475, 0.6], ['3', 0.9375, 0, 1.475, 0.6]]);
+  assert.deepEqual(sot23Footprint(5)!.pads.map((p) => [p.num, p.x, p.y, p.w, p.h]), [
+    ['1', -1.1375, -0.95, 1.325, 0.6], ['2', -1.1375, 0, 1.325, 0.6], ['3', -1.1375, 0.95, 1.325, 0.6], ['4', 1.1375, 0.95, 1.325, 0.6], ['5', 1.1375, -0.95, 1.325, 0.6],
+  ]);
+  assert.deepEqual(sot23Footprint(6)!.pads.map((p) => [p.num, p.x, p.y]), [['1', -1.1375, -0.95], ['2', -1.1375, 0], ['3', -1.1375, 0.95], ['4', 1.1375, 0.95], ['5', 1.1375, 0], ['6', 1.1375, -0.95]]);
+
+  // TO-220: KiCad's 1.905 × 2.0 ovals become 1.905 circles; pad 1 keeps its rectangle.
+  assert.deepEqual(TO220().pads.map((p) => [p.num, p.x, p.y, p.shape, p.w, p.h, p.drill]), [['1', -2.54, 0.95, 'rect', 1.905, 2.0, 1.1], ['2', 0, 0.95, 'circle', 1.905, 1.905, 1.1], ['3', 2.54, 0.95, 'circle', 1.905, 1.905, 1.1]]);
+  assert.deepEqual(TO92().pads.map((p) => [p.num, p.x, p.shape, p.w, p.drill]), [['1', -2.54, 'rect', 1.5, 0.8], ['2', 0, 'circle', 1.5, 0.8], ['3', 2.54, 'circle', 1.5, 0.8]]);
+  // Every pad of every package is a rectangle or a circle, and a circle is as wide as it is tall.
+  for (const fp of [dip, wide, soic, sot23Footprint(3)!, sot23Footprint(5)!, TO220(), TO92(), ARDUINO_UNO_R3_SHIELD(), ARDUINO_NANO(), ESP32_DEVKITC_V4()]) {
+    for (const p of fp.pads) assert.ok(p.shape === 'rect' || (p.shape === 'circle' && p.w === p.h), `${fp.id} pad ${p.num}`);
+  }
+});
+
+test('the Footprint field names a package only when it says exactly which', () => {
+  const id = (text: string) => packageNamed(text)?.fp?.id;
+  assert.equal(id('DIP-8'), 'DIP-8_W7.62mm');
+  assert.equal(id('dip14'), 'DIP-14_W7.62mm');
+  assert.equal(id('PDIP-28'), 'DIP-28_W7.62mm');
+  assert.equal(id('DIP-28_W7.62mm'), 'DIP-28_W7.62mm');
+  assert.equal(id('DIP-28 wide'), 'DIP-28_W15.24mm');
+  assert.equal(id('DIP-28_W15.24mm'), 'DIP-28_W15.24mm');
+  assert.equal(id('DIP-24-600mil'), 'DIP-24_W15.24mm');
+  assert.equal(id('DIP-40'), 'DIP-40_W15.24mm');
+  assert.equal(id('SOIC-8'), 'SOIC-8_3.9x4.9mm_P1.27mm');
+  assert.equal(id('SO-14'), 'SOIC-14_3.9x8.7mm_P1.27mm');
+  assert.equal(id('SOIC-16_3.9x9.9mm_P1.27mm'), 'SOIC-16_3.9x9.9mm_P1.27mm');
+  assert.equal(id('SOT-23'), 'SOT-23');
+  assert.equal(id('sot23-5'), 'SOT-23-5');
+  assert.equal(id('SOT-23-6'), 'SOT-23-6');
+  assert.equal(id('TO-220'), 'TO-220-3_Vertical');
+  assert.equal(id('TO-92'), 'TO-92_Inline_Wide');
+  // A family the Studio has, in a size it does not: named, with no pattern.
+  assert.deepEqual(packageNamed('DIP-38'), { fp: null, name: 'DIP-38 (600 mil)' });
+  assert.deepEqual(packageNamed('SOIC-20'), { fp: null, name: 'SOIC-20' });
+  // Other packages are not mistaken for these.
+  for (const other of ['SOIC-16W', 'SOIC-16_7.5x10.3mm_P1.27mm', 'SOP-8', 'TSSOP-14', 'SOT-223', 'SOT-23-8', 'TO-220-5', 'TO-92L', 'QFN-16', 'LGA-8', 'OLED-28', '0603', '']) {
+    assert.equal(packageNamed(other), null, other);
+  }
+});
+
+test('IC pins reach pads by number only; a named pin keeps the part on the generic header', () => {
+  const numbered = footprintFor(ic('SOIC-8'), ['8', '1', 'Pin3', 'pin 5']);
+  assert.equal(numbered.fp!.id, 'SOIC-8_3.9x4.9mm_P1.27mm');
+  assert.equal(numbered.reason, '');
+  assert.deepEqual([...numbered.pinPad].map(([pin, i]) => [pin, numbered.fp!.pads[i].num]), [['8', '8'], ['1', '1'], ['Pin3', '3'], ['pin 5', '5']]);
+  // Unwired pins are simply unconnected pads; a package with no net at all still goes on the board.
+  assert.equal(footprintFor(ic('DIP-14'), ['7', '14']).fp!.pads.length, 14);
+  assert.equal(footprintFor(ic('DIP-14'), []).fp!.id, 'DIP-14_W7.62mm');
+
+  const named = footprintFor(ic('DIP-8', { name: 'NE555' }), ['VCC', 'GND', 'OUT', '4']);
+  assert.equal(named.fp!.generic, true);
+  assert.equal(named.fp!.id, 'PinHeader_1x04_P2.54mm');
+  assert.equal(named.reason, 'pins “VCC”, “GND”, “OUT” have names, not a pad number, and the Studio has no pinout for this part: name the pins 1 to 8 to use DIP-8');
+  assert.match(footprintFor(ic('SOT-23'), ['B', '2', '3']).reason, /^pin “B” has a name, not a pad number.*name the pins 1 to 3 to use SOT-23$/);
+  // The catalog's DHT22 says TO-92 and has four named pins: it is not forced into three holes.
+  const dht = footprintFor(comp({ type: 'dht22', name: 'DHT22', footprint: 'TO-92' }), ['VCC', 'DATA', 'GND']);
+  assert.equal(dht.fp!.generic, true);
+  assert.deepEqual([...dht.pinPad.keys()], ['VCC', 'DATA', 'NC', 'GND']);
+
+  assert.equal(footprintFor(ic('SOIC-8'), ['1', '9']).reason, 'pin “9” is not one of the 8 pads of SOIC-8');
+  assert.equal(footprintFor(ic('SOIC-8'), ['1', '0']).fp!.generic, true);
+  assert.equal(footprintFor(ic('SOIC-8'), ['1', 'Pin1']).reason, 'pins “1” and “Pin1” are the same pad of SOIC-8');
+  assert.match(footprintFor(ic('SOIC-8'), ['1', '~3']).reason, /names no pin/);
+  assert.equal(footprintFor(ic('DIP-38'), ['1', '2']).reason, 'the Studio has no DIP-38 (600 mil) pattern (it has DIP-4/6/8/10/12/14/16/18/20/22/24/28, DIP-24/28/32/40/48 at 600 mil, SOIC-8/14/16, SOT-23, SOT-23-5, SOT-23-6)');
+  assert.match(footprintFor(ic('SOIC-16W'), ['1', '2']).reason, /SOIC-16W.*not in the Studio's library/);
+  // A two-pin part keeps its own rules: the package names do not reach it.
+  assert.equal(footprintFor(comp({ footprint: 'SOT-23' }), ['Pin1', 'Pin2']).fp!.generic, true);
+});
+
+// ── P19: module header layouts ────────────────────────────────────────────────
+
+test('Arduino Uno R3: four header rows as a shield sees them, the high digital header 4.064 mm off', () => {
+  const fp = ARDUINO_UNO_R3_SHIELD();
+  const pad = (name: string) => fp.pads.find((p) => (UNO_R3_PINS[p.num] || [])[0] === name)!;
+  assert.deepEqual([fp.id, fp.pads.length, fp.generic, fp.mount, fp.body.w], ['Arduino_UNO_R3_Shield', 32, false, 'tht', 0]);
+  assert.deepEqual(fp.pads.map((p) => [p.shape, p.w, p.drill]).slice(0, 2), [['rect', 1.6, 1.0], ['circle', 1.6, 1.0]]);
+  // Power and analog along the bottom, digital along the top, 48.26 mm (1.9 in) apart.
+  near(pad('NC').y - pad('D0').y, 48.26);
+  assert.equal(pad('A5').y, pad('NC').y);
+  assert.equal(pad('SCL').y, pad('D0').y);
+  // Along each row: 2.54 mm steps, a 5.08 mm step from VIN to A0, 4.064 mm from D7 to D8.
+  near(pad('IOREF').x - pad('NC').x, 2.54);
+  near(pad('A0').x - pad('VIN').x, 5.08);
+  near(pad('D6').x - pad('D7').x, 2.54);
+  near(pad('D7').x - pad('D8').x, 4.064);
+  near(pad('D8').x - pad('D9').x, 2.54);
+  // Seen from above with the USB end on the left: D0 sits over A5 at the right, SCL is leftmost.
+  near(pad('D0').x, pad('A5').x);
+  near(pad('NC').x - pad('SCL').x, 9.144);
+  assert.ok(pad('D13').x < pad('D0').x && pad('NC').x < pad('A5').x);
+  assert.equal(Math.min(...fp.pads.map((p) => p.x)), pad('SCL').x);
+  // The origin is the centre of the pads.
+  near(Math.min(...fp.pads.map((p) => p.x)) + Math.max(...fp.pads.map((p) => p.x)), 0);
+  near(pad('NC').y, 24.13);
+  assert.deepEqual(fp.rows!.map((r) => [r.w, r.h]), [[20.32, 2.54], [15.24, 2.54], [20.32, 2.54], [25.4, 2.54]]);
+});
+
+test('Arduino Nano and ESP32-DevKitC V4: two rows, numbered down the left and up the right', () => {
+  const nano = ARDUINO_NANO();
+  assert.deepEqual([nano.id, nano.pads.length], ['Arduino_Nano', 30]);
+  const n = (num: number) => nano.pads[num - 1];
+  assert.deepEqual([n(1).x, n(1).y, n(15).x, n(15).y, n(16).x, n(16).y, n(30).x, n(30).y], [-7.62, -17.78, -7.62, 17.78, 7.62, 17.78, 7.62, -17.78]);
+  assert.deepEqual([n(1).shape, n(2).shape, n(2).w, n(2).drill], ['rect', 'circle', 1.6, 1.0]);
+  assert.deepEqual([NANO_PINS[1][0], NANO_PINS[16][0], NANO_PINS[19][0], NANO_PINS[30][0]], ['D1', 'D13', 'A0', 'VIN']);
+
+  const esp = ESP32_DEVKITC_V4();
+  assert.deepEqual([esp.id, esp.pads.length], ['ESP32-DevKitC-V4', 38]);
+  const e = (num: number) => esp.pads[num - 1];
+  assert.deepEqual([e(1).x, e(1).y, e(19).x, e(19).y, e(20).x, e(20).y, e(38).x, e(38).y], [-12.7, -22.86, -12.7, 22.86, 12.7, 22.86, 12.7, -22.86]);
+  assert.deepEqual([e(2).shape, e(2).w, e(2).drill], ['circle', 1.7, 1.0]);
+  assert.deepEqual([DEVKITC_V4_PINS[1][0], DEVKITC_V4_PINS[19][0], DEVKITC_V4_PINS[20][0], DEVKITC_V4_PINS[26][0], DEVKITC_V4_PINS[37][0]], ['3V3', '5V', 'GPIO6', 'GPIO4', 'GPIO23']);
+});
+
+test('a board is named by the Footprint field or the vendor part number, never by the part name', () => {
+  for (const text of ['Arduino_UNO_R3_Shield', 'Arduino_UNO_R3', 'Uno R3', 'arduino uno shield', 'Arduino Uno Rev3']) assert.equal(moduleNamed(text)?.board, 'Arduino Uno R3', text);
+  for (const text of ['Arduino_Nano', 'arduino nano', 'Arduino Nano v3']) assert.equal(moduleNamed(text)?.board, 'Arduino Nano', text);
+  for (const text of ['ESP32-DevKitC-V4', 'ESP32-DevKitC', 'DevKitC V4', 'Espressif ESP32-DevKitC V4']) assert.equal(moduleNamed(text)?.board, 'ESP32-DevKitC V4', text);
+  for (const text of ['', 'ESP32', 'ESP32 Dev Board', 'ESP32-DEVKIT-V1', 'DOIT ESP32 DevKit V1', 'NodeMCU-32S', 'DIP-38', 'Arduino', 'Arduino Mega', 'Nano Every', 'ESP32-S3-DevKitC', 'ESP32-DevKitC-V2']) {
+    assert.equal(moduleNamed(text), null, text);
+  }
+  // A000066 is Arduino's part number for the Uno R3: the catalog's Uno carries it (and “DIP-28”).
+  assert.equal(moduleNamed('DIP-28', 'A000066')?.board, 'Arduino Uno R3');
+  assert.equal(footprintFor(comp({ type: 'module', name: 'Arduino Uno', footprint: 'DIP-28', partNumber: 'A000066' }), ['D13', 'GND']).fp!.id, 'Arduino_UNO_R3_Shield');
+
+  // The name alone picks nothing: these stay on the header, and the reason says what would name the board.
+  const uno = footprintFor(comp({ type: 'module', name: 'Arduino Uno' }), ['D13', 'GND']);
+  assert.equal(uno.fp!.generic, true);
+  assert.match(uno.reason, /no land pattern.*Arduino_UNO_R3_Shield/);
+  const esp = footprintFor(comp({ type: 'esp32', name: 'ESP32 Dev Board' }), ['GPIO4', 'GND']);
+  assert.equal(esp.fp!.generic, true);
+  assert.match(esp.reason, /ESP32 dev boards differ by vendor.*ESP32-DevKitC-V4/);
+  // The catalog's ESP32 is a different board (ESP32-DEVKIT-V1) and says “DIP-38”.
+  assert.equal(footprintFor(comp({ type: 'esp32', name: 'ESP32 Dev Board', footprint: 'DIP-38', partNumber: 'ESP32-DEVKIT-V1' }), ['GPIO4', 'GND']).fp!.generic, true);
+});
+
+test('module pins land on the pad the vendor gives that name; an unknown name keeps the header', () => {
+  const padOf = (choice: ReturnType<typeof footprintFor>, pin: string) => choice.fp!.pads[choice.pinPad.get(pin)!].num;
+  const uno = footprintFor(comp({ type: 'module', name: 'Arduino Uno', footprint: 'Arduino_UNO_R3_Shield' }), ['D13', 'D0', 'A0', 'a5', '5V', '+3V3', 'GND', 'VIN', 'SDA', 'RST', 'TX', '~D9', 'D15']);
+  assert.equal(uno.fp!.id, 'Arduino_UNO_R3_Shield');
+  assert.deepEqual(['D13', 'D0', 'a5', '5V', '+3V3', 'GND', 'VIN', 'SDA', 'RST', 'TX', '~D9', 'D15'].map((p) => padOf(uno, p)), ['28', '15', '14', '5', '4', '6', '8', '31', '3', '16', '24', '10']);
+  // No pin wired yet (the shield template): the pattern, every pad unconnected.
+  assert.equal(footprintFor(comp({ type: 'arduino-uno', name: 'Arduino Uno', footprint: 'Uno R3' }), []).fp!.pads.length, 32);
+
+  const vcc = footprintFor(comp({ type: 'module', name: 'Arduino Uno', footprint: 'Arduino_UNO_R3_Shield' }), ['D13', 'VCC']);
+  assert.equal(vcc.fp!.generic, true);
+  assert.equal(vcc.reason, 'pin “VCC” is not on the headers of the Arduino Uno R3: use D0 to D13, A0 to A5, 5V, 3V3, VIN, GND, AREF, IOREF, RESET, SDA or SCL');
+  // The symbol's own pins first, then the wired ones: the header a part had before it named a board.
+  assert.deepEqual([...vcc.pinPad.keys()], ['VCC', 'GND', 'D13']);
+  assert.match(footprintFor(comp({ type: 'module', name: 'Arduino Uno', footprint: 'Uno R3' }), ['13']).reason, /pin “13” is not on the headers/);
+  assert.equal(footprintFor(comp({ type: 'module', name: 'Arduino Uno', footprint: 'Uno R3' }), ['A0', 'D14']).reason, 'pins “A0” and “D14” are the same pin of the Arduino Uno R3');
+  assert.match(footprintFor(comp({ type: 'module', name: 'Arduino Uno', footprint: 'Uno R3' }), ['D2', '~4']).reason, /names no pin/);
+
+  const nano = footprintFor(comp({ type: 'module', name: 'Arduino Nano', footprint: 'Arduino_Nano' }), ['D13', 'A7', 'D1', 'GND', 'GND2', '5V']);
+  assert.deepEqual(['D13', 'A7', 'D1', 'GND', 'GND2', '5V'].map((p) => padOf(nano, p)), ['16', '26', '1', '4', '29', '27']);
+
+  const esp = footprintFor(comp({ type: 'esp32', name: 'ESP32 Dev Board', footprint: 'ESP32-DevKitC-V4' }), ['GPIO4', 'IO23', 'gpio36', '3V3', 'EN', 'GND', 'TX', '5V']);
+  assert.deepEqual(['GPIO4', 'IO23', 'gpio36', '3V3', 'EN', 'GND', 'TX', '5V'].map((p) => padOf(esp, p)), ['26', '37', '3', '1', '2', '14', '35', '19']);
+  // SDA, SCL and VCC are not names on this board, and D2 there is a flash pin: none is guessed.
+  const tpl = footprintFor(comp({ type: 'esp32', name: 'ESP32 Dev Board', footprint: 'ESP32-DevKitC-V4' }), ['SDA', 'GPIO4', 'VCC', 'GND']);
+  assert.equal(tpl.fp!.generic, true);
+  assert.match(tpl.reason, /^pins “SDA”, “VCC” are not on the headers of the ESP32-DevKitC V4: use GPIO numbers/);
+  assert.equal(footprintFor(comp({ type: 'esp32', name: 'ESP32', footprint: 'ESP32-DevKitC-V4' }), ['D2']).fp!.generic, true);
+});
+
+// ── P19: on the board ─────────────────────────────────────────────────────────
+
+test('boardOf: an IC turns with its pads; its pins are on the nets the schematic says', () => {
+  const d = soicTimer();
+  (d as { pcb?: unknown }).pcb = { u1: { x: 20, y: 20, rot: 90 } };
+  const b = board(d);
+  const u1 = b.parts.find((p) => p.fp.id === 'SOIC-8_3.9x4.9mm_P1.27mm')!;
+  const pad = (num: string) => b.pads[u1.pads[Number(num) - 1]];
+  assert.deepEqual(['1', '2', '3', '4', '5', '6', '7', '8'].map((num) => b.nets[pad(num).net].name), ['GND', 'THR', 'OUT', 'VCC', 'CV', 'THR', 'DIS', 'VCC']);
+  assert.deepEqual(['1', '8'].map((num) => pad(num).pin), ['1', '8']);
+  // A quarter turn counter-clockwise: pad 1 goes from the top left to the bottom left, and the pads lie on their sides.
+  near(pad('1').x, 20 - 1.905);
+  near(pad('1').y, 20 + 2.475);
+  assert.deepEqual([pad('1').w, pad('1').h], [0.6, 1.95]);
+  assert.equal(u1.reason, '');
+  assert.deepEqual(b.parts.filter((p) => p.fp.generic), []);
+});
+
+test('boardOf: parts between a module\u2019s header rows do not overlap it; a part on a row does', () => {
+  const d = unoShield();
+  const b = board(d);
+  const u1 = b.parts.find((p) => p.fp.id === 'Arduino_UNO_R3_Shield')!;
+  assert.equal(b.parts.length, 6);
+  assert.deepEqual(b.overlaps, []);
+  // Every other part sits inside the box around the Uno's headers.
+  for (const p of b.parts) if (p !== u1) assert.ok(p.box.minX > u1.box.minX && p.box.maxX < u1.box.maxX && p.box.minY > u1.box.minY && p.box.maxY < u1.box.maxY, p.ref);
+  const areas = partAreas(u1);
+  assert.equal(areas.length, 4);
+  for (const i of u1.pads) assert.equal(areas.filter((a) => b.pads[i].x > a.minX && b.pads[i].x < a.maxX && b.pads[i].y > a.minY && b.pads[i].y < a.maxY).length, 1);
+  assert.deepEqual(partAreas(b.parts[1]), [b.parts[1].box]);
+  // Dragged onto the power header, the resistor is named.
+  (d as { pcb: Record<string, { x: number; y: number }> }).pcb.r1 = { x: 30, y: 64 };
+  assert.deepEqual(board(d).overlaps, [['U1', 'R1']]);
+  // Turned a quarter, the rows turn with the pads.
+  (d as { pcb: Record<string, { x: number; y: number; rot?: number }> }).pcb = { u1: { x: 40, y: 40, rot: 90 } };
+  const turned = board(d);
+  const t1 = turned.parts.find((p) => p.fp.id === 'Arduino_UNO_R3_Shield')!;
+  for (const i of t1.pads) assert.equal(partAreas(t1).filter((a) => turned.pads[i].x > a.minX && turned.pads[i].x < a.maxX && turned.pads[i].y > a.minY && turned.pads[i].y < a.maxY).length, 1);
+  // The nets reach the pads the pin names mean.
+  const netOf = (num: string) => b.nets[b.pads[u1.pads[Number(num) - 1]].net]?.name;
+  assert.deepEqual([netOf('28'), netOf('17'), netOf('5'), netOf('9'), netOf('6'), netOf('7'), netOf('1')], ['D13', 'BTN', '5V', 'WIPER', 'GND', undefined, undefined]);
+});
+
+test('a module prints one outline per header row and has no body to export', () => {
+  const b = board(unoShield());
+  const u1 = b.parts.find((p) => p.fp.id === 'Arduino_UNO_R3_Shield')!;
+  const silk = partSilk(b, u1);
+  const text = partSilk(b, { ...u1, fp: { ...u1.fp, rows: undefined } }).lines.length - 4;   // the designator's strokes
+  assert.equal(silk.lines.length, 4 * 4 + text);
+  // The pin-1 dot is beside the power header, level with pad 1.
+  const pad1 = b.pads[u1.pads[0]];
+  assert.equal(silk.dots.length, 1);
+  near(silk.dots[0].y, pad1.y);
+  near(pad1.x - silk.dots[0].x, 1.27 + 0.25 + 0.5);
+  // Six parts, five bodies and the board: the Uno pattern is holes only.
+  const solids = solidsOf(b);
+  assert.deepEqual(solids.map((s) => s.name), ['board', 'R1', 'D1', 'U2', 'R2', 'U3']);
+  assert.equal(solidsOf(board(soicTimer())).length, 9);
+});
+
+// ── P19: the router and the copper check on the new patterns ─────────────────
+
+for (const [name, make, patterns] of [
+  ['soicTimer', soicTimer, ['SOIC-8_3.9x4.9mm_P1.27mm']],
+  ['dipTimer', dipTimer, ['DIP-8_W7.62mm', 'SOT-23', 'TO-220-3_Vertical', 'TO-92_Inline_Wide']],
+  ['unoShield', unoShield, ['Arduino_UNO_R3_Shield']],
+  ['carrier', carrier, ['Arduino_Nano', 'ESP32-DevKitC-V4']],
+] as Array<[string, () => Design, string[]]>) {
+  test(`${name}: ${patterns.join(', ')} route completely and the independent check passes`, () => {
+    const f = fab(make());
+    for (const id of patterns) assert.ok(f.board.parts.some((p) => p.fp.id === id), id);
+    assert.deepEqual(f.board.parts.filter((p) => p.fp.generic).map((p) => p.ref), []);
+    assert.ok(f.routing.connections > 0);
+    assert.deepEqual(f.routing.unrouted, []);
+    assert.equal(f.routing.routed, f.routing.connections);
+    assert.deepEqual(f.check.violations, []);
+    assert.equal(f.check.ok, true);
+    assert.ok(f.check.minGap === null || f.check.minGap >= 0.2 - 1e-9, `gap ${f.check.minGap}`);
+    assert.deepEqual(f.board.overlaps, []);
+  });
+}
+
+test('surface-mount packages escape to a header on the 0.25 mm grid, at any quarter turn', () => {
+  // The package above a pin header 12 mm away. Each pad goes to the header pin
+  // that keeps the nets from crossing (pads taken counter-clockwise from the
+  // side facing away from the header, pins left to right), so a connection
+  // that fails is one the router could not get out of the pattern.
+  const escape = (footprint: string, rot: number) => {
+    const d = {
+      components: [ic(footprint, { id: 'u' }), { id: 'j', type: 'generic', name: 'Connector', x: 0, y: 200 }],
+      nets: [],
+      pcb: { u: { x: 30, y: 12, rot }, j: { x: 30, y: 24 } },
+    } as Design;
+    const bare = board(d);
+    const u = bare.parts[0];
+    const turn = (i: number) => { const p = bare.pads[i]; const a = Math.atan2(-(p.x - u.x), -(p.y - u.y)); return a < -1e-9 ? a + 2 * Math.PI : a; };
+    const order = [...u.pads].sort((i, j) => turn(i) - turn(j));
+    d.nets = order.map((i, k) => ({ id: `n${k}`, name: `N${k + 1}`, connections: [{ componentId: 'u', pinId: bare.pads[i].num }, { componentId: 'j', pinId: `P${k + 1}` }] }));
+    return fab(d);
+  };
+  // SOIC (0.67 mm between pads) and the three-lead SOT-23: every pad, every turn.
+  for (const [footprint, pins] of [['SOIC-8', 8], ['SOIC-14', 14], ['SOIC-16', 16], ['SOT-23', 3]] as Array<[string, number]>) {
+    for (const rot of [0, 90, 180, 270]) {
+      const f = escape(footprint, rot);
+      assert.equal(f.routing.connections, pins);
+      assert.equal(f.routing.routed, pins, `${footprint} at ${rot}°: ${f.routing.routed} of ${pins}`);
+      assert.deepEqual(f.check.violations, [], `${footprint} at ${rot}°`);
+    }
+  }
+  // SOT-23-5 and -6 (0.35 mm between pads): the router reaches a pad from the
+  // four grid points around its centre, and with no rip-up a neighbour's track
+  // laid first can take all four of a middle pad's. That connection is then
+  // reported as unrouted; it is never forced, and the copper that is drawn is clean.
+  for (const [footprint, pins] of [['SOT-23-5', 5], ['SOT-23-6', 6]] as Array<[string, number]>) {
+    for (const rot of [0, 90, 180, 270]) {
+      const f = escape(footprint, rot);
+      assert.deepEqual(f.check.violations, [], `${footprint} at ${rot}°`);
+      assert.equal(f.routing.routed + f.routing.unrouted.length, pins);
+      assert.ok(f.routing.routed >= pins - 2, `${footprint} at ${rot}°: ${f.routing.routed} of ${pins}`);
+    }
+  }
+});
+
+test('thirty random boards of ICs and modules: whatever the router draws, the check finds no fault in it', () => {
+  const rng = (seed: number) => { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; };
+  const kinds = [
+    { type: 'resistor', name: 'Resistor', fps: ['0402', '0603', '0805', 'THT'], pins: ['Pin1', 'Pin2'] },
+    { type: 'capacitor', name: 'Capacitor', fps: ['0603', '0805', 'THT'], pins: ['Pin1', 'Pin2'] },
+    { type: 'ic', name: 'IC', fps: ['SOIC-8', 'DIP-8'], pins: nums(8) },
+    { type: 'ic', name: 'IC', fps: ['SOIC-14', 'SOIC-16', 'DIP-14', 'DIP-16'], pins: nums(14) },
+    { type: 'ic', name: 'IC', fps: ['DIP-28', 'DIP-28 wide'], pins: nums(28) },
+    { type: 'ic', name: 'IC', fps: ['SOT-23', 'TO-220', 'TO-92'], pins: nums(3) },
+    { type: 'ic', name: 'IC', fps: ['SOT-23-5', 'SOT-23-6'], pins: nums(5) },
+    { type: 'module', name: 'Arduino Uno', fps: ['Arduino_UNO_R3_Shield'], pins: ['D2', 'D3', 'D9', 'D13', 'A0', 'A1', 'GND', '5V', 'SDA', 'SCL'] },
+    { type: 'module', name: 'Arduino Nano', fps: ['Arduino_Nano'], pins: ['D2', 'D3', 'D9', 'D13', 'A0', 'A7', 'GND', '5V'] },
+    { type: 'module', name: 'ESP32', fps: ['ESP32-DevKitC-V4'], pins: ['GPIO4', 'GPIO5', 'GPIO16', 'GPIO21', 'GPIO22', 'GND', '3V3', '5V'] },
+  ];
+  let connections = 0;
+  let routed = 0;
+  for (let seed = 1; seed <= 30; seed++) {
+    const r = rng(seed * 7919);
+    const pick = <T,>(list: T[]): T => list[Math.floor(r() * list.length)];
+    const components: Design['components'] = [];
+    const pins: Array<[string, string]> = [];
+    const pcb: Record<string, { x: number; y: number; rot: number }> = {};
+    // Half the boards are placed by hand, anywhere, at any quarter turn: parts may collide.
+    const byHand = seed % 2 === 0;
+    for (let i = 0; i < 3 + Math.floor(r() * 9); i++) {
+      const k = pick(kinds);
+      components.push({ id: `c${i}`, type: k.type, name: k.name, footprint: pick(k.fps), x: i * 100, y: 0 });
+      for (const p of k.pins) if (r() < (k.pins.length > 8 ? 0.5 : 0.8)) pins.push([`c${i}`, p]);
+      if (byHand) pcb[`c${i}`] = { x: Math.round(r() * 160) / 2, y: Math.round(r() * 120) / 2, rot: pick([0, 90, 180, 270]) };
+    }
+    for (let i = pins.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [pins[i], pins[j]] = [pins[j], pins[i]]; }
+    const nets: NonNullable<Design['nets']> = [];
+    for (let i = 0; i < pins.length;) {
+      const len = 1 + Math.floor(r() * 4);
+      nets.push({ id: `n${nets.length}`, name: `N${nets.length}`, connections: pins.slice(i, i + len).map(([componentId, pinId]) => ({ componentId, pinId })) });
+      i += len;
+    }
+    const f = fab({ components, nets, ...(byHand ? { pcb } : {}) } as Design);
+    assert.deepEqual(f.board.parts.filter((p) => p.fp.generic), [], `board ${seed}: every part has its real pattern`);
+    connections += f.routing.connections;
+    routed += f.routing.routed;
+    assert.equal(f.routing.routed + f.routing.unrouted.length, f.routing.connections, `board ${seed}`);
+    // Pads thrown onto each other are the placement's fault and are reported;
+    // a fault in a track or a via, or a connection claimed and not made, would be the router's.
+    const faults = f.check.violations.filter((v) => /track|via/.test(v.text) || v.kind === 'open' || v.kind === 'width');
+    assert.deepEqual(faults, [], `board ${seed}`);
+    if (!byHand) assert.equal(f.check.ok, true, `board ${seed}: an auto-placed board has no fault at all`);
+  }
+  assert.ok(connections > 300 && routed / connections > 0.85, `${routed} of ${connections} routed`);
 });
