@@ -28,8 +28,8 @@ import { meshOf, meshVolume, solidsOf, volumeOf, FACETS } from '../src/canvas/so
 import { ipc2581Of, ipcRotation } from '../src/canvas/ipc2581.ts';
 import { boardIpc2581, boardStep, boardStl, fabChecklist, gerberZip, pnpCsv, pnpRotation } from '../src/panels/exporters.ts';
 import {
-  FIXTURES, P19_FIXTURES, P20_FIXTURES, P22_FIXTURES, P24_FIXTURES, P25_FIXTURES,
-  blink, byHandBelow, byHandPlaced, dipTimer, looped, mixed, smdBelow, soicTimer, thtBelow, twoSidedPour,
+  FIXTURES, P19_FIXTURES, P20_FIXTURES, P22_FIXTURES, P23_FIXTURES, P24_FIXTURES, P25_FIXTURES,
+  blink, byHandBelow, byHandPlaced, dipTimer, looped, megaQfn, mixed, qfnBelow, smdBelow, soicTimer, thtBelow, twoSidedPour,
 } from './fab-fixtures.mts';
 
 const STAMP = '2026-11-27T12:00:00Z';
@@ -257,6 +257,91 @@ test('two surface-mount parts back to back are routed on their own layers and ne
   const same = fab(at(smdBelow(), { c2: { x: 23.825, y: 14.4 } }));
   assert.equal(same.check.ok, false);
   assert.deepEqual(same.board.overlaps, [['C2', 'R2']]);
+});
+
+test('a QFN on the bottom: its rounded fine-pitch pads are mirrored onto the bottom layer, each is left along its own axis, and the exports carry them there', () => {
+  const f = fab(qfnBelow());
+  const { board: b, routing } = f;
+  assert.deepEqual(routing.unrouted, []);
+  assert.equal(f.check.ok, true, JSON.stringify(f.check.violations.map((v) => v.text)));
+  const u1 = partOf(b, 'u1');
+  const twin = board(at(megaQfn(), { u1: { x: u1.x, y: u1.y, rot: 90 } }));
+  const pads = padsOf(b, 'u1');
+  const tops = padsOf(twin, 'u1');
+  assert.equal(pads.length, 33);
+  pads.forEach((pad, k) => {
+    // The same pad, mirrored across the part's centre line (at a quarter turn that is top to bottom), with its corners still rounded.
+    near(pad.x, tops[k].x);
+    near(pad.y, 2 * u1.y - tops[k].y);
+    assert.deepEqual([pad.w, pad.h, pad.r, pad.num, pad.net, pad.drill], [tops[k].w, tops[k].h, tops[k].r, tops[k].num, tops[k].net, 0]);
+    assert.deepEqual(padLayers(pad), [1]);
+  });
+  const narrow = pads.filter((p) => p.w !== p.h);
+  assert.equal(narrow.length, 32);
+  assert.ok(narrow.every((p) => p.r === 0.0625 && Math.min(p.w, p.h) === 0.25));
+  assert.deepEqual([pads[32].w, pads[32].h, pads[32].r, b.nets[pads[32].net].name], [3.1, 3.1, undefined, 'GND']);
+  // Every track that ends on one of the fine-pitch pads is on the bottom layer and leaves along the pad's long axis.
+  let left = 0;
+  for (const pad of narrow.filter((p) => p.net >= 0)) {
+    for (const t of routing.tracks.filter((x) => x.net === pad.net)) {
+      for (const [p0, p1] of [[t.pts[0], t.pts[1]], [t.pts[t.pts.length - 1], t.pts[t.pts.length - 2]]]) {
+        if (endsOn(b, p0, t.net) !== pad) continue;
+        left += 1;
+        assert.equal(t.layer, 1, `${pad.num} is left on the bottom layer`);
+        near(pad.w > pad.h ? p1.y - p0.y : p1.x - p0.x, 0, 1e-9);
+      }
+    }
+    assert.ok(routing.tracks.some((t) => t.net === pad.net && [t.pts[0], t.pts[t.pts.length - 1]].some((q) => endsOn(b, q, t.net) === pad)), `pad ${pad.num} is reached`);
+  }
+  assert.ok(left >= 12);
+
+  // Gerbers: six flashes for each rounded pad, on the bottom copper and mask and not on the top ones.
+  const sixFor = (pad: BoardPad, grow = 0) => {
+    const dim = (v: number) => v.toFixed(6).replace(/0+$/, '').replace(/\.$/, '.0');
+    const [w, h, r] = [pad.w + 2 * grow, pad.h + 2 * grow, pad.r! + grow];
+    return [`R,${dim(w - 2 * r)}X${dim(h)}`, `R,${dim(w)}X${dim(h - 2 * r)}`, `C,${dim(2 * r)}`];
+  };
+  const countAt = (text: string, pad: BoardPad) => flashes(text).filter(([x, y]) => Math.abs(x - exportX(b, pad.x)) < pad.w / 2 + 0.06 && Math.abs(y - exportY(b, pad.y)) < pad.h / 2 + 0.06);
+  for (const [layerText, grow] of [[copperGerber(b, routing, 1), 0], [maskGerber(b, 1), MASK_EXPANSION]] as Array<[string, number]>) {
+    for (const pad of narrow) {
+      const here = countAt(layerText, pad);
+      assert.equal(here.length, 6, `pad ${pad.num}: ${here.length} flashes`);
+      const [a, c, d] = sixFor(pad, grow);
+      assert.deepEqual(here.map((x) => x[2]).sort(), [a, c, d, d, d, d].sort());
+    }
+    assert.equal(countAt(layerText, pads[32]).filter((x) => /^R,3\.[12]X3\.[12]$/.test(x[2])).length, 1, 'the exposed pad is one square');
+  }
+  // On the top files there is nothing of them: at most a via stands there.
+  for (const text of [copperGerber(b, routing, 0), maskGerber(b, 0)]) for (const pad of narrow) assert.equal(countAt(text, pad).filter((x) => x[2] !== 'C,0.8').length, 0);
+
+  // IPC-2581: a mirrored component on B_Cu, its pads RectRound under a bottom padstack.
+  const root = parse(doc(f, 'qfn'));
+  const step = stepOf(root);
+  const c = kids(step, 'Component').find((x) => x.at.refDes === u1.ref)!;
+  assert.deepEqual([c.at.layerRef, kid(c, 'Xform').at.mirror, kid(c, 'Xform').at.rotation], ['B_Cu', 'true', '270']);
+  const stacks = kids(step, 'PadStackDef').filter((x) => /^SMD_BOTTOM_/.test(x.at.name));
+  assert.deepEqual(stacks.map((x) => x.at.name).sort(), ['SMD_BOTTOM_RECT_0.25x0.875_R0.0625', 'SMD_BOTTOM_RECT_0.875x0.25_R0.0625', 'SMD_BOTTOM_RECT_0.9x0.95', 'SMD_BOTTOM_RECT_3.1x3.1']);
+  assert.ok(stacks.every((x) => kids(x, 'PadstackPadDef').map((l) => l.at.layerRef).join() === 'B_Cu,B_Mask'));
+  const onBottom = all(kids(step, 'LayerFeature').find((l) => l.at.layerRef === 'B_Cu')!, 'Pad').filter((x) => kid(x, 'PinRef')?.at.componentRef === u1.ref);
+  assert.equal(onBottom.length, 33);
+  assert.ok(doc(f, 'qfn').includes('<RectRound '));
+
+  // The pour: clear of every pad of another net on its layer, measured to the rounded pad, and joined to the exposed pad by spokes.
+  const pour = routing.pours![0];
+  const rect = (r: { x0: number; y0: number; x1: number; y1: number }) => ({ t: 'r' as const, ...r });
+  const shapeOf = (p: BoardPad) => rect({ x0: p.x - p.w / 2, y0: p.y - p.h / 2, x1: p.x + p.w / 2, y1: p.y + p.h / 2 });
+  const gnd = pour.net;
+  for (const pad of pads.filter((p) => p.net !== gnd)) {
+    const gap = Math.min(...pour.rects.map((r) => gapBetween(rect(r), shapeOf(pad))));
+    assert.ok(gap >= (pad.net >= 0 ? routing.rules.nets[pad.net].clearance : routing.rules.clearance) - 1e-9, `pad ${pad.num}: ${gap}`);
+  }
+  assert.equal(Math.min(...pour.rects.map((r) => gapBetween(rect(r), shapeOf(pads[32])))), 0, 'a spoke reaches the exposed pad');
+  // Between the pads of the package no spoke fits: its three ground pins are left to their tracks and are not counted as on spokes.
+  const pins = narrow.filter((p) => p.net === gnd);
+  assert.deepEqual(pins.map((p) => p.num), ['3', '5', '21']);
+  for (const pad of pins) assert.ok(Math.min(...pour.rects.map((r) => gapBetween(rect(r), shapeOf(pad)))) > 0, `pin ${pad.num}`);
+  assert.deepEqual([pour.relieved, pour.relievedSmd], [3, 2]);                 // the supply header's ground pin, the exposed pad, the capacitor's ground pad
+  assert.ok(fabReadme(b, routing, f.check, 'qfn').includes('3 pads (2 of them surface-mount) on thermal spokes'));
 });
 
 test('the check measures a bottom pad on the bottom layer, and only there', () => {
@@ -785,9 +870,9 @@ function digest(d: Design, name: string): string {
 }
 
 test('a board with every part on the top exports the bytes it exported before parts had sides', () => {
-  const boards = { ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES, ...P22_FIXTURES, ...P24_FIXTURES };
+  const boards = { ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES, ...P22_FIXTURES, ...P23_FIXTURES, ...P24_FIXTURES };
   assert.deepEqual(Object.keys(boards).sort(), Object.keys(BEFORE_SIDES).sort());
-  assert.equal(Object.keys(boards).length, 23);
+  assert.equal(Object.keys(boards).length, 29);
   for (const [name, make] of Object.entries(boards)) assert.equal(digest(make(), name), BEFORE_SIDES[name], name);
   // Stating the top side, or anything that is not "bottom", changes no byte either.
   const stated = at(mixed(), Object.fromEntries(listComps(mixed()).map((c, i) => [c.id, { side: i % 2 ? 'top' : 'front' }])));

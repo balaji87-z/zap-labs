@@ -133,6 +133,12 @@ class Groups:
         self.p[self.find(a)] = self.find(b)
 
 
+def split_regions(regions):
+    """Regions as (rectangles, the rest): a rectangle is four corners and fills its own bounding box."""
+    is_rect = lambda r: len(r.exterior.coords) == 5 and abs(r.area - r.envelope.area) < 1e-9
+    return [r for r in regions if is_rect(r)], [r for r in regions if not is_rect(r)]
+
+
 def copper_check(exp, top, bottom, drill):
     """Netlist and clearance from the parsed copper alone."""
     # Each piece of copper twice: as it is (for gaps), and as what of it can
@@ -155,12 +161,18 @@ def copper_check(exp, top, bottom, drill):
         if not (exp.get('pour') or {}).get('top' if layer == 0 else 'bottom'):
             shapes.extend((layer, r, r) for r in regions)
             continue
+        # On a poured layer both can be there (a part with rounded pads on the
+        # pour's side). The pour is made of rectangles; anything else is a pad.
+        regions, outlines = split_regions(regions)
+        shapes.extend((layer, r, r) for r in outlines)
+        if not regions:
+            continue
         whole = unary_union(regions)
         core = whole.buffer(-shrink, join_style='mitre')
         # Opening by a square: what is lost is every strip narrower than the square.
         thin = whole.difference(core.buffer(shrink, join_style='mitre')).area
         areas = polygons_of(whole)
-        pours[layer] = {'whole': whole, 'regions': regions, 'thin': thin, 'areas': len(areas),
+        pours[layer] = {'whole': whole, 'regions': regions, 'outlines': outlines, 'thin': thin, 'areas': len(areas),
                         'rectangles': all(len(r.exterior.coords) == 5 and abs(r.area - r.envelope.area) < 1e-9 for r in regions)}
         for area in areas:
             shapes.append((layer, area, area.buffer(-shrink, join_style='mitre')))
@@ -228,7 +240,19 @@ def pour_check(exp, side, gf, path, pour):
 
     # Thermal reliefs: in the ring a little outside each ground pad on this
     # layer (through-hole, or surface-mount on this side) the pour is only spokes.
-    flashes = {(round(f[0], 3), round(f[1], 3)): f for f in flashes_of(gf)}
+    # A pad with rounded corners is several flashes on one centre (this
+    # package), or an outline (another toolchain's): its extent is the largest.
+    centred = list(flashes_of(gf))
+    for g in pour.get('outlines', []):
+        x0, y0, x1, y1 = g.bounds
+        centred.append(((x0 + x1) / 2, (y0 + y1) / 2, 'R', x1 - x0, y1 - y0))
+
+    def flash_at(x, y):
+        here = [f for f in centred if abs(f[0] - x) < 2 * TOL and abs(f[1] - y) < 2 * TOL]
+        if len(here) <= 1:
+            return here[0] if here else None
+        return (x, y, 'R', max(f[3] for f in here), max(f[4] for f in here))
+
     spokes = []
     cover = 0.0
     surface = 0
@@ -237,7 +261,7 @@ def pour_check(exp, side, gf, path, pour):
         if net != want['net'] or on_layer not in layers:
             continue
         surface += 0 if tht else 1
-        f = flashes.get((round(x, 3), round(y, 3)))
+        f = flash_at(x, y)
         if f is None:
             spokes.append(-1)
             continue
@@ -265,15 +289,32 @@ def pour_check(exp, side, gf, path, pour):
     with open(path) as fh:
         tokens = list(Tokenizer().tokenize(fh.read()))
     names = [type(t).__name__ for t in tokens]
-    first = names.index('BeginRegion')
-    last = len(names) - 1 - names[::-1].index('EndRegion')
-    before = {t.name: t.value for t in tokens[:first] if type(t).__name__ in ('ApertureAttribute', 'ObjectAttribute')}
+    # The attributes in force where each region begins. On a poured layer
+    # more regions are pads drawn as outlines (another toolchain's rounded
+    # pads): the pour is the regions that are conductor on a net.
+    attrs, begun = {}, []
+    for i, t in enumerate(tokens):
+        if names[i] in ('ApertureAttribute', 'ObjectAttribute'):
+            attrs[t.name] = t.value
+        elif names[i] == 'DeleteAttribute':
+            if getattr(t, 'name', None):
+                attrs.pop(t.name, None)
+            else:
+                attrs.clear()
+        elif names[i] == 'BeginRegion':
+            begun.append((i, attrs.get('.AperFunction'), attrs.get('.N')))
+    mine = [(i, n) for i, f, n in begun if f == 'Conductor']
+    others = len(begun) - len(mine)
+    first = mine[0][0] if mine else 0
+    last = next((i for i in range(mine[-1][0], len(names)) if names[i] == 'EndRegion'), len(names)) if mine else 0
     drawn_between = [n for n in names[first:last] if n in ('D03Flash', 'DNNSelectAperture')]
     cleared = next((i for i, n in enumerate(names) if n == 'DeleteAttribute' and i > last), None)
     next_draw = next((i for i, n in enumerate(names) if n in ('D01Draw', 'D03Flash') and i > last), len(names))
-    ok(before.get('.AperFunction') == 'Conductor' and before.get('.N') == want['name'] and not drawn_between
-       and names.count('BeginRegion') == names.count('EndRegion') == want['rects'] and cleared is not None and cleared < next_draw,
-       f"pygerber tokenizer: the {want['rects']} regions carry .AperFunction Conductor and .N {want['name']}, and the attributes are deleted before the tracks and pads")
+    ok(len(mine) == want['rects'] and all(n == want['name'] for _, n in mine) and not drawn_between
+       and others == len(pour.get('outlines', [])) and all(f for _, f, _ in begun if f != 'Conductor')
+       and names.count('BeginRegion') == names.count('EndRegion') and cleared is not None and cleared < next_draw,
+       f"pygerber tokenizer: the {want['rects']} regions carry .AperFunction Conductor and .N {want['name']}, and the attributes are deleted before the tracks and pads"
+       + (f" (the {others} other regions are pads, each marked as one)" if others else ''))
 
 
 def glyphs_of(gf, texts, swapped, flipped=None):

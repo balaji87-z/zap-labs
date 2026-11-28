@@ -19,6 +19,12 @@
  "carrierPour": "6bc850a3104a867ad169",
  "turned": "4f04d50e2948aafe2270",
  "sourced": "9a4b2e28ff1027b04c24",
+ "megaQfp": "ae84f056846a2cd8c84a",
+ "megaQfn": "484f8f5e2b3d0444da71",
+ "stm32Lqfp": "27a8334d747a1ba8bba9",
+ "breakouts": "17231f903239e450a2ce",
+ "rp2040": "420b28c6775948539ee4",
+ "rp2040Thin": "674d56485c3093eb5130",
  "followed": "189012592c9953870ddf",
  "carried": "dd3ed4c12781282bd3f5",
  "stretched": "daa8006bfdc531f57fb2"

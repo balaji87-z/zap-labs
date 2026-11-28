@@ -230,14 +230,16 @@ def check_board(d, exp):
         rounded = [l for l in e['lands'] if l[5] > 0]
         plain = [l[:5] for l in e['lands'] if l[5] == 0] + e['vias']
         poured = (exp.get('pour') or {}).get(side)
-        regions = [] if poured else [Polygon(o.outline) for o in p18.regions_of(gf)]
+        regions = [Polygon(o.outline) for o in p18.regions_of(gf)]
+        # On a poured layer the pour's rectangles are regions too; the pads drawn as outlines are the rest.
+        rects, regions = p18.split_regions(regions) if poured else ([], regions)
         ok(p18.same_set(flashes, plain) and same_rounded(regions, rounded),
            f"{side} copper: {len(plain) + len(rounded)} pads and vias, each with the model's shape, size and position"
            + (f" ({len(rounded)} of them rounded, drawn as outlines)" if rounded else ''))
         same, length, diff = same_strokes(lines, e['strokes'])
         ok(same and len(lines) <= e['segments'] and abs(length - e['length']) < 1e-3 * max(1, len(lines)),
            f"{side} copper: {len(lines)} strokes, {length:.3f} mm of track, covering what the model's {e['segments']} segments cover ({e['length']:.3f} mm; the two differ by {diff:.1e} mm\u00b2)")
-        ok(len(lines) + len(flashes) + (poured['rects'] if poured else len(rounded)) == len(gf.objects) and (poured or len(regions) == len(rounded)),
+        ok(len(lines) + len(flashes) + (poured['rects'] if poured else 0) + len(rounded) == len(gf.objects) and len(regions) == len(rounded) and len(rects) == (poured['rects'] if poured else 0),
            f"{side} copper holds nothing but flashes and straight strokes" + (f" and the pour's {poured['rects']} regions" if poured else '')
            + (f" and the {len(rounded)} rounded pads" if rounded else ''))
         check_nets(exp, side, path(key))

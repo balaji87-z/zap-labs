@@ -623,8 +623,22 @@ export const byHandBelow = (): Design => ({
   },
 } as Design);
 
+/**
+ * megaQfn with the QFN-32 on the bottom, turned a quarter, a decoupling
+ * capacitor beside it on the bottom, and the ground pour on: fine-pitch pads
+ * with rounded corners and a 3.1 mm exposed ground pad on the pour's layer.
+ */
+export const qfnBelow = (): Design => ({
+  ...megaQfn(),
+  pcb: {
+    v1: { x: 2.79, y: 3.125 }, u1: { x: 16.705, y: 3.125, rot: 90, side: 'bottom' }, u2: { x: 31.005, y: 3.125 }, c1: { x: 43.655, y: 3.125, side: 'bottom' },
+    c2: { x: 1.475, y: 14.2 }, r1: { x: 12.425, y: 14.2 }, d1: { x: 23.575, y: 14.2 },
+  },
+  fab: { pour: true },
+} as Design);
+
 export const P25_FIXTURES: Record<string, () => Design> = {
-  smdBelow, thtBelow, twoSidedPour, byHandBelow,
+  smdBelow, thtBelow, twoSidedPour, byHandBelow, qfnBelow,
   // R1 turned over after D13 was drawn to its pad on the top layer: the connection is laid again from the bottom layer.
   flippedAfter: replaced(byHandPlaced, { r1: { x: 17.595, y: 1.52, side: 'bottom' } }),
   // The header turned over: the loop between two of its own pins goes with it, mirrored, on the bottom layer.
