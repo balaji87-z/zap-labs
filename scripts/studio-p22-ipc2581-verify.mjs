@@ -11,8 +11,8 @@
 //                     file: `info`, `bom`, `cpl` and `assembly` must agree with
 //                     the board model on layers, stackup and copper weight,
 //                     drills, every part's package, position, rotation and
-//                     side, the BOM, and where each package pin lands once the
-//                     part is placed
+//                     side, the BOM with each part number and manufacturer,
+//                     and where each package pin lands once the part is placed
 //   3 pcbc + Python   `pcbc ipc2581 gerber` turns each file back into Gerber
 //                     and drill files; scripts/studio-p22-ipc2581-verify.py
 //                     compares those with the board model the way the P18
@@ -23,7 +23,7 @@
 //                     says is printed, it fails nothing here. One control: the
 //                     board the Studio refuses for clearance is built anyway
 //                     and the check must flag its clearance
-//   5 mutations       the file is broken on purpose in eight ways and each
+//   5 mutations       the file is broken on purpose in ten ways and each
 //                     must be noticed by one of the checks above
 //
 // Nothing it needs is stored in this repository. The schema and the pcbc
@@ -201,8 +201,8 @@ function readByPcbc(file, fab, say) {
     const p = byRef.get(c.designator);
     return p && c.package === p.fp.id && c.pin_count === p.pads.length && c.side === 'TOP' && c.layer_ref === L.topCopper && c.mount_type === (p.fp.mount === 'smd' ? 'SMT' : 'THT') && c.dnp === false;
   }), `info: every designator with its package, pin count and mount type, on the top side (${placed.length})`);
-  // Parts are one BOM item exactly when the Studio groups them: same type, name, value and package.
-  const group = (p) => JSON.stringify([p.type, p.name, p.value, p.fp.id, p.fp.generic]);
+  // Parts are one BOM item exactly when the Studio groups them: same type, name, value, package, part number and manufacturer.
+  const group = (p) => JSON.stringify([p.type, p.name, p.value, p.fp.id, p.fp.generic, p.partNumber, p.manufacturer]);
   const itemOf = new Map(placed.map((c) => [c.designator, c.mpn]));
   say(board.parts.every((a) => board.parts.every((b) => (group(a) === group(b)) === (itemOf.get(a.ref) === itemOf.get(b.ref)))) && placed.every((c) => c.mpn),
     `info: parts share a BOM item exactly when the model groups them (${new Set(itemOf.values()).size} items)`);
@@ -212,6 +212,12 @@ function readByPcbc(file, fab, say) {
     const p = byRef.get(row.designator);
     return p && row.package === p.fp.id && (row.value || '') === p.value && (row.description || '') === p.name && (row.Note || '') === (p.fp.generic ? 'generic pin header' : '');
   }), `pcbc ipc2581 bom: ${bom?.length} rows, each designator with the model's value, package and name; generic headers noted`);
+  // A manufacturer reaches the reader only beside a part number: the approved-vendor list is keyed by one.
+  const numbered = board.parts.filter((p) => p.partNumber);
+  say(Array.isArray(bom) && bom.every((row) => {
+    const p = byRef.get(row.designator);
+    return p && (row.mpn || '') === p.partNumber && (row.manufacturer || '') === (p.partNumber ? p.manufacturer : '');
+  }), `pcbc ipc2581 bom: ${numbered.length} of ${board.parts.length} parts have a part number and pcbc reads each one back, ${numbered.filter((p) => p.manufacturer).length} with the manufacturer the design names; the other ${board.parts.length - numbered.length} come back with neither`);
 
   const cpl = csvRows(pcbc('cpl', file).stdout || '');
   say(cpl.length === board.parts.length && cpl.every((row) => {
@@ -360,6 +366,19 @@ const MUTATIONS = [
     key: 'pin-dangling', what: 'a net names a part the BOM does not have', schema: false,
     apply: (x) => { const m = /(<LogicalNet [^>]*>\s*<PinRef componentRef=")[^"]*"/.exec(x); return m && x.replace(m[0], `${m[1]}NOT_A_PART"`); },
   },
+  {
+    key: 'number-moved', what: 'two BOM items trade part numbers', schema: true,
+    apply: (x) => {
+      const items = [...x.matchAll(/<AvlItem OEMDesignNumber="([^"]*)">/g)];
+      if (items.length < 2) return null;
+      const [a, b] = items;
+      return `${x.slice(0, a.index)}<AvlItem OEMDesignNumber="${b[1]}">${x.slice(a.index + a[0].length, b.index)}<AvlItem OEMDesignNumber="${a[1]}">${x.slice(b.index + b[0].length)}`;
+    },
+  },
+  {
+    key: 'maker-lost', what: 'a part number loses its manufacturer', schema: true,
+    apply: (x) => { const m = /<AvlVendor enterpriseRef="MANUFACTURER_\d+"\/>/.exec(x); return m && x.replace(m[0], '<AvlVendor enterpriseRef="UNKNOWN"/>'); },
+  },
 ];
 
 // ── run ─────────────────────────────────────────────────────────────────────────
@@ -410,13 +429,13 @@ if (can.gerbers) {
   if (py.crashed) ok(false, 'the Python readers ran to the end');
 }
 
-// Mutations: on the board with a pour and vias, and on the one with turned parts.
+// Mutations: on the board with a pour and vias, the one with turned parts and the one with part numbers.
 let caught = 0;
 let tried = 0;
 if (can.xsd && can.gerbers) {
   console.log('\n\u25b8 the file broken on purpose: each fault must be noticed');
   const mutants = [];
-  for (const base of exported.filter((b) => ['mixedPour', 'turned'].includes(b.name))) {
+  for (const base of exported.filter((b) => ['mixedPour', 'turned', 'sourced'].includes(b.name))) {
     for (const mutation of MUTATIONS) {
       const xml = mutation.apply(base.xml);
       if (!xml || xml === base.xml) continue;

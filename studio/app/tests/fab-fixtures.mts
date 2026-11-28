@@ -320,4 +320,33 @@ export const turned = (): Design => ({
   },
 } as Design);
 
-export const P22_FIXTURES: Record<string, () => Design> = { turned };
+/**
+ * Three LEDs off an Uno with what a parts list knows about them. R1 and R3 are
+ * one part number from one manufacturer; R2 has their value and package and
+ * another maker's number. D1 has a part number and no manufacturer, D2 a
+ * manufacturer and no part number, D3 neither.
+ */
+export const sourced = (): Design => ({
+  components: [
+    { id: 'u1', type: 'module', name: 'Arduino Uno', partNumber: 'A000066', manufacturer: 'Arduino', x: 120, y: 200 },
+    { id: 'r1', type: 'resistor', name: 'Resistor', value: '220', footprint: '0603', partNumber: 'RC0603FR-07220RL', manufacturer: 'Yageo', x: 360, y: 100 },
+    { id: 'r2', type: 'resistor', name: 'Resistor', value: '220', footprint: '0603', partNumber: 'CRCW0603220RFKEA', manufacturer: 'Vishay', x: 360, y: 200 },
+    { id: 'r3', type: 'resistor', name: 'Resistor', value: '220', footprint: '0603', partNumber: 'RC0603FR-07220RL', manufacturer: 'Yageo', x: 360, y: 300 },
+    { id: 'd1', type: 'led', name: 'LED', value: 'red', footprint: '0805', partNumber: 'LTST-C170KRKT', x: 560, y: 100 },
+    { id: 'd2', type: 'led', name: 'LED', value: 'red', footprint: '0805', manufacturer: 'Kingbright', x: 560, y: 200 },
+    { id: 'd3', type: 'led', name: 'LED', value: 'red', footprint: '0805', x: 560, y: 300 },
+    { id: 'g1', type: 'generic', name: 'GND', x: 560, y: 420 },
+  ],
+  nets: [
+    net('s1', 'D13', [['u1', 'D13'], ['r1', 'Pin1']]),
+    net('s2', 'D12', [['u1', 'D12'], ['r2', 'Pin1']]),
+    net('s3', 'D11', [['u1', 'D11'], ['r3', 'Pin1']]),
+    net('a1', 'LED1A', [['r1', 'Pin2'], ['d1', 'Anode']]),
+    net('a2', 'LED2A', [['r2', 'Pin2'], ['d2', 'Anode']]),
+    net('a3', 'LED3A', [['r3', 'Pin2'], ['d3', 'Anode']]),
+    net('gnd', 'GND', [['g1', 'GND'], ['d1', 'Cathode'], ['d2', 'Cathode'], ['d3', 'Cathode'], ['u1', 'GND']]),
+  ],
+  wires: [], texts: [],
+});
+
+export const P22_FIXTURES: Record<string, () => Design> = { turned, sourced };

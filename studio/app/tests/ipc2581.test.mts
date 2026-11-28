@@ -16,11 +16,11 @@ import { listComps, refdesMap } from '../src/canvas/model.ts';
 import { fabOf } from '../src/canvas/fab.ts';
 import type { Fab } from '../src/canvas/fab.ts';
 import { BOARD_THICKNESS, boardSize, COPPER_THICKNESS, exportX, exportY } from '../src/canvas/pcb.ts';
-import { copperGerber, holesOf, maskGerber, MASK_EXPANSION } from '../src/canvas/gerber.ts';
+import { copperGerber, gerberFiles, holesOf, maskGerber, MASK_EXPANSION } from '../src/canvas/gerber.ts';
 import { silkOf } from '../src/canvas/silk.ts';
 import { ipc2581Of, ipcName, ipcNum, IPC2581_LAYERS, xmlEscape } from '../src/canvas/ipc2581.ts';
-import { exportChecklist, fabBlocked } from '../src/panels/exporters.ts';
-import { FIXTURES, P19_FIXTURES, P20_FIXTURES, P22_FIXTURES, blink, byHand, mixed, poured, turned } from './fab-fixtures.mts';
+import { exportChecklist, fabBlocked, pnpCsv } from '../src/panels/exporters.ts';
+import { FIXTURES, P19_FIXTURES, P20_FIXTURES, P22_FIXTURES, blink, byHand, mixed, poured, sourced, turned } from './fab-fixtures.mts';
 
 const STAMP = '2026-11-27T12:00:00Z';
 const fab = (d: Design, refs = refdesMap(listComps(d))) => fabOf(d, refs);
@@ -152,7 +152,7 @@ test('nothing the Studio does not know is stated: neutral values only', () => {
   for (const p of all(root, 'Package')) assert.deepEqual([p.at.type, p.at.pinOneOrientation, p.at.height], ['OTHER', 'OTHER', undefined]);
   const header = kid(root, 'LogisticHeader');
   assert.deepEqual([kid(header, 'Enterprise').at.id, kid(header, 'Enterprise').at.code, kid(header, 'Person').at.name], ['UNKNOWN', 'NONE', 'UNKNOWN']);
-  // No material, finish, colour, specification, approved vendor list or part number of a manufacturer.
+  // No material, finish, colour or specification; and this board has no part numbers, so no approved-vendor list.
   assert.doesNotMatch(text, /matDes=|<Spec\b|<SpecRef\b|<Avl\b|<AvlRef\b|DictionaryColor|internalPartNumber=|<Dfx\b/);
   for (const item of all(root, 'BomItem')) {
     const pkg = kids(item, 'RefDes')[0].at.packageRef;
@@ -223,6 +223,102 @@ test('the BOM: one item per value and package, every part in exactly one', () =>
   for (const r of all(bom, 'RefDes')) assert.deepEqual([r.at.populate, r.at.layerRef], ['true', 'F_Cu']);
   // A component names the item it belongs to.
   for (const c of kids(stepOf(root), 'Component')) assert.ok(kids(items.find((i) => i.at.OEMDesignNumberRef === c.at.part)!, 'RefDes').some((r) => r.at.name === c.at.refDes));
+});
+
+test('part numbers: the approved-vendor list gives a BOM item its part number and manufacturer, and only where the design has them', () => {
+  const f = fab(sourced());
+  const part = (ref: string) => f.board.parts.find((p) => p.ref === ref)!;
+  assert.deepEqual(['U1', 'R1', 'R2', 'R3', 'D1', 'D2', 'D3'].map((r) => [part(r).partNumber, part(r).manufacturer]), [
+    ['A000066', 'Arduino'], ['RC0603FR-07220RL', 'Yageo'], ['CRCW0603220RFKEA', 'Vishay'], ['RC0603FR-07220RL', 'Yageo'], ['LTST-C170KRKT', ''], ['', 'Kingbright'], ['', ''],
+  ]);
+  const text = doc(f, 'Sourced', 3);
+  const root = parse(text);
+  assert.deepEqual(root.kids.map((k) => k.tag), ['Content', 'LogisticHeader', 'HistoryRecord', 'Bom', 'Ecad', 'Avl']);
+  const avl = kid(root, 'Avl');
+  assert.equal(kid(kid(root, 'Content'), 'AvlRef').at.name, avl.at.name);
+  assert.deepEqual(kid(avl, 'AvlHeader').at, { title: 'Sourced', source: 'ZapLabs Studio', author: 'UNKNOWN', datetime: STAMP, version: '3' });
+
+  // One Enterprise per manufacturer that a part number names, after the sender's.
+  const enterprises = kids(kid(root, 'LogisticHeader'), 'Enterprise');
+  assert.deepEqual(enterprises.map((e) => [e.at.id, e.at.name, e.at.code]), [
+    ['UNKNOWN', undefined, 'NONE'], ['MANUFACTURER_1', 'Yageo', 'NONE'], ['MANUFACTURER_2', 'Vishay', 'NONE'], ['MANUFACTURER_3', 'Arduino', 'NONE'],
+  ]);
+  const makerOf = new Map(enterprises.map((e) => [e.at.id, e.at.name || '']));
+
+  // Read the way a reader does: designator → BOM item → the Avl entry of that key → part number and vendor.
+  const items = kids(kid(root, 'Bom'), 'BomItem');
+  const entries = new Map(kids(avl, 'AvlItem').map((i) => [i.at.OEMDesignNumber, i]));
+  assert.equal(entries.size, kids(avl, 'AvlItem').length, 'one entry per key');
+  for (const key of entries.keys()) assert.ok(items.some((i) => i.at.OEMDesignNumberRef === key), key);
+  const read = (ref: string) => {
+    const item = items.find((i) => kids(i, 'RefDes').some((r) => r.at.name === ref))!;
+    const entry = entries.get(item.at.OEMDesignNumberRef);
+    if (!entry) return ['', ''];
+    const one = kid(entry, 'AvlVmpn');
+    // Nothing is said about rank, choice or qualification: the design does not hold them.
+    assert.deepEqual([Object.keys(one.at), Object.keys(kid(one, 'AvlMpn').at)], [[], ['name']]);
+    return [kid(one, 'AvlMpn').at.name, makerOf.get(kid(one, 'AvlVendor').at.enterpriseRef)];
+  };
+  for (const p of f.board.parts) assert.deepEqual(read(p.ref), [p.partNumber, p.partNumber ? p.manufacturer : ''], p.ref);
+  assert.equal(kids(avl, 'AvlItem').length, 4);
+
+  // R1 and R3 are one item; R2, the same value and package under another number, is its own.
+  const itemOf = (ref: string) => items.find((i) => kids(i, 'RefDes').some((r) => r.at.name === ref))!;
+  assert.equal(itemOf('R1'), itemOf('R3'));
+  assert.equal(itemOf('R1').at.quantity, '2');
+  assert.notEqual(itemOf('R2'), itemOf('R1'));
+  assert.equal(new Set(['D1', 'D2', 'D3'].map(itemOf)).size, 3);
+  // A manufacturer with no part number cannot be in the list; it stays on the item as text.
+  const textual = (i: El) => Object.fromEntries(all(i, 'Textual').map((t) => [t.at.textualCharacteristicName, t.at.textualCharacteristicValue]));
+  assert.deepEqual(textual(itemOf('D2')), { Value: 'red', Package: 'LED_0805_2012Metric', Manufacturer: 'Kingbright' });
+  assert.deepEqual(textual(itemOf('D3')), { Value: 'red', Package: 'LED_0805_2012Metric' });
+  assert.deepEqual(textual(itemOf('R1')), { Value: '220', Package: 'R_0603_1608Metric' });
+
+  // The stamp is on the list's header too; a project with no revision yet still needs a positive version.
+  const later = ipc2581Of(f, { name: 'Sourced', revision: 3, timestamp: '2027-01-02T03:04:05Z' });
+  assert.deepEqual(text.split('\n').filter((line, i) => line !== later.split('\n')[i]).map((l) => l.trim().split(' ')[0]), ['<HistoryRecord', '<AvlHeader']);
+  assert.equal(kid(kid(parse(doc(f, 'Sourced', 0)), 'Avl'), 'AvlHeader').at.version, '1');
+});
+
+test('part numbers as typed: spaces round them are dropped, XML characters survive, and one that is not a name is kept as text', () => {
+  const d = sourced();
+  const set = (id: string, partNumber: string, manufacturer?: string) => Object.assign(d.components!.find((c) => c.id === id)!, { partNumber, manufacturer });
+  set('r1', '  RC0603FR-07220RL ', ' Yageo ');
+  set('r2', 'X<1>&"2"', 'Tom & Co');
+  set('d1', 'A:B:C', 'Maker');
+  set('d2', 'KIT:LED');
+  const f = fab(d);
+  const part = (ref: string) => f.board.parts.find((p) => p.ref === ref)!;
+  assert.deepEqual([part('R1').partNumber, part('R1').manufacturer], ['RC0603FR-07220RL', 'Yageo']);
+  const root = parse(doc(f));
+  const items = kids(kid(root, 'Bom'), 'BomItem');
+  const itemOf = (ref: string) => items.find((i) => kids(i, 'RefDes').some((r) => r.at.name === ref))!;
+  const makers = new Map(kids(kid(root, 'LogisticHeader'), 'Enterprise').map((e) => [e.at.id, e.at.name]));
+  const entry = (ref: string) => kids(kid(root, 'Avl'), 'AvlItem').find((i) => i.at.OEMDesignNumber === itemOf(ref).at.OEMDesignNumberRef);
+  const numberOf = (ref: string) => { const e = entry(ref); return e && [kid(kid(e, 'AvlVmpn'), 'AvlMpn').at.name, makers.get(kid(kid(e, 'AvlVmpn'), 'AvlVendor').at.enterpriseRef)]; };
+  // Trimmed, R1 is again the part R3 is.
+  assert.equal(itemOf('R1'), itemOf('R3'));
+  assert.deepEqual(numberOf('R1'), ['RC0603FR-07220RL', 'Yageo']);
+  assert.deepEqual(numberOf('R2'), ['X<1>&"2"', 'Tom & Co']);
+  assert.deepEqual(numberOf('D2'), ['KIT:LED', undefined]);
+  // Two colons do not fit the schema's name: the number is not altered to fit, it is written beside the item as it is.
+  assert.equal(entry('D1'), undefined);
+  const textual = Object.fromEntries(all(itemOf('D1'), 'Textual').map((t) => [t.at.textualCharacteristicName, t.at.textualCharacteristicValue]));
+  assert.deepEqual([textual['Part number'], textual.Manufacturer], ['A:B:C', 'Maker']);
+  assert.ok(![...makers.values()].includes('Maker'));
+});
+
+test('part numbers change nothing else: the Gerber package and the pick-and-place list do not read them', () => {
+  const a = fab(sourced());
+  // The same board with the two fields emptied. (Taking them off the design instead would change the board: a part number can name a footprint.)
+  const b = { ...a, board: { ...a.board, parts: a.board.parts.map((p) => ({ ...p, partNumber: '', manufacturer: '' })) } };
+  assert.deepEqual(gerberFiles(a.board, a.routing, a.check, 'Sourced', 'sourced').map((x) => x.text), gerberFiles(b.board, b.routing, b.check, 'Sourced', 'sourced').map((x) => x.text));
+  assert.equal(pnpCsv(a.board), pnpCsv(b.board));
+  assert.doesNotMatch(pnpCsv(a.board), /RC0603FR|Yageo/);
+  // The IPC-2581 files differ only in the BOM and the list: the board they describe is the same.
+  const board = (text: string) => text.slice(text.indexOf('<Ecad '), text.indexOf('</Ecad>')).replace(/ part="[^"]*"/g, '');
+  assert.equal(board(doc(a)), board(doc(b)));
+  assert.doesNotMatch(doc(b), /<Avl\b|<AvlRef\b|MANUFACTURER_/);
 });
 
 test('nets: a logical net per board net with its pins, and every pad on the model\'s net', () => {
@@ -484,7 +580,14 @@ test('schema: every exportable board validates against IPC-2581C.xsd', { skip: s
       assert.equal(run.status, 0, `${name}: ${run.stderr}`);
       n += 1;
     }
-    assert.equal(n, 17);
+    assert.equal(n, 18);
+    // Part numbers a user can type: XML's characters, one colon, two.
+    const typed = sourced();
+    Object.assign(typed.components![1], { partNumber: 'X<1>&"2"', manufacturer: 'Tom & Co' });
+    Object.assign(typed.components![2], { partNumber: 'A:B:C' });
+    Object.assign(typed.components![3], { partNumber: 'KIT:LED' });
+    const numbers = validate('typed', doc(fab(typed), 'typed'));
+    assert.equal(numbers.status, 0, numbers.stderr);
     const { design, refs } = awkward();
     const odd = validate('awkward', ipc2581Of(fab(design, refs), { name: 'Tom & "Jerry" <v2>', revision: 1, timestamp: STAMP }));
     assert.equal(odd.status, 0, odd.stderr);
