@@ -1,17 +1,17 @@
 // P5d acceptance — Journal §7.3–7.4: index (featured/list/search/chips/sort/
 // empty-state/cursor-follow thumbnails) + generated articles (TOC scroll-spy,
 // code copy, share, prompt CTA, FAQ accordion, related, Article/FAQ schema).
-// Public pages — no session needed. Zero seeding, zero cleanup.
-const http = require('http');
-const { chromium } = require('/var/labsstorage/home/Kavinharish/zap-labs/node_modules/playwright');
+// Public pages: no session, nothing seeded.
+//
+// No database and no credentials: the pages are served by the real server,
+// started here on a free port (scripts/studio-site-harness.js).
+//   node scripts/studio-p5d-verify.js
+const { chromium } = require('playwright');
+const { tally, sleep } = require('./studio-offline-harness');
+const { serve } = require('./studio-site-harness');
 
-const BASE = 'http://studio.zaplabs.me:3000';
-const results = [];
-const check = (name, ok, detail = '') => {
-  results.push({ name, ok });
-  console.log(`${ok ? '  ✓' : '  ✗'} ${name}${detail ? ' — ' + detail : ''}`);
-};
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const { ok, done } = tally();
+const check = (name, cond, detail = '') => ok(cond, `${name}${detail ? ' — ' + detail : ''}`);
 const until = async (fn, ms = 12000) => {
   const t0 = Date.now();
   let last;
@@ -22,14 +22,10 @@ const until = async (fn, ms = 12000) => {
   }
   return last;
 };
-const hostGet = (host, path) => new Promise((resolve, reject) => {
-  const r = http.request({ host: '127.0.0.1', port: 3000, method: 'GET', path, headers: { Host: host } }, (res) => {
-    let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, body: b }));
-  });
-  r.on('error', reject); r.end();
-});
-
 async function main() {
+  const site = await serve();
+  const BASE = site.base;
+  const hostGet = async (host, path) => { const r = await site.req('GET', path, { host }); return { status: r.status, body: r.text }; };
   // Server-side: pages public on the studio host, isolated from the range.
   const idx = await hostGet('studio.zaplabs.me', '/journal.html');
   const pretty = await hostGet('studio.zaplabs.me', '/journal');
@@ -42,7 +38,7 @@ async function main() {
     art.body.includes('"@type":"Article"') && art.body.includes('"@type":"FAQPage"'));
   check('server: range host → 404 (isolation)', range.status === 404, `${range.status}`);
 
-  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP studio.zaplabs.me 127.0.0.1, MAP zaplabs.me 127.0.0.1'] });
+  const browser = await chromium.launch({ args: site.launchArgs });
   const errors = [];
   const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
   // The local harness origin is http (production is https), so
@@ -202,12 +198,10 @@ async function main() {
   } catch (e) {
     check('harness completed without throwing', false, String(e && e.message).slice(0, 120));
   } finally {
-    await ctx.close();
+    await browser.close();
+    await site.close();
   }
-
-  const failed = results.filter((r) => !r.ok).length;
-  console.log(`\n${failed === 0 ? 'ALL PASS' : failed + ' FAILED'} (${results.filter((r) => r.ok).length}/${results.length})`);
-  process.exit(failed === 0 ? 0 : 1);
+  process.exit(done('P5d journal') ? 0 : 1);
 }
 
-main().catch((e) => { console.error('FATAL', e); process.exit(2); });
+main().catch((e) => { console.error(e); process.exit(1); });

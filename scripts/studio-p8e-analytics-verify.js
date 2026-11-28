@@ -10,32 +10,24 @@
 // HTTP: the sink answers 204 for valid events, 400 for missing ones, 404 to
 // GET. Static: the CTA/prompt hooks and the form-tracking wiring are present
 // in the served sources. Zero console errors throughout.
-const http = require('http');
-const { chromium } = require('/var/labsstorage/home/Kavinharish/zap-labs/node_modules/playwright');
-const BASE = 'http://studio.zaplabs.me:3000';
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let fail = 0;
-let total = 0;
-const ok = (c, label) => { total++; console.log((c ? '  ✓ ' : '  ✗ ') + label); if (!c) fail++; };
+//
+// No database and no credentials: the pages and the sink are the real
+// server's, started here on a free port (scripts/studio-site-harness.js).
+//   node scripts/studio-p8e-analytics-verify.js
+const { chromium } = require('playwright');
+const { tally, sleep } = require('./studio-offline-harness');
+const { serve } = require('./studio-site-harness');
 
-const fetchText = (p, method = 'GET') => new Promise((resolve, reject) => {
-  const r = http.request({
-    hostname: '127.0.0.1', port: 3000, path: p, method,
-    // Host must live INSIDE headers — a top-level Host option is ignored and
-    // the request would silently fall through to the main zaplabs.me site.
-    headers: { Host: 'studio.zaplabs.me', ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}) },
-  }, (res) => {
-    let b = '';
-    res.on('data', (c) => { b += c; });
-    res.on('end', () => resolve({ status: res.statusCode, body: b }));
-  });
-  r.on('error', reject);
-  if (method === 'POST') r.write(JSON.stringify({ event: 'hero' }));
-  r.end();
-});
+const { ok, done } = tally();
 
 (async () => {
-  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP studio.zaplabs.me 127.0.0.1', '--no-sandbox'] });
+  const site = await serve();
+  const BASE = site.base;
+  const fetchText = async (p, method = 'GET') => {
+    const r = await site.req(method, p, method === 'POST' ? { body: { event: 'hero' } } : {});
+    return { status: r.status, body: r.text };
+  };
+  const browser = await chromium.launch({ args: site.launchArgs });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await ctx.newPage();
   const errors = [];
@@ -126,20 +118,12 @@ const fetchText = (p, method = 'GET') => new Promise((resolve, reject) => {
   ok(promptBeacons.includes('tool_prompt'), `"Try this prompt" click beacons tool_prompt (${promptBeacons.join(',') || 'none'})`);
   ok(promptBeacons.includes('studio_open'), `studio entry reports studio_open (${promptBeacons.join(',') || 'none'})`);
 
-  ok(errors.length === 0, 'browser: no console/page errors');
-  errors.forEach((e) => console.log('    ' + e.slice(0, 160)));
+  ok(errors.length === 0, `browser: no console/page errors (${errors.join(' | ') || 'clean'})`);
   await browser.close();
 
   /* ── the sink over HTTP ────────────────────────────────────────────────── */
   const good = await fetchText('/api/studio/track', 'POST');
-  const bad = await new Promise((resolve, reject) => {
-    const r = http.request({
-      hostname: '127.0.0.1', port: 3000, path: '/api/studio/track', method: 'POST',
-      headers: { Host: 'studio.zaplabs.me', 'Content-Type': 'application/json' },
-    }, (res) => { let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, body: b })); });
-    r.on('error', reject);
-    r.end(JSON.stringify({}));
-  });
+  const bad = await site.req('POST', '/api/studio/track', { body: {} });
   const get = await fetchText('/api/studio/track');
   ok(good.status === 204, `POST a valid event → 204 (${good.status})`);
   ok(bad.status === 400, `POST {} → 400 (${bad.status})`);
@@ -165,6 +149,6 @@ const fetchText = (p, method = 'GET') => new Promise((resolve, reject) => {
   ok(cjs.body.includes("zsTrack?.('contact_submit'") && cjs.body.includes("zsTrack?.('contact_invalid'"),
     'served contact.js tracks both submit outcomes');
 
-  console.log(fail ? `${fail} FAILED (${total - fail}/${total})` : `ALL PASS (${total}/${total})`);
-  process.exit(fail ? 1 : 0);
+  await site.close();
+  process.exit(done('P8e analytics events') ? 0 : 1);
 })().catch((e) => { console.error(e); process.exit(1); });
