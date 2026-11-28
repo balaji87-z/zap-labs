@@ -5,7 +5,7 @@
 // −3 dB corner at the calculated frequency within a fraction of a dB, the phase
 // at the corner must sit near −45°, the DC-only-supply and missing-probe
 // refusals must name what to fix, and no warnings are fabricated on a clean
-// circuit. Harness boards are prefix-scoped and always deleted.
+// circuit.
 //
 // Offline (scripts/studio-offline-harness.js): the built app over a stand-in
 // API, no server, database or credentials.

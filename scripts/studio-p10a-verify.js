@@ -5,7 +5,6 @@
 // 30 mA absolute max with the honest number; a reversed LED is flagged, not
 // silently "solved"; a button valued "closed" conducts like a jumper while one
 // open at rest names itself in the failure instead of being guessed shut.
-// Harness boards are prefix-scoped and always deleted.
 //
 // Offline (scripts/studio-offline-harness.js): the built app over a stand-in
 // API, no server, database or credentials.

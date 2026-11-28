@@ -6,7 +6,6 @@
 // without DC behaviour (potentiometer wiper, ICs…) block with their names,
 // and zero warnings are fabricated on a clean circuit. Since P10a LEDs solve
 // through the Shockley junction (the led board asserts a real device row).
-// Harness boards are prefix-scoped and always deleted.
 //
 // Offline (scripts/studio-offline-harness.js): the built app over a stand-in
 // API, no server, database or credentials.

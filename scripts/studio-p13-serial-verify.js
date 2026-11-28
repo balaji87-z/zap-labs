@@ -1,11 +1,10 @@
-// P13 §4.5 acceptance — serial monitor + analogRead + PWM
-// → the P12a compile service → avr8js driving the board's pins during Run.
-// The payoff: the classic blink visibly blinks the canvas LED. Verified in a
-// real browser: the Code tab carries Blockly + the starter program, the
-// generated sketch reads pinMode(13, OUTPUT) / digitalWrite(13, …) / delay(200),
-// Compile returns real flash bytes, the blocks persist in design.meta.blocks,
-// and while Running the MCU worker's pin edges re-solve the board — the LED's
-// bloom turns on AND off. Harness boards are prefix-scoped and always deleted.
+// P13 §4.5 acceptance — serial monitor + analogRead + PWM.
+// A stored Blockly program (Serial.begin, print a line, print analogRead(A0),
+// analogWrite on D9) on an Uno with a potentiometer on A0 and an LED on D9.
+// Verified in a real browser: the Code tab mounts Blockly, the generated
+// sketch carries all four calls, Compile reports flash bytes, and while
+// Running the serial monitor prints the program's line and the analog
+// reading as a number, and the PWM pin lights the LED on the canvas.
 //
 // The sketch is not compiled here: the image the page runs is the compile
 // service's stored answer for exactly the sketch the page generates
@@ -107,7 +106,7 @@ const serialBoard = {
     ok(/analogRead\(A0\)/.test(cpp), 'the sketch reads the analog pin');
     ok(/analogWrite\(9, 200\)/.test(cpp), 'the sketch writes PWM');
 
-    /* ── Compile → real hex via the §14 compile service ─────────────────── */
+    /* ── Compile → the hex the §14 compile service built for this sketch ── */
     // wait for the blocks to deserialize (the compile button unlocks once the
     // workspace JSON generates a valid sketch)
     await page.waitForSelector('.code-compile:not([disabled])', { timeout: 15000 });
@@ -139,7 +138,7 @@ const serialBoard = {
       if (analogLine !== undefined) break;
       await sleep(150);
     }
-    ok(analogLine !== undefined, `an analog reading appears as a number (${analogLine || 'none yet'})`);
+    ok(analogLine !== undefined, `an analog reading appears as a number (${(analogLine || 'none yet').trim()})`);
 
     // PWM on D9: the LED lights (the pin drives its net — 200/255 duty).
     // The parts are SVG <g> elements — className is an SVGAnimatedString, so

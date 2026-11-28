@@ -5,7 +5,6 @@
 // its value, a coloured LED dome, the tactile button, the rail tags), nets as
 // coloured jumper strands, and the P10c Run lifecycle visible HERE: Run → the
 // breadboard LED lights when the button is pressed (§5.2 live control).
-// Harness boards are prefix-scoped and always deleted.
 //
 // Offline (scripts/studio-offline-harness.js): the built app over a stand-in
 // API, no server, database or credentials.

@@ -2,7 +2,6 @@
 // A potentiometer on the board becomes a slider card while Running. Dragging
 // it re-solves the board without touching the saved design: the wiper's net
 // voltage follows the slider, and the LED on the same divider dims/brightens.
-// Harness boards are prefix-scoped and always deleted.
 //
 // Offline (scripts/studio-offline-harness.js): the built app over a stand-in
 // API, no server, database or credentials.

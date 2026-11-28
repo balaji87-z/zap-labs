@@ -6,7 +6,6 @@
 // auto-retry, plus the workspace offline state reached by mounting a board
 // while the connection is down. Clean phases assert zero errors; the
 // intentional-failure phases filter only "Failed to load resource" noise.
-// Harness boards are prefix-scoped and always deleted.
 //
 // Offline (scripts/studio-offline-harness.js): the built app over a stand-in
 // API, no server, database or credentials.

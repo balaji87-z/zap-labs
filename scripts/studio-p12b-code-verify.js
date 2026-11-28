@@ -5,7 +5,7 @@
 // generated sketch reads pinMode(13, OUTPUT) / digitalWrite(13, …) / delay(200),
 // Compile returns real flash bytes, the blocks persist in design.meta.blocks,
 // and while Running the MCU worker's pin edges re-solve the board — the LED's
-// bloom turns on AND off. Harness boards are prefix-scoped and always deleted.
+// bloom turns on AND off.
 //
 // The sketch is not compiled here: the image the page runs is the compile
 // service's stored answer for exactly the sketch the page generates
@@ -73,7 +73,7 @@ const blinkBoard = {
     const savedBlocks = h.projects.get(boardId).design?.meta?.blocks;
     ok(savedBlocks?.blocks?.blocks?.[0]?.type === 'uno_program', 'the blocks persist in design.meta.blocks');
 
-    /* ── Compile → real hex via the §14 compile service ─────────────────── */
+    /* ── Compile → the hex the §14 compile service built for this sketch ── */
     await page.click('.code-compile');
     await page.waitForSelector('.code-flash-chip', { timeout: 20000 });
     const chip = await page.locator('.code-flash-chip').innerText();

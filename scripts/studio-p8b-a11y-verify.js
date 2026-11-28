@@ -5,7 +5,7 @@
 // input used to strip it entirely); finished design-check counts announce
 // politely; the agent conversation is a live region; and the app-wide
 // reduced-motion floor collapses transitions to an instant step while the
-// default keeps them moving. Harness boards are prefix-scoped and always
+// default keeps them moving.
 //
 // Offline (scripts/studio-offline-harness.js): the built app over a stand-in
 // API, no server, database or credentials.

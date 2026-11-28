@@ -6,7 +6,7 @@
 // feed the Checks panel (under-min traces, undercut rows, empty selectors —
 // all category `rules`), update the DRC chip, undo/redo with ⌘Z, and the
 // Inspector's Layout-rules section shows the cascade with superseded values
-// struck through. Harness boards are prefix-scoped and always deleted.
+// struck through.
 //
 // Offline (scripts/studio-offline-harness.js): the built app over a stand-in
 // API, no server, database or credentials.

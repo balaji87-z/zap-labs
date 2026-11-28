@@ -4,8 +4,7 @@
 // button is a live control while Running (§5.2 — the saved design untouched);
 // the LED renders its bloom from the solved current; the fault banner speaks
 // §5.3.1's sentence with the honest number and hands off to the agent; the
-// selected wire pins a probe chip; the sim clock ticks; Stop freezes. Harness
-// boards are prefix-scoped and always deleted.
+// selected wire pins a probe chip; the sim clock ticks; Stop freezes.
 //
 // Offline (scripts/studio-offline-harness.js): the built app over a stand-in
 // API, no server, database or credentials.
