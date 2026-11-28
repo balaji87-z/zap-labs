@@ -21,8 +21,23 @@
 //   trimmer / pot  Potentiometer_THT Potentiometer_Bourns_3296W_Vertical,
 //                  Potentiometer_Alps_RK163_Single_Horizontal
 //   pin header     Connector_PinHeader_2.54mm PinHeader_1xNN_P2.54mm_Vertical
-// KiCad draws chip pads with rounded corners; the pads here are plain
-// rectangles of the same extents.
+//   DIP            Package_DIP DIP-NN_W7.62mm, DIP-NN_W15.24mm
+//   SOIC           Package_SO SOIC-8_3.9x4.9mm_P1.27mm, SOIC-14_3.9x8.7mm_P1.27mm,
+//                  SOIC-16_3.9x9.9mm_P1.27mm
+//   SOT-23         Package_TO_SOT_SMD SOT-23, SOT-23-5, SOT-23-6
+//   TO-220, TO-92  Package_TO_SOT_THT TO-220-3_Vertical, TO-92_Inline_Wide
+//   Arduino        Module Arduino_UNO_R3 (mirrored, see below), Arduino_Nano
+//   ESP32-DevKitC  Espressif's own library, github.com/espressif/kicad-libraries,
+//                  Espressif.pretty/ESP32-DevKitC (pin positions only)
+//
+// Pads are rectangles and circles only, because the copper check and the
+// Gerber apertures are exact for those two shapes. A KiCad rounded rectangle
+// becomes the rectangle of the same extents (its flat edges, which are what
+// face the next pad, do not move). A KiCad oval becomes the circle of its
+// smaller extent, which lies inside the oval.
+//
+// scripts/studio-p19-footprints-verify.mjs downloads those library files and
+// compares every pad of the IC and module patterns with the numbers here.
 
 import type { CComp } from './model';
 import { roleOf } from './solver.ts';
@@ -50,6 +65,13 @@ export interface FootprintDef {
   pads: PadDef[];
   body: BodyDef;
   generic: boolean;     // a stand-in header, not the part's real land pattern
+  /**
+   * Module patterns only: each header row as a box (centre and size, local
+   * axes). A module pattern is rows of holes with free board between them, so
+   * the rows, not the box around all of them, are what the silkscreen outlines
+   * and what another part can overlap.
+   */
+  rows?: Array<{ x: number; y: number; w: number; h: number }>;
 }
 
 export type ChipSize = '0402' | '0603' | '0805' | '1206';
@@ -167,6 +189,237 @@ export function pinHeader(n: number, generic: boolean): FootprintDef {
   };
 }
 
+// ── IC packages ─────────────────────────────────────────────────────────────
+// Drawn as the library draws them, seen from the top: pad 1 at the top left,
+// numbers running down the left side and back up the right. Body length and
+// width are the library's fabrication outline. Body heights are typical seated
+// heights for the package family; they are not in the footprint files and
+// only shape the 3D envelopes.
+
+const smd = (num: string, x: number, y: number, w: number, h: number): PadDef =>
+  ({ num, x, y, w, h, shape: 'rect', drill: 0 });
+
+/** Two columns of pads numbered counter-clockwise from the top left. */
+function dualRow(pins: number, pitch: number, pad: (num: string, x: number, y: number, first: boolean) => PadDef, half: number): PadDef[] {
+  const per = pins / 2;
+  const top = -((per - 1) * pitch) / 2;
+  const out: PadDef[] = [];
+  for (let i = 0; i < per; i++) out.push(pad(String(i + 1), -half, top + i * pitch, i === 0));
+  for (let i = 0; i < per; i++) out.push(pad(String(per + i + 1), half, top + (per - 1 - i) * pitch, false));
+  return out;
+}
+
+export const DIP_NARROW = [4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 28];
+export const DIP_WIDE = [24, 28, 32, 40, 48];
+
+/** DIP, 2.54 mm pitch, rows 7.62 mm apart (300 mil) or 15.24 mm (600 mil). */
+export function dipFootprint(pins: number, wide = false): FootprintDef | null {
+  if (!(wide ? DIP_WIDE : DIP_NARROW).includes(pins)) return null;
+  const rows = wide ? 15.24 : 7.62;
+  return {
+    id: `DIP-${pins}_W${rows}mm`,
+    label: `DIP-${pins}, rows ${rows} mm apart (${wide ? 600 : 300} mil), 2.54 mm pitch, 0.8 mm drill`,
+    mount: 'tht',
+    pads: dualRow(pins, 2.54, (num, x, y, first) => tht(num, x, y, 1.6, 0.8, first), rows / 2),
+    body: { w: wide ? 14.73 : 6.35, h: (pins / 2) * 2.54, height: 3.8, round: false },
+    generic: false,
+  };
+}
+
+// Narrow-body SOIC (JEDEC MS-012, 3.9 mm wide): pins → body length.
+const SOIC_LENGTH: Record<number, [number, string]> = { 8: [4.9, '4.9'], 14: [8.65, '8.7'], 16: [9.9, '9.9'] };
+export const SOIC_PINS = [8, 14, 16];
+
+/** Narrow SOIC, 1.27 mm pitch: pads 1.95 × 0.6 mm, 0.67 mm apart. */
+export function soicFootprint(pins: number): FootprintDef | null {
+  const size = SOIC_LENGTH[pins];
+  if (!size) return null;
+  return {
+    id: `SOIC-${pins}_3.9x${size[1]}mm_P1.27mm`,
+    label: `SOIC-${pins}, 3.9 mm body, 1.27 mm pitch`,
+    mount: 'smd',
+    pads: dualRow(pins, 1.27, (num, x, y) => smd(num, x, y, 1.95, 0.6), 2.475),
+    body: { w: 3.9, h: size[0], height: 1.75, round: false },
+    generic: false,
+  };
+}
+
+export const SOT23_PINS = [3, 5, 6];
+
+/** SOT-23 (three leads), SOT-23-5 and SOT-23-6, 0.95 mm pitch. */
+export function sot23Footprint(pins: number): FootprintDef | null {
+  if (pins === 3) {
+    return {
+      id: 'SOT-23', label: 'SOT-23, 3 leads', mount: 'smd',
+      pads: [smd('1', -0.9375, -0.95, 1.475, 0.6), smd('2', -0.9375, 0.95, 1.475, 0.6), smd('3', 0.9375, 0, 1.475, 0.6)],
+      body: { w: 1.3, h: 2.9, height: 1.1, round: false },
+      generic: false,
+    };
+  }
+  if (pins !== 5 && pins !== 6) return null;
+  const all = dualRow(6, 0.95, (num, x, y) => smd(num, x, y, 1.325, 0.6), 1.1375);
+  // SOT-23-5 is the six-lead pattern without the middle pad on the right.
+  const pads = pins === 6 ? all : [all[0], all[1], all[2], { ...all[3], num: '4' }, { ...all[5], num: '5' }];
+  return {
+    id: `SOT-23-${pins}`, label: `SOT-23-${pins}, 0.95 mm pitch`, mount: 'smd',
+    pads,
+    body: { w: 1.6, h: 2.9, height: 1.45, round: false },
+    generic: false,
+  };
+}
+
+// TO-220, three leads, standing up. The origin is the centre of the body,
+// which sits 0.95 mm behind the row of leads.
+export const TO220 = (): FootprintDef => ({
+  id: 'TO-220-3_Vertical', label: 'TO-220, 3 leads at 2.54 mm, upright, 1.1 mm drill', mount: 'tht',
+  pads: [
+    { num: '1', x: -2.54, y: 0.95, w: 1.905, h: 2.0, shape: 'rect', drill: 1.1 },
+    tht('2', 0, 0.95, 1.905, 1.1), tht('3', 2.54, 0.95, 1.905, 1.1),
+  ],
+  body: { w: 10.0, h: 4.4, height: 19.0, round: false },
+  generic: false,
+});
+
+// TO-92 with its three leads spread to 2.54 mm, in a line. The narrow 1.27 mm
+// pattern is not offered: its pads are 0.22 mm apart with a 0.15 mm ring.
+export const TO92 = (): FootprintDef => ({
+  id: 'TO-92_Inline_Wide', label: 'TO-92, 3 leads spread to 2.54 mm in a line, 0.8 mm drill', mount: 'tht',
+  pads: [tht('1', -2.54, 0, 1.5, 0.8, true), tht('2', 0, 0, 1.5, 0.8), tht('3', 2.54, 0, 1.5, 0.8)],
+  body: { w: 4.96, h: 4.96, height: 7.0, round: true },
+  generic: false,
+});
+
+// ── Module header layouts ───────────────────────────────────────────────────
+// A module pattern is the rows of holes the board's headers go into. It has
+// no body: the board between the rows is free, and what stands in the holes
+// (pins, sockets, the module itself) is not modelled.
+
+const NO_BODY: BodyDef = { w: 0, h: 0, height: 0, round: false };
+
+/**
+ * Pad number → the names a schematic pin may use for it, in capitals. The
+ * first pad that lists a name gets it, so a name carried by several pins of
+ * the board (GND) always lands on the first of them.
+ */
+export type Pinout = Record<string, string[]>;
+
+const span = (first: number, count: number, name: (i: number) => string[]): Pinout =>
+  Object.fromEntries(Array.from({ length: count }, (_, i) => [String(first + i), name(i)]));
+
+// Arduino Uno R3. Pad numbers and names: KiCad symbol MCU_Module:Arduino_UNO_R3.
+// Checked against Arduino's own pinout diagram
+// (content.arduino.cc/assets/Pinout-UNOrev3_latest.png), which also gives
+// D14 to D19 as the digital names of A0 to A5, and against the pad names of
+// SparkFun's shield footprint (SparkFun-Boards.lbr, UNO_R3_SHIELD).
+// SDA and SCL are the two pins beside AREF; on the board they are the same
+// nets as A4 and A5.
+export const UNO_R3_PINS: Pinout = {
+  1: ['NC'], 2: ['IOREF'], 3: ['RESET', 'RST'], 4: ['3V3', '3.3V'], 5: ['5V'], 6: ['GND'], 7: ['GND', 'GND2'], 8: ['VIN'],
+  ...span(9, 6, (i) => [`A${i}`, `D${14 + i}`]),
+  15: ['D0', 'RX'], 16: ['D1', 'TX'],
+  ...span(17, 12, (i) => [`D${2 + i}`]),
+  29: ['GND', 'GND3'], 30: ['AREF'], 31: ['SDA'], 32: ['SCL'],
+};
+
+// Arduino Nano. Pad numbers and names: KiCad symbols MCU_Module:Arduino_Nano_v3.x
+// and v2.x (pin 1 is D1/TX). Checked against Arduino's own pinout diagram
+// (content.arduino.cc/assets/Pinout-NANO_latest.png).
+export const NANO_PINS: Pinout = {
+  1: ['D1', 'TX'], 2: ['D0', 'RX'], 3: ['RESET', 'RST'], 4: ['GND'],
+  ...span(5, 12, (i) => [`D${2 + i}`]),
+  17: ['3V3', '3.3V'], 18: ['AREF'],
+  ...span(19, 6, (i) => [`A${i}`, `D${14 + i}`]),
+  25: ['A6'], 26: ['A7'], 27: ['5V'], 28: ['RESET', 'RESET2', 'RST2'], 29: ['GND', 'GND2'], 30: ['VIN'],
+};
+
+// Espressif ESP32-DevKitC V4. Pad numbers: the ESP32-DevKitC symbol of
+// Espressif's KiCad library. Names: the J2 and J3 header tables of Espressif's
+// user guide for this board (docs.espressif.com, esp32-devkitc/user_guide),
+// where pad 1 to 19 are J2 pin 1 to 19 and pad 38 down to 20 are J3 pin 1 to 19.
+// The board prints D0 to D3 on its flash pins (GPIO7 to GPIO10); those names
+// are not accepted here because elsewhere they mean GPIO0 to GPIO3.
+const gpio = (n: number, ...more: string[]): string[] => [`GPIO${n}`, `IO${n}`, ...more];
+export const DEVKITC_V4_PINS: Pinout = {
+  1: ['3V3', '3.3V'], 2: ['EN', 'CHIP_PU'], 3: gpio(36, 'VP', 'SENSOR_VP'), 4: gpio(39, 'VN', 'SENSOR_VN'),
+  5: gpio(34), 6: gpio(35), 7: gpio(32), 8: gpio(33), 9: gpio(25), 10: gpio(26), 11: gpio(27), 12: gpio(14), 13: gpio(12),
+  14: ['GND'], 15: gpio(13), 16: gpio(9), 17: gpio(10), 18: gpio(11, 'CMD'), 19: ['5V'],
+  20: gpio(6, 'CLK'), 21: gpio(7), 22: gpio(8), 23: gpio(15), 24: gpio(2), 25: gpio(0), 26: gpio(4), 27: gpio(16), 28: gpio(17),
+  29: gpio(5), 30: gpio(18), 31: gpio(19), 32: ['GND', 'GND2'], 33: gpio(21), 34: gpio(3, 'RX'), 35: gpio(1, 'TX'),
+  36: gpio(22), 37: gpio(23), 38: ['GND', 'GND3'],
+};
+
+interface Row { first: number; count: number; x: number; y: number; dx: number; dy: number }
+
+/** A module pattern from its header rows; the origin moves to the centre of the pads. */
+function moduleFootprint(id: string, label: string, pad: number, drill: number, rows: Row[]): FootprintDef {
+  const raw = rows.flatMap((r) => Array.from({ length: r.count }, (_, i) => ({ num: r.first + i, x: r.x + i * r.dx, y: r.y + i * r.dy })));
+  const xs = raw.map((p) => p.x);
+  const ys = raw.map((p) => p.y);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  // Sums of 2.54 mm steps carry binary noise; a nanometre grid removes it.
+  const nm = (v: number) => Math.round(v * 1e6) / 1e6 + 0;
+  return {
+    id, label, mount: 'tht',
+    pads: raw.sort((a, b) => a.num - b.num).map((p) => tht(String(p.num), nm(p.x - cx), nm(p.y - cy), pad, drill, p.num === 1)),
+    body: NO_BODY,
+    generic: false,
+    rows: rows.map((r) => {
+      const ex = r.x + (r.count - 1) * r.dx;
+      const ey = r.y + (r.count - 1) * r.dy;
+      return { x: nm((r.x + ex) / 2 - cx), y: nm((r.y + ey) / 2 - cy), w: nm(Math.abs(ex - r.x) + 2.54), h: nm(Math.abs(ey - r.y) + 2.54) };
+    }),
+  };
+}
+
+// The four headers of an Arduino Uno R3 as a shield sees them: this board
+// sits on top of the Uno, both seen from above, USB end to the left, digital
+// pins along the top. The digital header beside AREF is 4.064 mm (0.160 in)
+// from the D0 to D7 header, so it is off the 2.54 mm grid of the other three.
+//
+// KiCad's Module:Arduino_UNO_R3 holds the same holes seen from the Uno's
+// underside (it is for a board the Uno is plugged onto face down), so this is
+// that file mirrored top to bottom. The handedness is the one of Arduino's
+// pinout diagram and of SparkFun's shield footprint. The KiCad file rounds
+// the offset header to 0.01 mm; the positions here are the exact inch values.
+// The Uno's four mounting holes are not part of the pattern.
+export const ARDUINO_UNO_R3_SHIELD = (): FootprintDef => moduleFootprint(
+  'Arduino_UNO_R3_Shield', 'Arduino Uno R3 shield headers, seen from above the shield, 32 pins, 1.0 mm drill', 1.6, 1.0, [
+    { first: 1, count: 8, x: 0, y: 0, dx: 2.54, dy: 0 },             // NC … VIN
+    { first: 9, count: 6, x: 22.86, y: 0, dx: 2.54, dy: 0 },         // A0 … A5
+    { first: 15, count: 8, x: 35.56, y: -48.26, dx: -2.54, dy: 0 },  // D0 … D7
+    { first: 23, count: 10, x: 13.716, y: -48.26, dx: -2.54, dy: 0 }, // D8 … SCL
+  ]);
+
+// Arduino Nano: two rows of 15, 15.24 mm apart, the Nano plugged in from
+// above, component side up. Pad 1 (D1/TX) is at the top left, so the USB
+// socket is at the bottom.
+export const ARDUINO_NANO = (): FootprintDef => moduleFootprint(
+  'Arduino_Nano', 'Arduino Nano, 2×15 pins, rows 15.24 mm apart, 1.0 mm drill', 1.6, 1.0, [
+    { first: 1, count: 15, x: 0, y: 0, dx: 0, dy: 2.54 },
+    { first: 16, count: 15, x: 15.24, y: 35.56, dx: 0, dy: -2.54 },
+  ]);
+
+// Espressif ESP32-DevKitC V4: two rows of 19, 25.4 mm apart, the board plugged
+// in from above. Pad 1 (3V3) is at the top left, at the antenna end. Row
+// spacing, pin count and numbering are Espressif's footprint. Its pads are
+// 2.0 × 1.2 mm ovals with a 0.8 mm drill; the pads here are the 1.7 mm,
+// 1.0 mm drill pads of the 2.54 mm pin-header pattern instead, because that
+// is what is soldered in: header pins or a socket strip.
+export const ESP32_DEVKITC_V4 = (): FootprintDef => moduleFootprint(
+  'ESP32-DevKitC-V4', 'Espressif ESP32-DevKitC V4, 2×19 pins, rows 25.4 mm apart, 1.0 mm drill', 1.7, 1.0, [
+    { first: 1, count: 19, x: 0, y: 0, dx: 0, dy: 2.54 },
+    { first: 20, count: 19, x: 25.4, y: 45.72, dx: 0, dy: -2.54 },
+  ]);
+
+interface ModuleDef { board: string; fp: () => FootprintDef; pins: Pinout; hint: string }
+
+export const MODULES: ModuleDef[] = [
+  { board: 'Arduino Uno R3', fp: ARDUINO_UNO_R3_SHIELD, pins: UNO_R3_PINS, hint: 'use D0 to D13, A0 to A5, 5V, 3V3, VIN, GND, AREF, IOREF, RESET, SDA or SCL' },
+  { board: 'Arduino Nano', fp: ARDUINO_NANO, pins: NANO_PINS, hint: 'use D0 to D13, A0 to A7, 5V, 3V3, VIN, GND, AREF or RESET' },
+  { board: 'ESP32-DevKitC V4', fp: ESP32_DEVKITC_V4, pins: DEVKITC_V4_PINS, hint: 'use GPIO numbers (GPIO4), 3V3, 5V, GND, EN, VP, VN, TX, RX, CMD or CLK' },
+];
+
 // ── Choosing a footprint for a part ─────────────────────────────────────────
 
 export interface FootprintChoice {
@@ -253,6 +506,104 @@ function header(pins: string[], reason: string): FootprintChoice {
   return { fp, pinPad: new Map(pins.map((p, i) => [p, i])), reason, skip: '' };
 }
 
+// ── Packages and boards the Footprint field can name ──────────────────────────────────────
+
+const SEP = '[-_ ]?';
+const DIP_RE = new RegExp(`^p?dip${SEP}(\\d+)(?:${SEP}(w?7\\.62(?:mm)?|300(?:mil)?|narrow|n|w?15\\.24(?:mm)?|600(?:mil)?|wide|w))?$`);
+const SOIC_RE = new RegExp(`^so(?:ic)?${SEP}(\\d+)(?:${SEP}(?:n|narrow))?(?:_3\\.9x[\\d.]+mm(?:_p1\\.27mm)?)?$`);
+const SOT23_RE = new RegExp(`^sot${SEP}23(?:${SEP}([356]))?$`);
+const TO220_RE = new RegExp(`^to${SEP}220(?:${SEP}3)?(?:${SEP}vertical)?$`);
+const TO92_RE = new RegExp(`^to${SEP}92(?:${SEP}3)?(?:${SEP}inline)?(?:${SEP}wide)?$`);
+
+/**
+ * The IC package a Footprint field names. `fp` is null when the field names a
+ * package of a family the Studio has, in a size it does not have.
+ */
+export function packageNamed(text: string): { fp: FootprintDef | null; name: string } | null {
+  const t = text.trim().toLowerCase();
+  let m = DIP_RE.exec(t);
+  if (m) {
+    const pins = Number(m[1]);
+    // Above 28 pins only the 600 mil row spacing exists here; up to 28 the field has to ask for it.
+    const wide = m[2] ? /^(w?15|600|wide|w$)/.test(m[2]) : pins > 28;
+    return { fp: dipFootprint(pins, wide), name: `DIP-${pins}${wide ? ' (600 mil)' : ''}` };
+  }
+  m = SOIC_RE.exec(t);
+  if (m) return { fp: soicFootprint(Number(m[1])), name: `SOIC-${m[1]}` };
+  m = SOT23_RE.exec(t);
+  if (m) return { fp: sot23Footprint(Number(m[1] || 3)), name: m[1] && m[1] !== '3' ? `SOT-23-${m[1]}` : 'SOT-23' };
+  if (TO220_RE.test(t)) return { fp: TO220(), name: 'TO-220' };
+  if (TO92_RE.test(t)) return { fp: TO92(), name: 'TO-92' };
+  return null;
+}
+
+// A000066 is Arduino's own part number for the Uno R3, so it names the board
+// as exactly as the Footprint field can.
+const MODULE_NAMES: Array<[RegExp, number]> = [
+  [/^(arduino)?unor(ev)?3(shield)?$|^(arduino)?unoshield$/, 0],
+  [/^arduinonano(v3)?$/, 1],
+  [/^(espressif)?(esp32)?devkitc(v4)?$/, 2],
+];
+const MODULE_PART_NUMBERS: Record<string, number> = { A000066: 0 };
+
+/** The dev board a part names, by its Footprint field or by the vendor's part number. */
+export function moduleNamed(text: string, partNumber = ''): ModuleDef | null {
+  const t = text.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const hit = MODULE_NAMES.find(([re]) => re.test(t));
+  if (hit) return MODULES[hit[1]];
+  const byNumber = MODULE_PART_NUMBERS[partNumber.trim().toUpperCase()];
+  return byNumber === undefined ? null : MODULES[byNumber];
+}
+
+// boardOf keys a connection that names no pin as “~” and its net's number.
+const PINLESS = /^~\d+$/;
+const pinKey = (pin: string): string => pin.toUpperCase().replace(/\s+/g, '').replace(/^[+~]/, '');
+const listPins = (pins: string[]): string => pins.map((p) => `“${p}”`).join(', ');
+
+/** Each wired pin onto the pad its name means, or the reason one of them has no pad. */
+function namedPinMap(netPins: string[], fp: FootprintDef, pinout: Pinout, board: string, hint: string): Map<string, number> | string {
+  if (netPins.some((p) => PINLESS.test(p))) return `a connection to it names no pin, so its pad on the ${board} is unknown`;
+  const out = new Map<string, number>();
+  const owner = new Map<number, string>();
+  const unknown: string[] = [];
+  for (const pin of netPins) {
+    const key = pinKey(pin);
+    const idx = fp.pads.findIndex((pad) => (pinout[pad.num] || []).includes(key));
+    if (idx < 0) { unknown.push(pin); continue; }
+    const other = owner.get(idx);
+    if (other !== undefined) return `pins “${other}” and “${pin}” are the same pin of the ${board}`;
+    owner.set(idx, pin);
+    out.set(pin, idx);
+  }
+  if (unknown.length) return `${unknown.length === 1 ? 'pin' : 'pins'} ${listPins(unknown)} ${unknown.length === 1 ? 'is' : 'are'} not on the headers of the ${board}: ${hint}`;
+  return out;
+}
+
+const PIN_NUMBER = /^(?:pin[ _-]?)?0*(\d+)$/i;
+
+/** Pins named by number onto the pads of that number, or the reason that cannot be done. */
+function numberedPinMap(netPins: string[], fp: FootprintDef, name: string): Map<string, number> | string {
+  const count = fp.pads.length;
+  if (netPins.some((p) => PINLESS.test(p))) return `a connection to it names no pin, so its pad on the ${name} package is unknown`;
+  const out = new Map<string, number>();
+  const owner = new Map<number, string>();
+  const named: string[] = [];
+  for (const pin of netPins) {
+    const m = PIN_NUMBER.exec(pin.trim());
+    if (!m) { named.push(pin); continue; }
+    const idx = fp.pads.findIndex((pad) => pad.num === String(Number(m[1])));
+    if (idx < 0) return `pin “${pin}” is not one of the ${count} pads of ${name}`;
+    const other = owner.get(idx);
+    if (other !== undefined) return `pins “${other}” and “${pin}” are the same pad of ${name}`;
+    owner.set(idx, pin);
+    out.set(pin, idx);
+  }
+  if (named.length) {
+    return `${named.length === 1 ? 'pin' : 'pins'} ${listPins(named)} ${named.length === 1 ? 'has a name' : 'have names'}, not a pad number, and the Studio has no pinout for this part: name the pins 1 to ${count} to use ${name}`;
+  }
+  return out;
+}
+
 /**
  * The footprint for a part and which pad each of its pins lands on.
  * `netPins` are the pin names the design's nets use on this part, in the
@@ -312,8 +663,37 @@ export function footprintFor(c: CComp, netPins: string[]): FootprintChoice {
   }
 
   const pins = [...declared, ...extra];
+  // A real pattern needs every wired pin on a known pad. When one is not, the
+  // part keeps the stand-in header and the reason says which pin and why.
+  const stand = (reason: string): FootprintChoice => (pins.length
+    ? header(pins, reason)
+    : { fp: null, pinPad: new Map(), reason, skip: 'no-pins' });
+
+  // A dev board named by the Footprint field, or by the vendor's part number.
+  const module = moduleNamed(text, String(c.partNumber || ''));
+  if (module) {
+    const fp = module.fp();
+    const map = namedPinMap(netPins, fp, module.pins, module.board, module.hint);
+    return typeof map === 'string' ? stand(map) : { fp, pinPad: map, reason: '', skip: '' };
+  }
+
+  // An IC package named by the Footprint field. Its pad numbers are the
+  // package's pin numbers, so only pins named by number can be placed.
+  const pkg = packageNamed(text);
+  if (pkg) {
+    if (!pkg.fp) return stand(`the Studio has no ${pkg.name} pattern (it has ${PACKAGE_SIZES})`);
+    const map = numberedPinMap(netPins, pkg.fp, pkg.name);
+    return typeof map === 'string' ? stand(map) : { fp: pkg.fp, pinPad: map, reason: '', skip: '' };
+  }
+
   if (!pins.length) return { fp: null, pinPad: new Map(), reason: 'no pin of this part is on a net, so its pins are unknown', skip: 'no-pins' };
-  return header(pins, text
-    ? `the footprint “${text}” is not in the Studio's library`
-    : 'the Studio has no land pattern for this part');
+  if (text) return header(pins, `the footprint “${text}” is not in the Studio's library`);
+  // No board is named. Dev boards differ by vendor, so the name alone picks nothing.
+  const name = String(c.name || '');
+  if (/esp32/i.test(name)) return header(pins, 'the Studio has no land pattern for this part: ESP32 dev boards differ by vendor. If it is Espressif’s ESP32-DevKitC V4, set Footprint to ESP32-DevKitC-V4');
+  if (/arduino\s*uno/i.test(name)) return header(pins, 'the Studio has no land pattern for this part until Footprint names the board: Arduino_UNO_R3_Shield is the Uno R3 seen from a shield');
+  if (/arduino\s*nano/i.test(name)) return header(pins, 'the Studio has no land pattern for this part until Footprint names the board: Arduino_Nano is the Nano plugged in from above');
+  return header(pins, 'the Studio has no land pattern for this part');
 }
+
+const PACKAGE_SIZES = `DIP-${DIP_NARROW.join('/')}, DIP-${DIP_WIDE.join('/')} at 600 mil, SOIC-${SOIC_PINS.join('/')}, SOT-23, SOT-23-5, SOT-23-6`;
