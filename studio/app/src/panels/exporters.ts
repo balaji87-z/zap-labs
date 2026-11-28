@@ -2,9 +2,9 @@
 // dialog assembles downloads from, kept unit-testable. Native formats: the
 // design JSON, the connectivity netlist (reuses canvas/sim netlistOf) and the
 // BOM CSV (reuses canvas/bom csvOf). Fabrication formats: the Gerber and
-// drill package, pick and place, STL and STEP, all built from the one board
-// model (canvas/pcb.ts); a format that no independent reader has checked
-// stays listed and disabled with the reason. The pre-export checklist is
+// drill package, pick and place, STL, STEP and IPC-2581, all built from the
+// one board model (canvas/pcb.ts); a format that no independent reader has
+// checked stays listed and disabled with the reason. The pre-export checklist is
 // DERIVED from the design only — it never invents a result.
 import type { Design } from '../canvas/model.ts';
 import { bomGroups, missingGroups } from '../canvas/bom.ts';
@@ -15,6 +15,7 @@ import { gerberFiles } from '../canvas/gerber.ts';
 import { zipText } from '../canvas/zip.ts';
 import { solidsOf, stlOf } from '../canvas/solid.ts';
 import { stepOf } from '../canvas/step.ts';
+import { ipc2581Of } from '../canvas/ipc2581.ts';
 
 // Same slug shape as sim.ts / bom.ts filenames (kept tiny + local on purpose).
 const slug = (s: string): string =>
@@ -46,7 +47,7 @@ export const designFilename = (projectName: string): string =>
 // ── Pre-export checklist (derived only) ─────────────────────────────────────
 
 export type CheckLevel = 'ok' | 'warn' | 'fail';
-export type FabKey = 'gerber' | 'pnp' | 'stl' | 'step';
+export type FabKey = 'gerber' | 'pnp' | 'stl' | 'step' | 'ipc2581';
 export interface ExportCheck {
   key: string;
   level: CheckLevel;
@@ -59,7 +60,9 @@ const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n =
 const mm = (v: number): string => String(Math.round(v * 1000) / 1000);
 const listed = (items: string[], max = 4): string =>
   items.length <= max ? items.join(', ') : `${items.slice(0, max).join(', ')} and ${items.length - max} more`;
-const EVERY_FAB: FabKey[] = ['gerber', 'pnp', 'stl', 'step'];
+const EVERY_FAB: FabKey[] = ['gerber', 'pnp', 'stl', 'step', 'ipc2581'];
+// The files that carry copper: a fault in the copper stops these and nothing else.
+const COPPER_FAB: FabKey[] = ['gerber', 'ipc2581'];
 
 /** The fabrication rows: footprints, routing and the copper check, straight from the board. */
 export function fabChecklist(fab: Fab): ExportCheck[] {
@@ -83,7 +86,7 @@ export function fabChecklist(fab: Fab): ExportCheck[] {
   }
   board.notes.forEach((text, i) => out.push({ key: `power-${i}`, level: /not connected/.test(text) ? 'warn' : 'ok', text }));
   if (board.conflicts.length) {
-    out.push({ key: 'conflicts', level: 'fail', blocks: ['gerber'], text: `${listed(board.conflicts, 2)}. A pad can only be on one net: fix the schematic` });
+    out.push({ key: 'conflicts', level: 'fail', blocks: COPPER_FAB, text: `${listed(board.conflicts, 2)}. A pad can only be on one net: fix the schematic` });
   }
   if (board.overlaps.length) {
     out.push({ key: 'overlaps', level: 'warn', text: `${listed(board.overlaps.map(([a, b]) => `${a} and ${b}`))} overlap on the PCB: move them apart on the PCB tab` });
@@ -95,7 +98,7 @@ export function fabChecklist(fab: Fab): ExportCheck[] {
   } else if (routing.unrouted.length) {
     const names = routing.unrouted.map((u) => `${padName(u.a)} to ${padName(u.b)} (${board.nets[u.net].name})`);
     out.push({
-      key: 'routing', level: 'fail', blocks: ['gerber'],
+      key: 'routing', level: 'fail', blocks: COPPER_FAB,
       text: `${routing.routed} of ${routing.connections} connections routed; ${routing.unrouted.length} ${routing.unrouted.length === 1 ? 'is' : 'are'} not: ${listed(names, 3)}. Move the parts apart on the PCB tab`,
     });
   } else {
@@ -114,7 +117,7 @@ export function fabChecklist(fab: Fab): ExportCheck[] {
         : `smallest gap between nets ${mm(check.minGap)} mm (rule ${mm(check.minGapRule)} mm)`}`,
     }
     : {
-      key: 'clearance', level: 'fail', blocks: ['gerber'],
+      key: 'clearance', level: 'fail', blocks: COPPER_FAB,
       text: `Clearance check failed (${plural(check.count, 'problem')}): ${check.violations[0]?.text || 'see the PCB tab'}`,
     });
   return out;
@@ -162,7 +165,7 @@ export const FAB_FORMATS: FabFormat[] = [
   { key: 'pnp', label: 'Pick & place (CSV)', ready: true, note: 'Ref, Value, Package, X, Y, Rotation, Side, Mount for every part with a footprint. Millimetres from the lower-left corner of the outline, Y up, rotation counter-clockwise seen from the top. Through-hole parts are listed with Mount = THT; a placement machine wants the SMD rows.' },
   { key: 'stl', label: 'STL (3D print)', ready: true, note: 'Binary STL in millimetres: the 1.6 mm board with its mounting holes and one closed box or cylinder per part body. Pads, copper and pad holes are not modelled.' },
   { key: 'step', label: 'STEP (3D board)', ready: true, note: 'AP214 B-rep solids in millimetres: the same board and part bodies as the STL, exact, with true round mounting holes. For checking the fit in mechanical CAD.' },
-  { key: 'ipc2581', label: 'IPC-2581', ready: false, note: 'Not offered. An IPC-2581 file ships only once it validates against the IPC-2581 Consortium\'s schema, and no file has been built or validated. The Gerber package carries the same board.' },
+  { key: 'ipc2581', label: 'IPC-2581 (XML)', ready: true, note: 'One IPC-2581 revision C file: the same copper, holes, soldermask and silkscreen as the Gerber package, with the parts, their packages and pins, the nets and a BOM. Millimetres; origin at the lower-left corner of the outline. It states no copper weight, material, finish or tolerance: choose those with the fabricator.' },
 ];
 
 // ── Pick and place ──────────────────────────────────────────────────────────
@@ -197,6 +200,7 @@ export const gerberZipFilename = (projectName: string): string => `${slug(projec
 export const pnpFilename = (projectName: string): string => `${slug(projectName) || 'board'}-pick-and-place.csv`;
 export const stlFilename = (projectName: string): string => `${slug(projectName) || 'board'}-board.stl`;
 export const stepFilename = (projectName: string): string => `${slug(projectName) || 'board'}-board.step`;
+export const ipc2581Filename = (projectName: string): string => `${slug(projectName) || 'board'}-ipc2581.xml`;
 
 /** The Gerber and drill package as one stored zip. */
 export function gerberZip(fab: Fab, projectName: string): Uint8Array {
@@ -208,3 +212,7 @@ export const boardStl = (board: Board): Uint8Array => stlOf(solidsOf(board));
 /** The same solids as the STL, exact: true round holes and bodies. */
 export const boardStep = (board: Board, projectName: string, timestamp?: string): string =>
   stepOf(solidsOf(board), slug(projectName) || 'board', timestamp);
+
+/** The board, its copper, parts, nets and BOM as one IPC-2581 revision C document. */
+export const boardIpc2581 = (fab: Fab, projectName: string, revision: number, timestamp: string): string =>
+  ipc2581Of(fab, { name: projectName, revision, timestamp });

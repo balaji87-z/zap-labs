@@ -15,8 +15,8 @@ import type { Fab } from '../canvas/fab';
 import { copperFor } from '../canvas/fabwork';
 import type { CopperResult } from '../canvas/fabwork';
 import {
-  boardStep, boardStl, designExport, designFilename, exportBlocked, exportChecklist, fabBlocked, FAB_FORMATS,
-  gerberZip, gerberZipFilename, pnpCsv, pnpFilename, stepFilename, stlFilename,
+  boardIpc2581, boardStep, boardStl, designExport, designFilename, exportBlocked, exportChecklist, fabBlocked, FAB_FORMATS,
+  gerberZip, gerberZipFilename, ipc2581Filename, pnpCsv, pnpFilename, stepFilename, stlFilename,
 } from './exporters';
 import type { FabKey } from './exporters';
 
@@ -81,6 +81,7 @@ export default function ExportDialog({ design, refs, name, revision }: {
     pnp: () => fab && download(pnpFilename(name), pnpCsv(fab.board), 'text/csv'),
     stl: () => fab && download(stlFilename(name), boardStl(fab.board), 'model/stl'),
     step: () => fab && download(stepFilename(name), boardStep(fab.board, name, new Date().toISOString().slice(0, 19)), 'model/step'),
+    ipc2581: () => fab && download(ipc2581Filename(name), boardIpc2581(fab, name, revision, `${new Date().toISOString().slice(0, 19)}Z`), 'application/xml'),
   };
   /** Why a ready fabrication format cannot be downloaded right now ('' = it can). */
   const refusal = (key: FabKey): string => {

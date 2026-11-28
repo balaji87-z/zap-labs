@@ -589,10 +589,10 @@ test('by hand: a drawn track that breaks a rule is reported by name and refuses 
   const hit = f.check.violations.find((v) => /hand-drawn/.test(v.text))!;
   assert.match(hit.text, /^(D13 hand-drawn track touches R1 pad 2|R1 pad 2 touches D13 hand-drawn track) on the top layer/);
   assert.ok(hit.at && Number.isFinite(hit.at.x));
-  // The checklist row that carries it is the one an autorouted fault would be in, and it stops the Gerbers only.
+  // The checklist row that carries it is the one an autorouted fault would be in, and it stops the files that carry copper only.
   const rows = fabChecklist(f);
   const row = rows.find((r) => r.key === 'clearance')!;
-  assert.deepEqual([row.level, row.blocks], ['fail', ['gerber']]);
+  assert.deepEqual([row.level, row.blocks], ['fail', ['gerber', 'ipc2581']]);
   assert.match(row.text, /^Clearance check failed \(\d+ problems?\): .*hand-drawn track/);
   assert.ok(fabBlocked(rows, 'gerber'));
   assert.equal(fabBlocked(rows, 'stl'), null);

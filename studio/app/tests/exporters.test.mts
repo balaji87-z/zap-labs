@@ -4,7 +4,8 @@
 // empty board; nets/MPN gaps warn without falsifying), and (P18) the
 // fabrication rows: what the checklist says about footprints, routing and
 // clearance, which downloads a failed row refuses, the pick-and-place file,
-// and the formats that stay disabled with their real reasons.
+// and what each format says it holds. IPC-2581 (P22) is gated like the
+// Gerbers; its contents are tested in ipc2581.test.mts.
 // Run: node --test studio/app/tests/exporters.test.mts
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,7 +15,7 @@ import { fabOf } from '../src/canvas/fab.ts';
 import { boardSize } from '../src/canvas/pcb.ts';
 import {
   boardStl, designExport, designFilename, exportBlocked, exportChecklist, fabBlocked, FAB_FORMATS,
-  boardStep, gerberZip, gerberZipFilename, PNP_HEADER, pnpCsv, pnpFilename, stepFilename, stlFilename,
+  boardIpc2581, boardStep, gerberZip, gerberZipFilename, ipc2581Filename, PNP_HEADER, pnpCsv, pnpFilename, stepFilename, stlFilename,
 } from '../src/panels/exporters.ts';
 import { blink, caged, mixed, overlapped } from './fab-fixtures.mts';
 
@@ -72,12 +73,15 @@ test('checklist: a part without an MPN surfaces as a sourcing warning', () => {
 const fabFor = (d: Design) => { const r = refdesMap(listComps(d)); return { refs: r, fab: fabOf(d, r) }; };
 const row = (checks: ReturnType<typeof exportChecklist>, key: string) => checks.find((c) => c.key === key)!;
 
-test('fabrication formats: the verified ones are ready, the rest say why not', () => {
+test('fabrication formats: every one is offered and says what it holds', () => {
   const byKey = new Map(FAB_FORMATS.map((f) => [f.key, f]));
   assert.deepEqual([...byKey.keys()].sort(), ['gerber', 'ipc2581', 'pnp', 'step', 'stl']);
-  for (const k of ['gerber', 'pnp', 'stl', 'step']) assert.equal(byKey.get(k)!.ready, true, `${k} is offered`);
-  assert.equal(byKey.get('ipc2581')!.ready, false);
-  assert.match(byKey.get('ipc2581')!.note, /^Not offered\..*no file has been built or validated/);
+  for (const k of ['gerber', 'pnp', 'stl', 'step', 'ipc2581']) assert.equal(byKey.get(k)!.ready, true, `${k} is offered`);
+  // IPC-2581 says what it carries and what it does not state.
+  assert.match(byKey.get('ipc2581')!.note, /IPC-2581 revision C/);
+  assert.match(byKey.get('ipc2581')!.note, /Millimetres; origin at the lower-left corner/);
+  assert.match(byKey.get('ipc2581')!.note, /states no copper weight, material, finish or tolerance/);
+  assert.doesNotMatch(byKey.get('ipc2581')!.note, /Not offered/);
   for (const f of FAB_FORMATS) {
     assert.ok(f.note.length > 40, `${f.key} says what it holds or why it is off`);
     assert.doesNotMatch(f.note, /coming soon|planned|ships later/i);
@@ -101,13 +105,13 @@ test('checklist without a fab result is unchanged; with one it adds the fabricat
   assert.equal(row(checks, 'routing').level, 'ok');
   assert.match(row(checks, 'clearance').text, /^Clearance check passed: \d+ copper shapes measured, smallest gap between nets [\d.]+ mm \(rule 0\.2 mm\)$/);
   assert.equal(exportBlocked(checks), false);
-  for (const k of ['gerber', 'pnp', 'stl', 'step'] as const) assert.equal(fabBlocked(checks, k), null);
+  for (const k of ['gerber', 'pnp', 'stl', 'step', 'ipc2581'] as const) assert.equal(fabBlocked(checks, k), null);
   // The numbers in the rows are the board's own.
   const gap = /smallest gap between nets ([\d.]+) mm/.exec(row(checks, 'clearance').text)![1];
   assert.equal(Number(gap), Math.round(fab.check.minGap! * 1000) / 1000);
 });
 
-test('unrouted connections block the Gerbers, by name and count, and nothing else', () => {
+test('unrouted connections block the files that carry copper, by name and count, and nothing else', () => {
   const d = caged();
   const { refs: r, fab } = fabFor(d);
   const checks = exportChecklist(d, r, fab);
@@ -115,6 +119,8 @@ test('unrouted connections block the Gerbers, by name and count, and nothing els
   assert.equal(routing.level, 'fail');
   assert.match(routing.text, /^0 of 2 connections routed; 2 are not: R1 pad \d to R2 pad \d \((SIG|RET)\), R1 pad \d to R2 pad \d \((SIG|RET)\)\. Move the parts apart on the PCB tab$/);
   assert.equal(fabBlocked(checks, 'gerber'), routing.text);
+  assert.equal(fabBlocked(checks, 'ipc2581'), routing.text);   // the same copper, the same refusal
+  assert.deepEqual(routing.blocks, ['gerber', 'ipc2581']);
   assert.equal(fabBlocked(checks, 'pnp'), null);          // placements do not depend on copper
   assert.equal(fabBlocked(checks, 'stl'), null);
   assert.equal(exportBlocked(checks), false);             // the native formats still download
@@ -122,13 +128,15 @@ test('unrouted connections block the Gerbers, by name and count, and nothing els
   assert.match(row(checks, 'overlaps').text, /overlap on the PCB: move them apart/);
 });
 
-test('a failed clearance check blocks the Gerbers with the first problem', () => {
+test('a failed clearance check blocks the Gerbers and IPC-2581 with the first problem', () => {
   const d = overlapped();
   const { refs: r, fab } = fabFor(d);
   const checks = exportChecklist(d, r, fab);
   assert.equal(row(checks, 'clearance').level, 'fail');
   assert.match(row(checks, 'clearance').text, /^Clearance check failed \(\d+ problems?\): R1 pad 2 is 0\.1 mm from R2 pad 1/);
   assert.match(fabBlocked(checks, 'gerber')!, /Clearance check failed/);
+  assert.equal(fabBlocked(checks, 'ipc2581'), fabBlocked(checks, 'gerber'));
+  assert.equal(fabBlocked(checks, 'step'), null);
   assert.equal(row(checks, 'footprints').text, 'All 2 parts have a real land pattern');
 });
 
@@ -137,7 +145,7 @@ test('a board of labels only has nothing to fabricate', () => {
   const { refs: r, fab } = fabFor(d);
   const checks = exportChecklist(d, r, fab);
   assert.equal(row(checks, 'footprints').level, 'fail');
-  for (const k of ['gerber', 'pnp', 'stl', 'step'] as const) assert.match(fabBlocked(checks, k)!, /nothing to fabricate/);
+  for (const k of ['gerber', 'pnp', 'stl', 'step', 'ipc2581'] as const) assert.match(fabBlocked(checks, k)!, /nothing to fabricate/);
   assert.equal(exportBlocked(checks), false);
   assert.equal(checks.some((c) => c.key === 'routing' || c.key === 'clearance'), false);
 });
@@ -181,4 +189,10 @@ test('fabrication downloads: names from the project, bytes from the board', () =
   const step = boardStep(fab.board, 'Blink', '2026-11-27T10:00:00');
   assert.ok(step.startsWith('ISO-10303-21;') && step.includes("FILE_NAME('blink.step','2026-11-27T10:00:00'"));
   assert.equal((step.match(/MANIFOLD_SOLID_BREP/g) || []).length, 1 + fab.board.parts.length);
+  assert.equal(ipc2581Filename('Temperature Logger'), 'temperature-logger-ipc2581.xml');
+  assert.equal(ipc2581Filename(''), 'board-ipc2581.xml');
+  const xml = boardIpc2581(fab, 'Blink', 4, '2026-11-27T10:00:00Z');
+  assert.ok(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<IPC-2581 revision="C"'));
+  assert.ok(xml.includes('<BomHeader assembly="Blink" revision="4">') && xml.includes('origination="2026-11-27T10:00:00Z"'));
+  assert.equal(boardIpc2581(fab, 'Blink', 4, '2026-11-27T10:00:00Z'), xml);
 });
