@@ -37,6 +37,11 @@
 // lie (in a pad, in a via, on another fixed track of the net); anything subtler
 // is left to pcbcheck.ts, and the worst a missed join costs is a spare track.
 //
+// One given connection (RouteOptions.connect): instead of the board's nets,
+// a single path is searched between two given ends, round the pads, the holes
+// and the fixed copper, and returned like routed copper. pcbmanual.ts lays
+// stored copper again with it when the pad it ended on has moved.
+//
 // Not here: length matching. The ground pour is laid over the finished routing
 // by pcbpour.ts. Apart from fixed copper the result is derived from the design
 // each time and is not stored. pcbcheck.ts re-measures the finished copper
@@ -95,6 +100,7 @@ export interface Routing {
   pours?: Pour[];           // present when the board asks for a pour; empty when none could be made
   pourNote?: string;        // why no pour was made
   orphans?: string[];       // ids of stored copper whose net the board no longer has
+  followed?: { moved: number; rerouted: number; stretched: number };   // stored connections re-shaped to reach a pad that moved (pcbmanual.ts)
 }
 
 export const DEFAULT_TRACK = 0.25;
@@ -186,7 +192,14 @@ export interface RouteOptions {
   perConnection?: number;   // A* expansions for one connection
   ripup?: number;           // rip-up attempts for the board; 0 routes each connection once and stops
   fixed?: { tracks: Track[]; vias: Via[] };   // copper that is already there and stays: routed around, never taken up
+  connect?: Connect;        // route this one connection and nothing else
 }
+
+/** Where a given connection ends: a point (a pad's centre, or a place on other copper of the net) and the layers it may be reached on. */
+export interface RouteEnd { x: number; y: number; layers: number[] }
+
+/** One connection between two given ends, at the net's width; `layers` are the ones its path may use (absent: all). */
+export interface Connect { net: number; a: RouteEnd; b: RouteEnd; layers?: number[] }
 
 const MAX_NODES = 1_200_000;      // per layer; also keeps layer*N + node under 2^22 for the heap key
 const SLACK = 0.005;              // mm kept beyond every rule, against rounding
@@ -513,6 +526,29 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     return list;
   };
 
+  /** Adds to `out`, under `tag`, the grid states round the point `p` from which a stub to it is clear on one of `layers`. */
+  const stubStates = (out: Map<number, number>, tag: number, p: Pt, layers: number[], near: Shape[], net: number, hw: number, soft: boolean) => {
+    const f = soft ? base! : cur;
+    const needA = needOf(net, hw);
+    const needB = hw + SLACK;
+    const fx = (p.x - outline.minX) / g;
+    const fy = (p.y - outline.minY) / g;
+    for (const ix of new Set([Math.floor(fx), Math.ceil(fx)])) {
+      for (const iy of new Set([Math.floor(fy), Math.ceil(fy)])) {
+        if (ix < 0 || iy < 0 || ix >= nx || iy >= ny || !inside(ix, iy, hw)) continue;
+        const i = iy * nx + ix;
+        const q = { x: X(ix), y: Y(iy) };
+        for (const layer of layers) {
+          const s = layer * N + i;
+          if (out.has(s) || !clearIn(f, s, net, needA, needB)) continue;
+          if (stubHits(near, layer, net, hw, p, q)) continue;
+          if (!soft && stubHits(routedShapes, layer, net, hw, p, q)) continue;
+          out.set(s, tag);
+        }
+      }
+    }
+  };
+
   /**
    * The grid states where a group's copper can be picked up, with the pad a
    * stub must reach (-1: none). `soft` asks only that pads and holes allow it.
@@ -524,22 +560,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     const needB = hw + SLACK;
     for (const pi of groupPads.get(r) || []) {
       const p = pads[pi];
-      const fx = (p.x - outline.minX) / g;
-      const fy = (p.y - outline.minY) / g;
-      for (const ix of new Set([Math.floor(fx), Math.ceil(fx)])) {
-        for (const iy of new Set([Math.floor(fy), Math.ceil(fy)])) {
-          if (ix < 0 || iy < 0 || ix >= nx || iy >= ny || !inside(ix, iy, hw)) continue;
-          const i = iy * nx + ix;
-          const q = { x: X(ix), y: Y(iy) };
-          for (const layer of p.drill > 0 ? [0, 1] : [0]) {
-            const s = layer * N + i;
-            if (out.has(s) || !clearIn(f, s, net, needA, needB)) continue;
-            if (stubHits(fixedNear(pi), layer, net, hw, p, q)) continue;
-            if (!soft && stubHits(routedShapes, layer, net, hw, p, q)) continue;
-            out.set(s, pi);
-          }
-        }
-      }
+      stubStates(out, pi, p, p.drill > 0 ? [0, 1] : [0], fixedNear(pi), net, hw, soft);
     }
     // A point on the group's own track is a junction only while a new run
     // leaving it would still be clear of what was routed since.
@@ -552,10 +573,11 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
   };
 
   // ── the search ────────────────────────────────────────────────────────────────
+  const layerOpen = [0, 1].map((l) => !opts.connect?.layers || opts.connect.layers.includes(l));
   // `soft`: other nets' tracks and vias may be crossed at ripCost a node; pads,
   // holes, the edge and other vias' keep-outs stay solid. Returns the state it
   // reached, or -1 with lastReason set. `cap` bounds this one search.
-  const astar = (job: Job, target: BoardPad, starts: Map<number, number>, ends: Map<number, number>, soft: boolean, cap = perConnection): number => {
+  const astar = (job: Pick<Job, 'net'>, target: Pt, starts: Map<number, number>, ends: Map<number, number>, soft: boolean, cap = perConnection): number => {
     search += 1;
     const net = job.net;
     const hw = rules.nets[net].width / 2;
@@ -619,7 +641,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
       }
       // Change layer: free through this net's own via, otherwise a new via if one fits.
       const t = (1 - layer) * N + i;
-      if (done[t] !== search) {
+      if (done[t] !== search && layerOpen[1 - layer]) {
         const reuse = viaNet[i] === net;
         let c = cost + (reuse ? 0 : viaCost);
         if (seen[t] === search && gCost[t] <= c) continue;
@@ -745,6 +767,41 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     groupPads.set(ra, mergedPads);
     return true;
   };
+
+  // ── one given connection: its two ends are points, reached by a stub like a pad ──
+  if (opts.connect) {
+    const c = opts.connect;
+    const width = rules.nets[c.net].width;
+    const job: Job = { net: c.net, a: -1, b: -1, len: 0, state: FAILED, reason: 'no-path', tracks: [], vias: [], shapes: [], viaNodes: [], path: [], flood: 0 };
+    const [starts, ends] = [c.a, c.b].map((e) => {
+      const out = new Map<number, number>();
+      const r = REACH + g;
+      const near = fixedShapes.filter((sh) => e.x >= sh.box[0] - r && e.x <= sh.box[2] + r && e.y >= sh.box[1] - r && e.y <= sh.box[3] + r);
+      stubStates(out, -1, e, e.layers.filter((l) => l === 0 || l === 1), near, c.net, width / 2, false);
+      return out;
+    });
+    const hit = starts.size && ends.size ? astar(job, c.b, starts, ends, false) : -1;
+    if (hit >= 0) {
+      let run: Pt[] = [{ x: c.a.x, y: c.a.y }];
+      let runLayer = -1;
+      for (const s of pathTo(hit)) {
+        const layer = s >= N ? 1 : 0;
+        if (runLayer >= 0 && layer !== runLayer) {
+          addTrack(job, runLayer, width, run);
+          addVia(job, s % N);
+          run = [];
+        }
+        runLayer = layer;
+        run.push(pt(s));
+      }
+      run.push({ x: c.b.x, y: c.b.y });
+      addTrack(job, runLayer, width, run);
+    }
+    return {
+      tracks: [...fixedTracks, ...job.tracks], vias: [...fixedVias, ...job.vias], unrouted: [],
+      connections: 1, routed: hit >= 0 ? 1 : 0, grid: g, expansions, rules,
+    };
+  }
 
   for (const job of jobs) routeJob(job);
 
