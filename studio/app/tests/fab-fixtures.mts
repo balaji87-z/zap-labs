@@ -305,3 +305,19 @@ export const P20_FIXTURES: Record<string, () => Design> = {
   blinkPour: poured(blink), mixedPour: poured(mixed), soicTimerPour: poured(soicTimer),
   dipTimerPour: poured(dipTimer), unoShieldPour: poured(unoShield), carrierPour: poured(carrier),
 };
+
+/**
+ * mixed with every part's place stored and ten of them turned, at all three
+ * quarter turns: what a rotation means in a file is only tested by a board
+ * that has some.
+ */
+export const turned = (): Design => ({
+  ...mixed(),
+  pcb: {
+    v1: { x: 3, y: 1.5 }, u1: { x: 22.5, y: 1.5, rot: 180 }, r1: { x: 41, y: 1.5, rot: 90 }, r2: { x: 51.5, y: 1.5 }, c1: { x: 62.5, y: 1.5 },
+    c2: { x: 2.5, y: 13, rot: 180 }, l1: { x: 14.5, y: 13, rot: 270 }, r3: { x: 30, y: 13 }, d1: { x: 47, y: 13, rot: 90 }, d2: { x: 64.5, y: 13, rot: 180 },
+    c3: { x: 3, y: 26, rot: 270 }, s1: { x: 18, y: 26, rot: 90 }, p1: { x: 35.5, y: 26, rot: 270 }, t1: { x: 54, y: 26, rot: 90 },
+  },
+} as Design);
+
+export const P22_FIXTURES: Record<string, () => Design> = { turned };
