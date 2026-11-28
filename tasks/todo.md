@@ -151,7 +151,7 @@ Propose → verify → apply → fix → verify. The agent is still the scripted
 
 ## P13: Physical telemetry bridge (live hardware) — software DONE 2026-11-27, hardware not yet tried
 
-**Status:** started on the user's call (2026-11-27), software parts only, against a mock probe. PASSED `scripts/studio-p13-probe-bridge-verify.js` (67/67) and `scripts/studio-p13-characterise-verify.js` (55/55) in a real browser, offline; npm test 524 (520 pass, 4 skipped — the vendored avr-gcc is absent here). With an AVR toolchain present the 4 run and pass: the sketch compiles (avr-gcc 9.5, 4,112 B flash, no warnings) and, on a simulated ATmega328P, streams what is on its pins.
+**Status:** started on the user's call (2026-11-27), software parts only, against a mock probe. PASSED `scripts/studio-p13-probe-bridge-verify.js` (67/67) and `scripts/studio-p13-characterise-verify.js` (94/94) in a real browser, offline; npm test 590 (586 pass, 4 skipped — the vendored avr-gcc is absent here). With an AVR toolchain present the 4 run and pass: the sketch compiles (avr-gcc 9.5, 4,112 B flash, no warnings) and, on a simulated ATmega328P, streams what is on its pins.
 
 **No physical board has been connected.** Everything below is verified against the simulated chip, a stand-in serial port and a pseudo-terminal.
 
@@ -162,6 +162,9 @@ Propose → verify → apply → fix → verify. The agent is still the scripted
 - [x] Task P13-5: Compare mode — `compareProbe()` in `canvas/probe.ts`: each lead's reading beside the solver's voltage for its net while the simulation runs; a divergence says what the reading suggests; a net the design drives outside 0–5 V is refused before anything is connected.
 - [x] Task P13-6: Mock-probe harness — `scripts/studio-p13-probe-bridge-verify.js` (simulated probe, a stand-in `navigator.serial` playing the firmware's byte stream, the real relay, the unsafe-net warning) plus `tests/probe.test.mts`, `probelink.test.mts`, `probe-firmware.test.mts` and `studio/probe/relay.test.js`.
 - [x] Task P13-7: Recording → component-characterization dataset — `canvas/characterise.ts` and the **Measure parts** section of the Probe tab. A recording yields an LED's or diode's V-I points and forward voltage (through its series resistor), a resistor pair's ratio against tolerance, and a capacitor's value from the time constant of its RC edges; each result states its uncertainty and what it assumes, and a part that cannot be read says which net needs an analog lead. **Use … in the simulation** stores the measurement in the part's `simModel` (`measured 3.01V`), which all three solvers now honour and name in their warnings; `value` and the BOM are untouched. **Download dataset** writes `zaplabs-characterisation/1` JSON. Tests: `tests/characterise.test.mts` (the "board" is the solver run on an as-built design; measuring it recovers the as-built parts) and the harness above.
+- [x] Task P13-8: More readings — a potentiometer's wiper position (it can set the simulation's wiper to match) and an inductor's winding resistance, in `canvas/characterise.ts`. Inductance and ESR are not measured: both need edges far faster than 100 frames/s, so they wait for a fast-capture mode in the firmware.
+- [x] Task P13-9: Part library — `canvas/partlib.ts` and the **Part library** section of the Probe tab and of Settings. **Save to part library** keeps a measurement in this browser (`zs-part-library`), keyed by the part's kind and value; on another board the same part is offered its measured model, and the library exports and imports as JSON. It is browser-local: nothing is stored on the server and the scripted agent does not read it.
+- [x] Task P13-10: Bench kit for the first real board — `studio/probe/selftest.js` (`node studio/probe/selftest.js <port>`: reads the stream with no browser and says whether the header, the checksums, the frame rate and the reference voltage are what the firmware promises) and `studio/probe/BENCH.md` (the procedure: what to wire, what to compare against a multimeter, what to write down). Tested against a pseudo-terminal only.
 
 **The protocol (ZP1):** one ASCII line per message, NMEA-style checksum — `$ZPH,1,<firmware>,<vref mV>,<frames/s>,<adc bits>*CS` and `$ZPF,<seq>,<ms>,<a0>…<a5>,<digital mask hex>*CS`. Text rather than binary so any serial monitor reads it and a damaged byte costs one line.
 
@@ -171,4 +174,26 @@ Propose → verify → apply → fix → verify. The agent is still the scripted
 - The studio host's CSP allows `ws://127.0.0.1:8787` from Express (`server/index.js`). `deploy/Caddyfile` sets its own CSP and was left alone: a proxy in front of the studio host must allow the same source or the relay is blocked there.
 - A reading is a half-second average at 100 frames/s: it is a multimeter, not an oscilloscope.
 - Measure parts has only ever read boards the solver made up. Open on real hardware: how good the forward-voltage figure is with an uncalibrated reference, and whether real edges are clean enough for the time-constant fit.
-- Measure parts does not cover inductors, ESR, a potentiometer's position, or a part on a node shared with a third conducting part. Each recording is its own dataset file: nothing yet accumulates recordings into a library of part models, and the scripted agent does not read them.
+- Measure parts does not cover inductance, ESR, or a part on a node shared with a third conducting part. The part library lives in one browser and the scripted agent does not read it.
+- `studio/probe/BENCH.md` has not been followed by anyone: no probe board was available when it was written.
+
+## P18: Fabrication export — DONE 2026-11-27, no board fabricated yet
+
+**Status:** PASSED `scripts/studio-p18-fab-export-verify.js` (56/56, real browser, offline) and `scripts/studio-p18-fab-verify.mjs` (123/123 by independent readers, 6/6 on the Studio side). Tests: `tests/pcb.test.mts`, `pcbroute.test.mts`, `fabfiles.test.mts`, `exporters.test.mts`. How it works, what was checked and by what, and every limit: `studio/FABRICATION.md`.
+
+**No board has been made from these files and no fabricator's checker has read them.**
+
+- [x] One board model — `canvas/pcb.ts` with real land patterns in `canvas/footprints.ts` (0402–1206 chip resistors, capacitors, inductors, LEDs and diodes; axial and radial through-hole parts; 3 and 5 mm LEDs; a tactile switch; two potentiometers; a supply header). The PCB tab, the 3D tab and every export read this one model.
+- [x] Two-layer autorouter — `canvas/pcbroute.ts`, deterministic, run in the layout worker (`canvas/fabwork.ts`), and a separate copper check — `canvas/pcbcheck.ts` — that measures the routed shapes with no knowledge of the router's grid: clearance between nets, distance to the edge and the mounting holes, drill-to-drill, and that every routed connection really joins its pads.
+- [x] The PCB tab draws the routed copper on both layers; a connection the router could not make stays dashed and is counted. Parts drag and turn (double-click).
+- [x] Export → Fabrication: Gerber RS-274X + Excellon drill in a zip, pick and place CSV, STL, STEP. The Gerbers are refused, with the reason, while a connection is unrouted or the copper check fails; the other files still download.
+- [x] Read back by tools that are not the Studio: `unzip`, gerbonara, pygerber, shapely (the netlist extracted from the copper alone matches the design: no shorts, no opens), trimesh, numpy-stl, OpenCASCADE.
+- [ ] IPC-2581 — listed and disabled. Nothing was built: it ships only once a file validates against the consortium's schema.
+
+**Open before it is a product:**
+- Order a board. Run a fabricator's own checker on a package first.
+- A module, a sensor, an IC or an unknown package gets a generic 1×N pin header, named in the checklist: the real part will not drop into it. The land-pattern list needs to grow: DIP, SOIC, SOT-23 and TO-220 first.
+- No rip-up and retry, no copper pours, no manual track editing, two layers only. In a 3,000-board random run about 6% of connections were left unrouted; they are reported and block the Gerbers.
+- Above roughly 75,000 mm² the routing grid coarsens to 0.5 mm and small chip pads may be unreachable.
+- The outline is a rectangle with four mounting holes; every part is on the top side.
+- `scripts/studio-p7-verify.js`, `-p8f-perf-` and `-p9a-history-export-` were updated for the routed view but not run: they need the live studio server.
