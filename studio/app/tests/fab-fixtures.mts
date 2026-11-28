@@ -406,7 +406,7 @@ export const fenced = (): Design => {
 };
 
 /** A board whose parts were placed again after its copper was stored: the copper is as it was drawn. */
-export const replaced = (make: () => Design, pcb: Record<string, { x: number; y: number; rot?: number }>) => (): Design => {
+export const replaced = (make: () => Design, pcb: Record<string, { x: number; y: number; rot?: number; side?: 'bottom' }>) => (): Design => {
   const d = make() as Design & { pcb?: Record<string, object> };
   return { ...d, pcb: { ...d.pcb, ...pcb } } as Design;
 };
@@ -555,3 +555,78 @@ export const rp2040Thin = (): Design => ({
 } as Design);
 
 export const P23_FIXTURES: Record<string, () => Design> = { megaQfp, megaQfn, stm32Lqfp, breakouts, rp2040, rp2040Thin };
+
+// ── P25: parts on the bottom side ────────────────────────────────────────────
+// Kept out of the sets above: their numbers are pinned elsewhere, and every
+// board there has all its parts on the top.
+
+/**
+ * soicTimer with surface-mount parts below: the SOIC-8 (pin 1 marks its
+ * handedness), a capacitor and the LED (polarised) on the bottom, each at
+ * another turn. C2 sits on the bottom exactly under R2 on the top: two
+ * surface-mount parts on opposite sides share board.
+ */
+export const smdBelow = (): Design => ({
+  ...soicTimer(),
+  pcb: {
+    v1: { x: 2.79, y: 3.7 }, u1: { x: 17.28, y: 3.7, rot: 90, side: 'bottom' }, r1: { x: 30.455, y: 3.7 }, r2: { x: 41.405, y: 3.7, rot: 270 },
+    c1: { x: 1.7, y: 14.4 }, c2: { x: 23.825, y: 14.4, side: 'bottom' }, r3: { x: 23.825, y: 14.4 }, d1: { x: 34.975, y: 14.4, rot: 180, side: 'bottom' },
+  },
+} as Design);
+
+/**
+ * dipTimer with through-hole parts below: the DIP-8, an axial resistor and
+ * the TO-220 (turned) on the bottom, with the SOT-23, whose three pads tell
+ * left from right, beside them on the bottom at a quarter turn.
+ */
+export const thtBelow = (): Design => ({
+  ...dipTimer(),
+  pcb: {
+    v1: { x: 2.79, y: 5.33 }, u1: { x: 18.44, y: 5.33, side: 'bottom' }, r1: { x: 37.43, y: 5.33, side: 'bottom' }, r2: { x: 57.69, y: 5.33 },
+    c1: { x: 2.75, y: 20.41 }, q1: { x: 15.425, y: 20.41, rot: 90, side: 'bottom' }, q2: { x: 30.6, y: 20.41, rot: 270, side: 'bottom' }, q3: { x: 47.39, y: 20.41 },
+    r3: { x: 1.475, y: 30.885 },
+  },
+} as Design);
+
+/**
+ * mixed on both sides with the ground pour on: six parts below, chip parts
+ * and through-hole ones, turned three ways. C1 is on the bottom under the
+ * body of the axial resistor R2 on the top, between its leads. C1 and C2 put
+ * surface-mount ground pads in the pour.
+ */
+export const twoSidedPour = (): Design => ({
+  ...mixed(),
+  pcb: {
+    v1: { x: 2.79, y: 1.52 }, u1: { x: 22.72, y: 1.52 }, r1: { x: 40.89, y: 1.52, side: 'bottom' }, r2: { x: 51.395, y: 1.52 },
+    c1: { x: 30.23, y: 12.79, side: 'bottom' }, c2: { x: 2.3, y: 12.79, rot: 90, side: 'bottom' }, l1: { x: 14.35, y: 12.79, rot: 180, side: 'bottom' },
+    r3: { x: 30.23, y: 12.79 }, d1: { x: 47.11, y: 12.79, side: 'bottom' }, d2: { x: 64.29, y: 12.79 },
+    c3: { x: 2.75, y: 26.04 }, s1: { x: 18, y: 26.04, rot: 90, side: 'bottom' }, p1: { x: 35.5, y: 26.04 }, t1: { x: 53.83, y: 26.04 },
+  },
+  fab: { pour: true },
+} as Design);
+
+/**
+ * blink with R1 on the bottom and both of its nets drawn by hand: D13 on the
+ * bottom layer all the way to the header, LEDA off R1 on the bottom, through
+ * a via, and on the top layer to the LED.
+ */
+export const byHandBelow = (): Design => ({
+  ...blink(),
+  pcb: { u1: { x: 4.06, y: 1.52 }, r1: { x: 17.595, y: 1.52, side: 'bottom' }, d1: { x: 28.745, y: 1.52 } },
+  fab: {
+    tracks: [
+      { id: 't1', net: 'sig', layer: 1, width: 0.25, route: 'r1', pts: [{ x: 18.42, y: 1.52 }, { x: 18.5, y: 3 }, { x: 8, y: 3 }, { x: 6.6, y: 1.52 }], ends: [{ part: 'r1', pad: '1', side: 'bottom' }, { part: 'u1', pad: '3' }] },
+      { id: 't2', net: 'led', layer: 1, width: 0.25, route: 'r2', pts: [{ x: 16.77, y: 1.52 }, { x: 16.75, y: -0.5 }, { x: 22, y: -0.5 }], ends: [{ part: 'r1', pad: '2', side: 'bottom' }, null] },
+      { id: 't3', net: 'led', layer: 0, width: 0.25, route: 'r2', pts: [{ x: 22, y: -0.5 }, { x: 29.75, y: -0.5 }, { x: 29.6825, y: 1.52 }], ends: [null, { part: 'd1', pad: '2' }] },
+    ],
+    vias: [{ id: 'v1', net: 'led', x: 22, y: -0.5, d: 0.8, drill: 0.4, route: 'r2' }],
+  },
+} as Design);
+
+export const P25_FIXTURES: Record<string, () => Design> = {
+  smdBelow, thtBelow, twoSidedPour, byHandBelow,
+  // R1 turned over after D13 was drawn to its pad on the top layer: the connection is laid again from the bottom layer.
+  flippedAfter: replaced(byHandPlaced, { r1: { x: 17.595, y: 1.52, side: 'bottom' } }),
+  // The header turned over: the loop between two of its own pins goes with it, mirrored, on the bottom layer.
+  carriedOver: replaced(looped, { j1: { x: 10, y: 10, side: 'bottom' } }),
+};

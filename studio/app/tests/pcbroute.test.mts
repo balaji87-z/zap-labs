@@ -777,6 +777,54 @@ test('random boards: whatever the router draws, the check finds no fault in it',
   assert.ok(connections > 300 && routed / connections > 0.9, `${routed} of ${connections} routed`);
 });
 
+/** The same board with a share of its parts turned over to the bottom, chosen by the seed. */
+function twoSided(d: Design, seed: number, share: number): Design {
+  let s = (seed * 2654435761) >>> 0;
+  const r = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  const pcb: Record<string, object> = { ...((d as { pcb?: Record<string, object> }).pcb || {}) };
+  for (const c of d.components || []) if (r() < share) pcb[c.id] = { ...(pcb[c.id] || {}), side: 'bottom' };
+  return { ...d, pcb } as Design;
+}
+
+// The share of parts on the bottom is ROUTE_FLIP (default 0.35):
+//   ROUTE_BOARDS=3000 ROUTE_FLIP=0.5 node --test studio/app/tests/pcbroute.test.mts
+test('random boards with parts on both sides: whatever the router draws, the check finds no fault in it', (t) => {
+  const boards = Number(process.env.ROUTE_BOARDS) || 40;
+  const share = Number(process.env.ROUTE_FLIP) || 0.35;
+  let connections = 0;
+  let routed = 0;
+  let parts = 0;
+  let below = 0;
+  let smdBelow = 0;
+  let ms = 0;
+  let slowest = 0;
+  const reasons: Record<string, number> = {};
+  for (let seed = 1; seed <= boards; seed++) {
+    const d = twoSided(randomBoard(seed), seed, share);
+    const t0 = performance.now();
+    const f = fab(d);
+    const took = performance.now() - t0;
+    ms += took;
+    slowest = Math.max(slowest, took);
+    connections += f.routing.connections;
+    routed += f.routing.routed;
+    parts += f.board.parts.length;
+    below += f.board.parts.filter((p) => p.side === 'bottom').length;
+    smdBelow += f.board.pads.filter((p) => p.side === 'bottom' && !p.drill).length;
+    for (const u of f.routing.unrouted) reasons[u.reason] = (reasons[u.reason] || 0) + 1;
+    assert.equal(f.routing.routed + f.routing.unrouted.length, f.routing.connections, `board ${seed}`);
+    assert.deepEqual(routerFaults(f), [], `board ${seed}`);
+    if (seed % 2) assert.equal(f.check.ok, true, `board ${seed}: an auto-placed board has no fault at all`);
+    // A track ends on a surface-mount pad only on the layer of the side its part is on.
+    for (const tr of f.routing.tracks) for (const q of [tr.pts[0], tr.pts[tr.pts.length - 1]]) {
+      const pad = f.board.pads.find((p) => p.net === tr.net && Math.abs(p.x - q.x) < 1e-6 && Math.abs(p.y - q.y) < 1e-6 && !p.drill && !f.board.pads.some((o) => o !== p && o.net === p.net && Math.abs(o.x - p.x) < 1e-6 && Math.abs(o.y - p.y) < 1e-6));
+      if (pad) assert.equal(tr.layer, pad.side === 'bottom' ? 1 : 0, `board ${seed}`);
+    }
+  }
+  t.diagnostic(`${boards} boards, ${below} of ${parts} parts on the bottom (${smdBelow} surface-mount pads there), ${connections} connections: ${connections - routed} unrouted (${(100 * (connections - routed) / connections).toFixed(3)} %); left as ${JSON.stringify(reasons)}; ${(ms / boards).toFixed(1)} ms a board, slowest ${slowest.toFixed(0)} ms`);
+  assert.ok(below > 0 && smdBelow > 0 && connections > 300 && routed / connections > 0.9, `${routed} of ${connections} routed`);
+});
+
 test('packed boards that one pass cannot finish: rip-up finishes them, and the check finds no fault in it', () => {
   // Seeds whose boards, packed 0.51 mm apart, leave a connection with no path after one pass.
   for (const seed of [53, 921, 2981, 3449, 4291, 4629, 5107, 5515]) {
