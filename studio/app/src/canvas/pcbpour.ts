@@ -154,8 +154,7 @@ export function pourOf(board: Board, routing: Routing): PourResult {
   // Thermal reliefs: around a ground pad only the rows and columns of cells
   // through its centre stay, as wide as a spoke.
   const spokeCells = Math.max(Math.round(THERMAL_SPOKE / p), k);
-  let relieved = 0;
-  let relievedSmd = 0;
+  const relievedPads: BoardPad[] = [];
   for (const s of ground) {
     if (!s.pad) continue;
     const ci = Math.round((s.pad.x - o.minX) / p);
@@ -166,8 +165,7 @@ export function pourOf(board: Board, routing: Routing): PourResult {
       const spoke = (i >= ci - first && i < ci - first + spokeCells) || (j >= cj - first && j < cj - first + spokeCells);
       if (!spoke && fill[j * nx + i] && s.gap(c) < THERMAL_GAP) { fill[j * nx + i] = 0; cut += 1; }
     });
-    if (cut) relieved += 1;
-    if (cut && !(s.pad.drill > 0)) relievedSmd += 1;
+    if (cut) relievedPads.push(s.pad);
   }
 
   // ── nothing narrower than the minimum width ───────────────────────────────────
@@ -242,6 +240,15 @@ export function pourOf(board: Board, routing: Routing): PourResult {
     rects.push({ x0: r[0], y0: r[1], x1: r[2], y1: r[3] });
     area += (r[2] - r[0]) * (r[3] - r[1]);
   });
+  // A pad is on spokes when the pour was held back round it and what is left
+  // still reaches it. Between the pads of a fine-pitch package no spoke fits:
+  // such a ground pad is left to its track.
+  const onSpokes = relievedPads.filter((pad) => {
+    const gap = padGap(pad);
+    return rects.some((r) => gap([r.x0 + inset, r.y0 + inset, r.x1 - inset, r.y1 - inset]) <= 0);
+  });
+  const relieved = onSpokes.length;
+  const relievedSmd = onSpokes.filter((pad) => !(pad.drill > 0)).length;
   if (!rects.length) {
     return { pour: null, note: `${board.nets[net].name} has no pad, via or track on the bottom layer for a pour to join: nothing was poured` };
   }

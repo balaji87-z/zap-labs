@@ -85,7 +85,7 @@ export interface Pour {
   minWidth: number;         // no strip of it is narrower
   area: number;             // mm²
   islands: number;          // areas that reached no copper of the net and were removed
-  relieved: number;         // pads of the net joined by thermal spokes
+  relieved: number;         // pads of the net the pour reaches by thermal spokes
   relievedSmd: number;      // how many of those are surface-mount pads (of parts on the pour's side)
   thermalGap: number;
   spoke: number;
