@@ -3,6 +3,9 @@
 // ZapLabs probe relay — for browsers that cannot open a serial port themselves
 // (Safari, Firefox). It reads the probe's USB serial port and re-sends every
 // byte to the Studio's Probe panel over a WebSocket on this machine only.
+// In the other direction it passes on exactly one kind of thing: a probe
+// command (a hello request, or a checksummed $ZPC line asking for a fast
+// capture). Anything else a page sends is dropped, never written to the port.
 //
 //   node studio/probe/relay.js                    use the one USB serial port found
 //   node studio/probe/relay.js --port /dev/cu.usbmodem1101
@@ -22,6 +25,21 @@ const BAUD = 115200;
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_CLIENT_BUFFER = 1 << 20;   // a page that stops reading is dropped, not buffered forever
 const MAX_INCOMING = 4096;
+const MAX_COMMAND = 48;              // the firmware's command buffer (zap_frame.h)
+
+/**
+ * A line a page sent, as the probe command it is, or null when it is not one.
+ * The port is a device's input: only "?" and a $ZPC line whose checksum holds
+ * go through, with their line ending normalised.
+ */
+function probeCommand(line) {
+  const text = String(line).replace(/[\r\n]+$/, '');
+  if (text === '?') return '?\n';
+  if (text.length > MAX_COMMAND || !/^\$ZPC,[0-9A-Z,]+\*[0-9A-F]{2}$/.test(text)) return null;
+  let x = 0;
+  for (let i = 1; i < text.length - 3; i++) x ^= text.charCodeAt(i);
+  return x.toString(16).toUpperCase().padStart(2, '0') === text.slice(-2) ? `${text}\n` : null;
+}
 
 function parseArgs(argv) {
   const o = { port: null, stdin: false, list: false, listen: 8787, origins: [], help: false };
@@ -99,11 +117,24 @@ function readFrames(buf, onFrame) {
  * The relay: a WebSocket server on 127.0.0.1 that sends each chunk passed to
  * `write` to every connected page. A page that connects mid-stream is first
  * sent the probe's last hello, so it knows the reference voltage at once.
+ * `toProbe` is given each probe command a page sends; without it the relay
+ * only listens.
  */
-function createRelay({ listen = 8787, origins = [], log = () => {} } = {}) {
+function createRelay({ listen = 8787, origins = [], log = () => {}, toProbe = null } = {}) {
   const clients = new Set();
   let lastHello = null;
   let tail = '';
+  let saidListenOnly = false;
+
+  const fromPage = (payload) => {
+    for (const line of payload.toString('latin1').split('\n')) {
+      if (!line.trim()) continue;
+      const command = probeCommand(line);
+      if (!command) { log('dropped a message from a page that is not a probe command'); continue; }
+      if (toProbe) toProbe(command);
+      else if (!saidListenOnly) { saidListenOnly = true; log('a page sent the probe a command, but this relay only listens (it is not reading a serial port)'); }
+    }
+  };
 
   const server = http.createServer((req, res) => {
     res.writeHead(426, { 'Content-Type': 'text/plain; charset=utf-8', Upgrade: 'websocket' });
@@ -131,6 +162,7 @@ function createRelay({ listen = 8787, origins = [], log = () => {} } = {}) {
       pending = readFrames(Buffer.concat([pending, d]), (opcode, payload) => {
         if (opcode === 0x8) { socket.write(frame(0x8, Buffer.alloc(0))); drop(); }
         else if (opcode === 0x9) socket.write(frame(0xA, payload));
+        else if (opcode === 0x1 || opcode === 0x2) fromPage(payload);
       });
     });
     socket.on('close', drop);
@@ -170,7 +202,7 @@ function createRelay({ listen = 8787, origins = [], log = () => {} } = {}) {
   };
 }
 
-/** Opens a serial port raw at 115200 baud; returns its byte stream. */
+/** Opens a serial port raw at 115200 baud; returns its byte stream, with `send(text)` to write to the same port. */
 function openSerial(path) {
   // macOS: the tty.* node waits for a carrier signal that never comes; cu.* does not
   const dev = path.replace(/^\/dev\/tty\.(usb|wch|SLAB)/, '/dev/cu.$1');
@@ -187,7 +219,9 @@ function openSerial(path) {
     fs.closeSync(fd);
     throw new Error(`could not configure ${dev}: ${stty.error ? stty.error.message : stty.stderr.trim()}`);
   }
-  return fs.createReadStream(null, { fd, highWaterMark: 1024 });
+  const stream = fs.createReadStream(null, { fd, highWaterMark: 1024 });
+  stream.send = (text) => { fs.write(fd, Buffer.from(String(text), 'latin1'), () => {}); };
+  return stream;
 }
 
 async function main() {
@@ -219,7 +253,7 @@ async function main() {
     name = port;
   }
 
-  const relay = createRelay({ listen: o.listen, origins: o.origins, log });
+  const relay = createRelay({ listen: o.listen, origins: o.origins, log, toProbe: source.send ? (command) => source.send(command) : null });
   const listening = await relay.start().catch((e) => {
     throw new Error(e.code === 'EADDRINUSE' ? `port ${o.listen} is already in use. Is another relay running?` : e.message);
   });
@@ -236,4 +270,4 @@ if (require.main === module) {
   main().catch((e) => { process.stderr.write(`relay: ${e.message}\n`); process.exit(1); });
 }
 
-module.exports = { createRelay, originAllowed, parseArgs, candidatePorts, openSerial };
+module.exports = { createRelay, originAllowed, parseArgs, candidatePorts, openSerial, probeCommand };

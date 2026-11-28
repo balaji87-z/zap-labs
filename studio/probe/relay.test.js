@@ -1,14 +1,15 @@
 'use strict';
 // The probe relay (studio/probe/relay.js): bytes in, WebSocket text frames out,
-// to pages from the Studio or this machine only — and the real serial path,
-// exercised against a pseudo-terminal standing in for the USB port.
+// to pages from the Studio or this machine only; probe commands, and nothing
+// else, from a page to the port — and the real serial path, exercised both
+// ways against a pseudo-terminal standing in for the USB port.
 // Run: node --test studio/probe/relay.test.js
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('http');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { createRelay, originAllowed, parseArgs } = require('./relay');
+const { createRelay, originAllowed, parseArgs, probeCommand } = require('./relay');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const probeModule = () => import('../app/src/canvas/probe.ts');
@@ -112,12 +113,75 @@ test('a web page from another site is refused; bytes that are not text still mak
   await until(() => relay.clients.size === 0, 'the closed page to be forgotten');
 });
 
+// ── from a page to the probe ─────────────────────────────────────────────────
+
+test('probeCommand: a hello request or a checksummed command; nothing else is one', async () => {
+  const { encodeAsk, encodeBurstRequest } = await probeModule();
+  const request = encodeBurstRequest({ id: 65535, channel: 5, samples: 512, pin: 13, idle: 1, first: 1, restMs: 5000, leadUs: 400000, flipAt: 512 });
+  assert.equal(probeCommand('?'), '?\n');
+  assert.equal(probeCommand('?\r\n'), '?\n');
+  assert.equal(probeCommand(encodeAsk()), '$ZPC,H*2D\n', 'the line ending is the one the firmware reads');
+  assert.equal(probeCommand(request), `${request.trim()}\n`, 'the longest request the Studio can make');
+  for (const bad of [
+    request.replace(',512,', ',511,'),              // the checksum no longer holds
+    request.trim().slice(0, -1),                    // cut
+    '$ZPF,1,10,0,0,0,0,0,0,0*00',                   // the probe's own line, not a command
+    '$ZPC,B,1;reboot*00', '$ZPC,h*6D', 'AT+RST', '??', '', ' ', `$ZPC,${'1,'.repeat(40)}*00`,
+  ]) assert.equal(probeCommand(bad), null, JSON.stringify(bad));
+});
+
+test('a page\u2019s commands reach the probe; anything else it sends is dropped', async (t) => {
+  const { encodeAsk, encodeBurstRequest } = await probeModule();
+  const logs = [];
+  const sent = [];
+  const relay = createRelay({ listen: 0, log: (m) => logs.push(m), toProbe: (c) => sent.push(c) });
+  const port = await relay.start();
+  t.after(() => relay.stop());
+  const c = client(port);
+  await c.opened;
+  const request = encodeBurstRequest({ id: 7, channel: 2, samples: 100, pin: 8, idle: 0, first: 1, restMs: 20, leadUs: 0, flipAt: 30 });
+  c.ws.send(encodeAsk());
+  c.ws.send('rm -rf /\n');
+  c.ws.send(request.replace(',100,', ',101,'));
+  c.ws.send(`?\n${request}`);                       // two commands in one message
+  c.ws.send(new TextEncoder().encode(encodeAsk()));  // and one sent as bytes
+  await until(() => sent.length === 4, `the four commands (${JSON.stringify(sent)})`);
+  assert.deepEqual(sent, ['$ZPC,H*2D\n', '?\n', `${request.trim()}\n`, '$ZPC,H*2D\n']);
+  assert.equal(logs.filter((m) => /dropped a message from a page that is not a probe command/.test(m)).length, 2);
+  c.ws.close();
+
+  // a relay that is replaying a file has no port to write to, and says so once
+  const quiet = [];
+  const replay = createRelay({ listen: 0, log: (m) => quiet.push(m) });
+  const p2 = await replay.start();
+  t.after(() => replay.stop());
+  const d = client(p2);
+  await d.opened;
+  d.ws.send(encodeAsk());
+  d.ws.send(encodeAsk());
+  await until(() => quiet.some((m) => /only listens/.test(m)), 'the relay to say it only listens');
+  await sleep(50);
+  assert.equal(quiet.filter((m) => /only listens/.test(m)).length, 1);
+  d.ws.close();
+});
+
 // ── the serial path, against a pseudo-terminal ──────────────────────────────
 
+// Lines on standard input go to the device; what the device is sent comes back on standard output, in hex.
 const PTY = `
-import os, pty, sys
+import os, pty, sys, threading
 master, slave = pty.openpty()
 print(os.ttyname(slave), flush=True)
+def up():
+    while True:
+        try:
+            data = os.read(master, 1024)
+        except OSError:
+            return
+        if not data:
+            return
+        print('got ' + data.hex(), flush=True)
+threading.Thread(target=up, daemon=True).start()
 for line in sys.stdin.buffer:
     os.write(master, line)
 `;
@@ -127,8 +191,13 @@ test('the relay reads a serial device and the Studio decoder reads the relay', {
   const { encodeFrame, encodeHello, ProbeDecoder } = await probeModule();
   const pty = spawn('python3', ['-u', '-c', PTY], { stdio: ['pipe', 'pipe', 'inherit'] });
   t.after(() => pty.kill());
-  const device = await new Promise((resolve) => pty.stdout.once('data', (d) => resolve(String(d).trim())));
+  let fromPty = '';
+  pty.stdout.on('data', (d) => { fromPty += d; });
+  await until(() => fromPty.includes('\n'), 'the pseudo-terminal\u2019s name');
+  const device = fromPty.split('\n')[0].trim();
   assert.match(device, /^\/dev\//);
+  // what the device was sent so far, as text
+  const written = () => Buffer.from(fromPty.split('\n').filter((l) => l.startsWith('got ')).map((l) => l.slice(4).trim()).join(''), 'hex').toString('latin1');
 
   const relay = spawn(process.execPath, [path.join(__dirname, 'relay.js'), '--port', device, '--listen', '0'], { stdio: ['ignore', 'ignore', 'pipe'] });
   t.after(() => relay.kill());
@@ -153,6 +222,26 @@ test('the relay reads a serial device and the Studio decoder reads the relay', {
   assert.deepEqual(events[0], { kind: 'hello', hello });
   assert.deepEqual(events.filter((e) => e.kind === 'frame').map((e) => e.frame), frames, 'byte-exact: the port is raw, no line-ending translation');
   assert.equal(decoder.bad + decoder.dropped, 0);
+  assert.equal(written(), '', 'the relay writes nothing to the port on its own');
+
+  // the other way: a capture request from the page is written to the device, and the answer comes back
+  const { encodeAsk, encodeBurstRequest, encodeBurst, parseCommand, BurstAssembler } = await probeModule();
+  const request = { id: 3, channel: 1, samples: 40, pin: 0, idle: 0, first: 0, restMs: 0, leadUs: 0, flipAt: 0 };
+  c.ws.send(encodeAsk());
+  c.ws.send('not a command\n');
+  c.ws.send(encodeBurstRequest(request));
+  await until(() => written().split('\n').length === 3, `two lines on the device (${JSON.stringify(written())})`);
+  assert.equal(written(), `$ZPC,H*2D\n${encodeBurstRequest(request).trim()}\n`, 'byte-exact, and only the commands');
+  assert.deepEqual(parseCommand(written().split('\n')[1]), { kind: 'burst', request });
+  const burst = { id: 3, status: 0, channel: 1, samples: 40, pin: 0, idle: 0, first: 0, flipAt: 0, elapsedUs: 560, bits: 10, data: Array.from({ length: 40 }, (_, i) => 500 + i) };
+  pty.stdin.write(encodeBurst(burst));
+  const assembler = new BurstAssembler();
+  const got = [];
+  await until(() => {
+    while (fed < c.got.length) for (const ev of decoder.push(c.got[fed++])) { const r = assembler.push(ev); if (r) got.push(r); }
+    return got.length === 1;
+  }, 'the capture through the relay');
+  assert.deepEqual(got, [{ burst }]);
   c.ws.close();
 });
 
