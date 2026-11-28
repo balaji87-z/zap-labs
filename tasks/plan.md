@@ -70,7 +70,7 @@ Build a professional-grade Hardware Lab module native to ZAP-LABS. Three deliver
 
 ## Deferred — P13: Physical Telemetry Bridge (live hardware)
 
-> Update 2026-11-27: the software parts below are built and tested against a mock probe (firmware, transports, receiver panel, compare mode, harness, and recordings turned into measured part models). No physical board has been connected yet. Status and what is still open: `tasks/todo.md`, P13; usage: `studio/probe/README.md`. Since then: a potentiometer's position and an inductor's winding resistance, a browser-local part library, and a bench kit for the first real board (`studio/probe/BENCH.md`).
+> Update 2026-11-27: the software parts below are built and tested against a mock probe (firmware, transports, receiver panel, compare mode, harness, and recordings turned into measured part models). No physical board has been connected yet. Status and what is still open: `tasks/todo.md`, P13; usage: `studio/probe/README.md`. Since then: a potentiometer's position and an inductor's winding resistance, a browser-local part library, and a bench kit for the first real board (`studio/probe/BENCH.md`). Then a fast-capture mode in the firmware, and with it ESR and inductance.
 
 Recorded 2026-10-09 from the user's "simulate it live with real-time activity" vision — the physical-board half (option b), **explicitly deferred by the user** until the studio (§4.5/§5.4/§4.3/§7 + the AI loop) is complete. Design now, build later. This is a hardware product with months of firmware + supply chain work — not a studio milestone. Do not promote it into the active sequence.
 
@@ -94,6 +94,10 @@ A probe/scope bridge: real telemetry from a physical board streaming into ZapLab
 - Does not fit the current studio's auth/project model (live hardware has no "project id") — model it as a run-scoped accessory, like the probe chip.
 - Probably needs its own harness: a mock probe (Node serial emulation) to test the receiver without hardware. Follow the `studio-p10c` pattern.
 
-## P18: Fabrication export
+## P18–P22: Fabrication export
 
-> Built 2026-11-27: one board model with real land patterns, a two-layer autorouter with a separate copper check, and Gerber + drill, pick and place, STL and STEP exports, each read back by independent tools. IPC-2581 is not offered. No board has been fabricated. Status and what is still open: `tasks/todo.md`, P18; how it works and what was checked: `studio/FABRICATION.md`.
+> Built 2026-11-27 and 28: one board model with real land patterns (passives, IC packages, three dev boards, the catalog's sensors), a two-layer autorouter with rip-up, an optional ground pour and routing by hand, a separate copper check, and Gerber + drill, pick and place, STL, STEP and IPC-2581 exports, each read back by tools that are not the Studio. No board has been fabricated. Status and what is still open: `tasks/todo.md`, P18–P22; how it works and what was checked: `studio/FABRICATION.md`.
+
+## P21: Browser harnesses
+
+> 2026-11-28: `npm run studio:e2e` runs 31 browser harnesses with no server, database or credentials, and CI runs it. Which harnesses still need a live server: `scripts/README.md`.
