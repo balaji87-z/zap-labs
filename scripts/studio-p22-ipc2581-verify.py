@@ -204,7 +204,7 @@ def check_board(d, exp):
     silk = parsed['topSilk']
     same, length, diff = same_strokes(p18.lines_of(silk), exp['silk']['strokes'])
     ok(same and len(p18.lines_of(silk)) <= exp['silk']['segments'] and p18.same_set(p18.flashes_of(silk), exp['silk']['dots']),
-       f"silkscreen: {len(p18.lines_of(silk))} strokes covering the model's {exp['silk']['segments']}, and {len(exp['silk']['dots'])} pin-1 dots")
+       f"silkscreen: {len(p18.lines_of(silk))} strokes covering what the model's {exp['silk']['segments']} cover (the two differ by {diff:.1e} mm\u00b2), and {len(exp['silk']['dots'])} pin-1 dots")
     (sx0, sy0), (sx1, sy1) = silk.bounding_box(MM)
     ok(sx0 >= 0 and sy0 >= 0 and sx1 <= w and sy1 <= h, 'silkscreen lies inside the outline')
     outline = p18.lines_of(parsed['outline'])

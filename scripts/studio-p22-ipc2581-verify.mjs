@@ -1,6 +1,6 @@
 // P22 IPC-2581 export: read back by tools that are not the Studio.
 //
-//   node scripts/studio-p22-ipc2581-verify.mjs [--keep] [--tools DIR] [--python /path/to/python] [--offline]
+//   node scripts/studio-p22-ipc2581-verify.mjs [--keep] [--verbose] [--tools DIR] [--python /path/to/python] [--offline]
 //
 // Builds the IPC-2581 file for the shared test boards
 // (studio/app/tests/fab-fixtures.mts) with the Studio's own exporter and hands
@@ -31,7 +31,8 @@
 // The Python readers are the P18 ones:
 //   uv venv --python 3.13 /tmp/fab-verify/venv
 //   uv pip install --python /tmp/fab-verify/venv/bin/python gerbonara pygerber shapely
-// When a tool is missing and cannot be fetched (--offline, no network, a
+// --verbose lists every check that noticed each deliberate fault, not only the
+// first. When a tool is missing and cannot be fetched (--offline, no network, a
 // platform pcbc is not built for) the script says what was NOT CHECKED and
 // exits 0; `npm test` never depends on it.
 import { spawnSync } from 'node:child_process';
@@ -54,6 +55,7 @@ const { expectations } = await import('./studio-fab-expected.mjs');
 const args = process.argv.slice(2);
 const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
 const keep = args.includes('--keep');
+const verbose = args.includes('--verbose');
 const offline = args.includes('--offline');
 const toolsDir = option('--tools') || process.env.IPC2581_TOOLS || '/tmp/ipc2581';
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'zaplabs-ipc2581-'));
@@ -448,6 +450,7 @@ if (can.xsd && can.gerbers) {
     const good = fails.length > 0 && m.valid === m.mutation.schema;
     if (good) caught += 1;
     ok(good, `${m.base}, ${m.mutation.what}: ${m.valid ? 'still valid against the schema; ' : ''}${fails.length ? `noticed by ${fails.length} check${fails.length === 1 ? '' : 's'}, first: ${fails[0].slice(0, 150)}` : 'NOT NOTICED'}`);
+    if (verbose) for (const f of fails.slice(1)) note(`also: ${f.slice(0, 150)}`);
   }
   ok(MUTATIONS.every((mu) => mutants.some((m) => m.mutation === mu)), `all ${MUTATIONS.length} kinds of fault were tried (${tried} broken files)`);
 }
