@@ -36,6 +36,7 @@ export interface BoardPad {
   w: number;               // extents along the board's x and y, after rotation
   h: number;
   shape: PadShape;
+  r?: number;              // corner radius of a rect pad; absent = square corners
   drill: number;           // 0 = surface-mount (top copper only)
   net: number;             // index into board.nets, -1 = not connected
 }
@@ -289,6 +290,7 @@ export function boardOf(design: Design | undefined, refs: Map<string, string>): 
         x: p.x + o.x, y: p.y + o.y,
         w: turned ? pd.h : pd.w, h: turned ? pd.w : pd.h,
         shape: pd.shape, drill: pd.drill, net,
+        ...(pd.r ? { r: pd.r } : {}),
       };
       part.pads.push(pad.index);
       pads.push(pad);

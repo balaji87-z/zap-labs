@@ -618,7 +618,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
                     <g key={pi}>
                       {pad.shape === 'circle'
                         ? <circle className={cls} data-comp={p.id} data-pad={pi} data-pin={pad.pin || pad.num} cx={pad.x} cy={pad.y} r={pad.w / 2}>{title}</circle>
-                        : <rect className={cls} data-comp={p.id} data-pad={pi} data-pin={pad.pin || pad.num} x={pad.x - pad.w / 2} y={pad.y - pad.h / 2} width={pad.w} height={pad.h}>{title}</rect>}
+                        : <rect className={cls} data-comp={p.id} data-pad={pi} data-pin={pad.pin || pad.num} x={pad.x - pad.w / 2} y={pad.y - pad.h / 2} width={pad.w} height={pad.h} rx={pad.r || undefined}>{title}</rect>}
                       {pad.drill > 0 && <circle className="pcb-drill" cx={pad.x} cy={pad.y} r={pad.drill / 2} />}
                     </g>
                   );

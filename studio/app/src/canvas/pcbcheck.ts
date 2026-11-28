@@ -1,9 +1,11 @@
 // The copper check (P18; pours P20): measures a routed board from its shapes
 // alone and says whether it is fit to fabricate. It shares nothing with the
 // router or the pour generator but the result types: no grid, no cost fields.
-// Pads are circles and rectangles, tracks are stadiums (a segment with a round
-// pen), vias are circles, a pour is a set of rectangles; every distance below
-// is exact for those shapes.
+// Pads are circles and rectangles, some with rounded corners; tracks are
+// stadiums (a segment with a round pen), vias are circles, a pour is a set of
+// rectangles; every distance below is exact for those shapes. A rounded
+// rectangle is measured as what it is: the rectangle through its corner
+// centres, grown by the corner radius.
 //
 // It proves, or names the first places where it is not true, that
 //   - copper of different nets is at least the clearance apart on each layer,
@@ -48,7 +50,7 @@ const DRILL_GAP = 0.25;      // wall to wall between two drilled holes
 
 type Shape =
   | { t: 'c'; x: number; y: number; r: number }
-  | { t: 'r'; x0: number; y0: number; x1: number; y1: number }
+  | { t: 'r'; x0: number; y0: number; x1: number; y1: number; k?: number }   // k = corner radius
   | { t: 's'; ax: number; ay: number; bx: number; by: number; r: number };
 
 interface Feature {
@@ -99,13 +101,21 @@ function segRect(s: [number, number, number, number], r: { x0: number; y0: numbe
   );
 }
 
+type RectShape = Extract<Shape, { t: 'r' }>;
+/** The rectangle through the corner centres of a rounded rectangle (the rectangle itself when it has square corners). */
+const core = (r: RectShape): RectShape => (r.k ? { t: 'r', x0: r.x0 + r.k, y0: r.y0 + r.k, x1: r.x1 - r.k, y1: r.y1 - r.k } : r);
+
 /** Copper-to-copper gap between two shapes; zero or less means they touch or overlap. */
 export function gapBetween(a: Shape, b: Shape): number {
   if (a.t === 'c' && b.t === 'c') return Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r;
-  if (a.t === 'c' && b.t === 'r') return pointRect(a.x, a.y, b) - a.r;
+  if (a.t === 'c' && b.t === 'r') return pointRect(a.x, a.y, core(b)) - a.r - (b.k || 0);
   if (a.t === 'c' && b.t === 's') return pointSeg(a.x, a.y, b.ax, b.ay, b.bx, b.by) - a.r - b.r;
-  if (a.t === 'r' && b.t === 'r') return Math.hypot(Math.max(a.x0 - b.x1, 0, b.x0 - a.x1), Math.max(a.y0 - b.y1, 0, b.y0 - a.y1));
-  if (a.t === 'r' && b.t === 's') return segRect([b.ax, b.ay, b.bx, b.by], a) - b.r;
+  if (a.t === 'r' && b.t === 'r') {
+    const p = core(a);
+    const q = core(b);
+    return Math.hypot(Math.max(p.x0 - q.x1, 0, q.x0 - p.x1), Math.max(p.y0 - q.y1, 0, q.y0 - p.y1)) - (a.k || 0) - (b.k || 0);
+  }
+  if (a.t === 'r' && b.t === 's') return segRect([b.ax, b.ay, b.bx, b.by], core(a)) - b.r - (a.k || 0);
   if (a.t === 's' && b.t === 's') return segSeg([a.ax, a.ay, a.bx, a.by], [b.ax, b.ay, b.bx, b.by]) - a.r - b.r;
   return gapBetween(b, a);
 }
@@ -130,7 +140,7 @@ export function checkBoard(board: Board, routing: Routing): CheckReport {
     const part = board.parts[p.part];
     const shape: Shape = p.shape === 'circle'
       ? { t: 'c', x: p.x, y: p.y, r: p.w / 2 }
-      : { t: 'r', x0: p.x - p.w / 2, y0: p.y - p.h / 2, x1: p.x + p.w / 2, y1: p.y + p.h / 2 };
+      : { t: 'r', x0: p.x - p.w / 2, y0: p.y - p.h / 2, x1: p.x + p.w / 2, y1: p.y + p.h / 2, ...(p.r ? { k: p.r } : {}) };
     add(shape, p.net >= 0 ? p.net : -1 - p.index, true, p.drill > 0,
       p.net >= 0 ? rules.nets[p.net].clearance : rules.clearance, `${part.ref} pad ${p.num}`, p.index);
   }

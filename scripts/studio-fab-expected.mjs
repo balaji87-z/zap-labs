@@ -18,18 +18,36 @@ const exporters = await import(src('src/panels/exporters.ts'));
 export function expectations(fab) {
   const { board, routing } = fab;
   const at = (x, y) => [exportX(board, x), exportY(board, y)];
+  // A pad as the flashes that draw it, grown by `grow` a side. A rectangle
+  // with rounded corners is a cross of two rectangles and a circle in each corner.
+  const flashesOf = (p, grow = 0) => {
+    const w = p.w + 2 * grow;
+    const h = p.h + 2 * grow;
+    if (p.shape === 'circle') return [[...at(p.x, p.y), 'C', w, h]];
+    if (!p.r) return [[...at(p.x, p.y), 'R', w, h]];
+    const r = p.r + grow;
+    return [
+      [...at(p.x, p.y), 'R', w - 2 * r, h], [...at(p.x, p.y), 'R', w, h - 2 * r],
+      ...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => [...at(p.x + sx * (w / 2 - r), p.y + sy * (h / 2 - r)), 'C', 2 * r, 2 * r]),
+    ];
+  };
   const layer = (l) => {
     const pads = board.pads.filter((p) => l === 0 || p.drill > 0);
     const tracks = routing.tracks.filter((t) => t.layer === l);
     return {
       flashes: [
-        ...pads.map((p) => [...at(p.x, p.y), p.shape === 'circle' ? 'C' : 'R', p.w, p.h]),
+        ...pads.flatMap((p) => flashesOf(p)),
         ...routing.vias.map((v) => [...at(v.x, v.y), 'C', v.d, v.d]),
       ],
       segments: tracks.reduce((n, t) => n + t.pts.length - 1, 0),
       strokes: tracks.flatMap((t) => t.pts.slice(1).map((p, i) => [...at(t.pts[i].x, t.pts[i].y), ...at(p.x, p.y), t.width])),
       length: tracks.reduce((n, t) => n + t.pts.slice(1).reduce((s, p, i) => s + Math.hypot(p.x - t.pts[i].x, p.y - t.pts[i].y), 0), 0),
-      mask: pads.map((p) => [...at(p.x, p.y), p.shape === 'circle' ? 'C' : 'R', p.w + 2 * MASK_EXPANSION, p.h + 2 * MASK_EXPANSION]),
+      mask: pads.flatMap((p) => flashesOf(p, MASK_EXPANSION)),
+      // The same pads one entry each (with the corner radius), and the vias,
+      // for a reader of files in which a rounded pad is one object.
+      lands: pads.map((p) => [...at(p.x, p.y), p.shape === 'circle' ? 'C' : 'R', p.w, p.h, p.r || 0]),
+      maskLands: pads.map((p) => [...at(p.x, p.y), p.shape === 'circle' ? 'C' : 'R', p.w + 2 * MASK_EXPANSION, p.h + 2 * MASK_EXPANSION, p.r ? p.r + MASK_EXPANSION : 0]),
+      vias: routing.vias.map((v) => [...at(v.x, v.y), 'C', v.d, v.d]),
     };
   };
   const silk = silkOf(board);

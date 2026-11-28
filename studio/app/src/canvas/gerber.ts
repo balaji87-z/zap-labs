@@ -4,7 +4,8 @@
 //
 // Gerber: RS-274X with X2 file attributes, millimetres, absolute coordinates,
 // format 4.6 (six decimals written as integers). Pads are flashed with circle
-// and rectangle apertures; tracks, silkscreen and the outline are drawn with
+// and rectangle apertures (a rounded rectangle with two of one and four of the
+// other); tracks, silkscreen and the outline are drawn with
 // round pens. A copper pour is drawn as regions (G36/G37), one closed
 // rectangle each, carrying the X2 attributes that say what they are
 // (.AperFunction Conductor) and whose (.N, the net). Only standard apertures,
@@ -47,6 +48,21 @@ class Plot {
   at(x: number, y: number): string { return `X${coord(exportX(this.board, x))}Y${coord(exportY(this.board, y))}`; }
   circle(x: number, y: number, d: number) { this.select(`C,${dim(d)}`); this.body.push(`${this.at(x, y)}D03*`); }
   rect(x: number, y: number, w: number, h: number) { this.select(`R,${dim(w)}X${dim(h)}`); this.body.push(`${this.at(x, y)}D03*`); }
+  /**
+   * A pad, grown by `grow` on every side. A rectangle with rounded corners is
+   * flashed as the two rectangles and the four circles that together are
+   * exactly that shape, so the file still holds standard apertures only.
+   */
+  pad(p: { x: number; y: number; w: number; h: number; shape: string; r?: number }, grow = 0) {
+    const w = p.w + 2 * grow;
+    const h = p.h + 2 * grow;
+    if (p.shape === 'circle') { this.circle(p.x, p.y, w); return; }
+    if (!(p.r && p.r > 0)) { this.rect(p.x, p.y, w, h); return; }
+    const r = p.r + grow;
+    this.rect(p.x, p.y, w - 2 * r, h);
+    this.rect(p.x, p.y, w, h - 2 * r);
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) this.circle(p.x + sx * (w / 2 - r), p.y + sy * (h / 2 - r), 2 * r);
+  }
   line(width: number, pts: Array<{ x: number; y: number }>) {
     if (pts.length < 2) return;
     this.select(`C,${dim(width)}`);
@@ -87,7 +103,7 @@ export function copperGerber(board: Board, routing: Routing, layer: 0 | 1): stri
   for (const t of routing.tracks) if (t.layer === layer) g.line(t.width, t.pts);
   for (const p of board.pads) {
     if (layer === 1 && !(p.drill > 0)) continue;
-    if (p.shape === 'circle') g.circle(p.x, p.y, p.w); else g.rect(p.x, p.y, p.w, p.h);
+    g.pad(p);
   }
   for (const v of routing.vias) g.circle(v.x, v.y, v.d);
   return g.text(layer === 0 ? 'Top copper' : 'Bottom copper', [
@@ -99,10 +115,9 @@ export function copperGerber(board: Board, routing: Routing, layer: 0 | 1): stri
 /** Soldermask openings: every pad on the layer, grown by the expansion. Vias stay covered. */
 export function maskGerber(board: Board, layer: 0 | 1): string {
   const g = new Plot(board);
-  const e = 2 * MASK_EXPANSION;
   for (const p of board.pads) {
     if (layer === 1 && !(p.drill > 0)) continue;
-    if (p.shape === 'circle') g.circle(p.x, p.y, p.w + e); else g.rect(p.x, p.y, p.w + e, p.h + e);
+    g.pad(p, MASK_EXPANSION);
   }
   return g.text(layer === 0 ? 'Top soldermask openings' : 'Bottom soldermask openings', [
     `%TF.FileFunction,Soldermask,${layer === 0 ? 'Top' : 'Bot'}*%`,

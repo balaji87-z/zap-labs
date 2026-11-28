@@ -113,13 +113,14 @@ class Xml {
   within(name: string, attrs: Attrs, body: () => void) { this.open(name, attrs); body(); this.close(name); }
 }
 
-const shapeId = (shape: PadShape, w: number, h: number): string =>
-  (shape === 'circle' ? `CIRCLE_${ipcNum(w)}` : `RECT_${ipcNum(w)}x${ipcNum(h)}`);
+// `r` is the corner radius of a rectangle; 0 is a plain one.
+const shapeId = (shape: PadShape, w: number, h: number, r = 0): string =>
+  (shape === 'circle' ? `CIRCLE_${ipcNum(w)}` : `RECT_${ipcNum(w)}x${ipcNum(h)}${r > 0 ? `_R${ipcNum(r)}` : ''}`);
 
-interface Stack { name: string; shape: PadShape; w: number; h: number; drill: number; via: boolean }
+interface Stack { name: string; shape: PadShape; w: number; h: number; r: number; drill: number; via: boolean }
 
-const padStackName = (shape: PadShape, w: number, h: number, drill: number): string =>
-  `${drill > 0 ? 'THT' : 'SMD'}_${shapeId(shape, w, h)}${drill > 0 ? `_D${ipcNum(drill)}` : ''}`;
+const padStackName = (shape: PadShape, w: number, h: number, r: number, drill: number): string =>
+  `${drill > 0 ? 'THT' : 'SMD'}_${shapeId(shape, w, h, r)}${drill > 0 ? `_D${ipcNum(drill)}` : ''}`;
 const viaStackName = (d: number, drill: number): string => `VIA_${ipcNum(d)}_D${ipcNum(drill)}`;
 
 /** Two footprints are one package only when their pads and body are the same. */
@@ -187,22 +188,24 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
   });
 
   // ── dictionary shapes and padstacks, collected as they are used ───────────
-  const shapes = new Map<string, { shape: PadShape; w: number; h: number }>();
-  const useShape = (shape: PadShape, w: number, h: number): string => {
-    const id = shapeId(shape, w, h);
-    if (!shapes.has(id)) shapes.set(id, { shape, w, h });
+  const shapes = new Map<string, { shape: PadShape; w: number; h: number; r: number }>();
+  const useShape = (shape: PadShape, w: number, h: number, r = 0): string => {
+    const id = shapeId(shape, w, h, r);
+    if (!shapes.has(id)) shapes.set(id, { shape, w, h, r });
     return id;
   };
-  const maskShape = (shape: PadShape, w: number, h: number): string => useShape(shape, w + 2 * MASK_EXPANSION, h + 2 * MASK_EXPANSION);
+  // A rounded rectangle grown by the expansion is one with that much more radius.
+  const maskShape = (shape: PadShape, w: number, h: number, r = 0): string =>
+    useShape(shape, w + 2 * MASK_EXPANSION, h + 2 * MASK_EXPANSION, r > 0 ? r + MASK_EXPANSION : 0);
   const stacks = new Map<string, Stack>();
   const padStack = (p: BoardPad): string => {
-    const name = padStackName(p.shape, p.w, p.h, p.drill);
-    if (!stacks.has(name)) stacks.set(name, { name, shape: p.shape, w: p.w, h: p.h, drill: p.drill, via: false });
+    const name = padStackName(p.shape, p.w, p.h, p.r || 0, p.drill);
+    if (!stacks.has(name)) stacks.set(name, { name, shape: p.shape, w: p.w, h: p.h, r: p.r || 0, drill: p.drill, via: false });
     return name;
   };
   const viaStack = (d: number, drill: number): string => {
     const name = viaStackName(d, drill);
-    if (!stacks.has(name)) stacks.set(name, { name, shape: 'circle', w: d, h: d, drill, via: true });
+    if (!stacks.has(name)) stacks.set(name, { name, shape: 'circle', w: d, h: d, r: 0, drill, via: true });
     return name;
   };
 
@@ -249,7 +252,7 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
           step.leaf('LineDesc', { lineEnd: 'ROUND', lineWidth: t.width });
         })));
       }
-      padSets(pads, { padUsage: 'TERMINATION' }, (p) => useShape(p.shape, p.w, p.h), true);
+      padSets(pads, { padUsage: 'TERMINATION' }, (p) => useShape(p.shape, p.w, p.h, p.r), true);
       for (const v of routing.vias) {
         step.within('Set', { net: netOf(v.net), padUsage: 'VIA' }, () => step.within('Pad', { padstackDefRef: viaStack(v.d, v.drill) }, () => {
           location(v.x, v.y);
@@ -263,7 +266,7 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
     const pads = board.pads.filter((p) => layer === 0 || p.drill > 0);
     if (!pads.length) return;
     step.within('LayerFeature', { layerRef: layer === 0 ? L.topMask : L.bottomMask }, () => {
-      padSets(pads, { padUsage: 'MASK' }, (p) => maskShape(p.shape, p.w, p.h), false);
+      padSets(pads, { padUsage: 'MASK' }, (p) => maskShape(p.shape, p.w, p.h, p.r), false);
     });
   };
 
@@ -335,7 +338,7 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
       for (const pd of fp.pads) {
         step.within('Pin', { number: ipcName(pd.num, '0'), type: pd.drill > 0 ? 'THRU' : 'SURFACE', electricalType: 'ELECTRICAL' }, () => {
           step.leaf('Location', { x: pd.x, y: -pd.y });
-          step.leaf('StandardPrimitiveRef', { id: useShape(pd.shape, pd.w, pd.h) });
+          step.leaf('StandardPrimitiveRef', { id: useShape(pd.shape, pd.w, pd.h, pd.r) });
         });
       }
     });
@@ -362,13 +365,13 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
         step.leaf('Location', { x: 0, y: 0 });
         step.leaf('StandardPrimitiveRef', { id });
       });
-      const copper = useShape(s.shape, s.w, s.h);
+      const copper = useShape(s.shape, s.w, s.h, s.r);
       land(L.topCopper, copper);
       if (s.drill > 0) land(L.bottomCopper, copper);
       // Vias are covered by soldermask: no opening.
       if (!s.via) {
-        land(L.topMask, maskShape(s.shape, s.w, s.h));
-        if (s.drill > 0) land(L.bottomMask, maskShape(s.shape, s.w, s.h));
+        land(L.topMask, maskShape(s.shape, s.w, s.h, s.r));
+        if (s.drill > 0) land(L.bottomMask, maskShape(s.shape, s.w, s.h, s.r));
       }
     });
   }
@@ -388,7 +391,10 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
     x.within('DictionaryStandard', { units: 'MILLIMETER' }, () => {
       for (const [id, s] of shapes) {
         x.within('EntryStandard', { id }, () => {
-          x.within(s.shape === 'circle' ? 'Circle' : 'RectCenter', s.shape === 'circle' ? { diameter: s.w } : { width: s.w, height: s.h }, () => {
+          const [tag, attrs]: [string, Attrs] = s.shape === 'circle' ? ['Circle', { diameter: s.w }]
+            : s.r > 0 ? ['RectRound', { width: s.w, height: s.h, radius: s.r, upperRight: true, upperLeft: true, lowerLeft: true, lowerRight: true }]
+            : ['RectCenter', { width: s.w, height: s.h }];
+          x.within(tag, attrs, () => {
             x.leaf('FillDesc', { fillProperty: 'FILL' });
           });
         });
