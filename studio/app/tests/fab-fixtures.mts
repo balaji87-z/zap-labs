@@ -350,3 +350,72 @@ export const sourced = (): Design => ({
 });
 
 export const P22_FIXTURES: Record<string, () => Design> = { turned, sourced };
+
+// ── P24: stored copper that follows its pads ─────────────────────────────────
+// Kept out of the sets above: their copper is counted elsewhere.
+
+/** byHand with every part's place stored and each end of the drawn copper naming the pad it is on. */
+export const byHandPlaced = (): Design => {
+  const drawn = (byHand() as unknown as { fab: { tracks: object[]; vias: object[] } }).fab;
+  return {
+    ...blink(),
+    pcb: { u1: { x: 4.06, y: 1.52 }, r1: { x: 17.595, y: 1.52 }, d1: { x: 28.745, y: 1.52 } },
+    fab: {
+      tracks: [{ ...drawn.tracks[0], ends: [{ part: 'r1', pad: '1' }, null] }, { ...drawn.tracks[1], ends: [null, { part: 'u1', pad: '3' }] }],
+      vias: drawn.vias,
+    },
+  } as Design;
+};
+
+/** A four-pin header whose pins 1 and 3 are one net, joined by hand round pin 2 on the top layer. */
+export const looped = (): Design => ({
+  components: [
+    { id: 'j1', type: 'generic', name: 'Connector', x: 100, y: 100 },
+    { id: 'r1', type: 'resistor', name: 'Resistor', value: '1k', footprint: '0603', x: 100, y: 300 },
+  ],
+  nets: [
+    net('a', 'A', [['j1', 'P1'], ['j1', 'P3']]),
+    net('b', 'B', [['j1', 'P2'], ['r1', 'Pin1']]),
+    net('c', 'C', [['j1', 'P4'], ['r1', 'Pin2']]),
+  ],
+  wires: [], texts: [],
+  pcb: { j1: { x: 10, y: 10 }, r1: { x: 10, y: 16 } },
+  fab: {
+    tracks: [{
+      id: 't1', net: 'a', layer: 0, width: 0.25, route: 'r1',
+      pts: [{ x: 6.19, y: 10 }, { x: 6.19, y: 8 }, { x: 11.27, y: 8 }, { x: 11.27, y: 10 }],
+      ends: [{ part: 'j1', pad: '1' }, { part: 'j1', pad: '3' }],
+    }],
+  },
+} as Design);
+
+/** caged with R1 still outside the cage, and SIG drawn by hand straight from R1 to R2. */
+export const fenced = (): Design => {
+  const d = caged() as Design & { pcb: Record<string, object> };
+  return {
+    ...d,
+    pcb: { ...d.pcb, r1: { x: 50, y: 34 } },
+    fab: {
+      tracks: [{
+        id: 't1', net: 'sig', layer: 0, width: 0.25, route: 'r1',
+        pts: [{ x: 49.175, y: 34 }, { x: 49.175, y: 30 }],
+        ends: [{ part: 'r1', pad: '1' }, { part: 'r2', pad: '1' }],
+      }],
+    },
+  } as Design;
+};
+
+/** A board whose parts were placed again after its copper was stored: the copper is as it was drawn. */
+export const replaced = (make: () => Design, pcb: Record<string, { x: number; y: number; rot?: number }>) => (): Design => {
+  const d = make() as Design & { pcb?: Record<string, object> };
+  return { ...d, pcb: { ...d.pcb, ...pcb } } as Design;
+};
+
+export const P24_FIXTURES: Record<string, () => Design> = {
+  // R1 moved and turned after D13 was drawn to it: the connection is laid again.
+  followed: replaced(byHandPlaced, { r1: { x: 20.5, y: 6.5, rot: 90 } }),
+  // The header moved and turned: the loop between two of its own pins goes with it.
+  carried: replaced(looped, { j1: { x: 15, y: 9, rot: 90 } }),
+  // R1 dragged into the cage, where no track can follow it: the drawn track is stretched across the fence.
+  stretched: replaced(fenced, { r1: { x: 30, y: 30 } }),
+};

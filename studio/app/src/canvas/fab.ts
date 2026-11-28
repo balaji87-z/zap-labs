@@ -5,8 +5,9 @@
 //
 // design.fab holds what the user decided about the copper: { pour: true } asks
 // for a ground pour on the bottom layer (pcbpour.ts; absent means off), and
-// tracks and vias hold hand-drawn and locked copper (pcbmanual.ts), which the
-// router leaves where it is and the check measures with the rest.
+// tracks and vias hold hand-drawn and locked copper (pcbmanual.ts), which
+// follows the pads it ends on, is left alone by the router and is measured by
+// the check with the rest.
 
 import type { Design } from './model';
 import { boardOf } from './pcb.ts';
@@ -22,10 +23,13 @@ export interface Copper { routing: Routing; check: CheckReport }
 export interface Fab extends Copper { board: Board }
 
 export function copperOf(design: Design | undefined, board: Board, opts?: RouteOptions): Copper {
-  const manual = manualCopperOf(design, board);
+  const rules = routeRulesOf(design, board);
+  const manual = manualCopperOf(design, board, rules);
   const fixed = manual.tracks.length || manual.vias.length ? { tracks: manual.tracks, vias: manual.vias } : undefined;
-  const routing = routeBoard(board, routeRulesOf(design, board), fixed ? { ...opts, fixed } : opts);
+  const routing = routeBoard(board, rules, fixed ? { ...opts, fixed } : opts);
   if (manual.orphans.length) routing.orphans = manual.orphans;
+  const { moved, rerouted, stretched } = manual.followed;
+  if (moved || rerouted || stretched) routing.followed = manual.followed;
   if (fabSettingsOf(design).pour) {
     const made = pourOf(board, routing);
     routing.pours = made.pour ? [made.pour] : [];

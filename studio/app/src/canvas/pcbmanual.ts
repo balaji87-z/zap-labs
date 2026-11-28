@@ -1,9 +1,9 @@
-// Hand-drawn and locked copper (P20). The autorouter's copper is derived each
-// time and never stored; copper the user draws, or locks, is stored in the
-// design and is fixed: the router routes the rest around it, and the copper
-// check measures it like everything else.
+// Hand-drawn and locked copper (P20; attached to its pads P24). The
+// autorouter's copper is derived each time and never stored; copper the user
+// draws, or locks, is stored in the design and is fixed: the router routes the
+// rest around it, and the copper check measures it like everything else.
 //
-//   design.fab.tracks = [{ id, net, layer, width, pts: [{ x, y }, …], route? }]
+//   design.fab.tracks = [{ id, net, layer, width, pts: [{ x, y }, …], route?, ends? }]
 //   design.fab.vias   = [{ id, net, x, y, d, drill, route? }]
 //
 // Board coordinates (mm, y down), the frame design.pcb uses. `net` is a design
@@ -12,20 +12,56 @@
 // deleted. `route` ties together the pieces of one hand-drawn connection (its
 // tracks on each layer and the vias between them): deleting one deletes all.
 //
-// Stored copper does not move with the parts. A part dragged away from a
-// hand-drawn track leaves it where it was, and the check says what is wrong.
+// Stored copper is attached to the pads it ends on. `ends` names, for the
+// first and the last point of a track, the pad that end is on: { part, pad }
+// is the part's id and the pad's number on its footprint (`nth` picks among
+// pads that share a number), null an end on no pad. A track stored without
+// `ends` is read as attached wherever an end sits on the centre of a pad of
+// its net.
+//
+// When the copper is derived (manualCopperOf), an attached end that is no
+// longer on its pad is brought back to it: the part was moved or turned, its
+// footprint changed, or an auto-placed part shifted. That is done a connection
+// at a time (the pieces of one `route`, or a track that has none):
+//   - both ends on one part that moved or turned as a whole, or on two parts
+//     shifted alike: the connection moves with them, vias and all;
+//   - otherwise it is laid again between its two ends by the router's search
+//     (RouteOptions.connect in pcbroute.ts), round the pads, the holes and the
+//     other stored copper, at its own width: first on the layers it used,
+//     then on any. Its ids and its `route` stay;
+//   - where that finds no legal path, the end is stretched to the pad and the
+//     copper check says what the stretched track crosses.
+// Copper with no end on the part does not move, whatever passes under it.
+//
+// Deriving writes nothing. settleCopper returns the design with the attachments
+// and the re-shaped copper stored, and the PCB tab commits that together with
+// the move, so one undo takes back both. A stretched connection is not stored
+// stretched: it stays as it was drawn, is tried again every time the board is
+// derived, and is whole again if its part goes back.
 
 import type { Design } from './model';
-import type { Board, Pt } from './pcb.ts';
-import type { Routing, Track, Via } from './pcbroute.ts';
+import { rotate } from './pcb.ts';
+import type { Board, BoardPad, Pt } from './pcb.ts';
+import { routeBoard, routeRulesOf } from './pcbroute.ts';
+import type { RouteEnd, RouteRules, Routing, Track, Via } from './pcbroute.ts';
+import { gapBetween } from './pcbcheck.ts';
 
-export interface StoredTrack { id: string; net: string; layer: 0 | 1; width: number; pts: Pt[]; route?: string }
+/** A pad named so that it survives the part moving: the part's id and the pad's number on the footprint. */
+export interface PadRef { part: string; pad: string; nth?: number }
+export type TrackEnds = [PadRef | null, PadRef | null];
+
+export interface StoredTrack { id: string; net: string; layer: 0 | 1; width: number; pts: Pt[]; route?: string; ends?: TrackEnds }
 export interface StoredVia { id: string; net: string; x: number; y: number; d: number; drill: number; route?: string }
 export interface StoredCopper { tracks: StoredTrack[]; vias: StoredVia[] }
 
 type FabKey = { pour?: unknown; tracks?: unknown; vias?: unknown };
 const fabOf = (design: Design | undefined): FabKey => ((design as { fab?: FabKey } | undefined)?.fab) || {};
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const padRef = (v: unknown): PadRef | null => {
+  const r = v as Partial<PadRef> | null;
+  if (!r || typeof r.part !== 'string' || typeof r.pad !== 'string') return null;
+  return { part: r.part, pad: r.pad, ...(Number.isInteger(r.nth) && (r.nth as number) > 0 ? { nth: r.nth } : {}) };
+};
 
 /** What the design stores, with anything malformed dropped. */
 export function storedCopper(design: Design | undefined): StoredCopper {
@@ -35,7 +71,11 @@ export function storedCopper(design: Design | undefined): StoredCopper {
     if (!t || typeof t.id !== 'string' || typeof t.net !== 'string' || (t.layer !== 0 && t.layer !== 1) || !num(t.width) || !(t.width > 0) || !Array.isArray(t.pts)) continue;
     const pts = t.pts.filter((p) => p && num(p.x) && num(p.y)).map((p) => ({ x: p.x, y: p.y }));
     if (pts.length < 2 || pts.length !== t.pts.length) continue;
-    tracks.push({ id: t.id, net: t.net, layer: t.layer, width: t.width, pts, ...(typeof t.route === 'string' ? { route: t.route } : {}) });
+    tracks.push({
+      id: t.id, net: t.net, layer: t.layer, width: t.width, pts,
+      ...(typeof t.route === 'string' ? { route: t.route } : {}),
+      ...(Array.isArray(t.ends) && t.ends.length === 2 ? { ends: [padRef(t.ends[0]), padRef(t.ends[1])] as TrackEnds } : {}),
+    });
   }
   const vias: StoredVia[] = [];
   for (const v of Array.isArray(fab.vias) ? fab.vias as Array<Partial<StoredVia> | null> : []) {
@@ -44,34 +84,6 @@ export function storedCopper(design: Design | undefined): StoredCopper {
   }
   return { tracks, vias };
 }
-
-export interface ManualCopper { tracks: Track[]; vias: Via[]; orphans: string[] }
-
-/** The stored copper on this board's nets, and the ids of the pieces whose net the board no longer has. */
-export function manualCopperOf(design: Design | undefined, board: Board): ManualCopper {
-  const stored = storedCopper(design);
-  const index = new Map<string, number>();
-  board.nets.forEach((n, i) => { for (const id of n.ids) index.set(id, i); });
-  const out: ManualCopper = { tracks: [], vias: [], orphans: [] };
-  for (const t of stored.tracks) {
-    const net = index.get(t.net);
-    if (net === undefined) { out.orphans.push(t.id); continue; }
-    out.tracks.push({ net, layer: t.layer, width: t.width, pts: t.pts, manual: true, id: t.id });
-  }
-  for (const v of stored.vias) {
-    const net = index.get(v.net);
-    if (net === undefined) { out.orphans.push(v.id); continue; }
-    out.vias.push({ net, x: v.x, y: v.y, d: v.d, drill: v.drill, manual: true, id: v.id });
-  }
-  return out;
-}
-
-const withCopper = (design: Design, copper: StoredCopper): Design => {
-  const fab: FabKey = { ...fabOf(design) };
-  if (copper.tracks.length) fab.tracks = copper.tracks; else delete fab.tracks;
-  if (copper.vias.length) fab.vias = copper.vias; else delete fab.vias;
-  return { ...design, fab } as Design;
-};
 
 /** An id no stored piece has yet: the smallest free number after the prefix. */
 function freshIds(copper: StoredCopper): (prefix: string) => string {
@@ -83,6 +95,219 @@ function freshIds(copper: StoredCopper): (prefix: string) => string {
     return `${prefix}${n}`;
   };
 }
+
+// ── copper that follows its pads ──────────────────────────────────────────────
+
+const COPPER_LAYERS = [0, 1];
+const TOUCH = 1e-6;                 // mm: an end this near a pad's centre is on it
+const FOLLOW_STEPS = 200_000;       // search steps one connection may use to reach a moved pad
+const same = (a: Pt, b: Pt): boolean => Math.abs(a.x - b.x) <= TOUCH && Math.abs(a.y - b.y) <= TOUCH;
+const micron = (v: number): number => Math.round(v * 1e6) / 1e6 + 0;
+
+/** The copper layers a pad is on. */
+export const padLayers = (pad: BoardPad): number[] => (pad.drill > 0 ? COPPER_LAYERS : [0]);
+
+/** How many stored connections were re-shaped to reach a pad that had moved, by what was done to them. */
+export interface Followed { moved: number; rerouted: number; stretched: number }
+
+export interface ManualCopper {
+  tracks: Track[];
+  vias: Via[];
+  orphans: string[];       // ids of the pieces whose net the board no longer has
+  followed: Followed;
+}
+
+/** The shift, with a quarter turn when `turns` allows one, that carries e0 to p0 and e1 to p1, if there is one. */
+function rigid(e0: Pt, e1: Pt, p0: Pt, p1: Pt, turns: boolean): ((q: Pt) => Pt) | null {
+  if (same(e0, e1)) return null;
+  for (const rot of turns ? [0, 90, 180, 270] : [0]) {
+    const d = rotate(e1.x - e0.x, e1.y - e0.y, rot);
+    if (!same({ x: p0.x + d.x, y: p0.y + d.y }, p1)) continue;
+    return (q) => {
+      const o = rotate(q.x - e0.x, q.y - e0.y, rot);
+      return { x: micron(p0.x + o.x), y: micron(p0.y + o.y) };
+    };
+  }
+  return null;
+}
+
+interface Follow extends ManualCopper { stored: StoredCopper }
+
+function follow(design: Design | undefined, board: Board, given?: RouteRules): Follow {
+  const stored = storedCopper(design);
+  const T = stored.tracks;
+  const netOf = new Map<string, number>();
+  board.nets.forEach((n, i) => { for (const id of n.ids) netOf.set(id, i); });
+  const partOf = new Map(board.parts.map((p) => [p.id, p]));
+  const refOf = (pad: BoardPad): PadRef => {
+    const nth = board.parts[pad.part].pads.filter((i) => board.pads[i].num === pad.num).indexOf(pad.index);
+    return { part: board.parts[pad.part].id, pad: pad.num, ...(nth > 0 ? { nth } : {}) };
+  };
+  const padOf = (ref: PadRef | null, net: number): BoardPad | undefined => {
+    const part = ref ? partOf.get(ref.part) : undefined;
+    const i = part?.pads.filter((k) => board.pads[k].num === ref!.pad)[ref!.nth || 0];
+    return i !== undefined && board.pads[i].net === net ? board.pads[i] : undefined;
+  };
+  const tip = (t: StoredTrack, k: number): Pt => (k ? t.pts[t.pts.length - 1] : t.pts[0]);
+
+  // Each track's net, its attachments (stored, or read off the board), and the pads those name today.
+  const nets = T.map((t) => netOf.get(t.net));
+  const ends = T.map((t, i): TrackEnds => {
+    const n = nets[i];
+    if (t.ends || n === undefined) return t.ends || [null, null];
+    const on = (k: number) => {
+      const pad = board.nets[n].pads.map((pi) => board.pads[pi]).find((q) => same(q, tip(t, k)) && padLayers(q).includes(t.layer));
+      return pad ? refOf(pad) : null;
+    };
+    return [on(0), on(1)];
+  });
+  const pads = T.map((_, i) => [0, 1].map((k) => (nets[i] === undefined ? undefined : padOf(ends[i][k], nets[i]!))));
+  const off = (i: number, k: number): boolean => {
+    const pad = pads[i][k];
+    return !!pad && !(same(tip(T[i], k), pad) && padLayers(pad).includes(T[i].layer));
+  };
+
+  // What each stored piece becomes: `kept` is what settleCopper stores, `shown` what is on the board.
+  const kept: StoredTrack[][] = T.map((t, i) => [nets[i] === undefined ? t : { id: t.id, net: t.net, layer: t.layer, width: t.width, pts: t.pts, ...(t.route ? { route: t.route } : {}), ends: ends[i] }]);
+  const shown: StoredTrack[][] = kept.map((list) => [...list]);
+  const vias: StoredVia[][] = stored.vias.map((v) => [v]);
+  const moreVias: StoredVia[] = [];
+
+  const groups = new Map<string, number[]>();
+  T.forEach((t, i) => {
+    if (nets[i] === undefined) return;
+    const key = t.route ? `r${t.route}` : `t${i}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(i);
+  });
+  const waiting = new Set([...groups].filter(([, g]) => g.some((i) => off(i, 0) || off(i, 1))).map(([key]) => key));
+  const keyOfVia = (v: StoredVia) => (v.route ? `r${v.route}` : '');
+  const followed: Followed = { moved: 0, rerouted: 0, stretched: 0 };
+  const fresh = waiting.size ? freshIds(stored) : null;
+  let rules = given;
+
+  /** The stored copper as it stands now, without the connections still to be re-shaped. */
+  const standing = (): { tracks: Track[]; vias: Via[] } => {
+    const out = { tracks: [] as Track[], vias: [] as Via[] };
+    for (const [key, g] of groups) {
+      if (waiting.has(key)) continue;
+      for (const i of g) for (const t of shown[i]) out.tracks.push({ net: nets[i]!, layer: t.layer, width: t.width, pts: t.pts, manual: true, id: t.id });
+    }
+    for (const v of [...vias.flat(), ...moreVias]) {
+      const net = netOf.get(v.net);
+      if (net !== undefined && !waiting.has(keyOfVia(v))) out.vias.push({ net, x: v.x, y: v.y, d: v.d, drill: v.drill, manual: true, id: v.id });
+    }
+    return out;
+  };
+
+  for (const key of [...waiting]) {
+    const g = groups.get(key)!;
+    const first = g[0];
+    const last = g[g.length - 1];
+    const net = nets[first]!;
+    const route = T[first].route;
+    const own = stored.vias.map((_, i) => i).filter((i) => !!route && stored.vias[i].route === route && netOf.get(stored.vias[i].net) === net);
+    // One run from a first end to a last end, nothing in between attached to a pad that has moved.
+    const chain = g.every((i, k) => nets[i] === net && (k === 0 || (same(tip(T[g[k - 1]], 1), tip(T[i], 0)) && !off(i, 0) && !off(g[k - 1], 1))));
+    const p0 = pads[first][0];
+    const p1 = pads[last][1];
+
+    // Both ends on one part carry the connection through its move and its turn;
+    // ends on two parts carry it only when both were shifted alike.
+    const whole = chain && p0 && p1 && padLayers(p0).includes(T[first].layer) && padLayers(p1).includes(T[last].layer)
+      ? rigid(tip(T[first], 0), tip(T[last], 1), p0, p1, p0.part === p1.part) : null;
+    if (whole) {
+      g.forEach((i) => {
+        const pts = T[i].pts.map(whole);
+        if (i === first) pts[0] = { x: p0!.x, y: p0!.y };
+        if (i === last) pts[pts.length - 1] = { x: p1!.x, y: p1!.y };
+        kept[i] = shown[i] = [{ ...kept[i][0], pts }];
+      });
+      for (const i of own) vias[i] = [{ ...stored.vias[i], ...whole(stored.vias[i]) }];
+      followed.moved += 1;
+      waiting.delete(key);
+      continue;
+    }
+
+    let found: { tracks: Track[]; vias: Via[] } | null = null;
+    if (chain) {
+      rules = rules || routeRulesOf(design, board);
+      const width = T[first].width;
+      const fixed = standing();
+      const sized = { ...rules, nets: rules.nets.map((r, i) => (i === net ? { ...r, width } : r)) };
+      const end = (i: number, k: number, any: boolean): RouteEnd => {
+        const pad = pads[i][k];
+        const at = pad || tip(T[i], k);
+        return { x: at.x, y: at.y, layers: !pad ? [T[i].layer] : any || !padLayers(pad).includes(T[i].layer) ? padLayers(pad) : [T[i].layer] };
+      };
+      const tried = new Set<string>();
+      for (const any of [false, true]) {
+        const a = end(first, 0, any);
+        const b = end(last, 1, any);
+        const layers = any ? COPPER_LAYERS : COPPER_LAYERS.filter((l) => g.some((i) => T[i].layer === l) || a.layers.includes(l) || b.layers.includes(l));
+        const ask = JSON.stringify([a, b, layers]);
+        if (found || tried.has(ask)) continue;
+        tried.add(ask);
+        const r = routeBoard(board, sized, { fixed, connect: { net, a, b, layers }, perConnection: FOLLOW_STEPS });
+        const laid = r.tracks.filter((t) => !t.manual);
+        if (r.routed && laid.length) found = { tracks: laid, vias: r.vias.filter((v) => !v.manual) };
+      }
+    }
+    if (found) {
+      const id = fresh!;
+      const tie = route || (found.tracks.length + found.vias.length > 1 ? id('r') : undefined);
+      const laid = found.tracks.map((t, k): StoredTrack => ({
+        id: k < g.length ? T[g[k]].id : id('t'), net: T[first].net, layer: t.layer, width: t.width, pts: t.pts.map((p) => ({ x: p.x, y: p.y })),
+        ...(tie ? { route: tie } : {}),
+        ends: [k === 0 ? ends[first][0] : null, k === found!.tracks.length - 1 ? ends[last][1] : null],
+      }));
+      const drilled = found.vias.map((v, k): StoredVia => ({ id: k < own.length ? stored.vias[own[k]].id : id('v'), net: T[first].net, x: v.x, y: v.y, d: v.d, drill: v.drill, ...(tie ? { route: tie } : {}) }));
+      g.forEach((i) => { kept[i] = shown[i] = []; });
+      kept[first] = shown[first] = laid;
+      for (const i of own) vias[i] = [];
+      if (own.length) vias[own[0]] = drilled; else moreVias.push(...drilled);
+      followed.rerouted += 1;
+    } else {
+      for (const i of g) {
+        const pts = T[i].pts.map((p) => ({ x: p.x, y: p.y }));
+        if (off(i, 0)) pts[0] = { x: pads[i][0]!.x, y: pads[i][0]!.y };
+        if (off(i, 1)) pts[pts.length - 1] = { x: pads[i][1]!.x, y: pads[i][1]!.y };
+        shown[i] = [{ ...kept[i][0], pts }];
+      }
+      followed.stretched += 1;
+    }
+    waiting.delete(key);
+  }
+
+  const out: Follow = { tracks: [], vias: [], orphans: [], followed, stored: { tracks: kept.flat(), vias: [...vias.flat(), ...moreVias] } };
+  for (const t of shown.flat()) {
+    const net = netOf.get(t.net);
+    if (net === undefined) { out.orphans.push(t.id); continue; }
+    out.tracks.push({ net, layer: t.layer, width: t.width, pts: t.pts, manual: true, id: t.id });
+  }
+  for (const v of out.stored.vias) {
+    const net = netOf.get(v.net);
+    if (net === undefined) { out.orphans.push(v.id); continue; }
+    out.vias.push({ net, x: v.x, y: v.y, d: v.d, drill: v.drill, manual: true, id: v.id });
+  }
+  return out;
+}
+
+/**
+ * The stored copper on this board's nets, with every end brought to the pad it
+ * is attached to, and the ids of the pieces whose net the board no longer has.
+ */
+export function manualCopperOf(design: Design | undefined, board: Board, rules?: RouteRules): ManualCopper {
+  const { tracks, vias, orphans, followed } = follow(design, board, rules);
+  return { tracks, vias, orphans, followed };
+}
+
+const withCopper = (design: Design, copper: StoredCopper): Design => {
+  const fab: FabKey = { ...fabOf(design) };
+  if (copper.tracks.length) fab.tracks = copper.tracks; else delete fab.tracks;
+  if (copper.vias.length) fab.vias = copper.vias; else delete fab.vias;
+  return { ...design, fab } as Design;
+};
 
 /** One point of a connection being drawn: where, and on which layer the track arrives there. */
 export interface RoutePoint { x: number; y: number; layer: 0 | 1 }
@@ -162,4 +387,76 @@ export function deleteStored(design: Design, ids: string[]): Design {
   const drop = new Set(ids);
   const copper = storedCopper(design);
   return withCopper(design, { tracks: copper.tracks.filter((t) => !drop.has(t.id)), vias: copper.vias.filter((v) => !drop.has(v.id)) });
+}
+
+/**
+ * The design with its stored copper as the board now shows it: every track
+ * says which pads it is attached to, and a connection that was moved or laid
+ * again to reach its pad is stored that way. The design itself when nothing
+ * differs. A stretched connection stays stored as it was drawn.
+ */
+export function settleCopper(design: Design, board: Board): { design: Design; followed: Followed } {
+  const { stored, followed } = follow(design, board);
+  if (JSON.stringify(stored) === JSON.stringify(storedCopper(design))) return { design, followed };
+  return { design: withCopper(design, stored), followed };
+}
+
+/** What following did, as one clause for the PCB tab's status; '' when no connection had to follow a pad. */
+export function followText(f: Followed): string {
+  const said = ([[f.rerouted, 're-routed'], [f.moved, 'moved whole'], [f.stretched, 'stretched (no clear path: see the check)']] as Array<[number, string]>)
+    .filter(([n]) => n > 0)
+    .map(([n, how], i) => (i ? `${n} ${how}` : `${n} connection${n === 1 ? '' : 's'} ${how}`));
+  return said.length ? `hand-drawn or locked copper followed its pads: ${said.join(', ')}` : '';
+}
+
+// ── a piece being drawn ───────────────────────────────────────────────────────
+
+/** Copper not stored yet: a stroke from a to b of this width on these layers (a via: a and b the same place, its diameter, both layers). */
+export interface Drawn { net: number; layers: number[]; a: Pt; b: Pt; width: number }
+
+const mm = (v: number): string => String(Math.round(v * 1000) / 1000);
+
+/**
+ * What the copper check would hold against a piece drawn here, as the rest of
+ * a sentence about it ("is 0.1 mm from R1 pad 2; the rule is 0.2 mm"), or ''
+ * when it is clear. It is measured against what stays where it is once the piece is
+ * stored: the pads, the stored copper of other nets, the board edge and the
+ * mounting holes. The autorouter's tracks are left out: they are routed again
+ * round whatever is drawn.
+ */
+export function drawnFault(board: Board, rules: RouteRules, fixed: { tracks: Track[]; vias: Via[] }, piece: Drawn): string {
+  const r = piece.width / 2;
+  const shape = { t: 's' as const, ax: piece.a.x, ay: piece.a.y, bx: piece.b.x, by: piece.b.y, r };
+  const own = rules.nets[piece.net]?.clearance ?? rules.clearance;
+  let worst: { gap: number; need: number; label: string } | null = null;
+  const see = (gap: number, clearance: number, label: string) => {
+    const need = Math.max(own, clearance);
+    if (gap < need - TOUCH && (!worst || gap < worst.gap)) worst = { gap, need, label };
+  };
+  for (const p of board.pads) {
+    if (p.net === piece.net || !padLayers(p).some((l) => piece.layers.includes(l))) continue;
+    const pad = p.shape === 'circle'
+      ? { t: 'c' as const, x: p.x, y: p.y, r: p.w / 2 }
+      : { t: 'r' as const, x0: p.x - p.w / 2, y0: p.y - p.h / 2, x1: p.x + p.w / 2, y1: p.y + p.h / 2 };
+    see(gapBetween(shape, pad), p.net >= 0 ? rules.nets[p.net].clearance : rules.clearance, `${board.parts[p.part].ref} pad ${p.num}`);
+  }
+  for (const t of fixed.tracks) {
+    if (t.net === piece.net || !piece.layers.includes(t.layer)) continue;
+    for (let k = 1; k < t.pts.length; k++) {
+      see(gapBetween(shape, { t: 's', ax: t.pts[k - 1].x, ay: t.pts[k - 1].y, bx: t.pts[k].x, by: t.pts[k].y, r: t.width / 2 }), rules.nets[t.net].clearance, `a ${board.nets[t.net].name} track`);
+    }
+  }
+  for (const v of fixed.vias) {
+    if (v.net !== piece.net) see(gapBetween(shape, { t: 'c', x: v.x, y: v.y, r: v.d / 2 }), rules.nets[v.net].clearance, `a ${board.nets[v.net].name} via`);
+  }
+  const hit = worst as { gap: number; need: number; label: string } | null;
+  if (hit) return hit.gap <= TOUCH ? `touches ${hit.label}` : `is ${mm(hit.gap)} mm from ${hit.label}; the rule is ${mm(hit.need)} mm`;
+  const o = board.outline;
+  const inset = Math.min(Math.min(piece.a.x, piece.b.x) - r - o.minX, Math.min(piece.a.y, piece.b.y) - r - o.minY, o.maxX - Math.max(piece.a.x, piece.b.x) - r, o.maxY - Math.max(piece.a.y, piece.b.y) - r);
+  if (inset < rules.edge - TOUCH) return `is ${mm(inset)} mm from the board edge; copper must stay ${mm(rules.edge)} mm inside`;
+  for (const h of board.holes) {
+    const gap = gapBetween(shape, { t: 'c', x: h.x, y: h.y, r: h.d / 2 });
+    if (gap < rules.hole - TOUCH) return `is ${mm(gap)} mm from a mounting hole; copper must stay ${mm(rules.hole)} mm clear`;
+  }
+  return '';
 }
