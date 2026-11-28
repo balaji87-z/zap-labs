@@ -254,3 +254,32 @@ export const catalogKit = (): Design => ({
 });
 
 export const P19_FIXTURES: Record<string, () => Design> = { soicTimer, dipTimer, unoShield, carrier, catalogKit };
+
+/**
+ * Four parts packed 0.5 mm apart. Routed shortest first, the two tracks that
+ * leave D1 shut GND's way to the header; it is routed only when one of them is
+ * taken up and laid again around it.
+ */
+export const boxed = (): Design => ({
+  components: [
+    { id: 'u1', type: 'module', name: 'Arduino Uno', x: 0, y: 0 },
+    { id: 'd1', type: 'led', name: 'LED', footprint: '0805', x: 100, y: 0 },
+    { id: 'd2', type: 'led', name: 'LED', footprint: '0805', x: 200, y: 0 },
+    { id: 'p1', type: 'potentiometer', name: 'Potentiometer', footprint: 'THT', x: 300, y: 0 },
+  ],
+  nets: [
+    net('n0', 'N0', [['u1', 'D2'], ['u1', 'D4'], ['d2', 'Anode']]),
+    net('n1', 'N1', [['p1', 'Wiper'], ['u1', 'D3'], ['d2', 'Cathode'], ['u1', 'D5'], ['p1', 'Pin1']]),
+    net('n2', 'N2', [['u1', '5V'], ['u1', 'A1'], ['d1', 'Cathode']]),
+    net('n3', 'N3', [['u1', 'GND'], ['d1', 'Anode']]),
+    net('n4', 'N4', [['u1', 'A0']]),
+  ],
+  wires: [], texts: [],
+  meta: { rules: { rules: [
+    { id: 'a', sel: 'net == "N0"', prop: 'width', mm: 0.6 },
+    { id: 'b', sel: 'net == "N1"', prop: 'clearance', mm: 0.4 },
+  ] } },
+  pcb: { u1: { x: 11.5, y: 1.5 }, d1: { x: 25.5, y: 1 }, d2: { x: 29.5, y: 1 }, p1: { x: 5, y: 6 } },
+} as Design);
+
+export const P20_FIXTURES: Record<string, () => Design> = { boxed };

@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = (p) => path.join(ROOT, 'studio', 'app', p);
-const { FIXTURES } = await import(src('tests/fab-fixtures.mts'));
+const { FIXTURES, P19_FIXTURES, P20_FIXTURES } = await import(src('tests/fab-fixtures.mts'));
 const { listComps, refdesMap } = await import(src('src/canvas/model.ts'));
 const { fabOf } = await import(src('src/canvas/fab.ts'));
 const { boardSize, exportX, exportY } = await import(src('src/canvas/pcb.ts'));
@@ -87,7 +87,7 @@ function expectations(fab) {
 }
 
 const boards = [];
-for (const [name, make] of Object.entries(FIXTURES)) {
+for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES })) {
   const design = make();
   const fab = fabOf(design, refdesMap(listComps(design)));
   const dir = path.join(out, name);

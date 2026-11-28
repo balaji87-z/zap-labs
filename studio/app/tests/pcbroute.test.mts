@@ -1,9 +1,11 @@
-// P18 router and copper check unit tests. The router's claim is small: every
-// connection is either real copper that keeps the rules, or it is reported as
-// not routed. These tests hold it to that on several boards with the check
-// that does not use the router's grid, and then hold the check to its own
-// claim by breaking good copper and watching it notice.
+// Router and copper check unit tests (P18; rip-up and retry P20). The router's
+// claim is small: every connection is either real copper that keeps the rules,
+// or it is reported as not routed. These tests hold it to that on several
+// boards with the check that does not use the router's grid, and then hold
+// the check to its own claim by breaking good copper and watching it notice.
 // Run: node --test studio/app/tests/pcbroute.test.mts
+// The random run takes more boards on request and prints what it measured:
+//   ROUTE_BOARDS=3000 node --test studio/app/tests/pcbroute.test.mts
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Design } from '../src/canvas/model.ts';
@@ -13,7 +15,7 @@ import { fabOf } from '../src/canvas/fab.ts';
 import { routeBoard, routeRulesOf, spanningTree } from '../src/canvas/pcbroute.ts';
 import type { Routing } from '../src/canvas/pcbroute.ts';
 import { checkBoard, gapBetween } from '../src/canvas/pcbcheck.ts';
-import { blink, caged, crossed, mixed, overlapped } from './fab-fixtures.mts';
+import { blink, boxed, caged, crossed, mixed, overlapped } from './fab-fixtures.mts';
 
 const fab = (d: Design, opts?: Parameters<typeof fabOf>[2]) => fabOf(d, refdesMap(listComps(d)), opts);
 const near = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
@@ -164,6 +166,87 @@ test('a wide power net and a wide clearance are both honoured', () => {
   assert.equal(f.routing.routed + f.routing.unrouted.length, f.routing.connections);
 });
 
+test('a net with a wide clearance does not make its neighbours keep it from each other', () => {
+  // A 0.6 mm track into an 0402 pad whose twin, 0.4 mm away, is on an ordinary
+  // net: legal at 0.2 mm, whatever a third net elsewhere on the board asks for.
+  const d = {
+    components: [
+      { id: 'j', type: 'generic', name: 'Connector', x: 0, y: 0 },
+      { id: 'c', type: 'capacitor', name: 'Capacitor', footprint: '0402', x: 0, y: 200 },
+    ],
+    nets: [
+      { id: 'a', name: 'WIDE', connections: [{ componentId: 'j', pinId: 'P1' }, { componentId: 'c', pinId: 'Pin1' }] },
+      { id: 'b', name: 'PLAIN', connections: [{ componentId: 'j', pinId: 'P2' }, { componentId: 'c', pinId: 'Pin2' }] },
+      { id: 'k', name: 'SHY', connections: [{ componentId: 'j', pinId: 'P3' }, { componentId: 'j', pinId: 'P4' }] },
+    ],
+    meta: { rules: { rules: [{ id: '1', sel: 'net == "WIDE"', prop: 'width', mm: 0.6 }, { id: '2', sel: 'net == "SHY"', prop: 'clearance', mm: 0.4 }] } },
+    pcb: { j: { x: 20, y: 10 }, c: { x: 20.3, y: 20.1 } },
+  } as Design;
+  const f = fab(d, { ripup: 0 });
+  assert.deepEqual(f.routing.unrouted, []);
+  assert.deepEqual(f.check.violations, []);
+  assert.ok(f.routing.tracks.some((t) => t.width === 0.6));
+  // The same pad beside a net that does ask for 0.4 mm: the track would stand
+  // 0.38 mm from it, so the connection is refused, not squeezed in.
+  d.meta = { rules: { rules: [{ id: '1', sel: 'net == "WIDE"', prop: 'width', mm: 0.6 }, { id: '2', sel: 'net == "PLAIN"', prop: 'clearance', mm: 0.4 }] } };
+  const shy = fab(d);
+  assert.deepEqual(shy.routing.unrouted.map((u) => [shy.board.nets[u.net].name, u.reason]), [['WIDE', 'blocked']]);
+  assert.equal(shy.check.ok, true);
+});
+
+// ── rip-up and retry ────────────────────────────────────────────────────────
+
+test('boxed: one pass leaves a connection with no path; rip-up routes it, and the check passes', () => {
+  const once = fab(boxed(), { ripup: 0 });
+  assert.deepEqual(once.routing.unrouted.map((u) => [once.board.nets[u.net].name, u.reason]), [['N3', 'no-path']]);
+  assert.equal(once.routing.ripup, undefined);
+  assert.equal(once.check.ok, true);
+
+  const f = fab(boxed());
+  assert.deepEqual(f.routing.unrouted, []);
+  assert.equal(f.routing.routed, f.routing.connections);
+  assert.deepEqual(f.routing.ripup, { tried: 1, kept: 1 });
+  assert.deepEqual(f.check.violations, []);
+  assert.ok(f.check.minGap! >= f.check.minGapRule - 1e-6);
+  // The nets that were not in the way kept the copper the first pass gave them.
+  const sameNet = (r: Routing, net: number) => JSON.stringify(r.tracks.filter((t) => t.net === net));
+  const moved = f.board.nets.map((_, i) => i).filter((i) => sameNet(f.routing, i) !== sameNet(once.routing, i));
+  assert.ok(moved.length >= 2 && moved.length < f.board.nets.length, `nets with different copper: ${moved.join(', ')}`);
+  assert.deepEqual(fab(boxed()).routing, f.routing);          // and the same every time
+});
+
+test('a retry that does not help is taken back: the copper is what one pass gave', () => {
+  // Fenced in by pads: there is no way even across other nets' tracks, so nothing is taken up.
+  const fenced = fab(caged());
+  assert.deepEqual(fenced.routing.ripup, { tried: 2, kept: 0 });
+  assert.deepEqual({ ...fenced.routing, ripup: undefined, expansions: 0 }, { ...fab(caged(), { ripup: 0 }).routing, ripup: undefined, expansions: 0 });
+  // Here tracks are taken up, the retry leaves as many unrouted as before, and
+  // every track and via goes back where it was.
+  const d = randomBoard(1401);
+  const once = fab(d, { ripup: 0 });
+  const f = fab(d);
+  assert.ok(f.routing.ripup!.tried > 0 && f.routing.ripup!.kept === 0, JSON.stringify(f.routing.ripup));
+  assert.ok(f.routing.expansions > once.routing.expansions);
+  assert.deepEqual(f.routing.tracks, once.routing.tracks);
+  assert.deepEqual(f.routing.vias, once.routing.vias);
+  assert.deepEqual(f.routing.unrouted, once.routing.unrouted);
+  assert.equal(f.check.ok, true);
+});
+
+test('rip-up is bounded: no attempts when asked for none, none past the budget, and never double the search', () => {
+  assert.equal(fab(boxed(), { ripup: 0 }).routing.ripup, undefined);
+  // A connection the budget cut short is not retried: there is nothing left to retry it with.
+  const cut = fab(crossed(), { budget: 200 });
+  assert.equal(cut.routing.ripup, undefined);
+  for (const seed of [1401, 1642, 2788]) {
+    const d = randomBoard(seed);
+    const once = fab(d, { ripup: 0 }).routing.expansions;
+    const f = fab(d);
+    assert.ok(f.routing.ripup!.tried <= 40);
+    assert.ok(f.routing.expansions <= once + Math.max(150_000, once) + 40, `board ${seed}: ${f.routing.expansions} after ${once}`);
+  }
+});
+
 test('exact gaps between the shapes copper is made of', () => {
   const c = (x: number, y: number, r: number) => ({ t: 'c' as const, x, y, r });
   const r = (x0: number, y0: number, x1: number, y1: number) => ({ t: 'r' as const, x0, y0, x1, y1 });
@@ -276,9 +359,10 @@ test('routeBoard alone never leaves the board or the rules, on a board with no n
 
 // ── many boards ─────────────────────────────────────────────────────────────
 
-test('forty random boards: whatever the router draws, the check finds no fault in it', () => {
-  // A fixed sequence, so a failure names a board that can be built again.
-  const rng = (seed: number) => { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; };
+// A fixed sequence per seed, so a failure names a board that can be built again.
+// Even seeds are placed by hand, anywhere, at any quarter turn: parts may collide.
+function randomBoard(seed: number): Design {
+  const rng = (from: number) => { let s = from >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; };
   const kinds = [
     { type: 'resistor', name: 'Resistor', fps: ['0402', '0603', '0805', '1206', 'THT'], pins: ['Pin1', 'Pin2'] },
     { type: 'capacitor', name: 'Capacitor', fps: ['0402', '0603', '0805', '1206', 'THT'], pins: ['Pin1', 'Pin2'] },
@@ -288,41 +372,96 @@ test('forty random boards: whatever the router draws, the check finds no fault i
     { type: 'module', name: 'Arduino Uno', fps: [''], pins: ['D2', 'D3', 'D4', 'D5', 'A0', 'A1', 'GND', '5V'] },
     { type: 'generic', name: 'Sensor', fps: [''], pins: ['VCC', 'GND', 'SDA', 'SCL'] },
   ];
+  const r = rng(seed);
+  const pick = <T,>(list: T[]): T => list[Math.floor(r() * list.length)];
+  const components: Design['components'] = [];
+  const pins: Array<[string, string]> = [];
+  const pcb: Record<string, { x: number; y: number; rot: number }> = {};
+  const byHand = seed % 2 === 0;
+  for (let i = 0; i < 3 + Math.floor(r() * 14); i++) {
+    const k = pick(kinds);
+    components.push({ id: `c${i}`, type: k.type, name: k.name, footprint: pick(k.fps) || undefined, x: i * 100, y: 0 });
+    for (const p of k.pins) if (r() < 0.8) pins.push([`c${i}`, p]);
+    if (byHand) pcb[`c${i}`] = { x: Math.round(r() * 120) / 2, y: Math.round(r() * 90) / 2, rot: pick([0, 90, 180, 270]) };
+  }
+  for (let i = pins.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [pins[i], pins[j]] = [pins[j], pins[i]]; }
+  const nets: NonNullable<Design['nets']> = [];
+  for (let i = 0; i < pins.length;) {
+    const len = 1 + Math.floor(r() * 5);
+    nets.push({ id: `n${nets.length}`, name: `N${nets.length}`, connections: pins.slice(i, i + len).map(([componentId, pinId]) => ({ componentId, pinId })) });
+    i += len;
+  }
+  const d = { components, nets, ...(byHand ? { pcb } : {}) } as Design;
+  if (seed % 3 === 0) d.meta = { rules: { rules: [{ id: 'a', sel: 'net == "N0"', prop: 'width', mm: 0.6 }, { id: 'b', sel: 'net == "N1"', prop: 'clearance', mm: 0.4 }] } };
+  return d;
+}
+
+/** The same parts packed in rows with `gap` mm between their courtyards. */
+function packed(d: Design, gap: number): Design {
+  const b = boardOf(d, refdesMap(listComps(d)));
+  const perRow = Math.max(3, Math.ceil(Math.sqrt(b.parts.length)));
+  const pcb: Record<string, { x: number; y: number }> = {};
+  let x = 0;
+  let y = 0;
+  let rowH = 0;
+  b.parts.forEach((p, n) => {
+    const w = p.box.maxX - p.box.minX;
+    const h = p.box.maxY - p.box.minY;
+    pcb[p.id] = { x: Math.round((x + w / 2) * 2) / 2, y: Math.round((y + h / 2) * 2) / 2 };
+    x += w + gap;
+    rowH = Math.max(rowH, h);
+    if ((n + 1) % perRow === 0) { x = 0; y += rowH + gap; rowH = 0; }
+  });
+  return { ...d, pcb } as Design;
+}
+
+// Pads thrown onto each other are the placement's fault and are reported;
+// anything involving a track or a via, or a connection that is claimed and
+// not made, would be the router's.
+const routerFaults = (f: ReturnType<typeof fab>) => f.check.violations.filter((v) => /track|via/.test(v.text) || v.kind === 'open' || v.kind === 'width');
+
+test('random boards: whatever the router draws, the check finds no fault in it', (t) => {
+  const boards = Number(process.env.ROUTE_BOARDS) || 40;
   let connections = 0;
   let routed = 0;
-  for (let seed = 1; seed <= 40; seed++) {
-    const r = rng(seed);
-    const pick = <T,>(list: T[]): T => list[Math.floor(r() * list.length)];
-    const components: Design['components'] = [];
-    const pins: Array<[string, string]> = [];
-    const pcb: Record<string, { x: number; y: number; rot: number }> = {};
-    // Half the boards are placed by hand, anywhere, at any quarter turn: parts may collide.
-    const byHand = seed % 2 === 0;
-    for (let i = 0; i < 3 + Math.floor(r() * 14); i++) {
-      const k = pick(kinds);
-      components.push({ id: `c${i}`, type: k.type, name: k.name, footprint: pick(k.fps) || undefined, x: i * 100, y: 0 });
-      for (const p of k.pins) if (r() < 0.8) pins.push([`c${i}`, p]);
-      if (byHand) pcb[`c${i}`] = { x: Math.round(r() * 120) / 2, y: Math.round(r() * 90) / 2, rot: pick([0, 90, 180, 270]) };
-    }
-    for (let i = pins.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [pins[i], pins[j]] = [pins[j], pins[i]]; }
-    const nets: NonNullable<Design['nets']> = [];
-    for (let i = 0; i < pins.length;) {
-      const len = 1 + Math.floor(r() * 5);
-      nets.push({ id: `n${nets.length}`, name: `N${nets.length}`, connections: pins.slice(i, i + len).map(([componentId, pinId]) => ({ componentId, pinId })) });
-      i += len;
-    }
-    const d = { components, nets, ...(byHand ? { pcb } : {}) } as Design;
-    if (seed % 3 === 0) d.meta = { rules: { rules: [{ id: 'a', sel: 'net == "N0"', prop: 'width', mm: 0.6 }, { id: 'b', sel: 'net == "N1"', prop: 'clearance', mm: 0.4 }] } };
+  let before = 0;
+  let ms = 0;
+  let slowest = 0;
+  const reasons: Record<string, number> = {};
+  for (let seed = 1; seed <= boards; seed++) {
+    const d = randomBoard(seed);
+    const t0 = performance.now();
     const f = fab(d);
+    const took = performance.now() - t0;
+    ms += took;
+    slowest = Math.max(slowest, took);
     connections += f.routing.connections;
     routed += f.routing.routed;
+    for (const u of f.routing.unrouted) reasons[u.reason] = (reasons[u.reason] || 0) + 1;
     assert.equal(f.routing.routed + f.routing.unrouted.length, f.routing.connections, `board ${seed}`);
-    // Pads thrown onto each other are the placement's fault and are reported;
-    // anything involving a track or a via, or a connection that is claimed
-    // and not made, would be the router's.
-    const faults = f.check.violations.filter((v) => /track|via/.test(v.text) || v.kind === 'open' || v.kind === 'width');
-    assert.deepEqual(faults, [], `board ${seed}`);
-    if (!byHand) assert.equal(f.check.ok, true, `board ${seed}: an auto-placed board has no fault at all`);
+    assert.deepEqual(routerFaults(f), [], `board ${seed}`);
+    if (seed % 2) assert.equal(f.check.ok, true, `board ${seed}: an auto-placed board has no fault at all`);
+    // Rip-up never leaves more unrouted than routing each connection once.
+    if (f.routing.ripup) {
+      const once = fab(d, { ripup: 0 });
+      before += once.routing.routed;
+      assert.ok(f.routing.routed >= once.routing.routed, `board ${seed}: ${f.routing.routed} with rip-up, ${once.routing.routed} without`);
+    } else before += f.routing.routed;
   }
+  t.diagnostic(`${boards} boards, ${connections} connections: ${connections - routed} unrouted (${(100 * (connections - routed) / connections).toFixed(3)} %), ${connections - before} without rip-up; left as ${JSON.stringify(reasons)}; ${(ms / boards).toFixed(1)} ms a board, slowest ${slowest.toFixed(0)} ms`);
   assert.ok(connections > 300 && routed / connections > 0.9, `${routed} of ${connections} routed`);
+});
+
+test('packed boards that one pass cannot finish: rip-up finishes them, and the check finds no fault in it', () => {
+  // Seeds whose boards, packed 0.51 mm apart, leave a connection with no path after one pass.
+  for (const seed of [53, 921, 2981, 3449, 4291, 4629, 5107, 5515]) {
+    const d = packed(randomBoard(seed), 0.51);
+    const off = fab(d, { ripup: 0 });
+    const on = fab(d);
+    assert.ok(off.routing.unrouted.length > 0 && off.routing.unrouted.every((u) => u.reason === 'no-path'), `board ${seed}`);
+    assert.deepEqual(on.routing.unrouted, [], `board ${seed}`);
+    assert.equal(on.check.ok, true, `board ${seed}`);
+    assert.equal(off.check.ok, true, `board ${seed}`);
+    assert.ok(on.routing.ripup!.kept >= 1);
+  }
 });

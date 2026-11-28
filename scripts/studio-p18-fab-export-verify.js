@@ -14,6 +14,9 @@
 //   download is refused with that reason, and the rest still downloads.
 // Part 3 — pads too close: the clearance check fails by name and distance and
 //   refuses the Gerbers.
+// Part 4 — a board one routing pass cannot finish (P20): the PCB tab shows the
+//   copper rip-up and retry arrives at, every connection made, and the Gerbers
+//   are offered.
 //
 // The boards are the shared fixtures (studio/app/tests/fab-fixtures.mts). The
 // files' contents are read back by independent tools in
@@ -43,7 +46,8 @@ async function model() {
     load('src/canvas/pcb.ts'), load('src/canvas/solid.ts'), load('src/panels/exporters.ts'),
   ]);
   const fabOf = (design) => fab.fabOf(design, m.refdesMap(m.listComps(design)));
-  return { fixtures, fabOf, pcb, solid, exporters };
+  const fabOnce = (design) => fab.fabOf(design, m.refdesMap(m.listComps(design)), { ripup: 0 });
+  return { fixtures, fabOf, fabOnce, pcb, solid, exporters };
 }
 
 const stage = (page) => page.locator('.pcb-stage[data-routed]');
@@ -271,10 +275,38 @@ async function tooClose(M) {
   }
 }
 
+async function rippedBoard(M) {
+  console.log('\n▸ Part 4 — a board that needs rip-up and retry');
+  const design = M.fixtures.boxed();
+  const want = M.fabOf(design);
+  const once = M.fabOnce(design);
+  const { routing } = want;
+  const h = await open({ design });
+  const { page } = h;
+  try {
+    await openPcb(page);
+    ok(once.routing.unrouted.length === 1 && routing.unrouted.length === 0 && routing.ripup && routing.ripup.kept === 1,
+      `one pass leaves ${once.routing.unrouted.length} of ${routing.connections} connections with no path; a retry that takes up other nets routes it`);
+    ok(await routedAttr(page) === `${routing.connections}/${routing.connections}` && await stage(page).getAttribute('data-check') === 'pass',
+      `the PCB tab shows all ${routing.connections} routed and the clearance check passed (${await status(page)})`);
+    const r3 = (v) => String(Math.round(v * 1000) / 1000);
+    const drawn = await page.locator('.pcb-copper').evaluateAll((els) => els.map((e) => e.getAttribute('d')).sort());
+    const model = routing.tracks.map((t) => t.pts.map((p, i) => `${i ? 'L' : 'M'}${r3(p.x)},${r3(p.y)}`).join(' ')).sort();
+    ok(JSON.stringify(drawn) === JSON.stringify(model) && await page.locator('.pcb-via').count() === routing.vias.length,
+      `every track on screen is one of the model's ${routing.tracks.length}, with its ${routing.vias.length} vias: the worker routed the same way`);
+    ok(await page.locator('.pcb-rat').count() === 0, 'nothing is dashed');
+    await openExport(page);
+    ok(/^9 of 9 connections routed/.test(await checkText(page, 'routing')) && await button(page, 'gerber').isEnabled(), 'the checklist agrees and the Gerbers are offered');
+    ok(h.errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${[...h.errors, ...h.unhandled].join(' | ') || 'clean'})`);
+  } finally {
+    await h.close();
+  }
+}
+
 // Run every part, or only the ones named: node scripts/studio-p18-fab-export-verify.js 2 3
 (async () => {
   const M = await model();
-  const all = [routedBoard, unroutedBoard, tooClose];
+  const all = [routedBoard, unroutedBoard, tooClose, rippedBoard];
   const pick = process.argv.slice(2).map(Number);
   for (const [i, part] of all.entries()) if (!pick.length || pick.includes(i + 1)) await part(M);
   process.exit(done('P18 fabrication export') ? 0 : 1);
