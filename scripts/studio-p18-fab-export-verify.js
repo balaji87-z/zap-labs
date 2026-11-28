@@ -38,6 +38,12 @@
 //   reach it leaves its connection stretched, reported and stored as drawn.
 //   While a track is drawn, a piece that would fail the check is shown and
 //   named before it is placed, by mouse and by keyboard.
+// Part 8 — fine-pitch packages (P23): a QFN-32 and an MSOP-8 are drawn with
+//   their rounded pads and the exposed pad, every connection routed; the
+//   Gerber download flashes each rounded pad as two rectangles and four
+//   circles and the IPC-2581 download names it RectRound. An RP2040 at the
+//   default track width is left unrouted, and the checklist and the refused
+//   downloads say that the track is too wide and what width fits.
 //
 // The boards are the shared fixtures (studio/app/tests/fab-fixtures.mts). The
 // files' contents are read back by independent tools in
@@ -760,10 +766,89 @@ async function followedBoard(M) {
   }
 }
 
+async function finePitch(M) {
+  console.log('\n▸ Part 8 — fine-pitch packages');
+  const design = M.fixtures.megaQfn();
+  const want = M.fabOf(design);
+  const { board, routing } = want;
+  const h = await open({ design });
+  const { page } = h;
+  try {
+    await openPcb(page);
+    ok(await routedAttr(page) === `${routing.connections}/${routing.connections}` && routing.unrouted.length === 0 && await stage(page).getAttribute('data-check') === 'pass',
+      `a QFN-32 at 0.5 mm pitch and an MSOP-8: all ${routing.connections} connections routed, clearance check passed (${await status(page)})`);
+    const round = board.pads.filter((p) => p.r > 0);
+    const drawn = await page.locator('rect.pcb-pad-smd').evaluateAll((els) => els.map((e) => ({ rx: Number(e.getAttribute('rx') || 0), w: Number(e.getAttribute('width')), h: Number(e.getAttribute('height')) })));
+    ok(round.length === 40 && drawn.filter((d) => d.rx > 0).length === 40 && drawn.filter((d) => d.rx === 0.0625 && Math.min(d.w, d.h) === 0.25).length === 32,
+      `the ${round.length} pads of the two packages are drawn with rounded corners (the QFN's 0.25 mm pads with a 0.0625 mm radius)`);
+    ok(drawn.some((d) => d.w === 3.1 && d.h === 3.1 && d.rx === 0), 'and the exposed pad as a 3.1 mm square');
+    const ep = board.pads.find((p) => p.num === '33');
+    const title = await page.locator('.pcb-pad[data-comp="u1"][data-pin="EP"] title').textContent().catch(() => '');
+    ok(board.nets[ep.net].name === 'GND' && /GND/.test(title || ''), `it is wired as “EP” and is on ground (${(title || '').trim()})`);
+    ok(await page.locator('.pcb-part.is-generic').count() === 0 && await page.locator('.pcb-rat').count() === 0, 'no part is on a generic header and nothing is dashed');
+
+    await openExport(page);
+    ok(/^All 7 parts have a real land pattern$/.test(await checkText(page, 'footprints')), `the checklist: ${await checkText(page, 'footprints')}`);
+    ok(new RegExp(`^Clearance check passed: .*smallest gap between nets 0\\.229 mm \\(rule 0\\.2 mm\\)$`).test(await checkText(page, 'clearance')), `the smallest gap is the one between the QFN's rounded corner pads (${await checkText(page, 'clearance')})`);
+    const zip = await download(page, 'gerber');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zaplabs-p23-'));
+    const file = path.join(dir, zip.name);
+    fs.writeFileSync(file, zip.bytes);
+    const topCu = spawnSync('unzip', ['-p', file, 'offline-harness-board-F_Cu.gtl'], { encoding: 'utf8' }).stdout;
+    ok(topCu === M.gerber.copperGerber(board, routing, 0), 'the top copper in the downloaded package is the exporter\'s, byte for byte');
+    ok(count(topCu, /D03\*/g) === board.pads.length - round.length + 6 * round.length + routing.vias.length && !/%AM/.test(topCu),
+      `${count(topCu, /D03\*/g)} flashes: six for each rounded pad, one for every other pad and via; no aperture macro`);
+    const mask = spawnSync('unzip', ['-p', file, 'offline-harness-board-F_Mask.gts'], { encoding: 'utf8' }).stdout;
+    ok(mask === M.gerber.maskGerber(board, 0) && /%ADD\d+C,0\.225\*%/.test(mask), 'the mask openings are rounded too, 0.05 mm larger a side');
+    const xml = (await download(page, 'ipc2581')).bytes.toString('utf8');
+    ok(count(xml, /<RectRound /g) === 6 && /<RectRound width="0\.875" height="0\.25" radius="0\.0625"/.test(xml), `the IPC-2581 download has ${count(xml, /<RectRound /g)} RectRound shapes, the QFN pad 0.875 × 0.25 mm with a 0.0625 mm radius among them`);
+    const pnp = (await download(page, 'pnp')).bytes.toString('utf8');
+    ok(/^U1,,QFN-32-1EP_5x5mm_P0\.5mm_EP3\.1x3\.1mm,[\d.]+,[\d.]+,0,top,SMD,$/m.test(pnp) && /^U2,,MSOP-8_3x3mm_P0\.65mm,/m.test(pnp), 'pick and place names both packages by their library names');
+    ok(h.errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${[...h.errors, ...h.unhandled].join(' | ') || 'clean'})`);
+  } finally {
+    await h.close();
+  }
+
+  const stuck = M.fixtures.rp2040();
+  const wantStuck = M.fabOf(stuck);
+  const g = await open({ design: stuck });
+  try {
+    await openPcb(g.page);
+    ok(await routedAttr(g.page) === `${wantStuck.routing.routed}/${wantStuck.routing.connections}` && wantStuck.routing.unrouted.length === 8,
+      `an RP2040 at 0.4 mm pitch with the default 0.25 mm track: ${await status(g.page)}`);
+    ok(await g.page.locator('.pcb-rat').count() === 8, 'the eight connections to its pads are dashed');
+    await openExport(g.page);
+    const row = await checkText(g.page, 'routing');
+    ok(/^6 of 14 connections routed; 8 are not: .* U1 pad \d+ has 0\.2 mm to the pads beside it: a 0\.25 mm track cannot leave it and stay 0\.2 mm clear of them\. In Design rules give its net a width of 0\.18 mm or less, and a minimum track that allows it$/.test(row),
+      `the checklist says why, and what would fit (${row})`);
+    ok(await button(g.page, 'gerber').isDisabled() && await g.page.locator('[data-format=gerber] .exp-refused').innerText() === `Not available for this board: ${row}`
+      && await button(g.page, 'ipc2581').isDisabled(), 'the Gerbers and IPC-2581 are refused with that reason');
+    ok(g.errors.length === 0 && g.unhandled.length === 0, `no console errors, no unanswered requests (${[...g.errors, ...g.unhandled].join(' | ') || 'clean'})`);
+  } finally {
+    await g.close();
+  }
+
+  const thin = M.fixtures.rp2040Thin();
+  const wantThin = M.fabOf(thin);
+  const t = await open({ design: thin });
+  try {
+    await openPcb(t.page);
+    ok(await routedAttr(t.page) === '14/14' && wantThin.routing.unrouted.length === 0 && await stage(t.page).getAttribute('data-check') === 'pass',
+      `the same board with every net 0.15 mm wide in Design rules: ${await status(t.page)}`);
+    const w = await t.page.locator('.pcb-copper').first().evaluate((el) => getComputedStyle(el).strokeWidth);
+    ok(parseFloat(w) === 0.15, `its tracks are drawn ${w} wide`);
+    await openExport(t.page);
+    ok(await button(t.page, 'gerber').isEnabled() && await button(t.page, 'ipc2581').isEnabled(), 'and the Gerbers and IPC-2581 are offered');
+    ok(t.errors.length === 0 && t.unhandled.length === 0, `no console errors, no unanswered requests (${[...t.errors, ...t.unhandled].join(' | ') || 'clean'})`);
+  } finally {
+    await t.close();
+  }
+}
+
 // Run every part, or only the ones named: node scripts/studio-p18-fab-export-verify.js 2 3
 (async () => {
   const M = await model();
-  const all = [routedBoard, unroutedBoard, tooClose, rippedBoard, pouredBoard, byHandBoard, followedBoard];
+  const all = [routedBoard, unroutedBoard, tooClose, rippedBoard, pouredBoard, byHandBoard, followedBoard, finePitch];
   const pick = process.argv.slice(2).map(Number);
   for (const [i, part] of all.entries()) if (!pick.length || pick.includes(i + 1)) await part(M);
   process.exit(done('P18 fabrication export') ? 0 : 1);
