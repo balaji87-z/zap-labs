@@ -12,6 +12,9 @@ predicts.
 | Relay for browsers without serial access | `relay.js` |
 | Studio side | `studio/app/src/canvas/probe.ts`, `probelink.ts`, `ProbePanel.tsx` |
 | Recording to component models | `studio/app/src/canvas/characterise.ts` |
+| Part library | `studio/app/src/canvas/partlib.ts` |
+| Self-test for a real probe, no browser | `selftest.js` |
+| First run on real hardware | `BENCH.md` |
 
 ## 1. Flash the probe
 
@@ -68,6 +71,8 @@ an analog lead.
 | LED or diode with a series resistor | The resistor's drop gives the current, so each steady stretch is one point on the part's V-I curve. Reported as the forward voltage at 20 mA (LED) or 10 mA (diode). | The part lit. Change the drive (a pot, the supply) during the recording for several points. |
 | Two resistors in series | The ratio of their drops is the ratio of their values. Reported against the design ratio and the pair's combined tolerance. | The board powered. |
 | Capacitor fed through one resistor | The time constant of each rising or falling edge on the node, divided by the resistor. | The node switching, with time to settle between edges. |
+| Inductor with a series resistor | At rest an inductor is only its winding: its drop against the resistor's gives the winding resistance. A winding too small to resolve is given as an upper bound. | A steady current through it. |
+| Potentiometer whose wiper feeds only a controller input | Where the wiper sits, from the last steady reading. | The knob at rest when the recording stops. |
 
 A part is only read from nets that have an **analog** lead, are ground, or are
 a supply rail. A rail with no lead is taken at its design voltage, and the
@@ -81,10 +86,32 @@ it models this way. The part's value, and so the BOM, stays as designed.
 **Back to the design value** removes the model. This is the one probe action
 that edits the design.
 
+A potentiometer's position is not a model of the part, so it is not stored:
+**Set the simulation's wiper to …** moves the running simulation's control to
+where the board's knob is, and the saved design is not changed.
+
 **Download dataset** saves the recording's measurements as JSON
 (`zaplabs-characterisation/1`): the probe and its reference, each measured
 part with its design value and part number, the V-I points, ratio or time
 constant, the uncertainty, and the assumptions behind it.
+
+### The part library
+
+**Save to part library** keeps a recording's LED, diode and capacitor
+measurements by kind of part, in this browser. A part is recognised by its
+manufacturer part number when it has one, otherwise by its type, value and
+footprint ("LED red THT", "Capacitor 10µF 0805"); a part the design says
+nothing about cannot be recognised again and is skipped by name. Measuring the
+same part on the same board again replaces its earlier sample; the same kind
+of part on another board adds one.
+
+On any board, the Probe tab's **Part library** section lists each kept part
+with the mean of its samples, their spread and how many boards they came from,
+and offers **Use … for D1, D3** for the parts of this board that have no
+simulation model yet. A part with a model of its own keeps it. **Download
+library** and **Import…** (also under Project → Settings) move a library
+between browsers; importing merges, and importing the same file twice changes
+nothing. A recording from the simulated probe cannot be saved.
 
 Limits:
 
@@ -99,9 +126,14 @@ Limits:
   resistor's tolerance is part of the stated ±.
 - A recording from the simulated probe is the solver's own numbers. It is
   marked as such and never offered as a model.
-- Not measured: inductors, ESR, a potentiometer's position, parts on a node
-  shared with a third conducting part, and anything behind a net that has no
-  lead and no design voltage.
+- Not measured: inductance and a capacitor's ESR. Both show only in the first
+  fraction of a millisecond after an edge, and the probe sends one reading
+  every 10 ms. They need a fast-capture mode in the firmware, which should
+  wait until the probe has been run on real hardware.
+- Not measured: parts on a node shared with a third conducting part, and
+  anything behind a net that has no lead and no design voltage.
+- The part library is kept in this browser only. It is not synced to an
+  account or shared with a team except by its file.
 
 ## The relay
 
@@ -143,12 +175,21 @@ The reference is the probe's own supply, measured against the chip's internal
 pin with a multimeter and scale `BANDGAP_MV` in the sketch by
 measured ÷ reported.
 
+## Checking a real probe
+
+`node studio/probe/selftest.js` listens to the probe for a few seconds without
+a browser and reports, check by check, whether the firmware answers, the frame
+rate holds, bytes are lost, and leads clipped to known voltages read what they
+should (`--expect A0=3.3 --expect D7=high`). Given the supply as measured by a
+multimeter (`--vcc 4.93`) it reports the reference error and the `BANDGAP_MV`
+value that corrects it. `BENCH.md` is the full first-run procedure.
+
 ## Tests
 
 ```sh
-npm test                                              # protocol, decoder, compare, controller, relay, measuring parts
+npm test                                              # protocol, decoder, compare, controller, relay, self-test, measuring parts, part library
 npm run studio:build && node scripts/studio-p13-probe-bridge-verify.js   # the panel in a real browser
-node scripts/studio-p13-characterise-verify.js                           # Measure parts in a real browser
+node scripts/studio-p13-characterise-verify.js                           # Measure parts, the part library and Settings in a real browser
 ```
 
 `studio/app/tests/probe-firmware.test.mts` compiles `zap_frame.h` for the host
