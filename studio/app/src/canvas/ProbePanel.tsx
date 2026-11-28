@@ -6,15 +6,19 @@
 // A recording also says what the board's parts actually are (characterise.ts):
 // the Measure parts section lists them, and a measured value can be put to
 // use in the simulation, which is the one thing here that edits the design.
+// Measurements can be kept in the part library, which carries them to other
+// boards that use the same parts.
 //
 // The connection belongs to the workspace (probelink.ts), so it survives
 // switching dock tabs; this panel only renders the store.
-import { useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useProbe, probe, webSerialAvailable, WebSerialTransport, RelayTransport, SimulatedTransport, RELAY_URL } from './probelink';
 import { PROBE_TOL_ABS, PROBE_TOL_REL, netKey } from './probe';
 import type { CompareRow, CompareStatus } from './probe';
 import { withMeasuredModel } from './characterise';
 import type { Characterisation, Finding } from './characterise';
+import { libraryMatches, withLibraryValue } from './partlib';
+import type { LibMatch } from './partlib';
 import type { Design } from './model';
 
 const STATUS: Record<CompareStatus, { mark: string; label: string }> = {
@@ -48,10 +52,14 @@ interface Props {
   solving: boolean;
   readOnly: boolean;
   onChange: (next: Design) => void;
+  refdes: Map<string, string>;
+  /** sets a live control of the running simulation (never saved) */
+  onControl: (partId: string, control: string, value: number) => void;
 }
 
-export default function ProbePanel({ design, name, solving, readOnly, onChange }: Props) {
-  const { phase, source, error, snap, openMs, recording, fault, mapEdited, rows, tally, measure, recorded } = useProbe();
+export default function ProbePanel({ design, name, solving, readOnly, onChange, refdes, onControl }: Props) {
+  const { phase, source, error, snap, openMs, recording, fault, mapEdited, rows, tally, measure, recorded, library } = useProbe();
+  const matches = useMemo(() => libraryMatches(library, design, refdes), [library, design, refdes]);
   const [allLeads, setAllLeads] = useState(false);
   const nets = design.nets || [];
   const on = phase === 'on';
@@ -190,9 +198,16 @@ export default function ProbePanel({ design, name, solving, readOnly, onChange }
       )}
 
       {measure.findings.length > 0 && (
-        <MeasureParts measure={measure} recording={recording} recorded={recorded} readOnly={readOnly}
+        <MeasureParts measure={measure} recording={recording} recorded={recorded} readOnly={readOnly} solving={solving}
           onModel={(partId, model) => onChange(withMeasuredModel(design, partId, model))}
+          onControl={onControl}
+          onSave={() => probe.saveToLibrary(name)}
           onDownload={() => { const json = probe.datasetJson(name); if (json) download(fileName(name, 'parts.json'), json, 'application/json'); }} />
+      )}
+
+      {matches.length > 0 && (
+        <PartLibrarySection matches={matches} readOnly={readOnly}
+          onUse={(ids, model) => onChange(withLibraryValue(design, ids, model))} />
       )}
 
       <p className="dock-note">
@@ -238,12 +253,23 @@ interface MeasureProps {
   recording: boolean;
   recorded: boolean;
   readOnly: boolean;
+  solving: boolean;
   onModel: (partId: string, model: string | null) => void;
+  onControl: (partId: string, control: string, value: number) => void;
+  onSave: () => { added: number; skipped: string[] };
   onDownload: () => void;
 }
 
-function MeasureParts({ measure, recording, recorded, readOnly, onModel, onDownload }: MeasureProps) {
+function MeasureParts({ measure, recording, recorded, readOnly, solving, onModel, onControl, onSave, onDownload }: MeasureProps) {
   const measured = measure.findings.filter((f) => f.measured).length;
+  // what the library keeps: one part's own property, not a ratio or a knob position
+  const keepable = measure.findings.filter((f) => f.measured && (f.measured.kind === 'junction' || f.measured.kind === 'rc')).length;
+  const [saved, setSaved] = useState<string | null>(null);
+  const save = () => {
+    const { added, skipped } = onSave();
+    const left = skipped.length ? ` ${skipped.join(', ')} ${skipped.length === 1 ? 'has' : 'have'} no value or part number to file ${skipped.length === 1 ? 'it' : 'them'} under.` : '';
+    setSaved(`${added ? `Saved ${added} measurement${added === 1 ? '' : 's'} to the part library.` : 'Nothing was saved.'}${left}`);
+  };
   let intro: string;
   if (recording) intro = 'Recording. Stop to see what it measured.';
   else if (!recorded) intro = 'A recording can work out what these parts really are. Record while the board runs, then stop.';
@@ -275,6 +301,13 @@ function MeasureParts({ measure, recording, recorded, readOnly, onModel, onDownl
                 <ul>{f.notes.map((n) => <li key={n}>{n}</li>)}</ul>
               </details>
             )}
+            {f.control && (
+              <div className="probe-acts">
+                <button type="button" className="btn btn-soft btn-sm" disabled={!solving}
+                  title={solving ? 'Moves the running simulation\u2019s control. The saved design is not changed.' : 'Run the simulation first: the control only exists while it runs'}
+                  onClick={() => onControl(f.control!.partId, f.control!.control, f.control!.value)}>{f.control.label}</button>
+              </div>
+            )}
             {!readOnly && (f.apply || f.inUse) && (
               <div className="probe-acts">
                 {f.apply && (
@@ -295,8 +328,77 @@ function MeasureParts({ measure, recording, recorded, readOnly, onModel, onDownl
           <button type="button" className="btn btn-ghost btn-sm" onClick={onDownload}>
             Download dataset ({measured} part{measured === 1 ? '' : 's'}, JSON)
           </button>
+          {keepable > 0 && !measure.simulated && (
+            <button type="button" className="btn btn-ghost btn-sm" onClick={save}
+              title="Keeps these measurements by kind of part, for other boards that use the same parts">
+              Save to part library
+            </button>
+          )}
         </div>
       )}
+      {recorded && saved && <p className="dock-note" role="status" data-testid="probe-saved">{saved}</p>}
     </section>
+  );
+}
+
+function PartLibrarySection({ matches, readOnly, onUse }: {
+  matches: LibMatch[];
+  readOnly: boolean;
+  onUse: (partIds: string[], model: string) => void;
+}) {
+  const file = useRef<HTMLInputElement>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const here = matches.filter((m) => m.open.length > 0).length;
+  // open when there is something to offer; after that it is the user's to open and close
+  const [open, setOpen] = useState(here > 0);
+  return (
+    <details className="probe-library" data-testid="probe-library" open={open}
+      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
+      <summary>
+        Part library · {matches.length} part{matches.length === 1 ? '' : 's'}
+        {here > 0 ? `, ${here} on this board` : ''}
+      </summary>
+      <p className="dock-note">Parts measured on real boards, kept in this browser. A part is recognised by its part number, or by its type, value and footprint.</p>
+      <ul className="probe-findings">
+        {matches.map(({ entry, value, open, using }) => (
+          <li key={entry.key} className="probe-finding" data-entry={entry.key}>
+            <p className="probe-finding-title">{entry.label}</p>
+            <p className="probe-finding-line">
+              {value.text}{entry.quantity === 'forward-voltage' ? ' at its reference current' : ''}
+              {`, ±${entry.quantity === 'forward-voltage' ? `${value.spread.toFixed(2)} V` : `${Math.max(1, Math.round((value.spread / value.value) * 100))} %`}`}
+              {` · ${value.n} measurement${value.n === 1 ? '' : 's'} on ${value.boards} board${value.boards === 1 ? '' : 's'}`}
+              {using.length > 0 ? ` · in use by ${using.join(', ')}` : ''}
+            </p>
+            <div className="probe-acts">
+              {!readOnly && open.length > 0 && (
+                <button type="button" className="btn btn-soft btn-sm"
+                  title="The simulation models these parts as measured. Their value, and the BOM, stay as designed."
+                  onClick={() => onUse(open.map((p) => p.id), value.model)}>
+                  Use {value.text} for {open.map((p) => p.ref).join(', ')}
+                </button>
+              )}
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => probe.removeFromLibrary(entry.key)}
+                aria-label={`Remove ${entry.label} from the part library`}>Remove</button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="probe-acts">
+        <button type="button" className="btn btn-ghost btn-sm"
+          onClick={() => download('zaplabs-part-library.json', probe.libraryJson(), 'application/json')}>Download library</button>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => file.current?.click()}>Import…</button>
+        <input ref={file} type="file" accept="application/json,.json" hidden data-testid="probe-library-file"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (!f) return;
+            void f.text().then((text) => {
+              const n = probe.importLibrary(text);
+              setNote(n ? `Imported ${n} part${n === 1 ? '' : 's'}.` : 'That file is not a ZapLabs part library.');
+            });
+          }} />
+      </div>
+      {note && <p className="dock-note" role="status">{note}</p>}
+    </details>
   );
 }

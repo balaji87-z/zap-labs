@@ -16,6 +16,8 @@ import {
 import type { ProbeSnapshot, ProbeMap, CompareRow, CompareTally, ProbeHello, ProbeFrame } from './probe.ts';
 import { characterise, datasetJson } from './characterise.ts';
 import type { Characterisation } from './characterise.ts';
+import { addMeasurements, emptyLibrary, libraryJson, mergeLibraries, parseLibrary, removeEntry } from './partlib.ts';
+import type { PartLibrary } from './partlib.ts';
 import type { Design } from './model.ts';
 
 export type ProbeSource = 'serial' | 'relay' | 'sim';
@@ -233,6 +235,8 @@ export interface ProbeState {
   measure: Characterisation;
   /** A finished recording is held (it outlives the connection). */
   recorded: boolean;
+  /** Measured parts kept across boards, in this browser. */
+  library: PartLibrary;
 }
 
 const EMPTY_TALLY: CompareTally = { mapped: 0, match: 0, diverges: 0, unsafe: 0 };
@@ -240,9 +244,21 @@ const EMPTY_MEASURE: Characterisation = { findings: [], frames: 0, seconds: 0, p
 
 interface Recorded { frames: ProbeFrame[]; hello: ProbeHello; source: ProbeSource; at: string }
 
+const LIBRARY_KEY = 'zs-part-library';
+
+function loadStoredLibrary(): PartLibrary {
+  if (typeof localStorage === 'undefined') return emptyLibrary();     // not in a browser
+  try {
+    return parseLibrary(localStorage.getItem(LIBRARY_KEY));
+  } catch {
+    return emptyLibrary();
+  }
+}
+
 export const useProbe = create<ProbeState>(() => ({
   phase: 'off', source: null, error: null, snap: null, openMs: 0, recording: false, fault: null,
   map: {}, mapEdited: false, rows: [], tally: EMPTY_TALLY, measure: EMPTY_MEASURE, recorded: false,
+  library: loadStoredLibrary(),
 }));
 
 const PUBLISH_MS = 100;
@@ -407,6 +423,34 @@ export class ProbeController {
     const hello = s?.lastHello;
     if (!s || !hello || !s.recordedFrames().length) return null;
     return recordingCsv(s.recordedFrames(), hello, this.design, useProbe.getState().map);
+  }
+
+  // ── the part library ───────────────────────────────────────────────────────
+
+  private storeLibrary(library: PartLibrary): void {
+    useProbe.setState({ library });
+    try { localStorage.setItem(LIBRARY_KEY, libraryJson(library)); } catch { /* best-effort */ }
+  }
+
+  /** Files what the held recording measured under each part's kind. A simulated recording is refused. */
+  saveToLibrary(board: string): { added: number; skipped: string[] } {
+    const rec = this.recorded;
+    if (!rec || rec.source === 'sim' || !this.projectId) return { added: 0, skipped: [] };
+    const { measure, library } = useProbe.getState();
+    const out = addMeasurements(library, measure.findings, this.design, this.refs, { boardId: this.projectId, board, at: rec.at });
+    if (out.added) this.storeLibrary(out.lib);
+    return { added: out.added, skipped: out.skipped };
+  }
+
+  removeFromLibrary(key: string): void { this.storeLibrary(removeEntry(useProbe.getState().library, key)); }
+  clearLibrary(): void { this.storeLibrary(emptyLibrary()); }
+  libraryJson(): string { return libraryJson(useProbe.getState().library); }
+
+  /** Merges a library file into this browser's. Returns how many parts the file held (0: not a library). */
+  importLibrary(text: string): number {
+    const theirs = parseLibrary(text);
+    if (theirs.entries.length) this.storeLibrary(mergeLibraries(useProbe.getState().library, theirs));
+    return theirs.entries.length;
   }
 
   /** Publishes the session's state and the comparison. */

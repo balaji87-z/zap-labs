@@ -305,3 +305,66 @@ test('the controller measures the board\u2019s parts from a finished recording, 
   assert.equal(s().recorded, false, 'another board starts with no recording');
   assert.equal(ratio().state, 'ready');
 });
+
+test('the controller files a real recording\u2019s measurements in the part library, and never a simulated one', async () => {
+  // 5V \u2500\u2500 R1 \u2500\u2500 MID \u2500\u2500 LED1 \u2500\u2500 GND with the Uno's A0 on MID
+  const blinker: Design = {
+    components: [
+      { id: 'v', type: 'generic', name: '5V', x: 0, y: 0 },
+      { id: 'g', type: 'ground', name: 'GND', x: 0, y: 0 },
+      { id: 'r1', type: 'resistor', name: 'R1', value: '220', x: 0, y: 0 },
+      { id: 'd1', type: 'led', name: 'LED1', value: 'red', x: 0, y: 0 },
+      { id: 'u', type: 'module', name: 'Arduino Uno', x: 0, y: 0 },
+    ],
+    nets: [
+      { id: 'n-vcc', name: 'VCC', connections: [{ componentId: 'v', pinId: 'VCC' }, { componentId: 'r1', pinId: 'Pin1' }] },
+      { id: 'n-mid', name: 'MID', connections: [{ componentId: 'r1', pinId: 'Pin2' }, { componentId: 'd1', pinId: 'Anode' }, { componentId: 'u', pinId: 'A0' }] },
+      { id: 'n-gnd', name: 'GND', connections: [{ componentId: 'g', pinId: 'GND' }, { componentId: 'd1', pinId: 'Cathode' }] },
+    ],
+  };
+  const refs = new Map([['r1', 'R1'], ['d1', 'D1'], ['u', 'U1']]);
+  const record = async (c: ProbeController, t: ProbeTransport & { send: (text: string) => void }) => {
+    await c.connect(t);
+    t.send(encodeHello(HELLO));
+    c.setRecording(true);
+    let stream = '';
+    for (let i = 0; i < 100; i++) stream += frame(i, 1.9, 0);
+    t.send(stream);
+    c.setRecording(false);
+  };
+  class SimFake extends FakeTransport { readonly source = 'sim' as unknown as 'serial'; }
+
+  const c = new ProbeController(() => 0);
+  c.clearLibrary();
+  c.setContext('p6', blinker, null, refs);
+  assert.deepEqual(c.saveToLibrary('Blinker'), { added: 0, skipped: [] }, 'nothing recorded: nothing to save');
+
+  await record(c, new SimFake());
+  assert.equal(s().measure.simulated, true);
+  assert.deepEqual(c.saveToLibrary('Blinker'), { added: 0, skipped: [] }, 'the solver\u2019s own numbers are not measurements');
+  assert.equal(s().library.entries.length, 0);
+
+  await record(c, new FakeTransport());
+  assert.equal(s().measure.simulated, false);
+  assert.deepEqual(c.saveToLibrary('Blinker'), { added: 1, skipped: [] });
+  const [entry] = s().library.entries;
+  assert.equal(entry.label, 'LED red');
+  assert.equal(entry.samples.length, 1);
+  assert.equal(entry.samples[0].board, 'Blinker');
+  assert.equal(entry.samples[0].boardId, 'p6');
+  assert.equal(entry.samples[0].ref, 'D1');
+  assert.ok(Math.abs(entry.samples[0].value - 1.92) < 0.02, `1.92 V at 20 mA (${entry.samples[0].value.toFixed(3)} V)`);
+  c.saveToLibrary('Blinker');
+  assert.equal(s().library.entries[0].samples.length, 1, 'saved again: still one sample');
+
+  const file = c.libraryJson();
+  c.removeFromLibrary(entry.key);
+  assert.equal(s().library.entries.length, 0);
+  assert.equal(c.importLibrary('{"not":"a library"}'), 0);
+  assert.equal(s().library.entries.length, 0);
+  assert.equal(c.importLibrary(file), 1);
+  assert.deepEqual(s().library.entries, [entry]);
+  c.clearLibrary();
+  assert.equal(s().library.entries.length, 0);
+  await c.disconnect();
+});
