@@ -26,6 +26,8 @@
 //                  SOIC-16_3.9x9.9mm_P1.27mm
 //   SOT-23         Package_TO_SOT_SMD SOT-23, SOT-23-5, SOT-23-6
 //   TO-220, TO-92  Package_TO_SOT_THT TO-220-3_Vertical, TO-92_Inline_Wide
+//   DHT11, DHT22   Sensor Aosong_DHT11_5.5x12.0_P2.54mm, ASAIR_AM2302_P2.54mm_Vertical
+//   buzzer         Buzzer_Beeper Buzzer_12x9.5RM7.6
 //   Arduino        Module Arduino_UNO_R3 (mirrored, see below), Arduino_Nano
 //   ESP32-DevKitC  Espressif's own library, github.com/espressif/kicad-libraries,
 //                  Espressif.pretty/ESP32-DevKitC (pin positions only)
@@ -37,7 +39,8 @@
 // smaller extent, which lies inside the oval.
 //
 // scripts/studio-p19-footprints-verify.mjs downloads those library files and
-// compares every pad of the IC and module patterns with the numbers here.
+// compares every pad of the IC, module, sensor and buzzer patterns with the
+// numbers here.
 
 import type { CComp } from './model';
 import { roleOf } from './solver.ts';
@@ -289,6 +292,43 @@ export const TO92 = (): FootprintDef => ({
   generic: false,
 });
 
+// ── Sensors and sounders ────────────────────────────────────────────────────
+// Bodies are the library's fabrication outline. Heights are the usual outline
+// figures for these parts; they are not in the footprint files and only shape
+// the 3D envelopes.
+
+const dhtPads = (y: number): PadDef[] => [1, 2, 3, 4].map((n) => tht(String(n), (n - 2.5) * 2.54, y, 1.5, 0.8, n === 1));
+
+// Aosong DHT11, the bare sensor: four pins in a row at 2.54 mm, the body
+// standing on them and centred over the row.
+export const DHT11 = (): FootprintDef => ({
+  id: 'Aosong_DHT11_5.5x12.0_P2.54mm', label: 'DHT11, 4 pins in a row at 2.54 mm, 0.8 mm drill', mount: 'tht',
+  pads: dhtPads(0),
+  body: { w: 12.0, h: 5.5, height: 15.5, round: false },
+  generic: false,
+});
+
+// Aosong DHT22 (AM2302), the bare sensor standing up: the same four pins. The
+// body is not centred over them: with pad 1 at the left it reaches 2.5 mm
+// above the row and 5.3 mm below it, so the origin is the centre of the body
+// and the row sits 1.4 mm above it.
+export const AM2302 = (): FootprintDef => ({
+  id: 'ASAIR_AM2302_P2.54mm_Vertical', label: 'DHT22 (AM2302), 4 pins in a row at 2.54 mm, 0.8 mm drill', mount: 'tht',
+  pads: dhtPads(-1.4),
+  body: { w: 15.4, h: 7.8, height: 25.1, round: false },
+  generic: false,
+});
+
+// A 12 mm buzzer, 9.5 mm tall, with its two pins 7.6 mm apart. Pad 1, the
+// square one, is the + pin: the library pattern prints “+” beside pad 1 and
+// KiCad's Device:Buzzer symbol names pin 1 “+”.
+export const BUZZER_12MM = (): FootprintDef => ({
+  id: 'Buzzer_12x9.5RM7.6', label: '12 mm buzzer, pins 7.6 mm apart, 1.0 mm drill', mount: 'tht',
+  pads: [tht('1', -3.8, 0, 2.0, 1.0, true), tht('2', 3.8, 0, 2.0, 1.0)],
+  body: { w: 12.0, h: 12.0, height: 9.5, round: true },
+  generic: false,
+});
+
 // ── Module header layouts ───────────────────────────────────────────────────
 // A module pattern is the rows of holes the board's headers go into. It has
 // no body: the board between the rows is free, and what stands in the holes
@@ -412,12 +452,33 @@ export const ESP32_DEVKITC_V4 = (): FootprintDef => moduleFootprint(
     { first: 20, count: 19, x: 25.4, y: 45.72, dx: 0, dy: -2.54 },
   ]);
 
-interface ModuleDef { board: string; fp: () => FootprintDef; pins: Pinout; hint: string }
+// A pin may also be wired by its number on the part: “2” or “Pin2”.
+const numbered = (n: number, ...names: string[]): string[] => [...names, String(n), `PIN${n}`];
+
+// DHT11 and DHT22 (AM2302). Pin numbers and names: Aosong's “DHT11 User
+// Manual”, Pin Assignment (1 VDD, 2 DATA, 3 NC, 4 GND) and its DHT22 data
+// sheet (cdn.sparkfun.com/assets/f/7/d/9/c/DHT22.pdf: 1 VDD, 2 DATA, 3 NULL,
+// 4 GND), and the KiCad symbols Sensor:DHT11 and Sensor:AM2302, which calls
+// pin 2 SDA. VCC is what the Studio's own symbol calls pin 1. Pin 3 gets a pad
+// and no net unless the design wires it.
+export const DHT_PINS: Pinout = { 1: numbered(1, 'VDD', 'VCC'), 2: numbered(2, 'DATA', 'SDA'), 3: numbered(3, 'NC'), 4: numbered(4, 'GND') };
+
+// Positive and Negative are the Studio's own symbol's names for the two pins.
+export const BUZZER_PINS: Pinout = { 1: numbered(1, '+', 'POSITIVE', 'POS'), 2: numbered(2, '-', '−', 'NEGATIVE', 'NEG') };
+
+/** A pattern whose pads are found by pin name. `part` = a component, not a board's headers. */
+interface ModuleDef { board: string; fp: () => FootprintDef; pins: Pinout; hint: string; part?: boolean }
 
 export const MODULES: ModuleDef[] = [
   { board: 'Arduino Uno R3', fp: ARDUINO_UNO_R3_SHIELD, pins: UNO_R3_PINS, hint: 'use D0 to D13, A0 to A5, 5V, 3V3, VIN, GND, AREF, IOREF, RESET, SDA or SCL' },
   { board: 'Arduino Nano', fp: ARDUINO_NANO, pins: NANO_PINS, hint: 'use D0 to D13, A0 to A7, 5V, 3V3, VIN, GND, AREF or RESET' },
   { board: 'ESP32-DevKitC V4', fp: ESP32_DEVKITC_V4, pins: DEVKITC_V4_PINS, hint: 'use GPIO numbers (GPIO4), 3V3, 5V, GND, EN, VP, VN, TX, RX, CMD or CLK' },
+];
+
+export const NAMED_PARTS: ModuleDef[] = [
+  { board: 'DHT11', fp: DHT11, pins: DHT_PINS, hint: 'use VCC, DATA, NC and GND, or the pin numbers 1 to 4', part: true },
+  { board: 'DHT22', fp: AM2302, pins: DHT_PINS, hint: 'use VCC, DATA, NC and GND, or the pin numbers 1 to 4', part: true },
+  { board: '12 mm buzzer', fp: BUZZER_12MM, pins: BUZZER_PINS, hint: 'use Positive and Negative, or + and −', part: true },
 ];
 
 // ── Choosing a footprint for a part ─────────────────────────────────────────
@@ -537,31 +598,88 @@ export function packageNamed(text: string): { fp: FootprintDef | null; name: str
   return null;
 }
 
-// A000066 is Arduino's own part number for the Uno R3, so it names the board
-// as exactly as the Footprint field can.
-const MODULE_NAMES: Array<[RegExp, number]> = [
-  [/^(arduino)?unor(ev)?3(shield)?$|^(arduino)?unoshield$/, 0],
-  [/^arduinonano(v3)?$/, 1],
-  [/^(espressif)?(esp32)?devkitc(v4)?$/, 2],
-];
-const MODULE_PART_NUMBERS: Record<string, number> = { A000066: 0 };
+const squash = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-/** The dev board a part names, by its Footprint field or by the vendor's part number. */
+const MODULE_NAMES: Array<[RegExp, ModuleDef]> = [
+  [/^(arduino)?unor(ev)?3(shield)?$|^(arduino)?unoshield$/, MODULES[0]],
+  [/^arduinonano(v3)?$/, MODULES[1]],
+  [/^(espressif)?(esp32)?devkitc(v4)?$/, MODULES[2]],
+  [/^(aosong)?dht11(55x120p254mm)?$/, NAMED_PARTS[0]],
+  [/^(aosong|asair)?(dht22|am2302|dht22am2302)(p254mm)?(vertical)?$/, NAMED_PARTS[1]],
+  [/^buzzer12x95(rm|p)76(mm)?$/, NAMED_PARTS[2]],
+];
+// A part number that is the maker's own name for one part names it as exactly
+// as the Footprint field can: A000066 is Arduino's number for the Uno R3, and
+// DHT11, DHT22 and AM2302 are Aosong's. The part catalog's rows carry these
+// with a Footprint that names some other package (DIP-28, TO-92), so the
+// part number is read before the Footprint is read as an IC package.
+const MODULE_PART_NUMBERS: Record<string, ModuleDef> = {
+  a000066: MODULES[0], dht11: NAMED_PARTS[0], dht22: NAMED_PARTS[1], am2302: NAMED_PARTS[1], dht22am2302: NAMED_PARTS[1],
+};
+
+/** The board or part a component names, by its Footprint field or by the maker's part number. */
 export function moduleNamed(text: string, partNumber = ''): ModuleDef | null {
-  const t = text.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const t = squash(text);
   const hit = MODULE_NAMES.find(([re]) => re.test(t));
-  if (hit) return MODULES[hit[1]];
-  const byNumber = MODULE_PART_NUMBERS[partNumber.trim().toUpperCase()];
-  return byNumber === undefined ? null : MODULES[byNumber];
+  return hit ? hit[1] : MODULE_PART_NUMBERS[squash(partNumber)] || null;
 }
+
+// Parts the catalog lists that no single published pattern fits. Each is
+// found by its catalog part number, or by its name when the Footprint field
+// is empty, and keeps the stand-in header; the reason says what the user has
+// to find out. `pins` is the header's pin order, pad 1 first.
+//
+// ESP32-DEVKIT-V1 is the DOIT board. It is not in KiCad's Module library or
+// in Espressif's library, where the Studio's board patterns come from.
+//
+// SSD1306 0.96 inch OLED modules: the four-pin header is sold as GND, VCC,
+// SCL, SDA and as VCC, GND, SCL, SDA (a parts shop's wiring guide says so and
+// to go by the markings: hobidevre.com/en/blog, “Using a 0.96-inch OLED
+// Display with Arduino”).
+//
+// BMP280: the part itself is a 2.0 × 2.5 mm LGA-8 whose pins are VDD, VDDIO,
+// SCK, SDI, SDO, CSB and two GND (KiCad symbol Sensor_Pressure:BMP280, from
+// Bosch's data sheet), not the six names the catalog gives, which are a
+// breakout board's. Breakouts differ: Adafruit's has seven pins, Vin, 3Vo,
+// GND, SCK, SDO, SDI, CS (learn.adafruit.com, “Adafruit BMP280 … Breakout”,
+// Pinouts).
+//
+// 12 mm buzzers: KiCad's Buzzer_Beeper library has Buzzer_12x9.5RM7.6 with
+// the pins 7.6 mm apart and Buzzer_TDK_PS1240P02BT_D12.2mm_H6.5mm with them
+// 5.0 mm apart.
+const ORDER = (pins: string[]): string => `The header here has the pins in the Studio's order (${pins.join(', ')}), not the module's: check it against the module before soldering`;
+const UNDECIDED: Array<{ partNumber: RegExp; name: RegExp; reason: (pins: string[], listed: boolean) => string }> = [
+  {
+    partNumber: /^esp32devkitv1$/, name: /esp32/i,
+    reason: (_pins, listed) => (listed
+      ? 'the Studio has no land pattern for the ESP32-DEVKIT-V1: it is not in the KiCad or Espressif footprint libraries, and ESP32 dev boards differ by vendor in pin count and pin order. If the board is Espressif’s ESP32-DevKitC V4 (2×19 pins), set Footprint to ESP32-DevKitC-V4'
+      : 'the Studio has no land pattern for this part: ESP32 dev boards differ by vendor. If it is Espressif’s ESP32-DevKitC V4, set Footprint to ESP32-DevKitC-V4'),
+  },
+  {
+    partNumber: /^ssd1306$/, name: /ssd1306|oled/i,
+    reason: (pins) => `SSD1306 OLED modules are sold with GND first and with VCC first, and this part names no one board. ${ORDER(pins)}`,
+  },
+  {
+    partNumber: /^bmp280$/, name: /bmp280/i,
+    reason: (pins) => `BMP280 breakout boards differ by maker in pin count and order, and this part names no one board. ${ORDER(pins)}`,
+  },
+  {
+    partNumber: /^bz12mm$/, name: /buzzer/i,
+    reason: (_pins, listed) => (listed
+      ? 'a 12 mm buzzer may have its pins 7.6 mm or 5.0 mm apart, and “BZ-12MM” does not say which. Measure the part: if the pins are 7.6 mm apart, set Footprint to Buzzer_12x9.5RM7.6'
+      : 'the Studio has no land pattern for this part until Footprint names it: Buzzer_12x9.5RM7.6 is a 12 mm buzzer with its pins 7.6 mm apart'),
+  },
+];
 
 // boardOf keys a connection that names no pin as “~” and its net's number.
 const PINLESS = /^~\d+$/;
-const pinKey = (pin: string): string => pin.toUpperCase().replace(/\s+/g, '').replace(/^[+~]/, '');
+// “+5V” is 5V and “~D3” is D3; a pin named just “+” keeps its name.
+const pinKey = (pin: string): string => pin.toUpperCase().replace(/\s+/g, '').replace(/^[+~](?=.)/, '');
 const listPins = (pins: string[]): string => pins.map((p) => `“${p}”`).join(', ');
 
 /** Each wired pin onto the pad its name means, or the reason one of them has no pad. */
-function namedPinMap(netPins: string[], fp: FootprintDef, pinout: Pinout, board: string, hint: string): Map<string, number> | string {
+function namedPinMap(netPins: string[], fp: FootprintDef, module: ModuleDef): Map<string, number> | string {
+  const { pins: pinout, board, hint } = module;
   if (netPins.some((p) => PINLESS.test(p))) return `a connection to it names no pin, so its pad on the ${board} is unknown`;
   const out = new Map<string, number>();
   const owner = new Map<number, string>();
@@ -575,7 +693,12 @@ function namedPinMap(netPins: string[], fp: FootprintDef, pinout: Pinout, board:
     owner.set(idx, pin);
     out.set(pin, idx);
   }
-  if (unknown.length) return `${unknown.length === 1 ? 'pin' : 'pins'} ${listPins(unknown)} ${unknown.length === 1 ? 'is' : 'are'} not on the headers of the ${board}: ${hint}`;
+  if (unknown.length) {
+    const one = unknown.length === 1;
+    return module.part
+      ? `${one ? 'pin' : 'pins'} ${listPins(unknown)} ${one ? 'is not a pin' : 'are not pins'} of the ${board}: ${hint}`
+      : `${one ? 'pin' : 'pins'} ${listPins(unknown)} ${one ? 'is' : 'are'} not on the headers of the ${board}: ${hint}`;
+  }
   return out;
 }
 
@@ -635,13 +758,15 @@ export function footprintFor(c: CComp, netPins: string[]): FootprintChoice {
     const polar = family === 'led' || family === 'diode';
     const map = twoPinMap(netPins, polar);
     const size = (/(?:^|[^0-9])(0402|0603|0805|1206)(?:[^0-9]|$)/.exec(lower) || [])[1] as ChipSize | undefined;
-    const through = lower === '' || /^(tht|th|through[- ]?hole|axial|radial|dip)$/.test(lower) || /\b(tht|axial|radial)\b/.test(lower);
+    // LED-5MM and LED-3MM are the lens diameters of the two through-hole LED patterns.
+    const lens = family === 'led' ? (/^led[-_ ]?d?([35])(?:\.0)?\s*mm$/.exec(lower) || [])[1] : undefined;
+    const through = lower === '' || /^(tht|th|through[- ]?hole|axial|radial|dip)$/.test(lower) || /\b(tht|axial|radial)\b/.test(lower) || !!lens;
     if (!map) return header([...declared, ...extra], `${netPins.length} pins on a two-pin part`);
     if (size) return { fp: chipFootprint(family, size), pinPad: map, reason: '', skip: '' };
     if (through) {
       const fp = family === 'resistor' || family === 'inductor' ? AXIAL_RESISTOR()
         : family === 'diode' ? AXIAL_DIODE()
-        : family === 'led' ? (/\b3\s*mm\b/.test(lower) ? LED_3MM() : LED_5MM())
+        : family === 'led' ? (lens === '3' || /\b3\s*mm\b/.test(lower) ? LED_3MM() : LED_5MM())
         : (/\b5(\.0+)?\s*mm\b|p5/.test(lower) ? CAP_RADIAL_5MM() : CAP_RADIAL());
       return { fp, pinPad: map, reason: '', skip: '' };
     }
@@ -652,13 +777,17 @@ export function footprintFor(c: CComp, netPins: string[]): FootprintChoice {
     const fp = /panel/.test(lower) ? POT_PANEL() : POT_TRIMMER();
     const map = aliasMap(netPins, fp, POT_ALIAS);
     if (map && (lower === '' || /^(tht|th|panel)$/.test(lower))) return { fp, pinPad: map, reason: '', skip: '' };
-    return header([...declared, ...extra], map ? `the footprint “${text}” is not in the Studio's library` : 'more than three pins on a potentiometer');
+    return header([...declared, ...extra], map
+      ? `the footprint “${text}” is not in the Studio's library, which has two potentiometers: a 3296W trimmer (leave Footprint empty) and a 16 mm panel potentiometer (set Footprint to Panel)`
+      : 'more than three pins on a potentiometer');
   }
 
   if (role === 'switch') {
     const fp = TACTILE_6MM();
     const map = aliasMap(netPins, fp, BUTTON_ALIAS);
-    if (map && (lower === '' || /^(tht|th)$/.test(lower) || /6\s*(x|×)\s*6|tact/.test(lower))) return { fp, pinPad: map, reason: '', skip: '' };
+    // BTN-6MM and SW_PUSH_6mm both name the 6 mm tactile switch, as the library's file does.
+    const named = /6\s*(x|×)\s*6|tact/.test(lower) || /^(btn|button|sw|switch)[-_ ]?(push[-_ ]?)?6(\.0)?\s*mm$/.test(lower);
+    if (map && (lower === '' || /^(tht|th)$/.test(lower) || named)) return { fp, pinPad: map, reason: '', skip: '' };
     return header([...declared, ...extra], map ? `the footprint “${text}” is not in the Studio's library` : 'more than four pins on a switch');
   }
 
@@ -669,17 +798,22 @@ export function footprintFor(c: CComp, netPins: string[]): FootprintChoice {
     ? header(pins, reason)
     : { fp: null, pinPad: new Map(), reason, skip: 'no-pins' });
 
-  // A dev board named by the Footprint field, or by the vendor's part number.
-  const module = moduleNamed(text, String(c.partNumber || ''));
+  // A dev board, sensor or buzzer named by the Footprint field, or by the maker's part number.
+  const partNumber = String(c.partNumber || '');
+  const module = moduleNamed(text, partNumber);
   if (module) {
     const fp = module.fp();
-    const map = namedPinMap(netPins, fp, module.pins, module.board, module.hint);
+    const map = namedPinMap(netPins, fp, module);
     return typeof map === 'string' ? stand(map) : { fp, pinPad: map, reason: '', skip: '' };
   }
 
   // An IC package named by the Footprint field. Its pad numbers are the
-  // package's pin numbers, so only pins named by number can be placed.
+  // package's pin numbers, so only pins named by number can be placed. A
+  // catalog part with no single pattern says so, unless the Footprint field
+  // has been set to a package the Studio has.
   const pkg = packageNamed(text);
+  const listed = UNDECIDED.find((u) => u.partNumber.test(squash(partNumber)));
+  if (listed && !(pkg && pkg.fp)) return stand(listed.reason(pins, true));
   if (pkg) {
     if (!pkg.fp) return stand(`the Studio has no ${pkg.name} pattern (it has ${PACKAGE_SIZES})`);
     const map = numberedPinMap(netPins, pkg.fp, pkg.name);
@@ -690,9 +824,16 @@ export function footprintFor(c: CComp, netPins: string[]): FootprintChoice {
   if (text) return header(pins, `the footprint “${text}” is not in the Studio's library`);
   // No board is named. Dev boards differ by vendor, so the name alone picks nothing.
   const name = String(c.name || '');
-  if (/esp32/i.test(name)) return header(pins, 'the Studio has no land pattern for this part: ESP32 dev boards differ by vendor. If it is Espressif’s ESP32-DevKitC V4, set Footprint to ESP32-DevKitC-V4');
+  const known = UNDECIDED.find((u) => u.name.test(name));
+  if (known) return header(pins, known.reason(pins, false));
   if (/arduino\s*uno/i.test(name)) return header(pins, 'the Studio has no land pattern for this part until Footprint names the board: Arduino_UNO_R3_Shield is the Uno R3 seen from a shield');
   if (/arduino\s*nano/i.test(name)) return header(pins, 'the Studio has no land pattern for this part until Footprint names the board: Arduino_Nano is the Nano plugged in from above');
+  // A DHT11 or DHT22 on a three-pin carrier board is a different part from the bare sensor.
+  const dht = /dht\s*-?(11|22)|am2302/i.exec(name);
+  if (dht) {
+    const sensor = dht[1] === '11' ? 'DHT11' : 'DHT22';
+    return header(pins, `the Studio has no land pattern for this part until Footprint names it: ${sensor} is the bare four-pin sensor, not a three-pin ${sensor} board`);
+  }
   return header(pins, 'the Studio has no land pattern for this part');
 }
 
