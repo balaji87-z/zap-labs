@@ -194,6 +194,7 @@ export function fabReadme(board: Board, routing: Routing, check: CheckReport, pr
   const size = boardSize(board);
   const widths = [...new Set(routing.tracks.map((t) => mm(t.width)))].sort((a, b) => Number(a) - Number(b));
   const generic = board.parts.filter((p) => p.fp.generic);
+  const byHand = routing.tracks.filter((t) => t.manual).length;
   const lines = [
     `${projectName || 'Board'}: fabrication files from ZapLabs Studio`,
     '',
@@ -212,7 +213,7 @@ export function fabReadme(board: Board, routing: Routing, check: CheckReport, pr
     `  ${GERBER_NAMES.nonPlated}         non-plated holes (Excellon): ${holesOf(board, routing, false).length} mounting holes of ${mm(board.holes[0]?.d || 0)} mm`,
     '',
     'Copper',
-    `  ${routing.routed} of ${routing.connections} connections routed, ${routing.tracks.length} tracks, ${routing.vias.length} vias.`,
+    `  ${routing.routed} of ${routing.connections} connections routed, ${routing.tracks.length} tracks${byHand ? ` (${byHand} drawn by hand or locked)` : ''}, ${routing.vias.length} vias.`,
     `  Track widths: ${widths.length ? widths.join(', ') : 'none'} mm. Via: ${mm(routing.rules.viaDia)} mm pad, ${mm(routing.rules.viaDrill)} mm hole.`,
     `  Copper keeps ${mm(routing.rules.edge)} mm from the board edge and ${mm(routing.rules.hole)} mm from the mounting holes.`,
     ...pourLines(board, routing),
@@ -239,7 +240,7 @@ export function fabReadme(board: Board, routing: Routing, check: CheckReport, pr
   lines.push(
     'Not in this package: solder paste, bottom silkscreen, a fabrication drawing.',
     'Board thickness, copper weight, finish and colours are chosen when ordering.',
-    'The copper was placed by an autorouter. Look at it in a Gerber viewer before ordering.',
+    `The copper was placed by an autorouter${byHand ? ', apart from the tracks drawn by hand or locked' : ''}. Look at it in a Gerber viewer before ordering.`,
     '',
   );
   return lines.join('\n');

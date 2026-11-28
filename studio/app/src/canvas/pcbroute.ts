@@ -30,10 +30,17 @@
 // attempts, and no more search steps than the first pass used (with a floor
 // for small boards and a ceiling for large ones).
 //
-// Not here: length matching, manual editing. The ground pour is laid over the
-// finished routing by pcbpour.ts. The result is derived from the design each
-// time and is not stored. pcbcheck.ts re-measures the finished copper without
-// this grid.
+// Fixed copper (hand-drawn or locked tracks and vias, pcbmanual.ts) is on the
+// board before the first connection is routed. Other nets keep their clearance
+// from it like from a pad, rip-up never takes it up, and pads it already joins
+// are not joined again. Whether it joins them is judged from where its ends
+// lie (in a pad, in a via, on another fixed track of the net); anything subtler
+// is left to pcbcheck.ts, and the worst a missed join costs is a spare track.
+//
+// Not here: length matching. The ground pour is laid over the finished routing
+// by pcbpour.ts. Apart from fixed copper the result is derived from the design
+// each time and is not stored. pcbcheck.ts re-measures the finished copper
+// without this grid.
 
 import type { Design } from './model';
 import type { Board, BoardPad, Pt } from './pcb.ts';
@@ -54,8 +61,9 @@ export interface RouteRules {
   hole: number;             // copper to a non-plated hole's wall
 }
 
-export interface Track { net: number; layer: 0 | 1; width: number; pts: Pt[] }   // layer 0 = top
-export interface Via { net: number; x: number; y: number; d: number; drill: number }
+// `manual`: stored in the design (hand-drawn or locked), not the router's to move; `id` is its stored id.
+export interface Track { net: number; layer: 0 | 1; width: number; pts: Pt[]; manual?: boolean; id?: string }   // layer 0 = top
+export interface Via { net: number; x: number; y: number; d: number; drill: number; manual?: boolean; id?: string }
 export interface Unrouted { net: number; a: number; b: number; reason: 'blocked' | 'no-path' | 'budget' }
 
 /** One rectangle of poured copper, board coordinates (y down), mm. */
@@ -86,6 +94,7 @@ export interface Routing {
   ripup?: { tried: number; kept: number };   // rip-up attempts made, and how many improved the board
   pours?: Pour[];           // present when the board asks for a pour; empty when none could be made
   pourNote?: string;        // why no pour was made
+  orphans?: string[];       // ids of stored copper whose net the board no longer has
 }
 
 export const DEFAULT_TRACK = 0.25;
@@ -176,6 +185,7 @@ export interface RouteOptions {
   budget?: number;          // A* expansions for the whole board
   perConnection?: number;   // A* expansions for one connection
   ripup?: number;           // rip-up attempts for the board; 0 routes each connection once and stops
+  fixed?: { tracks: Track[]; vias: Via[] };   // copper that is already there and stays: routed around, never taken up
 }
 
 const MAX_NODES = 1_200_000;      // per layer; also keeps layer*N + node under 2^22 for the heap key
@@ -351,6 +361,29 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     const dist = circleDist(h.x, h.y, h.d / 2);
     fixedShapes.push({ id: HOLE, layer: 0, box, dist, alive: true }, { id: HOLE, layer: 1, box, dist, alive: true });
   }
+  const strokeDist = (a: Pt, b: Pt, hw: number): Dist => {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    return (x, y) => {
+      const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / len2)) : 0;
+      return Math.max(0, Math.hypot(x - (a.x + t * dx), y - (a.y + t * dy)) - hw);
+    };
+  };
+  const strokeBox = (a: Pt, b: Pt, hw: number): Rect => [Math.min(a.x, b.x) - hw, Math.min(a.y, b.y) - hw, Math.max(a.x, b.x) + hw, Math.max(a.y, b.y) + hw];
+  const fixedTracks = (opts.fixed?.tracks || []).filter((t) => t.net >= 0 && t.net < K && (t.layer === 0 || t.layer === 1) && t.pts.length >= 2 && t.width > 0);
+  const fixedVias = (opts.fixed?.vias || []).filter((v) => v.net >= 0 && v.net < K && v.d > 0);
+  for (const t of fixedTracks) {
+    for (let k = 1; k < t.pts.length; k++) {
+      fixedShapes.push({ id: t.net, layer: t.layer, box: strokeBox(t.pts[k - 1], t.pts[k], t.width / 2), dist: strokeDist(t.pts[k - 1], t.pts[k], t.width / 2), alive: true });
+    }
+  }
+  for (const v of fixedVias) {
+    const box: Rect = [v.x - v.d / 2, v.y - v.d / 2, v.x + v.d / 2, v.y + v.d / 2];
+    const dist = circleDist(v.x, v.y, v.d / 2);
+    fixedShapes.push({ id: v.net, layer: 0, box, dist, alive: true }, { id: v.net, layer: 1, box, dist, alive: true });
+    eachNear(box, dist, viaR + 0.25, (i) => { noViaFixed[i] = 1; });
+  }
   for (const sh of fixedShapes) mark(cur, sh);
 
   /** What a track of half-width `hw` on `net` needs of measure A at a node it is centred on. */
@@ -379,6 +412,48 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
   const root = (i: number): number => (group[i] === i ? i : (group[i] = root(group[i])));
   const groupPads = new Map<number, number[]>(pads.map((_, i) => [i, [i]]));
   const groupStates = new Map<number, number[]>();
+
+  // Pads the fixed copper joins before anything is routed. A fixed track joins
+  // whatever one of its points lies in: a pad on its layer, a via, another
+  // fixed track of the net on its layer; a via joins the pad it stands in.
+  if (fixedTracks.length || fixedVias.length) {
+    const TOUCH = 1e-6;
+    board.nets.forEach((net, ni) => {
+      const ts = fixedTracks.filter((t) => t.net === ni);
+      const vs = fixedVias.filter((v) => v.net === ni);
+      if (!ts.length && !vs.length) return;
+      // Nodes: the net's pads, then its fixed tracks, then its fixed vias.
+      const P = net.pads.length;
+      const link = Array.from({ length: P + ts.length + vs.length }, (_, i) => i);
+      const find = (i: number): number => (link[i] === i ? i : (link[i] = find(link[i])));
+      const join = (a: number, b: number) => { link[find(a)] = find(b); };
+      const onTrack = (t: Track, x: number, y: number): boolean => {
+        for (let k = 1; k < t.pts.length; k++) if (strokeDist(t.pts[k - 1], t.pts[k], t.width / 2)(x, y) <= TOUCH) return true;
+        return false;
+      };
+      ts.forEach((t, ti) => {
+        for (const q of t.pts) {
+          net.pads.forEach((pi, k) => { if ((t.layer === 0 || pads[pi].drill > 0) && padDist(pads[pi])(q.x, q.y) <= TOUCH) join(P + ti, k); });
+          vs.forEach((v, vi) => { if (Math.hypot(q.x - v.x, q.y - v.y) <= v.d / 2 + TOUCH) join(P + ti, P + ts.length + vi); });
+          ts.forEach((u, ui) => { if (ui !== ti && u.layer === t.layer && onTrack(u, q.x, q.y)) join(P + ti, P + ui); });
+        }
+      });
+      vs.forEach((v, vi) => {
+        net.pads.forEach((pi, k) => { if (padDist(pads[pi])(v.x, v.y) <= TOUCH) join(P + ts.length + vi, k); });
+      });
+      const first = new Map<number, number>();     // component → its first pad
+      net.pads.forEach((pi, k) => {
+        const c = find(k);
+        if (!first.has(c)) { first.set(c, pi); return; }
+        const head = first.get(c)!;
+        group[pi] = head;
+        groupPads.get(head)!.push(pi);
+        groupPads.delete(pi);
+      });
+    });
+  }
+  const group0 = group.slice();
+  const groupPads0 = new Map([...groupPads].map(([r, list]) => [r, list.slice()]));
   let routedShapes: Shape[] = [];
 
   const gCost = new Int32Array(2 * N);
@@ -687,7 +762,12 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
         job.tracks = []; job.vias = []; job.shapes = []; job.viaNodes = []; job.path = [];
         job.state = PENDING;
       }
-      for (const p of board.nets[k].pads) { group[p] = p; groupPads.set(p, [p]); groupStates.delete(p); }
+      for (const p of board.nets[k].pads) {
+        group[p] = group0[p];
+        const its = groupPads0.get(p);
+        if (its) groupPads.set(p, its.slice()); else groupPads.delete(p);
+        groupStates.delete(p);
+      }
     }
     routedShapes = routedShapes.filter((sh) => sh.alive);
     // Where the copper lay, the field goes back to pads and holes and takes
@@ -828,8 +908,8 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     }
   }
 
-  const tracks: Track[] = [];
-  const vias: Via[] = [];
+  const tracks: Track[] = [...fixedTracks];
+  const vias: Via[] = [...fixedVias];
   const unrouted: Unrouted[] = [];
   for (const job of jobs) {
     for (const t of job.tracks) tracks.push(t);

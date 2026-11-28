@@ -17,14 +17,18 @@
 //     rectangles of a pour are one area only where they overlap or share an
 //     edge at least the minimum track width long, and a pour joins other
 //     copper only where it overlaps it by half that width: a hairline neck or
-//     a corner touching a pad is not a connection.
+//     a corner touching a pad is not a connection,
+//   - copper stored in the design (hand-drawn or locked) is measured exactly
+//     like the router's, is named as hand-drawn where it is at fault, must
+//     reach a pad of its net, and must belong to a net the board still has.
 
 import type { Board } from './pcb.ts';
 import type { Routing } from './pcbroute.ts';
 
 export interface Violation {
-  kind: 'clearance' | 'edge' | 'hole' | 'drill' | 'open' | 'width' | 'pour';
+  kind: 'clearance' | 'edge' | 'hole' | 'drill' | 'open' | 'width' | 'pour' | 'manual';
   text: string;
+  at?: { x: number; y: number };   // where on the board (board coordinates), when it is one place
 }
 
 export interface CheckReport {
@@ -56,6 +60,7 @@ interface Feature {
   label: string;
   pad: number;               // pad index, -1 for tracks and vias
   pour: boolean;
+  manual: boolean;
   box: [number, number, number, number];
 }
 
@@ -117,8 +122,8 @@ const LAYER = ['top', 'bottom'];
 export function checkBoard(board: Board, routing: Routing): CheckReport {
   const rules = routing.rules;
   const feats: Feature[] = [];
-  const add = (shape: Shape, owner: number, top: boolean, bottom: boolean, clearance: number, label: string, pad: number, pour = false) => {
-    feats.push({ shape, owner, top, bottom, clearance, label, pad, pour, box: boxOf(shape) });
+  const add = (shape: Shape, owner: number, top: boolean, bottom: boolean, clearance: number, label: string, pad: number, pour = false, manual = false) => {
+    feats.push({ shape, owner, top, bottom, clearance, label, pad, pour, manual, box: boxOf(shape) });
   };
 
   for (const p of board.pads) {
@@ -134,18 +139,18 @@ export function checkBoard(board: Board, routing: Routing): CheckReport {
       const a = t.pts[k - 1];
       const b = t.pts[k];
       add({ t: 's', ax: a.x, ay: a.y, bx: b.x, by: b.y, r: t.width / 2 }, t.net, t.layer === 0, t.layer === 1,
-        rules.nets[t.net].clearance, `${board.nets[t.net].name} track`, -1);
+        rules.nets[t.net].clearance, `${board.nets[t.net].name} ${t.manual ? 'hand-drawn track' : 'track'}`, -1, false, !!t.manual);
     }
   }
   for (const v of routing.vias) {
-    add({ t: 'c', x: v.x, y: v.y, r: v.d / 2 }, v.net, true, true, rules.nets[v.net].clearance, `${board.nets[v.net].name} via`, -1);
+    add({ t: 'c', x: v.x, y: v.y, r: v.d / 2 }, v.net, true, true, rules.nets[v.net].clearance, `${board.nets[v.net].name} ${v.manual ? 'hand-drawn via' : 'via'}`, -1, false, !!v.manual);
   }
 
   const violations: Violation[] = [];
   let count = 0;
-  const report = (kind: Violation['kind'], text: string) => {
+  const report = (kind: Violation['kind'], text: string, f?: Feature) => {
     count += 1;
-    if (violations.length < MAX_LISTED) violations.push({ kind, text });
+    if (violations.length < MAX_LISTED) violations.push(f ? { kind, text, at: { x: (f.box[0] + f.box[2]) / 2, y: (f.box[1] + f.box[3]) / 2 } } : { kind, text });
   };
   for (const pour of routing.pours || []) {
     const net = board.nets[pour.net];
@@ -209,10 +214,11 @@ export function checkBoard(board: Board, routing: Routing): CheckReport {
       if (gap < need - EPS) {
         const layer = a.top && b.top ? LAYER[0] : LAYER[1];
         // A pour rectangle can span the board: say where the other shape is.
-        const at = where(a.pour && !b.pour ? b : a);
+        const place = a.pour && !b.pour ? b : a;
+        const at = where(place);
         report('clearance', gap <= EPS
           ? `${a.label} touches ${b.label} on the ${layer} layer (${at})`
-          : `${a.label} is ${mm(gap)} mm from ${b.label} on the ${layer} layer; the rule is ${mm(need)} mm (${at})`);
+          : `${a.label} is ${mm(gap)} mm from ${b.label} on the ${layer} layer; the rule is ${mm(need)} mm (${at})`, place);
       }
     }
   }
@@ -221,10 +227,10 @@ export function checkBoard(board: Board, routing: Routing): CheckReport {
   const o = board.outline;
   for (const f of feats) {
     const inset = Math.min(f.box[0] - o.minX, f.box[1] - o.minY, o.maxX - f.box[2], o.maxY - f.box[3]);
-    if (inset < rules.edge - EPS) report('edge', `${f.label} is ${mm(inset)} mm from the board edge; copper must stay ${mm(rules.edge)} mm inside (${where(f)})`);
+    if (inset < rules.edge - EPS) report('edge', `${f.label} is ${mm(inset)} mm from the board edge; copper must stay ${mm(rules.edge)} mm inside (${where(f)})`, f);
     for (const h of board.holes) {
       const gap = gapBetween(f.shape, { t: 'c', x: h.x, y: h.y, r: h.d / 2 });
-      if (gap < rules.hole - EPS) report('hole', `${f.label} is ${mm(gap)} mm from a mounting hole; copper must stay ${mm(rules.hole)} mm clear (${where(f)})`);
+      if (gap < rules.hole - EPS) report('hole', `${f.label} is ${mm(gap)} mm from a mounting hole; copper must stay ${mm(rules.hole)} mm clear (${where(f)})`, f);
     }
   }
   const drills: Array<{ x: number; y: number; r: number; label: string }> = [];
@@ -260,7 +266,20 @@ export function checkBoard(board: Board, routing: Routing): CheckReport {
   const islands = new Map<number, Feature>();
   feats.forEach((f, i) => { if (f.pour && !anchored.has(find(i)) && !islands.has(find(i))) islands.set(find(i), f); });
   for (const f of islands.values()) {
-    report('pour', `an area of the ${f.label} is joined to no pad, via or track of its net: it would float (${where(f)})`);
+    report('pour', `an area of the ${f.label} is joined to no pad, via or track of its net: it would float (${where(f)})`, f);
+  }
+
+  // ── stored copper: it reaches a pad of its net, and its net exists ───────────
+  const padded = new Set<number>();
+  feats.forEach((f, i) => { if (f.pad >= 0) padded.add(find(i)); });
+  const adrift = new Map<number, Feature>();
+  feats.forEach((f, i) => { if (f.manual && !padded.has(find(i)) && !adrift.has(find(i))) adrift.set(find(i), f); });
+  for (const f of adrift.values()) {
+    report('manual', `a ${f.label} reaches no pad of its net: it would float (${where(f)})`, f);
+  }
+  const orphans = routing.orphans?.length || 0;
+  if (orphans) {
+    report('manual', `${orphans} hand-drawn piece${orphans === 1 ? '' : 's'} of copper ${orphans === 1 ? 'belongs' : 'belong'} to a net the board no longer has: delete ${orphans === 1 ? 'it' : 'them'} on the PCB tab`);
   }
 
   // ── fab minimums ───────────────────────────────────────────────────────────
