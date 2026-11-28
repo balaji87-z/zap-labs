@@ -272,7 +272,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
         <span className="pcb-key pcb-key-top" /> top copper · <span className="pcb-key pcb-key-bottom" /> bottom copper · dashed = not routed · drag a part to move it, double-click to turn it
       </p>
       {status && <p className="pcb-status mono" role="status" data-testid="pcb-status">{status}</p>}
-      <span className="visually-hidden">{`PCB: ${board.parts.length} parts with footprints, ${board.nets.length} nets`}</span>
+      <span className="sr-only">{`PCB: ${board.parts.length} parts with footprints, ${board.nets.length} nets`}</span>
     </div>
   );
 }
