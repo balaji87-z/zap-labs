@@ -9,6 +9,10 @@
 // netlist / BOM CSV (bytes parse), offers the fabrication files (P18; their
 // contents are checked by scripts/studio-p18-*) and lists IPC-2581 disabled
 // with its reason. Harness boards are prefix-scoped and always deleted.
+//
+// Live: needs a running server and an account (scripts/harness-auth.js). The
+// two dialogs alone also run offline, in studio-p9a-history-export-verify.js;
+// this file is what proves the revision routes.
 const fs = require('fs');
 const http = require('http');
 const { chromium } = require('playwright');
