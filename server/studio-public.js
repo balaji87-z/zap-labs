@@ -164,6 +164,10 @@ function fullView(p) {
 
 module.exports = function studioPublic({ SUPABASE_URL, SERVICE_KEY } = {}) {
   const r = express.Router();
+  // No database at all (local development, the offline site harness) is an
+  // empty gallery, not a failure. A database that is set and fails still
+  // answers ok:false below.
+  const noDatabase = !SUPABASE_URL || !SERVICE_KEY;
   const sb = () => ({
     apikey: SERVICE_KEY,
     Authorization: `Bearer ${SERVICE_KEY}`,
@@ -179,6 +183,9 @@ module.exports = function studioPublic({ SUPABASE_URL, SERVICE_KEY } = {}) {
       .slice(0, 8);
     const offset = Math.max(0, Math.min(10_000, parseInt(req.query.offset, 10) || 0));
     const limit = Math.max(1, Math.min(MAX_LIMIT, parseInt(req.query.limit, 10) || DEFAULT_LIMIT));
+    if (noDatabase) {
+      return res.json({ ok: true, projects: [], total: 0, offset, limit, hasMore: false, tags: [] });
+    }
     try {
       const resp = await fetch(
         `${SUPABASE_URL}/rest/v1/hardware_projects?visibility=eq.public&order=updated_at.desc&limit=${MAX_FETCH}`
@@ -217,6 +224,7 @@ module.exports = function studioPublic({ SUPABASE_URL, SERVICE_KEY } = {}) {
   r.get('/projects/:id', publicLimiter, async (req, res) => {
     const id = String(req.params.id || '');
     if (!/^[0-9a-fA-F-]{36}$/.test(id)) return res.status(400).json({ ok: false, error: 'Invalid project id' });
+    if (noDatabase) return res.status(404).json({ ok: false, error: 'Board not found' });
     try {
       const resp = await fetch(
         `${SUPABASE_URL}/rest/v1/hardware_projects?id=eq.${id}&visibility=eq.public&limit=1`

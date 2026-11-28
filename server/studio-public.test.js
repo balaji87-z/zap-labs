@@ -173,10 +173,36 @@ test('public: supabase error surfaces as ok:false (never an empty 200)', async (
   assert.equal(res.body.ok, false);
 });
 
+test('public: with no database the gallery is an empty list, and nothing is fetched', async () => {
+  for (const cfg of [{}, { SUPABASE_URL: '', SERVICE_KEY: '' }, { SUPABASE_URL: 'https://stub.supabase.co' }, { SERVICE_KEY: 'service-key' }]) {
+    const bare = makePublic(cfg);
+    const f = withFetch(() => { assert.fail('must not call Supabase when none is configured'); });
+    const res = fakeRes();
+    await drive(bare.router, fakeReq('/projects', { query: { q: 'led', tags: 'esp32', offset: '5', limit: '999' } }), res);
+    f.restore();
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body, { ok: true, projects: [], total: 0, offset: 5, limit: 48, hasMore: false, tags: [] });
+    assert.equal(res.headers['Cache-Control'], undefined, 'an empty answer from an unconfigured server is not cached');
+  }
+});
+
 // ── public detail endpoint (P5c viewer) ─────────────────────────────────────
 
 const U1 = '11111111-1111-4111-8111-111111111111';
 const U9 = '99999999-9999-4999-8999-999999999999';
+
+test('detail: with no database a board is not found, and a malformed id is still refused', async () => {
+  const bare = makePublic({ SUPABASE_URL: '', SERVICE_KEY: '' });
+  const f = withFetch(() => { assert.fail('must not call Supabase when none is configured'); });
+  const missing = fakeRes();
+  await drive(bare.router, fakeReq('/projects/' + U1), missing);
+  const bad = fakeRes();
+  await drive(bare.router, fakeReq('/projects/not-a-uuid'), bad);
+  f.restore();
+  assert.equal(missing.statusCode, 404);
+  assert.deepEqual(missing.body, { ok: false, error: 'Board not found' });
+  assert.equal(bad.statusCode, 400);
+});
 
 test('detail: public board returns full viewer design, comments stripped', async () => {
   const f = withFetch((url) => {
