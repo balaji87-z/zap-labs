@@ -205,7 +205,7 @@ export default function ProbePanel({ design, name, solving, readOnly, onChange, 
 
       {measure.findings.length > 0 && (
         <MeasureParts measure={measure} recording={recording} recorded={recorded} captured={captured} readOnly={readOnly} solving={solving}
-          fast={fast} live={live} simulatedProbe={source === 'sim'} firmware={snap?.hello?.firmware || ''}
+          fast={fast} live={live} simulatedProbe={source === 'sim'} viaRelay={source === 'relay'} firmware={snap?.hello?.firmware || ''}
           onFast={(key) => probe.fastCapture(key)}
           onModel={(partId, model) => onChange(withMeasuredModel(design, partId, model))}
           onControl={onControl}
@@ -297,6 +297,7 @@ interface MeasureProps {
   /** a probe is connected and delivering frames */
   live: boolean;
   simulatedProbe: boolean;
+  viaRelay: boolean;
   firmware: string;
   onFast: (key: string) => void;
   readOnly: boolean;
@@ -308,17 +309,20 @@ interface MeasureProps {
 }
 
 /** Why a fast capture cannot be asked for right now, or null when it can. */
-function fastBlocked(fast: FastState, live: boolean, recording: boolean, firmware: string): string | null {
+function fastBlocked(fast: FastState, live: boolean, recording: boolean, firmware: string, viaRelay: boolean): string | null {
   if (!live) return 'Connect a probe to make a fast capture.';
-  if (fast.support === 'unknown') return 'Asking the probe whether its firmware has a fast capture…';
-  if (fast.support === 'no') return `This firmware${firmware ? ` (${firmware})` : ''} has no fast capture. Upload the current zap_probe sketch (studio/probe) to the probe, then connect again.`;
+  if (fast.support === 'unknown') return 'Asking the probe whether its firmware has a fast capture\u2026';
+  if (fast.support === 'no') {
+    return `This firmware${firmware ? ` (${firmware})` : ''} has no fast capture: it did not answer when asked. Upload the current zap_probe sketch (studio/probe) to the probe, then connect again.`
+      + (viaRelay ? ' A relay that is replaying a file rather than reading a port cannot pass the question on, and looks the same from here.' : '');
+  }
   if (fast.support === 'read-only') return 'This connection only listens to the probe, so it cannot ask for a fast capture.';
   if (recording) return 'Stop the recording before making a fast capture.';
   return null;
 }
 
 function MeasureParts({
-  measure, recording, recorded, captured, fast, live, simulatedProbe, firmware, onFast, readOnly, solving, onModel, onControl, onSave, onDownload,
+  measure, recording, recorded, captured, fast, live, simulatedProbe, viaRelay, firmware, onFast, readOnly, solving, onModel, onControl, onSave, onDownload,
 }: MeasureProps) {
   const measured = measure.findings.filter((f) => f.measured).length;
   // what the library keeps: one part's own property, not a ratio or a knob position; never what the simulated probe gave
@@ -384,7 +388,7 @@ function MeasureParts({
             )}
             {f.fast && (() => {
               const plan = f.fast;
-              const blocked = fastBlocked(fast, live, recording, firmware);
+              const blocked = fastBlocked(fast, live, recording, firmware, viaRelay);
               const busy = fast.busy === f.key;
               const error = fast.error && fast.error.key === f.key ? fast.error.text : null;
               return (

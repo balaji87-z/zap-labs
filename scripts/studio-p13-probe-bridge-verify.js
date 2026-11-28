@@ -8,13 +8,16 @@
 //   surviving a tab switch, recording to CSV, and the saved design untouched.
 // Part 2 — the USB path: a stand-in for the browser's serial port plays the
 //   firmware's byte stream (cut mid-line, one line damaged, one frame
-//   missing) into the real WebSerial transport.
+//   missing) into the real WebSerial transport, and takes what the Studio
+//   writes back to the probe.
 // Part 3 — the relay path: the real relay (studio/probe/relay.js) on its
-//   WebSocket port.
+//   WebSocket port, in both directions.
 // Part 4 — a net the design drives past the probe's input range is refused
 //   before anything is connected.
 //
-// The firmware itself is covered by studio/app/tests/probe-firmware.test.mts.
+// The firmware itself is covered by studio/app/tests/probe-firmware.test.mts;
+// the fast capture the Studio asks the probe for, in a browser, by
+// scripts/studio-p13-characterise-verify.js (part 6).
 const fs = require('fs');
 const { open, tally } = require('./studio-offline-harness');
 const { createRelay } = require('../studio/probe/relay');
@@ -151,21 +154,24 @@ async function simulated() {
 // A stand-in for navigator.serial: the page asks for a port and reads its
 // stream exactly as it would a USB device; the harness decides what it sends.
 function fakeSerial() {
-  const s = { opens: [], mode: 'ok', controller: null, closes: 0 };
+  const s = { opens: [], mode: 'ok', controller: null, closes: 0, written: [] };
   window.__serial = s;
   Object.defineProperty(navigator, 'serial', {
     configurable: true,
     value: {
       async requestPort() {
         if (s.mode === 'cancel') throw new DOMException('No port selected by the user.', 'NotFoundError');
+        const dec = new TextDecoder();
         const port = {
           readable: null,
+          writable: null,
           async open(opts) {
             s.opens.push(opts);
             if (s.mode === 'busy') throw new DOMException('Failed to open serial port.', 'NetworkError');
             port.readable = new ReadableStream({ start(c) { s.controller = c; } });
+            port.writable = new WritableStream({ write(chunk) { s.written.push(dec.decode(chunk)); } });
           },
-          async close() { s.closes += 1; port.readable = null; },
+          async close() { s.closes += 1; port.readable = null; port.writable = null; },
         };
         return port;
       },
@@ -213,6 +219,7 @@ async function usb() {
     // a board running some other sketch
     await page.evaluate(() => window.__feed('Hello from blink\r\nLED on\r\n'));
     ok(await until(async () => /nothing on this port speaks the probe protocol\. Upload the zap_probe sketch/.test(await state(page)), 5000), 'a board without the probe firmware is recognised as such');
+    ok((await page.evaluate(() => window.__serial.written)).length === 0, 'and nothing is written to a port that has not said it is a probe');
 
     await page.getByRole('button', { name: /Run/ }).first().click();
     await sleep(400);
@@ -231,12 +238,14 @@ async function usb() {
     }
     await page.evaluate(({ text }) => window.__play(text, 157, 33), { text: stream });
     ok(await until(async () => /Live · zap-probe\/1\.0 · reference 4\.69 V · 100 frames\/s/.test(await state(page))), 'the firmware\u2019s hello is read: name, reference, rate');
+    ok(await until(async () => (await page.evaluate(() => window.__serial.written.join(''))) === '$ZPC,H*2D\r\n'), 'the hello is answered with one question, written to the port: what can your fast capture do?');
     ok(await until(async () => await status(page, 'A0') === 'match'), 'A0 matches the solver');
     ok(await board(page, 'A0') === '2.50 V', 'counts are converted with the reference the probe reported, not an assumed 5 V');
     ok(await status(page, 'D7') === 'match' && await status(page, 'D2') === 'match', 'D7 and D2 match');
     ok(await until(async () => { const n = await counts(page); return n && n.frames === 298; }, 8000), 'every intact frame arrived, though the bytes came in 157-byte pieces');
     const n = await counts(page);
     ok(n && n.damaged === 1 && n.lost === 2, `the damaged line is counted, and the two frames that never arrived intact (${n && n.damaged} damaged, ${n && n.lost} lost)`);
+    ok((await page.evaluate(() => window.__serial.written.join(''))) === '$ZPC,H*2D\r\n', 'firmware 1.0 never answers, and is not asked again until its next hello');
 
     ok(await until(async () => /gone quiet/.test(await state(page)), 4000), 'when frames stop, the panel says the probe has gone quiet');
     ok(await status(page, 'A0') === 'no-signal' && await board(page, 'A0') === '—', 'a stale reading is not shown as current');
@@ -266,7 +275,8 @@ async function relayPath() {
     await page.getByRole('button', { name: 'Use relay' }).click();
     ok(await until(async () => /No relay answered at ws:\/\/127\.0\.0\.1:8787\. Start it with: node studio\/probe\/relay\.js\. If it is running, the browser is blocking/.test(await page.locator('.probe-error').innerText().catch(() => ''))), 'with no relay reachable, the panel says how to start one and what else can block it');
 
-    relay = createRelay({ listen: 8787, origins: ['http://studio.offline.test'] });
+    const toProbe = [];
+    relay = createRelay({ listen: 8787, origins: ['http://studio.offline.test'], toProbe: (command) => toProbe.push(command) });
     try {
       await relay.start();
     } catch (e) {
@@ -285,6 +295,13 @@ async function relayPath() {
     ok(await until(async () => /Live · zap-probe\/1\.0 · reference 5\.00 V/.test(await state(page))), 'through the relay the probe is live, with the hello it sent before the page connected');
     await page.getByRole('button', { name: /Run/ }).first().click();
     ok(await until(async () => await status(page, 'A0') === 'match' && await board(page, 'A0') === '2.50 V'), 'A0 reads 2.50 V and matches the solver');
+    ok(await until(async () => toProbe.length >= 1) && toProbe.every((c) => c === '$ZPC,H*2D\n'), `the Studio\u2019s question reaches the probe through the relay, and nothing else does (${JSON.stringify(toProbe)})`);
+    // the probe answers: its hello now carries what its fast capture can do
+    relay.write(encodeHello({ proto: 1, firmware: 'zap-probe/1.1', vrefMv: 5000, hz: 100, adcBits: 10, burst: { maxSamples: 512, rate: 71428, bits: 10 } }));
+    ok(await until(async () => /Live · zap-probe\/1\.1 · reference 5\.00 V/.test(await state(page))), 'and a hello with capabilities reads as a hello');
+    const asked = toProbe.length;
+    await sleep(2500);
+    ok(toProbe.length === asked, 'a probe that has said what it can do is not asked again');
     ok(await until(async () => { const n = await counts(page); return n && n.frames > 50; }), 'frames keep arriving');
     const n = await counts(page);
     ok(n && n.damaged === 0 && n.lost === 0, `a clean stream (${n && n.frames} frames, ${n && n.damaged} damaged, ${n && n.lost} lost)`);

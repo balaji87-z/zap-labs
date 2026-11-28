@@ -15,6 +15,11 @@
 //   simulation's control is set to it, without touching the saved design.
 // Part 5 — the part library: a measurement saved from one recording, a library
 //   that came from another board put to use on this one, and Settings.
+// Part 6 — fast capture: a capacitor's ESR and an inductor's inductance. The
+//   stand-in for the serial port is two-way here and has a board behind it
+//   that answers the Studio's requests as the firmware does: first as
+//   firmware 1.0 (no fast capture), then as 1.1 with an RC and an RL circuit
+//   whose parts differ from the design. Then the same with the simulated probe.
 //
 // The "board" is the Studio's own solver run on an as-built design. The maths
 // is covered without a browser by studio/app/tests/characterise.test.mts.
@@ -489,9 +494,255 @@ async function library() {
   }
 }
 
+// An Uno with three circuits it could drive: D8 ── R1 ── VC ── C1 ── GND (A2 on
+// VC), D7 ── L1 ── NL ── R3 ── GND (A1 on NL), and D9 ── R2 ── VC2 ── C2 ── GND
+// (A3 on VC2), where C2 is too small for the probe to follow.
+const fastBoard = () => ({
+  components: [
+    { id: 'u1', type: 'module', name: 'Arduino Uno', x: 120, y: 200 },
+    { id: 'r1', type: 'resistor', name: 'Resistor', value: '220', x: 360, y: 80 },
+    { id: 'l1', type: 'inductor', name: 'Inductor', value: '100mH', x: 560, y: 80 },
+    { id: 'r3', type: 'resistor', name: 'Resistor', value: '220', x: 760, y: 80 },
+    { id: 'c1', type: 'capacitor', name: 'Capacitor', value: '10µF', x: 360, y: 260 },
+    { id: 'r2', type: 'resistor', name: 'Resistor', value: '220', x: 560, y: 260 },
+    { id: 'c2', type: 'capacitor', name: 'Capacitor', value: '100nF', x: 760, y: 260 },
+    { id: 'g1', type: 'generic', name: 'GND', x: 120, y: 420 },
+  ],
+  nets: [
+    { id: 'drv', name: 'DRV', connections: [{ componentId: 'u1', pinId: 'D8' }, { componentId: 'r1', pinId: 'Pin1' }] },
+    { id: 'vc', name: 'VC', connections: [{ componentId: 'r1', pinId: 'Pin2' }, { componentId: 'c1', pinId: 'Pin1' }, { componentId: 'u1', pinId: 'A2' }] },
+    { id: 'drl', name: 'DRL', connections: [{ componentId: 'u1', pinId: 'D7' }, { componentId: 'l1', pinId: 'Pin1' }] },
+    { id: 'nl', name: 'NL', connections: [{ componentId: 'l1', pinId: 'Pin2' }, { componentId: 'r2', pinId: 'Pin1' }, { componentId: 'u1', pinId: 'A1' }] },
+    { id: 'dr2', name: 'DR2', connections: [{ componentId: 'u1', pinId: 'D9' }, { componentId: 'r3', pinId: 'Pin1' }] },
+    { id: 'vc2', name: 'VC2', connections: [{ componentId: 'r3', pinId: 'Pin2' }, { componentId: 'c2', pinId: 'Pin1' }, { componentId: 'u1', pinId: 'A3' }] },
+    { id: 'gnd', name: 'GND', connections: [{ componentId: 'g1', pinId: 'GND' }, { componentId: 'c1', pinId: 'Pin2' }, { componentId: 'r2', pinId: 'Pin2' }, { componentId: 'c2', pinId: 'Pin2' }] },
+  ],
+  wires: [], texts: [],
+});
+
+// A stand-in for navigator.serial that can be written to: what the page
+// writes is handed to the harness (window.__toProbe), which answers.
+function duplexSerial() {
+  const s = { controller: null, written: [] };
+  window.__serial = s;
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  Object.defineProperty(navigator, 'serial', {
+    configurable: true,
+    value: {
+      async requestPort() {
+        const port = {
+          readable: null,
+          writable: null,
+          async open() {
+            port.readable = new ReadableStream({ start(c) { s.controller = c; } });
+            port.writable = new WritableStream({ write(chunk) { const text = dec.decode(chunk); s.written.push(text); if (window.__toProbe) window.__toProbe(text); } });
+          },
+          async close() { port.readable = null; port.writable = null; },
+        };
+        return port;
+      },
+    },
+  });
+  window.__feed = (text) => { try { s.controller.enqueue(enc.encode(text)); } catch { /* the port is closed */ } };
+}
+
+const fast = (page, title) => finding(page, title).locator('[data-testid=probe-fast]');
+const fastButton = (page, title) => fast(page, title).getByRole('button', { name: /^Fast capture/ });
+const fastBlocked = (page, title) => fast(page, title).locator('[data-testid=probe-fast-blocked]').innerText().catch(() => '');
+const plotPoints = async (page, title) => {
+  const points = await finding(page, title).locator('[data-testid=probe-plot] polyline.probe-plot-read').getAttribute('points').catch(() => null);
+  return points ? points.trim().split(/\s+/).length : 0;
+};
+
+async function fastCapture() {
+  console.log('\n▸ Part 6 — fast capture: ESR and inductance');
+  const probe = await import('../studio/app/src/canvas/probe.ts');
+  const { simulateBurst } = await import('../studio/app/src/canvas/probelink.ts');
+  const CAPS = { maxSamples: 512, rate: 71428, bits: 10 };
+
+  // ── (a) a board on the USB path ──
+  // The board behind the port. As built: C1 is 8.2 µF with 2.2 Ω of ESR behind
+  // a 224 Ω R1; L1 is 82 mH with a 31 Ω winding over a 215 Ω R3.
+  const bench = {
+    firmware: '1.0',
+    circuits: { 2: { kind: 'rc', ohms: 224, farads: 8.2e-6, esr: 2.2 }, 1: { kind: 'rl', ohms: 215, henries: 0.082, dcr: 31 } },
+    damage: false,
+    requests: [],
+  };
+  let h = await open({ design: fastBoard(), init: duplexSerial });
+  let page = h.page;
+  const feed = (text) => page.evaluate((t) => window.__feed(t), text).catch(() => {});
+  const hello = () => probe.encodeHello({ proto: 1, firmware: `zap-probe/${bench.firmware}`, vrefMv: 5000, hz: 100, adcBits: 10, ...(bench.firmware === '1.1' && bench.asked ? { burst: CAPS } : {}) });
+  await page.exposeFunction('__toProbe', (text) => {
+    for (const line of text.split('\n')) {
+      const cmd = probe.parseCommand(line);
+      if (!cmd || bench.firmware === '1.0') continue;          // firmware 1.0 knows only "?"
+      if (cmd.kind === 'ask') { bench.asked = true; feed(hello()); continue; }
+      if (cmd.kind !== 'burst') continue;
+      const r = cmd.request;
+      bench.requests.push(r);
+      const data = simulateBurst(bench.circuits[r.channel] || { kind: 'level', share: 0 }, r, CAPS);
+      let answer = probe.encodeBurst({ id: r.id, status: 0, channel: r.channel, samples: r.samples, pin: r.pin, idle: r.idle, first: r.first, flipAt: r.flipAt, elapsedUs: r.samples * 14, bits: 10, data });
+      if (bench.damage) { const lines = answer.split(/(?<=\n)/); lines.splice(3, 1); answer = lines.join(''); }
+      setTimeout(() => feed(answer), 2 * r.restMs + 40);
+    }
+  });
+  let seq = 0;
+  let pump = null;
+  try {
+    await openProbeTab(page);
+    const titles = await parts(page).locator('li[data-finding] .probe-finding-title').allInnerTexts();
+    ok(JSON.stringify(titles) === JSON.stringify(['C1 capacitance', 'C1 ESR', 'C2 capacitance', 'C2 ESR', 'U1 inductance', 'U1 winding resistance']), `each capacitor and the inductor is listed for what a recording and what a fast capture can read (${titles.join(', ')})`);
+    ok(await fState(page, 'C1 ESR') === 'ready' && /^Ready for a fast capture through R1: an ESR above about \d{3} mΩ will show\.$/.test(await fLine(page, 'C1 ESR')), `C1 can be captured, and the finding says how small an ESR will show (${await fLine(page, 'C1 ESR')})`);
+    // the Studio numbers an inductor as a U part, so the coil is U1 and the Uno U2
+    ok(await fState(page, 'U1 inductance') === 'ready' && await fLine(page, 'U1 inductance') === 'Ready for a fast capture through R3.', 'so can the inductor');
+    ok(await fState(page, 'C2 ESR') === 'unmeasurable'
+      && await fLine(page, 'C2 ESR') === 'C2 charges through R2 in about 24.5 µs; at 71,428 samples a second the probe needs 168 µs or more to follow it. R2 would have to be 1.7 kΩ or more, and through that an ESR under 25 Ω would not show.'
+      && await fast(page, 'C2 ESR').count() === 0, 'C2 is refused before anything is connected: the limit is named, and what would bring it into range');
+    ok(await fastButton(page, 'C1 ESR').isDisabled() && await fastBlocked(page, 'C1 ESR') === 'Connect a probe to make a fast capture.', 'with no probe the control says to connect one');
+
+    // firmware 1.0 on the port: it streams, and never answers the question
+    await page.getByRole('button', { name: 'Connect USB probe' }).click();
+    await until(async () => /Waiting for the probe/.test(await state(page)));
+    await feed(hello());
+    pump = setInterval(() => {
+      let text = '';
+      for (let i = 0; i < 10; i++, seq++) {
+        if (seq > 0 && seq % 200 === 0) text += hello();
+        text += probe.encodeFrame({ seq, ms: seq * 10, analog: [0, 0, 0, 0, 0, 0], dmask: 0 });
+      }
+      feed(text);
+    }, 100);
+    ok(await until(async () => /Live · zap-probe\/1\.0/.test(await state(page))), 'a probe with firmware 1.0 is live');
+    ok(await until(async () => (await page.evaluate(() => window.__serial.written.join(''))).includes('$ZPC,H*2D')), 'the Studio asks it what its fast capture can do, over the port');
+    ok(await until(async () => await fastBlocked(page, 'C1 ESR') === 'This firmware (zap-probe/1.0) has no fast capture: it did not answer when asked. Upload the current zap_probe sketch (studio/probe) to the probe, then connect again.', 4000)
+      && await fastButton(page, 'C1 ESR').isDisabled(), 'no answer within a second and a half: the firmware has no fast capture, and the panel says to reflash rather than waiting');
+
+    // the same port after a reflash: the next time it is asked, it answers
+    bench.firmware = '1.1';
+    ok(await until(async () => await fastButton(page, 'C1 ESR').isEnabled() && await fastBlocked(page, 'C1 ESR') === '', 6000), 'firmware 1.1 answers the question, and the control comes alive');
+    ok(await until(async () => /Live · zap-probe\/1\.1/.test(await state(page))), 'the panel names the new firmware');
+
+    // nothing is driven on one click
+    await fastButton(page, 'C1 ESR').click();
+    const warn = await fast(page, 'C1 ESR').locator('.probe-fast-warn').innerText();
+    ok(warn === 'The probe will drive DRV from lead D8: 0 V for 20 ms, the probe’s supply for 1.71 ms, then 0 V again. Nothing else may drive DRV meanwhile: U2.D8 must be an input, or the board’s controller unpowered.', `the control first says what the probe will drive and what must not (${warn})`);
+    ok(bench.requests.length === 0, 'and nothing has been asked of the probe yet');
+    await fast(page, 'C1 ESR').getByRole('button', { name: 'Cancel' }).click();
+    ok(await fastButton(page, 'C1 ESR').count() === 1 && bench.requests.length === 0, 'Cancel backs out');
+
+    await fastButton(page, 'C1 ESR').click();
+    await fast(page, 'C1 ESR').getByRole('button', { name: 'Drive D8 and capture' }).click();
+    ok(await until(async () => bench.requests.length === 1), 'Drive D8 and capture sends the request');
+    const r1 = bench.requests[0];
+    ok(r1.channel === 2 && r1.pin === 8 && r1.idle === 0 && r1.first === 1 && r1.leadUs === 0 && r1.restMs === 20 && r1.samples <= 512 && Math.abs(r1.flipAt * 14e-6 - 0.7 * 2.45e-3) < 2e-5,
+      `it asks for A2, with D8 low for 20 ms, high for ${(r1.flipAt * 0.014).toFixed(2)} ms, then low (${r1.samples} samples)`);
+    ok(await until(async () => await fState(page, 'C1 ESR') === 'measured'), 'the capture comes back and C1 is measured');
+    const esrLine = await fLine(page, 'C1 ESR');
+    ok(/^(1\.[5-9]\d?|2(\.\d+)?) Ω, ±\d{3} mΩ\. The same edge gives [78]\.\d+ µF ±1\d %: 1\d %? low against the 10 µF designed, inside its ±20 %\.$/.test(esrLine), `the board\u2019s 2.2 Ω and 8.2 µF, each with its ± (${esrLine})`);
+    const esrNotes = await fNotes(page, 'C1 ESR');
+    ok(/VC jumped \d\d(\.\d)? mV \(\d+(\.\d)? counts\) when DRV was switched, good to ±\d\.\d counts/.test(esrNotes) && /probe pin’s own resistance, taken as 25 Ω give or take 20/.test(esrNotes) && /Sampled at 71,42\d samples a second by the probe’s own timer, 10 bits/.test(esrNotes),
+      'how it was read: the size of the jump, what limits it, the pin\u2019s resistance, the sample rate');
+    ok(await plotPoints(page, 'C1 ESR') === r1.samples && await finding(page, 'C1 ESR').locator('polyline.probe-plot-fit').count() === 2 && await finding(page, 'C1 ESR').locator('line.probe-plot-edge').count() === 2,
+      `the captured edge is drawn: ${r1.samples} readings, the fitted curve either side of the jump, the two switches`);
+    ok(/^\d+ readings over \d(\.\d+)? ms, 0 to 5\.00 V\. The drive switched at the dashed lines; the fitted curve is drawn over the readings it was fitted to\.$/.test((await finding(page, 'C1 ESR').locator('figcaption').innerText()).replace(/\s+/g, ' ')), 'with a caption that says what is drawn');
+    ok(/^The ESR is kept in the dataset and the part library\. The simulation models a capacitor without ESR, so an ESR is never offered to it\.$/.test((await finding(page, 'C1 ESR').locator('[data-testid=probe-esr-why]').innerText()).replace(/\s+/g, ' ')), 'the finding says why the ESR is not offered to the simulation');
+    ok(await finding(page, 'C1 ESR').getByRole('button', { name: /Ω in the simulation/ }).count() === 0, 'and no button offers it');
+
+    // the capacitance from the same capture is a model the solvers do use
+    await finding(page, 'C1 ESR').getByRole('button', { name: /^Use [78]\.\d+ µF in the simulation$/ }).click();
+    ok(await until(async () => h.saves.length === 1), 'the capacitance is offered, and adopting it saves the design');
+    const cap = h.saves[0].components.find((c) => c.id === 'c1');
+    ok(/^measured [78]\.\d+µF$/.test(cap.simModel) && cap.value === '10µF', `C1 keeps its 10 µF value and carries the model ("${cap.simModel}")`);
+    ok(await until(async () => /measured model in use/.test(await finding(page, 'C1 ESR').innerText())), 'the finding is marked as using a measured model');
+
+    // the inductor
+    await fastButton(page, 'U1 inductance').click();
+    ok(/^The probe will drive DRL from lead D7: 0 V for 20 ms, the probe’s supply for 3\.\d+ ms, then 0 V again\. Nothing else may drive DRL meanwhile: U2\.D7 must be an input/.test(await fast(page, 'U1 inductance').locator('.probe-fast-warn').innerText()), 'the inductor\u2019s control names its own net and lead');
+    await fast(page, 'U1 inductance').getByRole('button', { name: 'Drive D7 and capture' }).click();
+    ok(await until(async () => await fState(page, 'U1 inductance') === 'measured'), 'the inductor is captured and measured');
+    const r2 = bench.requests[1];
+    ok(r2 && r2.channel === 1 && r2.pin === 7 && r2.idle === 0 && r2.first === 0 && r2.flipAt === 16, 'the request reads A1 at rest for sixteen samples, then drives D7 high');
+    const lLine = await fLine(page, 'U1 inductance');
+    ok(/^8\d(\.\d)? mH ±\d(\.\d)? %: 1\d %? low against the 100 mH designed, inside its ±20 %\.$/.test(lLine), `the board\u2019s 82 mH (${lLine})`);
+    ok(/NL settles at 7\d %? of the drive, which puts the loop at 2\d\d Ω: R3 \(220 Ω ±5\.0 %\) plus \d\d(\.\d)? Ω of winding and probe pin/.test(await fNotes(page, 'U1 inductance')), 'with the loop resistance read from where the node settles');
+    ok(await plotPoints(page, 'U1 inductance') === r2.samples && await finding(page, 'U1 inductance').locator('line.probe-plot-edge').count() === 1, 'and its rise drawn');
+    await finding(page, 'U1 inductance').getByRole('button', { name: /^Use 8\d(\.\d)? mH in the simulation$/ }).click();
+    ok(await until(async () => h.saves.length === 2), 'the solvers model an inductance, so it is offered and adopting it saves the design');
+    const coil = h.saves[1].components.find((c) => c.id === 'l1');
+    ok(/^measured 8\d(\.\d)?mH$/.test(coil.simModel) && coil.value === '100mH' && h.saves[1].components.find((c) => c.id === 'c1').simModel === cap.simModel, `the inductor keeps its 100 mH value and carries the model ("${coil.simModel}")`);
+
+    ok(/^From fast captures only so far\./.test(await intro(page)), 'the section says nothing has been recorded: these came from fast captures');
+    const { doc } = await downloadJson(page);
+    const kinds = doc.measurements.map((m) => `${m.what}: ${m.method}`);
+    ok(JSON.stringify(kinds) === JSON.stringify(['C1 ESR: fast capture', 'U1 inductance: fast capture']) && doc.probe.fastCapture.samplesPerSecond === 71428 && doc.probe.firmware === 'zap-probe/1.1',
+      `the dataset holds both, how they were made and what the probe\u2019s capture can do (${kinds.join('; ')})`);
+    const dEsr = doc.measurements[0];
+    ok(Math.abs(dEsr.ohms - 2.2) <= dEsr.plusMinus && Math.abs(dEsr.farads / 8.2e-6 - 1) <= dEsr.faradsUncertainty && Math.abs(doc.measurements[1].henries / 0.082 - 1) <= doc.measurements[1].uncertainty,
+      `and the board\u2019s real values are inside the stated ± of each (${dEsr.ohms.toFixed(2)} ±${dEsr.plusMinus.toFixed(2)} Ω, ${(dEsr.farads * 1e6).toFixed(2)} µF, ${(doc.measurements[1].henries * 1000).toFixed(1)} mH)`);
+
+    await page.getByRole('button', { name: 'Save to part library' }).click();
+    ok(/^Saved 3 measurements to the part library\.$/.test(await page.locator('[data-testid=probe-saved]').innerText()), 'Save to part library keeps the ESR, the capacitance and the inductance');
+    const library = page.locator('[data-testid=probe-library]');
+    await until(async () => await library.count() === 1);
+    if (!await library.evaluate((el) => el.open)) await library.locator('summary').click();
+    const esrEntry = library.locator('li[data-entry]').filter({ hasText: 'Capacitor 10µF ESR' });
+    ok(await esrEntry.count() === 1 && /A record only \(C1 on this board\): the simulation models a capacitor without ESR, so there is nothing to put it in\./.test(await esrEntry.innerText()) && await esrEntry.getByRole('button', { name: /^Use / }).count() === 0,
+      'the library lists the ESR as a record, with nothing to apply');
+
+    // an ESR too small to stand clear of the capture's own uncertainty is refused, with a bound
+    bench.circuits[2] = { kind: 'rc', ohms: 220, farads: 1e-5, esr: 0.2 };
+    await fastButton(page, 'C1 ESR').click();
+    await fast(page, 'C1 ESR').getByRole('button', { name: 'Drive D8 and capture' }).click();
+    ok(await until(async () => /^Too small to read through R1: under (\d{3} m|1(\.\d)? )Ω\./.test(await fLine(page, 'C1 ESR'))), `a 0.2 Ω ESR is not given as a number (${await fLine(page, 'C1 ESR')})`);
+    ok(/A jump that does not stand clear of that is not a reading\. A smaller series resistor makes the jump larger: through 175 Ω, the least the probe can drive, an ESR above about \d{3} mΩ would show\./.test(await fNotes(page, 'C1 ESR')), 'and the notes say what would bring it into range');
+
+    // a capture damaged on the way is not read
+    bench.damage = true;
+    await fastButton(page, 'C1 ESR').click();
+    await fast(page, 'C1 ESR').getByRole('button', { name: 'Drive D8 and capture' }).click();
+    ok(await until(async () => /^The capture did not arrive whole: part of the capture was lost on the way\. Try again\.$/.test(await fast(page, 'C1 ESR').locator('.probe-error').innerText().catch(() => ''))), 'a capture with a line lost in transit is refused whole, and says so');
+    ok(/^Too small to read through R1/.test(await fLine(page, 'C1 ESR')), 'the earlier capture is kept');
+    bench.damage = false;
+
+    // not under a recording
+    await page.getByRole('button', { name: 'Record', exact: true }).click();
+    ok(await fastButton(page, 'C1 ESR').isDisabled() && await fastBlocked(page, 'C1 ESR') === 'Stop the recording before making a fast capture.', 'while recording the control is off: the probe would be driving the board under the recording');
+    await page.getByRole('button', { name: /Stop recording/ }).click();
+
+    clearInterval(pump);
+    pump = null;
+    ok(h.errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${[...h.errors, ...h.unhandled].join(' | ') || 'clean'})`);
+  } finally {
+    if (pump) clearInterval(pump);
+    await h.close();
+  }
+
+  // ── (b) the simulated probe ──
+  h = await open({ design: fastBoard() });
+  page = h.page;
+  try {
+    await openProbeTab(page);
+    await page.getByRole('button', { name: 'Simulated probe' }).click();
+    ok(await until(async () => await fastButton(page, 'C1 ESR').isEnabled()), 'the simulated probe has a fast capture too');
+    await fastButton(page, 'C1 ESR').click();
+    ok(/^Simulated probe: nothing is driven\. On a board, the probe would drive DRV from lead D8/.test(await fast(page, 'C1 ESR').locator('.probe-fast-warn').innerText()), 'its control says nothing is driven');
+    await fast(page, 'C1 ESR').getByRole('button', { name: 'Drive D8 and capture' }).click();
+    ok(await until(async () => await fState(page, 'C1 ESR') === 'measured'), 'the capture plays back');
+    const line = await fLine(page, 'C1 ESR');
+    ok(/^Too small to read through R1: under .*The same edge gives (9\.\d+|10(\.\d)?) µF/.test(line), `the solver models no ESR, so none is read; the capacitance is the design\u2019s own (${line})`);
+    ok(/Captured from the simulated probe: the design’s own values played back, not a measurement of a board\./.test(await finding(page, 'C1 ESR').locator('[data-testid=probe-fast-sim]').innerText()), 'the finding says it is the design played back');
+    ok(await parts(page).getByRole('button', { name: /in the simulation/ }).count() === 0 && await page.getByRole('button', { name: 'Save to part library' }).count() === 0, 'and offers nothing to the simulation or the library');
+    ok(h.saves.length === 0 && h.errors.length === 0 && h.unhandled.length === 0, `nothing saved, no console errors (${[...h.errors, ...h.unhandled].join(' | ') || 'clean'})`);
+  } finally {
+    await h.close();
+  }
+}
+
 // Run every part, or only the ones named: node scripts/studio-p13-characterise-verify.js 2 3
 (async () => {
-  const all = [simulated, usb, capacitor, pot, library];
+  const all = [simulated, usb, capacitor, pot, library, fastCapture];
   const pick = process.argv.slice(2).map(Number);
   for (const [i, part] of all.entries()) if (!pick.length || pick.includes(i + 1)) await part();
   process.exit(done('P13 recordings to component models') ? 0 : 1);
