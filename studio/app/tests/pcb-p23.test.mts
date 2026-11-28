@@ -387,3 +387,46 @@ test('board pins go to pads by the names the board prints; any other name keeps 
   assert.equal(footprintFor({ id: 'x', type: 'module', name: 'ESP32 Dev Board', footprint: 'ESP32-DEVKIT-V1-30', partNumber: 'ESP32-DEVKIT-V1', x: 0, y: 0 }, ['GPIO4', 'GND']).fp!.id, 'ESP32-DEVKIT-V1-30');
   assert.equal(footprintFor({ id: 'x', type: 'generic', name: '0.96" I2C OLED', footprint: 'ER_OLEDM0.91_1x-I2C', partNumber: 'SSD1306', x: 0, y: 0 }, ['GND', 'VCC', 'SCL', 'SDA']).fp!.id, 'ER_OLEDM0.91_1x-I2C');
 });
+
+test('sixty random boards of fine-pitch packages wired pin to pin: whatever the router draws, the check finds no fault in it', (t) => {
+  const rng = (seed: number) => { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; };
+  const pool = FINE_PACKAGES.filter((k) => k.pitch >= 0.5 && k.pins <= 64);
+  let connections = 0;
+  let routed = 0;
+  let complete = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    const r = rng(seed * 7919);
+    const pick = <T,>(list: T[]): T => list[Math.floor(r() * list.length)];
+    // Two or three packages and four chip capacitors, placed by the Studio.
+    const parts = Array.from({ length: 2 + Math.floor(r() * 2) }, (_, i) => ({ id: `u${i}`, k: pick(pool) }));
+    const components: Design['components'] = parts.map((p, i) => ic(p.k.name, { id: p.id, x: i * 100 }));
+    for (let i = 0; i < 4; i++) components.push({ id: `c${i}`, type: 'capacitor', name: 'Capacitor', footprint: pick(['0402', '0603']), x: i * 50, y: 200 });
+    const nets: NonNullable<Design['nets']> = [];
+    const used = new Set<string>();
+    const free = (id: string, pin: number) => { if (used.has(`${id}.${pin}`)) return false; used.add(`${id}.${pin}`); return true; };
+    for (let e = 0; e < 6 + Math.floor(r() * 14); e++) {
+      const a = pick(parts);
+      const b = pick(parts.filter((p) => p !== a));
+      const pa = 1 + Math.floor(r() * a.k.pins);
+      const pb = 1 + Math.floor(r() * b.k.pins);
+      if (used.has(`${a.id}.${pa}`) || used.has(`${b.id}.${pb}`)) continue;
+      free(a.id, pa); free(b.id, pb);
+      nets.push({ id: `n${e}`, name: `N${e}`, connections: [{ componentId: a.id, pinId: String(pa) }, { componentId: b.id, pinId: String(pb) }] });
+    }
+    for (let i = 0; i < 4; i++) {
+      const a = pick(parts);
+      const pa = 1 + Math.floor(r() * a.k.pins);
+      if (free(a.id, pa)) nets.push({ id: `k${i}`, name: `K${i}`, connections: [{ componentId: a.id, pinId: String(pa) }, { componentId: `c${i}`, pinId: 'Pin1' }] });
+    }
+    const f = fab({ components, nets } as Design);
+    assert.deepEqual(f.check.violations, [], `seed ${seed}`);
+    assert.equal(f.routing.routed + f.routing.unrouted.length, f.routing.connections);
+    connections += f.routing.connections;
+    routed += f.routing.routed;
+    if (!f.routing.unrouted.length) complete += 1;
+  }
+  t.diagnostic(`60 boards, ${connections} connections: ${routed} routed (${(100 * routed / connections).toFixed(1)} %), ${complete} boards complete`);
+  // Nets thrown across two or three fine-pitch packages do not all fit on two layers; most do.
+  assert.ok(routed / connections > 0.9, `${routed} of ${connections}`);
+  assert.ok(complete >= 25, `${complete} boards complete`);
+});
