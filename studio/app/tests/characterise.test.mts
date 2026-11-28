@@ -490,6 +490,103 @@ test('an edge that ends at the top of the range is not fitted; the falling edges
   assert.equal(up.line, 'VC only ever rises to the top of the probe\u2019s range (4.80 V), which cuts the end off each edge. Record a falling edge as well.');
 });
 
+// ── the inductor's winding: VCC ── R1 ── N ── L1 ── GND ──────────────────────
+
+const coilBoard = (coil: CComp): Design => ({
+  components: [part('v', 'generic', '5V'), part('g', 'ground', 'GND'), part('r1', 'resistor', 'R1', '100'), coil],
+  nets: [
+    { id: 'vcc', name: 'VCC', connections: [{ componentId: 'v', pinId: 'VCC' }, { componentId: 'r1', pinId: 'Pin1' }] },
+    { id: 'n', name: 'N', connections: [{ componentId: 'r1', pinId: 'Pin2' }, { componentId: coil.id, pinId: 'Pin1' }] },
+    { id: 'gnd', name: 'GND', connections: [{ componentId: 'g', pinId: 'GND' }, { componentId: coil.id, pinId: 'Pin2' }] },
+  ],
+});
+
+test('an inductor at rest is read as its winding resistance; its inductance is not claimed', () => {
+  const designed = coilBoard(part('l1', 'inductor', 'L1', '10mH'));
+  const refs = refsOf(designed);
+  const map: ProbeMap = { A0: 'n', A1: 'vcc' };
+  assert.equal(only(characterise(designed, refs, map, null).findings, 'dcr').line, 'Ready. Record while a steady current flows through L1.');
+  assert.equal(only(characterise(designed, refs, { A1: 'vcc' }, null).findings, 'dcr').line, 'Put an analog lead on N.');
+
+  // on the board the coil's winding is 12 ohm: at rest it is exactly a 12 ohm resistor
+  const v = solved(coilBoard(part('l1', 'resistor', 'L1', '12')));
+  const f = only(characterise(designed, refs, map, { frames: hold([], [v.N, v.VCC], 100), hello: HELLO }).findings, 'dcr');
+  assert.equal(f.state, 'measured');
+  assert.equal(f.title, 'L1 winding resistance');
+  const m = f.measured!;
+  if (m.kind !== 'dcr') return assert.fail();
+  assert.ok(Math.abs(m.ohms - 12) <= 12 * m.uncertainty, `12 Ω within its ± (${m.ohms.toFixed(2)} Ω ±${(m.uncertainty * 100).toFixed(0)} %)`);
+  assert.ok(m.uncertainty > 0.05 && m.uncertainty < 0.12, 'the ± is the resistor\u2019s 5 % plus what the leads resolve');
+  assert.ok(Math.abs(m.amps - 5 / 112) < 0.002);
+  assert.match(f.line, /^1[12](\.\d+)? Ω, ±\d(\.\d)? %\. The simulation treats L1 as a plain wire at rest\.$/);
+  assert.ok(f.notes.includes('The inductance itself settles far faster than 100 frames/s can follow, so it is not measured.'));
+  assert.equal(f.apply, null);
+
+  // a winding too small for the leads is given as an upper bound, not as a number
+  const tiny = solved(coilBoard(part('l1', 'resistor', 'L1', '0.1')));
+  const g = only(characterise(designed, refs, map, { frames: hold([], [tiny.N, tiny.VCC], 100), hello: HELLO }).findings, 'dcr');
+  assert.equal(g.state, 'no-data');
+  const bound = g.line.match(/^L1\u2019s winding drops too little to read at 50 mA: it is under (\d+(?:\.\d+)?) (m?)Ω\.$/);
+  assert.ok(bound, g.line);
+  const boundOhms = Number(bound![1]) * (bound![2] ? 1e-3 : 1);
+  assert.ok(boundOhms > 0.1 && boundOhms < 2, `a true bound (${boundOhms} Ω against the real 0.1 Ω)`);
+});
+
+// ── the potentiometer: CW on VCC, CCW on GND, the wiper on the Uno's A0 ──────
+
+const potBoard = (): Design => ({
+  components: [part('v', 'generic', '5V'), part('g', 'ground', 'GND'), part('p1', 'potentiometer', 'RV1', '10k'), part('u', 'module', 'Arduino Uno')],
+  nets: [
+    { id: 'vcc', name: 'VCC', connections: [{ componentId: 'v', pinId: 'VCC' }, { componentId: 'p1', pinId: 'CW' }] },
+    { id: 'w', name: 'WIPER', connections: [{ componentId: 'p1', pinId: 'Wiper' }, { componentId: 'u', pinId: 'A0' }] },
+    { id: 'gnd', name: 'GND', connections: [{ componentId: 'g', pinId: 'GND' }, { componentId: 'p1', pinId: 'CCW' }] },
+  ],
+});
+
+test('a potentiometer\u2019s wiper is placed from the last steady reading, as the simulation\u2019s control counts it', () => {
+  const designed = potBoard();
+  const refs = refsOf(designed);
+  const map: ProbeMap = { A0: 'w', A1: 'vcc' };
+  // the solver, with its wiper control at a given position, is the board
+  const wiperAt = (pos: number) => {
+    const r = solveDc(designed, refs, { controls: [{ comp: 'p1', control: 'wiper', value: pos }] });
+    assert.ok(r.ok);
+    return r.ok ? r.nodes.find((n) => n.net === 'WIPER')!.volts : NaN;
+  };
+  assert.equal(only(characterise(designed, refs, map, null).findings, 'pot').line, 'Ready. Record with RV1\u2019s knob where you want it read.');
+
+  // the knob is turned during the recording and comes to rest at 30 %
+  const frames = hold([], [wiperAt(0.8), 5], 60);
+  hold(frames, [wiperAt(0.3), 5], 60);
+  const f = only(characterise(designed, refs, map, { frames, hello: HELLO }).findings, 'pot');
+  assert.equal(f.state, 'measured');
+  const m = f.measured!;
+  if (m.kind !== 'pot') return assert.fail();
+  assert.ok(Math.abs(m.position - 0.3) < 0.01, `30 % (${(m.position * 100).toFixed(1)} %)`);
+  assert.equal(f.line, 'The wiper sits at 30 %, ±1 %, when the recording ends.');
+  assert.deepEqual(f.control, { partId: 'p1', control: 'wiper', value: m.position, label: 'Set the simulation\u2019s wiper to 30 %' });
+  assert.equal(f.apply, null, 'a position is not a model of the part');
+  // setting the simulation's control to it reproduces the board
+  assert.ok(Math.abs(wiperAt(m.position) - wiperAt(0.3)) < 0.03);
+
+  // a recording that ends mid-turn has no last reading to go by
+  const turning = hold([], [wiperAt(0.8), 5], 60);
+  for (let i = 0; i < 10; i++) turning.push({ seq: turning.length, ms: turning.length * 10, analog: [i % 2 ? 900 : 100, counts(5), 0, 0, 0, 0], dmask: 0 });
+  const t = only(characterise(designed, refs, map, { frames: turning, hello: HELLO }).findings, 'pot');
+  assert.equal(t.state, 'no-data');
+  assert.equal(t.line, 'The recording ended while the leads were still moving. Let RV1 rest for a moment before stopping.');
+
+  // the simulated probe hands back the control's own setting: nothing to set
+  assert.equal(only(characterise(designed, refs, map, { frames, hello: HELLO, simulated: true }).findings, 'pot').control, null);
+
+  // a wiper that feeds a load is not the track's own ratio any more
+  const loaded = potBoard();
+  loaded.components!.push(part('r9', 'resistor', 'R9', '1k'));
+  loaded.nets![1].connections.push({ componentId: 'r9', pinId: 'Pin1' });
+  loaded.nets![2].connections.push({ componentId: 'r9', pinId: 'Pin2' });
+  assert.equal(characterise(loaded, refsOf(loaded), map, null).findings.filter((x) => x.kind === 'pot').length, 0);
+});
+
 // ── the simulated probe, the measured-model field, the dataset ──────────────────────
 
 test('a recording from the simulated probe is never offered as a model', () => {

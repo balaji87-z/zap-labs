@@ -9,13 +9,18 @@
 //             of their values, whatever the current
 //   rc        a capacitor charged through one resistor: the time constant of
 //             each edge in the recording gives the capacitance
+//   dcr       an inductor in series with a resistor: at rest the inductor is
+//             only its winding, whose drop against the resistor's gives its
+//             resistance (the inductance itself is far too fast to follow)
+//   pot       a potentiometer whose wiper nothing loads: where the wiper
+//             sits, from the last steady reading
 //
 // Nothing is guessed. A part is only measured from nets that are read by an
 // analog lead, are ground, or are a supply rail (taken at its design voltage
 // and said so); a part that cannot be measured says which net needs a lead.
 // Pure and deterministic: no DOM, no clocks.
 import type { CComp, Design } from './model.ts';
-import { VT, dioParams, measuredModel, measuredValue, parseValue, parseWaveform, railVoltage, roleOf } from './solver.ts';
+import { VT, dioParams, measuredModel, measuredValue, parseValue, parseWaveform, potPins, railVoltage, roleOf } from './solver.ts';
 import type { PartRole } from './solver.ts';
 import { PROBE_ANALOG, countsToVolts, netKey } from './probe.ts';
 import type { ProbeFrame, ProbeHello, ProbeMap } from './probe.ts';
@@ -44,11 +49,12 @@ export interface OperatingPoints {
   points: OperatingPoint[];
   steady: number;      // windows that held still
   moving: number;      // windows in which a lead in use was moving
+  last: number;        // index of the point the recording ended on, -1 when it ended moving or has none
 }
 
 /** `use` lists the analog channel indexes that are on a net; the others float and are ignored. */
 export function operatingPoints(frames: ProbeFrame[], hello: ProbeHello, use: number[]): OperatingPoints {
-  const out: OperatingPoints = { points: [], steady: 0, moving: 0 };
+  const out: OperatingPoints = { points: [], steady: 0, moving: 0, last: -1 };
   if (!use.length) return out;
   const win = Math.max(5, Math.round(hello.hz / 10));
   const volt = (counts: number) => countsToVolts(counts, hello.vrefMv, hello.adcBits);
@@ -64,14 +70,19 @@ export function operatingPoints(frames: ProbeFrame[], hello: ProbeHello, use: nu
       if (volt(max - min) > STEADY_V) { still = false; break; }
       mean[ch] = volt(sum / win);
     }
-    if (!still) { out.moving++; continue; }
+    if (!still) { out.moving++; out.last = -1; continue; }
     out.steady++;
-    const same = out.points.find((p) => use.every((ch) => Math.abs(p.volts[ch] - mean[ch]) <= MERGE_V));
-    if (same) {
+    const at = out.points.findIndex((p) => use.every((ch) => Math.abs(p.volts[ch] - mean[ch]) <= MERGE_V));
+    if (at >= 0) {
+      const same = out.points[at];
       for (const ch of use) same.volts[ch] = (same.volts[ch] * same.frames + mean[ch] * win) / (same.frames + win);
       same.frames += win;
+      out.last = at;
     } else if (out.points.length < MAX_POINTS) {
       out.points.push({ volts: mean, frames: win });
+      out.last = out.points.length - 1;
+    } else {
+      out.last = -1;
     }
   }
   return out;
@@ -234,7 +245,9 @@ export type Measured =
     kind: 'rc';
     tau: number; ohms: number; farads: number; designFarads: number; deviation: number;
     uncertainty: number; tolerance: number; within: boolean; edges: number;
-  };
+  }
+  | { kind: 'dcr'; ohms: number; uncertainty: number; amps: number; points: number }
+  | { kind: 'pot'; position: number; uncertainty: number };   // 0..1 in the solver's sense: 0 at CW, 1 at CCW
 
 export interface Finding {
   key: string;
@@ -248,6 +261,8 @@ export interface Finding {
   apply: { partId: string; model: string; label: string } | null;
   /** The simulation already uses a measured model for this part. */
   inUse: boolean;
+  /** A live control the running simulation can be set to (never saved in the design). */
+  control: { partId: string; control: 'wiper'; value: number; label: string } | null;
   measured: Measured | null;
 }
 
@@ -326,7 +341,7 @@ function junctionFinding(t: Topo, leads: Leads, c: CComp, ops: OperatingPoints |
   const inUse = measuredValue(c) !== null;
   const base: Finding = {
     key: `junction:${c.id}`, kind: 'junction', title: `${ref} forward voltage`, partIds: [c.id, series.r.id],
-    state: 'ready', line: `Ready. Record while ${ref} is lit.`, notes: [], apply: null, inUse, measured: null,
+    state: 'ready', line: `Ready. Record while ${ref} is lit.`, notes: [], apply: null, inUse, control: null, measured: null,
   };
   const used = [a, k, series.other];
   const missing = used.filter((n) => !leads.knowable(n));
@@ -407,7 +422,7 @@ function dividerFinding(t: Topo, leads: Leads, net: string, ops: OperatingPoints
   const [r1, r2] = [t.ref(id1), t.ref(id2)];
   const base: Finding = {
     key: `divider:${net}`, kind: 'divider', title: `${r1} / ${r2} ratio`, partIds: [id1, id2],
-    state: 'ready', line: 'Ready. Record while the board is powered.', notes: [], apply: null, inUse: false, measured: null,
+    state: 'ready', line: 'Ready. Record while the board is powered.', notes: [], apply: null, inUse: false, control: null, measured: null,
   };
   // The middle has to be read: without it the recording says nothing about the pair.
   const missing = [...(leads.hasLead(net) ? [] : [net]), ...[s1.other, s2.other].filter((n) => !leads.knowable(n))];
@@ -550,7 +565,7 @@ function rcFinding(t: Topo, leads: Leads, c: CComp, rec: Recording | null): Find
   const base: Finding = {
     key: `rc:${c.id}`, kind: 'rc', title: `${ref} capacitance`, partIds: [c.id, series.r.id],
     state: 'ready', line: `Ready. Record while what drives ${rRef} switches, so ${ref} charges or discharges.`,
-    notes: [], apply: null, inUse, measured: null,
+    notes: [], apply: null, inUse, control: null, measured: null,
   };
   if (!leads.hasLead(node)) return { ...base, state: 'needs-leads', line: needLine(t, [node]) };
   if (!rec) return base;
@@ -600,6 +615,117 @@ function rcFinding(t: Topo, leads: Leads, c: CComp, rec: Recording | null): Find
   };
 }
 
+// ── dcr: an inductor's winding, at rest, beside its series resistor ───────────
+
+function dcrFinding(t: Topo, leads: Leads, c: CComp, ops: OperatingPoints | null, hz: number): Finding | null {
+  const ids = t.netsOf.get(c.id) || [];
+  if (ids.length !== 2) return null;
+  const s0 = seriesResistor(t, ids[0], c.id);
+  const series = s0 || seriesResistor(t, ids[1], c.id);
+  if (!series) return null;
+  const node = s0 ? ids[0] : ids[1];
+  const far = s0 ? ids[1] : ids[0];
+  if (far === series.other) return null;          // the pair is in parallel, not in series
+  const ref = t.ref(c.id);
+  const rRef = t.ref(series.r.id);
+  const base: Finding = {
+    key: `dcr:${c.id}`, kind: 'dcr', title: `${ref} winding resistance`, partIds: [c.id, series.r.id],
+    state: 'ready', line: `Ready. Record while a steady current flows through ${ref}.`,
+    notes: [], apply: null, inUse: false, control: null, measured: null,
+  };
+  const used = [node, far, series.other];
+  const missing = [...(leads.hasLead(node) ? [] : [node]), ...[far, series.other].filter((n) => !leads.knowable(n))];
+  if (missing.length) return { ...base, state: 'needs-leads', line: needLine(t, missing) };
+  if (!ops) return base;
+  if (!ops.points.length) return { ...base, state: 'no-data', line: NO_STEADY };
+
+  const tolR = tolOf(series.r, RES_TOL);
+  let w = 0; let ohms = 0; let unc = 0; let n = 0; let amps = 0;
+  let bound = Infinity;                 // when the drop is too small to read: the most the winding can be
+  for (const p of ops.points) {
+    const vn = leads.at(node, p); const vf = leads.at(far, p); const vo = leads.at(series.other, p);
+    if (!vn || !vf || !vo) continue;
+    const vr = vo.volts - vn.volts;                 // across the resistor, in the direction of the current
+    const vl = vn.volts - vf.volts;                 // across the winding, the same way
+    const rErr = vo.err + vn.err; const lErr = vn.err + vf.err;
+    if (Math.abs(vr) <= 3 * rErr) continue;         // no current the leads can resolve
+    const i = Math.abs(vr) / series.ohms;
+    if (vl * vr <= 0 || Math.abs(vl) <= 3 * lErr) { bound = Math.min(bound, (3 * lErr) / i); amps = Math.max(amps, i); continue; }
+    ohms += Math.abs(vr) * (series.ohms * vl / vr);
+    unc += Math.abs(vr) * (tolR + lErr / Math.abs(vl) + rErr / Math.abs(vr));
+    w += Math.abs(vr); n++; amps = Math.max(amps, i);
+  }
+  const speed = `The inductance itself settles far faster than ${hz} frames/s can follow, so it is not measured.`;
+  if (!n) {
+    return {
+      ...base, state: 'no-data',
+      line: clippedLine(t, leads, used) || (Number.isFinite(bound)
+        ? `${ref}\u2019s winding drops too little to read at ${fmtAmps(amps)}: it is under ${fmtEng(bound, '\u03a9')}.`
+        : `No current the leads could resolve flowed through ${ref} during the recording.`),
+      notes: Number.isFinite(bound) ? [speed] : [],
+    };
+  }
+  ohms /= w; unc /= w;
+  return {
+    ...base, state: 'measured',
+    line: `${fmtEng(ohms, '\u03a9')}, \u00b1${pct(unc)}. The simulation treats ${ref} as a plain wire at rest.`,
+    notes: [
+      `Its drop against ${rRef}\u2019s (${fmtEng(series.ohms, '\u03a9')}) at up to ${fmtAmps(amps)}, over ${n} reading${n === 1 ? '' : 's'}.`,
+      speed,
+      ...inputNote(series.inputs, t.label(node)),
+      ...railNote(t, leads, used),
+    ],
+    measured: { kind: 'dcr', ohms, uncertainty: unc, amps, points: n },
+  };
+}
+
+// ── pot: where an unloaded wiper sits ────────────────────────────────────────
+
+function potFinding(t: Topo, leads: Leads, c: CComp, ops: OperatingPoints | null): Finding | null {
+  const pins = potPins(t.pinsOf.get(c.id), new Set(t.netsOf.get(c.id) || []));
+  if (!pins) return null;
+  // anything else that conducts on the wiper pulls it off the track's own ratio
+  const others = (t.onNet.get(pins.wiper) || []).filter((id) => id !== c.id);
+  if (others.some((id) => t.role.get(id) !== 'mcu') || t.ground.has(pins.wiper) || t.rail.has(pins.wiper)) return null;
+  const ref = t.ref(c.id);
+  const base: Finding = {
+    key: `pot:${c.id}`, kind: 'pot', title: `${ref} wiper position`, partIds: [c.id],
+    state: 'ready', line: `Ready. Record with ${ref}\u2019s knob where you want it read.`,
+    notes: [], apply: null, inUse: false, control: null, measured: null,
+  };
+  const missing = [...(leads.hasLead(pins.wiper) ? [] : [pins.wiper]), ...[pins.ccw, pins.cw].filter((n) => !leads.knowable(n))];
+  if (missing.length) return { ...base, state: 'needs-leads', line: needLine(t, missing) };
+  if (!ops) return base;
+  if (!ops.points.length) return { ...base, state: 'no-data', line: NO_STEADY };
+  if (ops.last < 0) return { ...base, state: 'no-data', line: `The recording ended while the leads were still moving. Let ${ref} rest for a moment before stopping.` };
+
+  const p = ops.points[ops.last];
+  const vw = leads.at(pins.wiper, p); const va = leads.at(pins.ccw, p); const vc = leads.at(pins.cw, p);
+  const used = [pins.wiper, pins.ccw, pins.cw];
+  if (!vw || !va || !vc) return { ...base, state: 'no-data', line: clippedLine(t, leads, used) || `The leads on ${ref} gave no reading.` };
+  const span = vc.volts - va.volts;
+  if (Math.abs(span) < 0.5) return { ...base, state: 'no-data', line: `There is under 0.5 V across ${ref}\u2019s track, too little to place the wiper.` };
+  // The solver's wiper position: 0 puts the wiper at the CW end, 1 at the CCW end.
+  const position = Math.max(0, Math.min(1, (vc.volts - vw.volts) / span));
+  const uncertainty = (vw.err + position * va.err + (1 - position) * vc.err) / Math.abs(span);
+  const percent = Math.round(position * 100);
+  const inputs = others.map((id) => {
+    const pin = (t.pinsOf.get(id) || []).find((x) => x.net === pins.wiper)?.pin;
+    return `${t.ref(id)}${pin ? `.${pin}` : ''}`;
+  });
+  return {
+    ...base, state: 'measured',
+    line: `The wiper sits at ${percent} %, \u00b1${Math.max(1, Math.ceil(uncertainty * 100))} %, when the recording ends.`,
+    notes: [
+      `${volts2(vw.volts)} on the wiper between ${volts2(va.volts)} and ${volts2(vc.volts)} at the track\u2019s ends. Read as the simulation\u2019s control shows it.`,
+      ...inputNote(inputs, t.label(pins.wiper)),
+      ...railNote(t, leads, used),
+    ],
+    control: { partId: c.id, control: 'wiper', value: position, label: `Set the simulation\u2019s wiper to ${percent} %` },
+    measured: { kind: 'pot', position, uncertainty },
+  };
+}
+
 // ── the whole board ─────────────────────────────────────────────────────────
 
 /**
@@ -615,9 +741,11 @@ export function characterise(design: Design, refs: Map<string, string>, map: Pro
   const findings: Finding[] = [];
   for (const c of t.comp.values()) {
     const role = t.role.get(c.id);
-    const f = role === 'led' || role === 'diode' ? junctionFinding(t, leads, c, ops)
-      : role === 'capacitor' ? rcFinding(t, leads, c, usable)
-        : null;
+    let f: Finding | null = null;
+    if (role === 'led' || role === 'diode') f = junctionFinding(t, leads, c, ops);
+    else if (role === 'capacitor') f = rcFinding(t, leads, c, usable);
+    else if (role === 'inductor') f = dcrFinding(t, leads, c, ops, usable ? usable.hello.hz : 100);
+    else if (role === 'potentiometer') f = potFinding(t, leads, c, ops);
     if (f) findings.push(f);
   }
   for (const net of design.nets || []) {
@@ -626,7 +754,7 @@ export function characterise(design: Design, refs: Map<string, string>, map: Pro
   }
   findings.sort((a, b) => natural(a.title, b.title));
   // the simulated probe hands back the solver's own numbers: nothing there to adopt
-  if (usable?.simulated) for (const f of findings) f.apply = null;
+  if (usable?.simulated) for (const f of findings) { f.apply = null; f.control = null; }
   const frames = usable ? usable.frames.length : 0;
   const windows = ops ? ops.steady + ops.moving : 0;
   return {
@@ -689,7 +817,7 @@ export function datasetJson(ch: Characterisation, design: Design, refs: Map<stri
     },
     recording: { frames: ch.frames, seconds: round(ch.seconds), operatingPoints: ch.points, movingShare: round(ch.moving) },
     ...(ch.simulated ? { warning: 'Recorded from the simulated probe: these are the solver\u2019s own numbers, not measurements of a board.' } : {}),
-    units: { volts: 'V', amps: 'A', ohms: 'ohm', farads: 'F', tau: 's', deviation: 'fraction of the design value', uncertainty: 'fraction', tolerance: 'fraction' },
+    units: { volts: 'V', amps: 'A', ohms: 'ohm', farads: 'F', tau: 's', position: '0 at the CW end to 1 at the CCW end', deviation: 'fraction of the design value', uncertainty: 'fraction', tolerance: 'fraction' },
     measurements: ch.findings.filter((f) => f.measured).map((f) => ({
       what: f.title,
       parts: f.partIds.map(part),
