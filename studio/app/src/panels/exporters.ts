@@ -64,6 +64,33 @@ const EVERY_FAB: FabKey[] = ['gerber', 'pnp', 'stl', 'step', 'ipc2581'];
 // The files that carry copper: a fault in the copper stops these and nothing else.
 const COPPER_FAB: FabKey[] = ['gerber', 'ipc2581'];
 
+/**
+ * A fine-pitch pad its net's track is too wide to leave: the pads beside it on
+ * the same part are nearer its middle than half the track plus the clearance.
+ * `max` is a track width that does fit, to a hundredth of a millimetre.
+ */
+export function tightPad(fab: Fab, index: number): { gap: number; width: number; clearance: number; max: number } | null {
+  const { board, routing } = fab;
+  const p = board.pads[index];
+  if (p.drill > 0 || p.shape !== 'rect' || p.w === p.h || p.net < 0) return null;
+  const along = p.w > p.h;
+  let gap = Infinity;
+  let clearance = routing.rules.nets[p.net].clearance;
+  for (const i of board.parts[p.part].pads) {
+    const o = board.pads[i];
+    if (i === index || o.net === p.net) continue;
+    const beside = along ? Math.abs(o.x - p.x) < (o.w + p.w) / 2 : Math.abs(o.y - p.y) < (o.h + p.h) / 2;
+    const d = along ? Math.abs(o.y - p.y) - (o.h + p.h) / 2 : Math.abs(o.x - p.x) - (o.w + p.w) / 2;
+    if (!beside || d >= gap) continue;
+    gap = d;
+    clearance = Math.max(routing.rules.nets[p.net].clearance, o.net >= 0 ? routing.rules.nets[o.net].clearance : routing.rules.clearance);
+  }
+  const width = routing.rules.nets[p.net].width;
+  // The router keeps 0.005 mm beyond the clearance; the width suggested leaves twice that.
+  const room = gap + Math.min(p.w, p.h) / 2 - clearance - 0.005;
+  return width / 2 < room - 1e-9 ? null : { gap, width, clearance, max: Math.max(0, Math.floor(2 * (room - 0.005) * 100 + 1e-6) / 100) };
+}
+
 /** The fabrication rows: footprints, routing and the copper check, straight from the board. */
 export function fabChecklist(fab: Fab): ExportCheck[] {
   const { board, routing, check } = fab;
@@ -97,9 +124,17 @@ export function fabChecklist(fab: Fab): ExportCheck[] {
     out.push({ key: 'routing', level: 'warn', text: 'No net joins two pads, so the copper layers hold pads only' });
   } else if (routing.unrouted.length) {
     const names = routing.unrouted.map((u) => `${padName(u.a)} to ${padName(u.b)} (${board.nets[u.net].name})`);
+    // Moving parts does not help a pad its own track cannot leave: say what does.
+    const tight = routing.unrouted.flatMap((u) => [u.a, u.b]).map((i) => ({ i, t: tightPad(fab, i) })).find((x) => x.t);
+    const advice = tight && tight.t
+      ? `${padName(tight.i)} has ${mm(tight.t.gap)} mm to the pads beside it: a ${mm(tight.t.width)} mm track cannot leave it and stay ${mm(tight.t.clearance)} mm clear of them. `
+        + (tight.t.max >= 0.05
+          ? `In Design rules give its net a width of ${mm(tight.t.max)} mm or less, and a minimum track that allows it`
+          : 'No track fits between pads that close at this clearance')
+      : 'Move the parts apart on the PCB tab';
     out.push({
       key: 'routing', level: 'fail', blocks: COPPER_FAB,
-      text: `${routing.routed} of ${routing.connections} connections routed; ${routing.unrouted.length} ${routing.unrouted.length === 1 ? 'is' : 'are'} not: ${listed(names, 3)}. Move the parts apart on the PCB tab`,
+      text: `${routing.routed} of ${routing.connections} connections routed; ${routing.unrouted.length} ${routing.unrouted.length === 1 ? 'is' : 'are'} not: ${listed(names, 3)}. ${advice}`,
     });
   } else {
     out.push({ key: 'routing', level: 'ok', text: `${routing.routed} of ${plural(routing.connections, 'connection')} routed on 2 layers (${plural(routing.tracks.length, 'track')}, ${plural(routing.vias.length, 'via')})` });
