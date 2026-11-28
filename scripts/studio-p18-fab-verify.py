@@ -12,8 +12,15 @@ shapely     rebuilds the copper from what gerbonara parsed, with no knowledge
             of nets, joins the two layers at the plated holes, and extracts
             the netlist: every pad group must be exactly one net of the design
             (no short, no open). It then measures the smallest gap between
-            different nets and the distance to the board edge.
-pygerber    a second Gerber parser: each layer parses and has the same extents.
+            different nets and the distance to the board edge. A ground pour
+            arrives as regions: they are joined into areas, proved to hold no
+            strip narrower than the minimum track width, and count as
+            connected to other copper only where they overlap it by half
+            that width, so an island or a hairline neck shows up as floating
+            copper. Thermal reliefs are measured in the ring around each
+            through-hole ground pad.
+pygerber    a second Gerber parser: each layer parses and has the same extents;
+            its tokenizer reads the X2 attributes on the pour's regions.
 trimesh     the STL is watertight, consistently wound, one body per solid,
             and each body has its analytic volume.
 numpy-stl   a second STL reader agrees on closure, triangle count and volume.
@@ -34,7 +41,8 @@ warnings.filterwarnings('ignore', message='.*G90 header statement found after en
 from gerbonara import ExcellonFile, GerberFile
 from gerbonara.utils import MM
 from shapely import STRtree
-from shapely.geometry import LineString, Point, box
+from shapely.geometry import LineString, Point, Polygon, box
+from shapely.ops import unary_union
 
 TOL = 2e-4          # mm: files carry 6 (Gerber) or 4 (drill) decimals
 total = 0
@@ -67,6 +75,19 @@ def flashes_of(gf):
 
 def lines_of(gf):
     return [o for o in gf.objects if type(o).__name__ == 'Line']
+
+
+def regions_of(gf):
+    return [o for o in gf.objects if type(o).__name__ == 'Region']
+
+
+def polygons_of(g):
+    """The polygons of a shapely result, whatever it came back as."""
+    if g.is_empty:
+        return []
+    if g.geom_type == 'Polygon':
+        return [g]
+    return [p for p in getattr(g, 'geoms', []) if p.geom_type == 'Polygon' and not p.is_empty]
 
 
 def same_set(found, expected):
@@ -110,17 +131,44 @@ class Groups:
 
 def copper_check(exp, top, bottom, drill):
     """Netlist and clearance from the parsed copper alone."""
-    shapes = [(0, shape_of(o)) for o in top.objects] + [(1, shape_of(o)) for o in bottom.objects]
-    geoms = [g for _, g in shapes]
+    # Each piece of copper twice: as it is (for gaps), and as what of it can
+    # carry a connection (for joins). They differ only for poured areas, which
+    # join other copper through their core: the area shrunk by half the
+    # minimum track width.
+    shapes = []
+    pours = {}
+    shrink = exp['minTrace'] / 2 - 0.01
+    for layer, gf in ((0, top), (1, bottom)):
+        for o in gf.objects:
+            if type(o).__name__ != 'Region':
+                g = shape_of(o)
+                shapes.append((layer, g, g))
+        regions = [Polygon(o.outline) for o in regions_of(gf)]
+        if not regions:
+            continue
+        whole = unary_union(regions)
+        core = whole.buffer(-shrink, join_style='mitre')
+        # Opening by a square: what is lost is every strip narrower than the square.
+        thin = whole.difference(core.buffer(shrink, join_style='mitre')).area
+        areas = polygons_of(whole)
+        pours[layer] = {'whole': whole, 'regions': regions, 'thin': thin, 'areas': len(areas),
+                        'rectangles': all(len(r.exterior.coords) == 5 and abs(r.area - r.envelope.area) < 1e-9 for r in regions)}
+        for area in areas:
+            shapes.append((layer, area, area.buffer(-shrink, join_style='mitre')))
+    geoms = [g for _, g, _ in shapes]
+    cores = [c for _, _, c in shapes]
     groups = Groups(len(shapes))
     tree = STRtree(geoms)
-    for i, (layer, g) in enumerate(shapes):
-        for j in tree.query(g, predicate='intersects'):
+    joins = STRtree(cores)
+    for i, (layer, _, c) in enumerate(shapes):
+        if c.is_empty:
+            continue
+        for j in joins.query(c, predicate='intersects'):
             if j > i and shapes[j][0] == layer:
                 groups.join(i, int(j))
     # A plated hole joins whatever copper it passes through on both layers.
     for h in drill.objects:
-        hit = [int(j) for j in tree.query(Point(h.x, h.y), predicate='intersects')]
+        hit = [int(j) for j in joins.query(Point(h.x, h.y), predicate='intersects')]
         for j in hit[1:]:
             groups.join(hit[0], j)
 
@@ -143,7 +191,7 @@ def copper_check(exp, top, bottom, drill):
     # Smallest gap between copper of different pieces, per layer, against the rule.
     reach = max(exp['clearance'].values()) + 0.5
     worst = None
-    for i, (layer, g) in enumerate(shapes):
+    for i, (layer, g, _) in enumerate(shapes):
         for j in tree.query(g.buffer(reach)):
             j = int(j)
             if j <= i or shapes[j][0] != layer or groups.find(i) == groups.find(j):
@@ -156,7 +204,62 @@ def copper_check(exp, top, bottom, drill):
                 worst = (gap, need)
     w, h = exp['size']['w'], exp['size']['h']
     edge = min(min(g.bounds[0], g.bounds[1], w - g.bounds[2], h - g.bounds[3]) for g in geoms)
-    return {'pieces': len(nets_of), 'shorts': shorts, 'opens': opens, 'stray': stray, 'lost': lost, 'worst': worst, 'edge': edge}
+    return {'pieces': len(nets_of), 'shorts': shorts, 'opens': opens, 'stray': stray, 'lost': lost, 'worst': worst, 'edge': edge, 'pours': pours}
+
+
+def pour_check(exp, side, gf, path, pour):
+    """What the regions of one copper layer are, against what the model poured."""
+    want = exp['pour'][side]
+    regions = pour['regions']
+    area = pour['whole'].area
+    ok(pour['rectangles'] and len(regions) == want['rects'] and abs(area - want['area']) < 1e-3 and abs(sum(r.area for r in regions) - area) < 1e-3,
+       f"{side} pour: {len(regions)} regions, each a closed rectangle, none overlapping another, {area:.2f} mm\u00b2 (model: {want['rects']}, {want['area']:.2f})")
+    ok(pour['thin'] < 1e-6, f"{side} pour: {pour['areas']} area{'' if pour['areas'] == 1 else 's'}, no strip narrower than {exp['minTrace'] - 0.02:.2f} mm (opening by a square that size removes {pour['thin']:.6f} mm\u00b2)")
+
+    # Thermal reliefs: in the ring a little outside each through-hole ground
+    # pad the pour is only spokes.
+    flashes = {(round(f[0], 3), round(f[1], 3)): f for f in flashes_of(gf)}
+    spokes = []
+    cover = 0.0
+    for x, y, net, tht in exp['pads']:
+        if net != want['net'] or not tht:
+            continue
+        f = flashes.get((round(x, 3), round(y, 3)))
+        if f is None:
+            spokes.append(-1)
+            continue
+        pad = Point(x, y).buffer(f[3] / 2, quad_segs=64) if f[2] == 'C' else box(x - f[3] / 2, y - f[4] / 2, x + f[3] / 2, y + f[4] / 2)
+        # Rings follow the pad's own outline; a square pad's ring has square corners.
+        style = 'round' if f[2] == 'C' else 'mitre'
+        mid = want['thermalGap'] / 2
+        inner = pad.buffer(mid - 0.05, join_style=style)
+        outer = pad.buffer(mid + 0.05, join_style=style)
+        ring = outer.difference(inner)
+        inside = ring.intersection(pour['whole'])
+        cover = max(cover, inside.area / ring.area)
+        # A spoke crosses the ring; what is left of one that another net cut short does not.
+        spokes.append(sum(1 for part in polygons_of(inside) if part.distance(inner) < 1e-6 and part.distance(outer.exterior) < 1e-6))
+    if spokes:
+        ok(all(0 <= n <= 4 for n in spokes) and cover <= 0.6 and len(spokes) >= want['relieved'],
+           f"{side} pour: {len(spokes)} through-hole {want['name']} pads, each met by spokes only ({min(spokes)} to {max(spokes)} a pad; the pour fills at most {100 * cover:.0f} % of the ring {mid:.2f} mm outside a pad)")
+
+    try:
+        from pygerber.gerberx3.tokenizer.tokenizer import Tokenizer
+    except ImportError:
+        print('  - pygerber is not installed: the X2 attributes of the regions were not read back')
+        return
+    with open(path) as fh:
+        tokens = list(Tokenizer().tokenize(fh.read()))
+    names = [type(t).__name__ for t in tokens]
+    first = names.index('BeginRegion')
+    last = len(names) - 1 - names[::-1].index('EndRegion')
+    before = {t.name: t.value for t in tokens[:first] if type(t).__name__ in ('ApertureAttribute', 'ObjectAttribute')}
+    drawn_between = [n for n in names[first:last] if n in ('D03Flash', 'DNNSelectAperture')]
+    cleared = next((i for i, n in enumerate(names) if n == 'DeleteAttribute' and i > last), None)
+    next_draw = next((i for i, n in enumerate(names) if n in ('D01Draw', 'D03Flash') and i > last), len(names))
+    ok(before.get('.AperFunction') == 'Conductor' and before.get('.N') == want['name'] and not drawn_between
+       and names.count('BeginRegion') == names.count('EndRegion') == want['rects'] and cleared is not None and cleared < next_draw,
+       f"pygerber tokenizer: the {want['rects']} regions carry .AperFunction Conductor and .N {want['name']}, and the attributes are deleted before the tracks and pads")
 
 
 def check_gerbers(d, exp):
@@ -180,7 +283,9 @@ def check_gerbers(d, exp):
         ok(same_set(flashes_of(gf), e['flashes']), f"{side} copper: {len(e['flashes'])} pads and vias, each with the model's shape, size and position")
         ok(len(lines) == e['segments'] and abs(length - e['length']) < 1e-3 * max(1, len(lines)),
            f"{side} copper: {len(lines)} track segments, {length:.3f} mm of track (model: {e['segments']}, {e['length']:.3f} mm)")
-        ok(len(lines) + len(flashes_of(gf)) == len(gf.objects), f'{side} copper holds nothing but flashes and straight strokes')
+        poured = (exp.get('pour') or {}).get(side)
+        ok(len(lines) + len(flashes_of(gf)) + (poured['rects'] if poured else 0) == len(gf.objects) and (poured or not regions_of(gf)),
+           f"{side} copper holds nothing but flashes and straight strokes" + (f" and the pour's {poured['rects']} regions" if poured else ''))
     for key, side in (('topMask', 'top'), ('bottomMask', 'bottom')):
         gf = parsed[key]
         ok(same_set(flashes_of(gf), exp[side]['mask']) and not lines_of(gf),
@@ -221,6 +326,10 @@ def check_gerbers(d, exp):
     else:
         ok(c['worst'][0] >= c['worst'][1] - 1e-3, f"shapely: smallest gap between different nets {c['worst'][0]:.4f} mm (rule {c['worst'][1]:.3f} mm)")
     ok(c['edge'] >= exp['edge'] - 1e-3, f"shapely: copper stays {c['edge']:.3f} mm inside the outline (rule {exp['edge']:.2f} mm)")
+    for layer, (key, side) in enumerate((('topCopper', 'top'), ('bottomCopper', 'bottom'))):
+        if (exp.get('pour') or {}).get(side):
+            if ok(layer in c['pours'], f'{side} copper holds the pour the model made'):
+                pour_check(exp, side, parsed[key], path(key), c['pours'][layer])
 
     try:
         from pygerber.gerberx3.api.v2 import GerberFile as PyGerber

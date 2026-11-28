@@ -17,6 +17,11 @@
 // Part 4 — a board one routing pass cannot finish (P20): the PCB tab shows the
 //   copper rip-up and retry arrives at, every connection made, and the Gerbers
 //   are offered.
+// Part 5 — the ground pour (P20): the switch on the PCB tab works by mouse and
+//   by keyboard, is stored in the design and can be undone; the tab draws the
+//   rectangles the model poured; the checklist and the README say what was
+//   poured, the bottom copper Gerber carries it as regions, and a board with
+//   no ground net says why nothing was poured.
 //
 // The boards are the shared fixtures (studio/app/tests/fab-fixtures.mts). The
 // files' contents are read back by independent tools in
@@ -41,13 +46,13 @@ async function until(cond, ms = 15000) {
 // The Studio's own modules, for what the board model says the page must show.
 async function model() {
   const load = (p) => import(path.join(APP, p));
-  const [fixtures, m, fab, pcb, solid, exporters] = await Promise.all([
+  const [fixtures, m, fab, pcb, solid, exporters, gerber] = await Promise.all([
     load('tests/fab-fixtures.mts'), load('src/canvas/model.ts'), load('src/canvas/fab.ts'),
-    load('src/canvas/pcb.ts'), load('src/canvas/solid.ts'), load('src/panels/exporters.ts'),
+    load('src/canvas/pcb.ts'), load('src/canvas/solid.ts'), load('src/panels/exporters.ts'), load('src/canvas/gerber.ts'),
   ]);
   const fabOf = (design) => fab.fabOf(design, m.refdesMap(m.listComps(design)));
   const fabOnce = (design) => fab.fabOf(design, m.refdesMap(m.listComps(design)), { ripup: 0 });
-  return { fixtures, fabOf, fabOnce, pcb, solid, exporters };
+  return { fixtures, fabOf, fabOnce, pcb, solid, exporters, gerber };
 }
 
 const stage = (page) => page.locator('.pcb-stage[data-routed]');
@@ -303,10 +308,79 @@ async function rippedBoard(M) {
   }
 }
 
+async function pouredBoard(M) {
+  console.log('\n▸ Part 5 — the ground pour');
+  const design = M.fixtures.blink();
+  const want = M.fabOf({ ...design, fab: { pour: true } });
+  const pour = want.routing.pours[0];
+  const h = await open({ design });
+  const { page } = h;
+  try {
+    await openPcb(page);
+    const tool = page.locator('.pcb-tool', { hasText: 'Ground pour' });
+    ok(await page.locator('.pcb-tools[role=toolbar]').count() === 1 && await tool.getAttribute('aria-pressed') === 'false'
+      && await stage(page).getAttribute('data-pour') === 'off' && await page.locator('.pcb-pour').count() === 0,
+    'the PCB tab has a "Ground pour" switch, off, and no pour is drawn');
+    const before = await status(page);
+    await tool.click();
+    ok(await until(async () => h.saves.length === 1) && h.saves[0].fab && h.saves[0].fab.pour === true, 'switching it on saves design.fab.pour = true');
+    ok(await until(async () => await stage(page).getAttribute('data-pour') === 'on') && await tool.getAttribute('aria-pressed') === 'true', 'the board is routed again with the pour, and the switch shows as on');
+    const drawn = await page.locator('.pcb-pour').evaluate((el) => ({ d: el.getAttribute('d'), rects: el.getAttribute('data-rects'), net: el.getAttribute('data-net'), cls: el.getAttribute('class'), fill: getComputedStyle(el).fill, events: getComputedStyle(el).pointerEvents }));
+    const r3 = (v) => String(Math.round(v * 1000) / 1000);
+    ok(drawn.d === pour.rects.map((r) => `M${r3(r.x0)},${r3(r.y0)}H${r3(r.x1)}V${r3(r.y1)}H${r3(r.x0)}Z`).join('') && Number(drawn.rects) === pour.rects.length && drawn.net === 'GND',
+      `the pour on screen is the model's ${pour.rects.length} rectangles on GND`);
+    ok(/pcb-l-bottom/.test(drawn.cls) && drawn.fill !== 'none' && drawn.events === 'none', `drawn filled, as bottom copper, and it does not take clicks meant for parts (${drawn.fill})`);
+    ok(await status(page) === `${before} · ground pour ${Math.round(pour.area)} mm² on GND` && await stage(page).getAttribute('data-check') === 'pass', `the status says so and the clearance check passes with it (${await status(page)})`);
+    ok(await page.locator('.pcb-copper').count() === want.routing.tracks.length, 'the tracks are the ones the board had: the pour is laid over them');
+
+    await openExport(page);
+    const row = await checkText(page, 'pour');
+    ok(row === `Ground pour on the bottom layer, joined to GND: ${r3(pour.area)} mm², ${pour.relieved} through-hole pad on thermal spokes` && await button(page, 'gerber').isEnabled(), `the checklist reports the pour (${row})`);
+    const zip = await download(page, 'gerber');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zaplabs-p20-'));
+    const file = path.join(dir, zip.name);
+    fs.writeFileSync(file, zip.bytes);
+    const entry = (name) => spawnSync('unzip', ['-p', file, name], { encoding: 'utf8' }).stdout;
+    const bottom = entry('offline-harness-board-B_Cu.gbl');
+    ok(count(bottom, /^G36\*$/gm) === pour.rects.length && count(bottom, /^G37\*$/gm) === pour.rects.length && bottom.includes('%TA.AperFunction,Conductor*%\n%TO.N,GND*%\nG36*') && bottom.includes('G37*\n%TD*%'),
+      `the bottom copper Gerber carries it as ${count(bottom, /^G36\*$/gm)} regions with their attributes`);
+    ok(bottom === M.gerber.copperGerber(want.board, want.routing, 1) && !entry('offline-harness-board-F_Cu.gtl').includes('G36*'), 'the same bytes the exporter builds for this board; the top copper has no region');
+    ok(/Ground pour: bottom layer, joined to GND, .* mm2 in \d+ rectangles/.test(entry('README.txt')), 'the README says what was poured');
+    fs.rmSync(dir, { recursive: true, force: true });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dialog[aria-label="Export"]', { state: 'detached', timeout: 5000 }).catch(() => {});
+
+    // By keyboard: the switch is a button, so focus and Space work it.
+    await tool.focus();
+    await page.keyboard.press('Space');
+    ok(await until(async () => h.saves.length === 2) && !(h.saves[1].fab && h.saves[1].fab.pour) && await until(async () => await stage(page).getAttribute('data-pour') === 'off')
+      && await page.locator('.pcb-pour').count() === 0, 'Space on the focused switch turns the pour off again; the design no longer asks for it and none is drawn');
+    await page.locator('.pcb-outline').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('Control+z');
+    ok(await until(async () => await stage(page).getAttribute('data-pour') === 'on') && await tool.getAttribute('aria-pressed') === 'true', 'undo brings the pour back');
+    ok(h.errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${[...h.errors, ...h.unhandled].join(' | ') || 'clean'})`);
+  } finally {
+    await h.close();
+  }
+
+  // A board with no ground net: the switch is taken, nothing is poured, and it says why.
+  const g = await open({ design: { ...M.fixtures.crossed(), fab: { pour: true } } });
+  try {
+    await openPcb(g.page);
+    ok(await stage(g.page).getAttribute('data-pour') === 'none' && await g.page.locator('.pcb-pour').count() === 0
+      && /· no ground pour: the board has no ground net: nothing was poured$/.test(await status(g.page)), `a board with no ground net pours nothing and says why (${await status(g.page)})`);
+    await openExport(g.page);
+    ok(await checkText(g.page, 'pour') === 'Ground pour asked for, not made: the board has no ground net: nothing was poured' && await check(g.page, 'pour').evaluate((el) => el.classList.contains('warn')),
+      'and the checklist carries it as a warning');
+  } finally {
+    await g.close();
+  }
+}
+
 // Run every part, or only the ones named: node scripts/studio-p18-fab-export-verify.js 2 3
 (async () => {
   const M = await model();
-  const all = [routedBoard, unroutedBoard, tooClose, rippedBoard];
+  const all = [routedBoard, unroutedBoard, tooClose, rippedBoard, pouredBoard];
   const pick = process.argv.slice(2).map(Number);
   for (const [i, part] of all.entries()) if (!pick.length || pick.includes(i + 1)) await part(M);
   process.exit(done('P18 fabrication export') ? 0 : 1);

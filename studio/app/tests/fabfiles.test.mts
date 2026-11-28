@@ -15,7 +15,7 @@ import { crc32, zipStore, zipText } from '../src/canvas/zip.ts';
 import { FACETS, meshOf, meshVolume, solidsOf, stlOf, volumeOf } from '../src/canvas/solid.ts';
 import type { Solid, Tri } from '../src/canvas/solid.ts';
 import { stepOf } from '../src/canvas/step.ts';
-import { blink, mixed } from './fab-fixtures.mts';
+import { blink, mixed, poured } from './fab-fixtures.mts';
 
 const fab = (d: Design) => fabOf(d, refdesMap(listComps(d)));
 const near = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
@@ -55,6 +55,50 @@ test('copper Gerber: header, apertures before use, one flash per pad and via, on
   assert.equal(count(bottom, /D03\*/g), f.board.pads.filter((p) => p.drill > 0).length + f.routing.vias.length);
   assert.equal(count(bottom, /D01\*/g), segments(1));
   assert.ok(!/R,0\.54X0\.64/.test(bottom));                // no surface-mount pad on the bottom
+});
+
+test('copper Gerber: a ground pour is regions with their X2 attributes, drawn before the tracks', () => {
+  const f = fab(poured(blink)());
+  const pour = f.routing.pours![0];
+  const bottom = copperGerber(f.board, f.routing, 1);
+  const lines = bottom.split('\n');
+  const first = lines.indexOf('G36*');
+  // What they are and whose, stated once before the first region and withdrawn after the last.
+  assert.deepEqual(lines.slice(first - 2, first), ['%TA.AperFunction,Conductor*%', '%TO.N,GND*%']);
+  assert.equal(count(bottom, /^G36\*$/gm), pour.rects.length);
+  assert.equal(count(bottom, /^G37\*$/gm), pour.rects.length);
+  const last = lines.lastIndexOf('G37*');
+  assert.equal(lines[last + 1], '%TD*%');
+  assert.ok(lines.findIndex((l) => /^D\d+\*$/.test(l)) > last, 'no aperture is selected until the regions are done');
+  // One region: a move, four strokes back to the start, in micrometres from the lower-left corner, y up.
+  const r = pour.rects[0];
+  const at = (x: number, y: number) => `X${Math.round((x - f.board.outline.minX) * 1e6)}Y${Math.round((f.board.outline.maxY - y) * 1e6)}`;
+  assert.deepEqual(lines.slice(first, first + 7), [
+    'G36*', `${at(r.x0, r.y0)}D02*`, `${at(r.x1, r.y0)}D01*`, `${at(r.x1, r.y1)}D01*`, `${at(r.x0, r.y1)}D01*`, `${at(r.x0, r.y0)}D01*`, 'G37*',
+  ]);
+  // Strokes outside the regions are still exactly the track segments; flashes the pads and vias.
+  const outside = lines.slice(last + 1).join('\n');
+  assert.equal(count(outside, /D01\*/g), f.routing.tracks.filter((t) => t.layer === 1).reduce((n, t) => n + t.pts.length - 1, 0));
+  assert.equal(count(bottom, /D03\*/g), f.board.pads.filter((p) => p.drill > 0).length + f.routing.vias.length);
+  // The pour is on the bottom layer only, and a board without one has no region at all.
+  assert.ok(!copperGerber(f.board, f.routing, 0).includes('G36*'));
+  const plain = fab(blink());
+  assert.ok(!copperGerber(plain.board, plain.routing, 1).includes('G36*'));
+  assert.ok(!/%T[AOD]/.test(copperGerber(plain.board, plain.routing, 1)));
+});
+
+test('the README says what was poured, or why nothing was', () => {
+  const f = fab(poured(mixed)());
+  const p = f.routing.pours![0];
+  const readme = fabReadme(f.board, f.routing, f.check, 'Mixed board');
+  assert.ok(readme.includes(`  Ground pour: bottom layer, joined to GND, ${Math.round(p.area * 1000) / 1000} mm2 in ${p.rects.length} rectangles, no strip under 0.25 mm. `
+    + `${p.relieved} through-hole pads on thermal spokes (0.5 mm gap, 0.5 mm spokes); vias and tracks joined solid. ${p.islands} areas that reached no GND copper were left out.`), readme);
+  assert.ok(!fabReadme(fab(mixed()).board, fab(mixed()).routing, fab(mixed()).check, 'Mixed board').includes('Ground pour'));
+  const none = fab({ ...mixed(), nets: mixed().nets!.filter((n) => n.name !== 'GND'), components: mixed().components!.filter((c) => c.name !== 'GND'), fab: { pour: true } } as Design);
+  assert.match(fabReadme(none.board, none.routing, none.check, 'x'), / {2}Ground pour: asked for, not made: the board has no ground net: nothing was poured\./);
+  // A part on a generic header: the README gives the reason the board model has for it.
+  const uno = f.board.parts.find((x) => x.name === 'Arduino Uno')!;
+  assert.ok(uno.reason.length > 10 && readme.includes(`    why: ${uno.reason}`));
 });
 
 test('Gerber coordinates: micrometre integers from the lower-left corner, y up', () => {

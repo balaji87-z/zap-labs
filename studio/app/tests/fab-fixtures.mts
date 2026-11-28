@@ -282,4 +282,11 @@ export const boxed = (): Design => ({
   pcb: { u1: { x: 11.5, y: 1.5 }, d1: { x: 25.5, y: 1 }, d2: { x: 29.5, y: 1 }, p1: { x: 5, y: 6 } },
 } as Design);
 
-export const P20_FIXTURES: Record<string, () => Design> = { boxed };
+/** A board with the ground pour switched on. */
+export const poured = (make: () => Design) => (): Design => ({ ...make(), fab: { pour: true } } as Design);
+
+export const P20_FIXTURES: Record<string, () => Design> = {
+  boxed,
+  blinkPour: poured(blink), mixedPour: poured(mixed), soicTimerPour: poured(soicTimer),
+  dipTimerPour: poured(dipTimer), unoShieldPour: poured(unoShield), carrierPour: poured(carrier),
+};

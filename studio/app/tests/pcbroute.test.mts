@@ -1,4 +1,4 @@
-// Router and copper check unit tests (P18; rip-up and retry P20). The router's
+// Router, ground pour and copper check unit tests (P18; rip-up and pour P20). The router's
 // claim is small: every connection is either real copper that keeps the rules,
 // or it is reported as not routed. These tests hold it to that on several
 // boards with the check that does not use the router's grid, and then hold
@@ -15,7 +15,8 @@ import { fabOf } from '../src/canvas/fab.ts';
 import { routeBoard, routeRulesOf, spanningTree } from '../src/canvas/pcbroute.ts';
 import type { Routing } from '../src/canvas/pcbroute.ts';
 import { checkBoard, gapBetween } from '../src/canvas/pcbcheck.ts';
-import { blink, boxed, caged, crossed, mixed, overlapped } from './fab-fixtures.mts';
+import { pourOf, groundNetOf, fabSettingsOf, THERMAL_GAP } from '../src/canvas/pcbpour.ts';
+import { blink, boxed, caged, crossed, mixed, overlapped, poured } from './fab-fixtures.mts';
 
 const fab = (d: Design, opts?: Parameters<typeof fabOf>[2]) => fabOf(d, refdesMap(listComps(d)), opts);
 const near = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
@@ -357,6 +358,159 @@ test('routeBoard alone never leaves the board or the rules, on a board with no n
   assert.deepEqual([empty.ok, empty.features, empty.minGap], [true, 0, null]);
 });
 
+// ── ground pour ─────────────────────────────────────────────────────────────
+
+const padShape = (p: { x: number; y: number; w: number; h: number; shape: string }) => (p.shape === 'circle'
+  ? { t: 'c' as const, x: p.x, y: p.y, r: p.w / 2 }
+  : { t: 'r' as const, x0: p.x - p.w / 2, y0: p.y - p.h / 2, x1: p.x + p.w / 2, y1: p.y + p.h / 2 });
+const rectShape = (r: { x0: number; y0: number; x1: number; y1: number }) => ({ t: 'r' as const, ...r });
+
+test('pour: off unless the design asks for it; on, it only adds ground copper to the bottom layer', () => {
+  assert.equal(fabSettingsOf(mixed()).pour, false);
+  assert.equal(fabSettingsOf({ fab: { pour: 'yes' } } as never).pour, false);     // only true switches it on
+  const plain = fab(mixed());
+  assert.equal(plain.routing.pours, undefined);
+  const f = fab(poured(mixed)());
+  assert.equal(f.routing.pours!.length, 1);
+  const pour = f.routing.pours![0];
+  assert.equal(f.board.nets[pour.net].name, 'GND');
+  assert.equal(pour.net, groundNetOf(f.board));
+  assert.equal(pour.layer, 1);
+  assert.ok(pour.rects.length > 100 && pour.area > 2000, `${pour.rects.length} rectangles, ${pour.area} mm²`);
+  near(pour.rects.reduce((n, r) => n + (r.x1 - r.x0) * (r.y1 - r.y0), 0), pour.area, 1e-6);
+  // The routing is what it was: the pour is laid over it.
+  assert.deepEqual(f.routing.tracks, plain.routing.tracks);
+  assert.deepEqual(f.routing.vias, plain.routing.vias);
+  assert.deepEqual(f.check.violations, []);
+  assert.equal(f.check.features, plain.check.features + pour.rects.length);
+  assert.deepEqual(fab(poured(mixed)()).routing.pours, f.routing.pours);          // the same every time
+});
+
+test('pour: every rectangle keeps the clearance, the edge and the holes, measured shape by shape', () => {
+  const f = fab(poured(mixed)());
+  const pour = f.routing.pours![0];
+  const o = f.board.outline;
+  let closest = Infinity;
+  for (const r of pour.rects) {
+    assert.ok(r.x0 - o.minX >= 0.5 && r.y0 - o.minY >= 0.5 && o.maxX - r.x1 >= 0.5 && o.maxY - r.y1 >= 0.5);
+    assert.ok(r.x1 - r.x0 >= 0.25 - 1e-9 && r.y1 - r.y0 >= 0.25 - 1e-9);
+    for (const h of f.board.holes) assert.ok(gapBetween(rectShape(r), { t: 'c', x: h.x, y: h.y, r: h.d / 2 }) >= 0.3);
+    for (const p of f.board.pads) if (p.drill > 0 && p.net !== pour.net) closest = Math.min(closest, gapBetween(rectShape(r), padShape(p)));
+    for (const v of f.routing.vias) if (v.net !== pour.net) closest = Math.min(closest, gapBetween(rectShape(r), { t: 'c', x: v.x, y: v.y, r: v.d / 2 }));
+    for (const t of f.routing.tracks) {
+      if (t.layer !== 1 || t.net === pour.net) continue;
+      for (let k = 1; k < t.pts.length; k++) closest = Math.min(closest, gapBetween(rectShape(r), { t: 's', ax: t.pts[k - 1].x, ay: t.pts[k - 1].y, bx: t.pts[k].x, by: t.pts[k].y, r: t.width / 2 }));
+    }
+  }
+  assert.ok(closest >= 0.2 && closest < 0.46, `the pour comes within ${closest} mm of another net: no closer than the rule, no further than a cell more`);
+  // A wider clearance on the ground net moves the pour back from everything.
+  const d = poured(mixed)();
+  d.meta = { rules: { rules: [{ id: '1', sel: 'net == "GND"', prop: 'clearance', mm: 0.5 }] } };
+  const wide = fab(d);
+  assert.equal(wide.check.ok, true);
+  assert.ok(wide.routing.pours![0].area < pour.area);
+});
+
+test('pour: through-hole ground pads are met by spokes, not by solid copper', () => {
+  const f = fab(poured(mixed)());
+  const pour = f.routing.pours![0];
+  const pads = f.board.pads.filter((p) => p.net === pour.net && p.drill > 0);
+  assert.equal(pour.relieved, pads.length);
+  assert.deepEqual([pour.thermalGap, pour.spoke], [0.5, 0.5]);
+  const covered = (x: number, y: number) => pour.rects.some((r) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1);
+  for (const p of pads) {
+    // Walk the ring half a gap outside the pad and count how much of it is copper.
+    let hits = 0;
+    const steps = 360;
+    for (let k = 0; k < steps; k++) {
+      const a = (2 * Math.PI * k) / steps;
+      const reach = (p.shape === 'circle' ? p.w / 2 : Math.min(p.w / 2 / Math.abs(Math.cos(a) || 1e-9), p.h / 2 / Math.abs(Math.sin(a) || 1e-9))) + THERMAL_GAP / 2;
+      if (covered(p.x + reach * Math.cos(a), p.y + reach * Math.sin(a))) hits += 1;
+    }
+    assert.ok(hits > 0 && hits / steps < 0.5, `pad ${p.num}: ${hits} of ${steps} points of its ring are copper`);
+    assert.ok(covered(p.x, p.y));                                                   // the spokes run through the pad itself
+  }
+  // A wider minimum track width widens the spokes with it, and nothing is narrower.
+  const d = poured(mixed)();
+  d.meta = { rules: { minTraceMm: 0.6 } };
+  const fat = fab(d);
+  assert.deepEqual([fat.routing.pours![0].minWidth, fat.routing.pours![0].spoke], [0.75, 0.75]);
+  assert.equal(fat.check.ok, true);
+});
+
+test('pour: areas that reach no ground copper are left out, and a board with no ground says why', () => {
+  const f = fab(poured(mixed)());
+  assert.ok(f.routing.pours![0].islands > 0);
+  assert.ok(!f.check.violations.some((v) => v.kind === 'pour'));
+  const none = fab(poured(crossed)());
+  assert.deepEqual(none.routing.pours, []);
+  assert.equal(none.routing.pourNote, 'the board has no ground net: nothing was poured');
+  assert.equal(none.check.ok, true);
+  const two = poured(blink)();
+  two.nets!.push({ id: 'vss', name: 'VSS', connections: [{ componentId: 'u1', pinId: 'A0' }, { componentId: 'u1', pinId: 'A1' }] });
+  assert.equal(fab(two).routing.pourNote, 'more than one net is named as ground: nothing was poured');
+  // Ground on surface-mount pads only: nothing on the bottom layer to join.
+  const smd = {
+    components: [
+      { id: 'r1', type: 'resistor', name: 'Resistor', footprint: '0805', x: 0, y: 0 },
+      { id: 'r2', type: 'resistor', name: 'Resistor', footprint: '0805', x: 100, y: 0 },
+    ],
+    nets: [{ id: 'g', name: 'GND', connections: [{ componentId: 'r1', pinId: 'Pin1' }, { componentId: 'r2', pinId: 'Pin1' }] }],
+    fab: { pour: true },
+  } as unknown as Design;
+  const flat = fab(smd);
+  assert.deepEqual(flat.routing.pours, []);
+  assert.equal(flat.routing.pourNote, 'GND has no pad, via or track on the bottom layer for a pour to join: nothing was poured');
+  const b = boardOf(smd, refdesMap(listComps(smd)));
+  assert.equal(pourOf(b, flat.routing).pour, null);
+});
+
+test('check: pour copper that is too close, off the board, on a hole, or floating is caught', () => {
+  const f = fab(poured(blink)());
+  assert.equal(f.check.ok, true);
+  const gnd = f.routing.pours![0].net;
+  const withPour = (rects: Array<[number, number, number, number]>, over: Partial<Routing['pours'] & object>[number] = {}) => {
+    const r = copy(f.routing);
+    r.pours = [{ ...r.pours![0], rects: rects.map(([x0, y0, x1, y1]) => ({ x0, y0, x1, y1 })), ...over }];
+    return checkBoard(f.board, r);
+  };
+  const texts = (c: ReturnType<typeof checkBoard>) => c.violations.map((v) => `${v.kind}: ${v.text}`).join(' | ');
+  const o = f.board.outline;
+  const anchor = f.board.pads.find((p) => p.net === gnd && p.drill > 0)!;
+  const other = f.board.pads.find((p) => p.net !== gnd && p.drill > 0)!;
+  const onPad: [number, number, number, number] = [anchor.x - 0.4, anchor.y - 0.4, anchor.x + 0.4, anchor.y + 0.4];
+  assert.equal(withPour([onPad]).ok, true, 'a square of pour on a ground pad is sound');
+
+  // 0.1 mm from another net's through-hole pad.
+  const close = withPour([onPad, [other.x - other.w / 2 - 1.1, other.y - 0.3, other.x - other.w / 2 - 0.1, other.y + 0.3]]);
+  assert.match(texts(close), /clearance: GND pour is 0\.1 mm from U\d+ pad \d+ on the bottom layer; the rule is 0\.2 mm/);
+  // Lying on it.
+  assert.match(texts(withPour([onPad, [other.x - 2, other.y - 0.3, other.x, other.y + 0.3]])), /clearance: (GND pour touches U\d+ pad \d+|U\d+ pad \d+ touches GND pour) on the bottom layer/);
+  // The same rectangle on the top layer would be measured against the top copper instead.
+  assert.ok(!/pad \d+ on the bottom/.test(texts(withPour([[other.x - 2, other.y - 0.3, other.x, other.y + 0.3]], { layer: 0 }))));
+  // 0.3 mm from the edge, and on a mounting hole.
+  assert.match(texts(withPour([onPad, [o.minX + 0.3, anchor.y - 0.4, anchor.x, anchor.y + 0.4]])), /edge: GND pour is 0\.3 mm from the board edge/);
+  const h = f.board.holes[0];
+  assert.match(texts(withPour([onPad, [h.x + h.d / 2 + 0.1, h.y - 0.2, h.x + h.d / 2 + 1, h.y + 0.2]])), /hole: GND pour is 0\.1 mm from a mounting hole/);
+
+  // Floating: free copper that touches nothing of its net.
+  const free: [number, number, number, number] = [o.minX + 1, o.maxY - 2, o.minX + 2, o.maxY - 1];
+  const island = withPour([onPad, free]);
+  assert.match(texts(island), /pour: an area of the GND pour is joined to no pad, via or track of its net: it would float/);
+  assert.equal(island.count, 1);
+  // Joined to anchored copper only along 0.1 mm of an edge, less than the minimum track: still floating.
+  const bar: [number, number, number, number] = [anchor.x - 0.4, anchor.y - 0.4, anchor.x + 0.4, anchor.y + 3];
+  assert.equal(withPour([bar]).ok, true);
+  assert.match(texts(withPour([bar, [bar[2], bar[3] - 0.1, bar[2] + 1, bar[3] + 0.5]])), /would float/);
+  assert.equal(withPour([bar, [bar[2], bar[3] - 0.3, bar[2] + 1, bar[3] + 0.5]]).ok, true);
+  // Lapping the ground pad by 0.03 mm at a corner is not a connection either.
+  const corner = (anchor.shape === 'circle' ? anchor.w / 2 / Math.SQRT2 : anchor.w / 2) - 0.03;
+  assert.match(texts(withPour([[anchor.x + corner, anchor.y + corner, anchor.x + corner + 1, anchor.y + corner + 1]])), /^pour: an area of the GND pour .* would float/);
+  // A pour that names no net, and a rectangle with no area.
+  assert.match(texts(withPour([onPad], { net: 99 })), /pour: a pour names a net or a layer the board does not have/);
+  assert.match(texts(withPour([onPad, [1, 1, 1, 2]])), /pour: the GND pour has a piece with no area/);
+});
+
 // ── many boards ─────────────────────────────────────────────────────────────
 
 // A fixed sequence per seed, so a failure names a board that can be built again.
@@ -464,4 +618,22 @@ test('packed boards that one pass cannot finish: rip-up finishes them, and the c
     assert.equal(off.check.ok, true, `board ${seed}`);
     assert.ok(on.routing.ripup!.kept >= 1);
   }
+});
+
+test('twenty random boards with a ground net and the pour on: the check finds no fault in the pour', () => {
+  let made = 0;
+  for (let seed = 1; seed <= 20; seed++) {
+    const d = randomBoard(seed);
+    const big = [...d.nets!].sort((p, q) => q.connections.length - p.connections.length)[0];
+    big.name = 'GND';
+    (d as { fab?: unknown }).fab = { pour: true };
+    if (seed % 5 === 0) d.meta = { ...(d.meta || {}), rules: { ...((d.meta || {}).rules || {}), minTraceMm: 0.3 } };
+    const f = fab(d);
+    assert.ok(Array.isArray(f.routing.pours), `board ${seed}`);
+    made += f.routing.pours!.length;
+    const faults = f.check.violations.filter((v) => v.kind === 'pour' || /pour/.test(v.text));
+    assert.deepEqual(faults, [], `board ${seed}`);
+    assert.deepEqual(routerFaults(f), [], `board ${seed}`);
+  }
+  assert.ok(made >= 15, `${made} of 20 boards were poured`);
 });

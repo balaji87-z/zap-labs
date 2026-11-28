@@ -10,6 +10,8 @@
 //   gerbonara           every Gerber and Excellon file parses; pads, tracks,
 //                       vias and holes are where the model says, in number
 //                       and position; extents and file functions match
+//   shapely             the copper rebuilt from the Gerbers alone, pour and
+//                       all: its netlist, gaps, and the pour's thermal reliefs
 //   pygerber            a second Gerber parser accepts every layer
 //   trimesh, numpy-stl  the STL is closed, faces outward, and each solid's
 //                       volume is the analytic one
@@ -72,6 +74,10 @@ function expectations(fab) {
     pads: board.pads.map((p) => [...at(p.x, p.y), netKey(p), p.drill > 0]),
     clearance: Object.fromEntries(board.pads.map((p) => [netKey(p), p.net >= 0 ? routing.rules.nets[p.net].clearance : routing.rules.clearance])),
     defaultClearance: routing.rules.clearance,
+    minTrace: routing.rules.minTrace,
+    pour: Object.fromEntries((routing.pours || []).map((p) => [p.layer === 0 ? 'top' : 'bottom', {
+      net: netKey({ net: p.net }), name: board.nets[p.net].name, rects: p.rects.length, area: p.area, thermalGap: p.thermalGap, relieved: p.relieved,
+    }])),
     edge: routing.rules.edge,
     overlaps: board.overlaps.length,
     names: GERBER_NAMES,
