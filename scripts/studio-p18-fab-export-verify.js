@@ -7,13 +7,15 @@
 //   copper on both layers with nothing dashed, and it is the board model's
 //   copper, not a sketch; panning and zooming do not route again; a part
 //   moves and turns. The 3D tab shows the same board. Export offers the
-//   fabrication files; each is downloaded, read back from disk and compared
-//   with the board model.
+//   fabrication files, IPC-2581 (P22) among them; each is downloaded, read
+//   back from disk and compared with the board model.
+
 // Part 2 — a board the router cannot finish: the PCB tab leaves the missing
 //   connections dashed and counts them, the checklist names them, the Gerber
-//   download is refused with that reason, and the rest still downloads.
+//   and IPC-2581 downloads are refused with that reason, and the rest still
+//   downloads.
 // Part 3 — pads too close: the clearance check fails by name and distance and
-//   refuses the Gerbers.
+//   refuses the Gerbers and IPC-2581.
 // Part 4 — a board one routing pass cannot finish (P20): the PCB tab shows the
 //   copper rip-up and retry arrives at, every connection made, and the Gerbers
 //   are offered.
@@ -31,8 +33,8 @@
 //
 // The boards are the shared fixtures (studio/app/tests/fab-fixtures.mts). The
 // files' contents are read back by independent tools in
-// scripts/studio-p18-fab-verify.mjs; here the point is that the browser hands
-// over the same bytes.
+// scripts/studio-p18-fab-verify.mjs and scripts/studio-p22-ipc2581-verify.mjs;
+// here the point is that the browser hands over the same bytes.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -170,9 +172,12 @@ async function routedBoard(M) {
     ok(await page.locator('.exp-fab-chip').count() === 0 && !/ships later|coming soon/i.test(await page.locator('.exp-panel').innerText()), 'nothing is labelled “ships later” any more');
 
     const gerbersOk = now.routing.unrouted.length === 0 && now.check.ok;
-    ok(await button(page, 'gerber').isEnabled() === gerbersOk && await button(page, 'pnp').isEnabled() && await button(page, 'stl').isEnabled() && await button(page, 'step').isEnabled(),
-      'Gerber, pick and place, STL and STEP can be downloaded');
-    ok(await button(page, 'ipc2581').isDisabled() && /^Not offered\./.test(await page.locator('[data-format=ipc2581] .exp-note').innerText()), 'IPC-2581 is listed, disabled, and says it is not offered and why');
+    ok(await button(page, 'gerber').isEnabled() === gerbersOk && await button(page, 'ipc2581').isEnabled() === gerbersOk
+      && await button(page, 'pnp').isEnabled() && await button(page, 'stl').isEnabled() && await button(page, 'step').isEnabled(),
+    'Gerber, IPC-2581, pick and place, STL and STEP can be downloaded');
+    const ipcNote = await page.locator('[data-format=ipc2581] .exp-note').innerText();
+    ok(/^One IPC-2581 revision C file/.test(ipcNote) && /states no copper weight, material, finish or tolerance/.test(ipcNote) && await page.locator('.exp-dl-off').count() === 0,
+      'IPC-2581 says what it holds and what it does not state; no format is listed as not offered');
 
     if (gerbersOk) {
       const zip = await download(page, 'gerber');
@@ -228,6 +233,19 @@ async function routedBoard(M) {
       `STEP: ${count(text, /MANIFOLD_SOLID_BREP\(/g)} B-rep solids`);
     ok(text === M.exporters.boardStep(now.board, 'Offline harness board', /FILE_NAME\('[^']*','([^']*)'/.exec(text)[1]), 'the same bytes the exporter builds for this board');
 
+    if (gerbersOk) {
+      const ipc = await download(page, 'ipc2581');
+      const xml = ipc.bytes.toString('utf8');
+      const stamp = (/ origination="([^"]*)"/.exec(xml) || [])[1];
+      const rev = Number((/ fileRevisionId="(\d+)"/.exec(xml) || [])[1]);
+      const nets = now.board.nets.filter((n) => n.pads.length).length;
+      ok(ipc.name === 'offline-harness-board-ipc2581.xml' && xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<IPC-2581 revision="C" ')
+        && count(xml, /<Component /g) === now.board.parts.length && count(xml, /<LogicalNet /g) === nets && count(xml, /<Polyline>/g) === now.routing.tracks.length,
+      `IPC-2581 downloads as ${ipc.name}: ${count(xml, /<Component /g)} parts, ${count(xml, /<LogicalNet /g)} nets, ${count(xml, /<Polyline>/g)} tracks, the board on screen`);
+      ok(rev === h.project.revision && Math.abs(Date.parse(stamp) - Date.now()) < 120000, `it is stamped with the project's revision (${rev}) and the time of the download (${stamp})`);
+      ok(xml === M.exporters.boardIpc2581(now, 'Offline harness board', rev, stamp), 'the same bytes the exporter builds for this board, revision and time');
+    }
+
     ok(h.errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${[...h.errors, ...h.unhandled].join(' | ') || 'clean'})`);
   } finally {
     await h.close();
@@ -255,7 +273,9 @@ async function unroutedBoard(M) {
     ok(await button(page, 'gerber').isDisabled() && await button(page, 'gerber').getAttribute('title') === row, 'the Gerber download is refused, with that reason on the button');
     const refused = await page.locator('[data-format=gerber] .exp-refused').innerText();
     ok(refused === `Not available for this board: ${row}`, 'and written beside it');
-    ok(await page.locator('.exp-refused').count() === 1 && await button(page, 'pnp').isEnabled() && await button(page, 'stl').isEnabled() && await button(page, 'step').isEnabled(),
+    ok(await button(page, 'ipc2581').isDisabled() && await button(page, 'ipc2581').getAttribute('title') === row
+      && await page.locator('[data-format=ipc2581] .exp-refused').innerText() === `Not available for this board: ${row}`, 'IPC-2581 carries the same copper and is refused the same way, with the same reason');
+    ok(await page.locator('.exp-refused').count() === 2 && await button(page, 'pnp').isEnabled() && await button(page, 'stl').isEnabled() && await button(page, 'step').isEnabled(),
       'pick and place, STL and STEP do not depend on the copper and stay available');
     ok(await page.locator('.exp-blocked').count() === 0 && await button(page, 'json').isEnabled(), 'and so do the native formats');
     const json = JSON.parse((await download(page, 'json')).bytes.toString('utf8'));
@@ -279,6 +299,7 @@ async function tooClose(M) {
     const row = await checkText(page, 'clearance');
     ok(/^Clearance check failed \(\d+ problems?\): R1 pad 2 is 0\.1 mm from R2 pad 1 on the top layer; the rule is 0\.2 mm/.test(row), `the checklist names the pads and the distance (${row})`);
     ok(await button(page, 'gerber').isDisabled() && (await page.locator('[data-format=gerber] .exp-refused').innerText()).includes('Clearance check failed'), 'and the Gerber download is refused for it');
+    ok(await button(page, 'ipc2581').isDisabled() && await page.locator('[data-format=ipc2581] .exp-refused').innerText() === await page.locator('[data-format=gerber] .exp-refused').innerText(), 'and so is IPC-2581, in the same words');
     ok(/^R1 and R2 overlap on the PCB: move them apart on the PCB tab$/.test(await checkText(page, 'overlaps')), 'the overlapping parts are named too');
     ok(h.errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${[...h.errors, ...h.unhandled].join(' | ') || 'clean'})`);
   } finally {
@@ -350,6 +371,10 @@ async function pouredBoard(M) {
     const bottom = entry('offline-harness-board-B_Cu.gbl');
     ok(count(bottom, /^G36\*$/gm) === pour.rects.length && count(bottom, /^G37\*$/gm) === pour.rects.length && bottom.includes('%TA.AperFunction,Conductor*%\n%TO.N,GND*%\nG36*') && bottom.includes('G37*\n%TD*%'),
       `the bottom copper Gerber carries it as ${count(bottom, /^G36\*$/gm)} regions with their attributes`);
+    const ipc = (await download(page, 'ipc2581')).bytes.toString('utf8');
+    ok(count(ipc, /<Contour>/g) === pour.rects.length
+      && ipc === M.exporters.boardIpc2581(want, 'Offline harness board', Number(/ fileRevisionId="(\d+)"/.exec(ipc)[1]), / origination="([^"]*)"/.exec(ipc)[1]),
+    `the IPC-2581 file carries it as ${count(ipc, /<Contour>/g)} filled rectangles on GND, the bytes the exporter builds`);
     ok(bottom === M.gerber.copperGerber(want.board, want.routing, 1) && !entry('offline-harness-board-F_Cu.gtl').includes('G36*'), 'the same bytes the exporter builds for this board; the top copper has no region');
     ok(/Ground pour: bottom layer, joined to GND, .* mm2 in \d+ rectangles/.test(entry('README.txt')), 'the README says what was poured');
     fs.rmSync(dir, { recursive: true, force: true });
@@ -460,6 +485,10 @@ async function byHandBoard(M) {
     const entry = (name) => spawnSync('unzip', ['-p', path.join(dir, zip.name), name], { encoding: 'utf8' }).stdout;
     ok(entry('offline-harness-board-B_Cu.gbl') === M.gerber.copperGerber(want.board, want.routing, 1) && count(entry('offline-harness-board-B_Cu.gbl'), /D01\*/g) === 2
       && /4 tracks \(2 drawn by hand or locked\), 1 vias/.test(entry('README.txt')), 'the bottom copper Gerber carries the two hand-drawn strokes, and the README counts them');
+    const ipc = (await download(page, 'ipc2581')).bytes.toString('utf8');
+    ok(count(ipc, /<Polyline>/g) === 4 && count(ipc, /padUsage="VIA"/g) === 2
+      && ipc === M.exporters.boardIpc2581(want, 'Offline harness board', Number(/ fileRevisionId="(\d+)"/.exec(ipc)[1]), / origination="([^"]*)"/.exec(ipc)[1]),
+    'the IPC-2581 file carries the drawn tracks and their via as ordinary copper, the bytes the exporter builds');
     fs.rmSync(dir, { recursive: true, force: true });
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dialog[aria-label="Export"]', { state: 'detached', timeout: 5000 }).catch(() => {});
@@ -520,8 +549,9 @@ async function byHandBoard(M) {
     await openExport(page);
     const row = await checkText(page, 'clearance');
     ok(/^Clearance check failed \(\d+ problems?\): /.test(row) && row.includes(bad.check.violations[0].text) && await check(page, 'clearance').evaluate((el) => el.classList.contains('fail'))
-      && await button(page, 'gerber').isDisabled() && (await page.locator('[data-format=gerber] .exp-refused').innerText()).startsWith('Not available for this board: '),
-    `the checklist fails the clearance row with it and the Gerber download is refused (${row})`);
+      && await button(page, 'gerber').isDisabled() && (await page.locator('[data-format=gerber] .exp-refused').innerText()).startsWith('Not available for this board: ')
+      && await button(page, 'ipc2581').isDisabled(),
+    `the checklist fails the clearance row with it and the Gerber and IPC-2581 downloads are refused (${row})`);
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dialog[aria-label="Export"]', { state: 'detached', timeout: 5000 }).catch(() => {});
     // Pick it and delete it: the board is sound again.

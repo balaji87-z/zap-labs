@@ -9,8 +9,8 @@
 //   chosen revision and shows what came back behind a banner that dismisses.
 // Part 2 — Export: the checklist is derived from the board, the design JSON,
 //   netlist and BOM CSV download and parse, the fabrication files are offered
-//   as the board model (src/canvas/fab.ts) allows, IPC-2581 is listed disabled
-//   with its reason.
+//   as the board model (src/canvas/fab.ts) allows, and the IPC-2581 file that
+//   downloads is the exporter's, byte for byte.
 // Part 3 — an empty board: the checklist blocks every native download.
 //
 // What this is not: a test of the revision routes. The stand-in keeps restore
@@ -136,13 +136,19 @@ async function historyAndExport(M) {
     // Fabrication files: offered once the board is routed and checked.
     await until(async () => await page.locator('[data-check=pending]').count() === 0);
     const gerbersOk = now.routing.unrouted.length === 0 && now.check.ok;
-    for (const f of ['gerber', 'pnp', 'step', 'stl']) {
+    for (const f of ['gerber', 'ipc2581', 'pnp', 'step', 'stl']) {
       const b = page.locator(`.exp-${f}`);
-      const want = f === 'gerber' ? gerbersOk : true;
+      const want = f === 'gerber' || f === 'ipc2581' ? gerbersOk : true;
       ok(await b.count() === 1 && await b.isEnabled() === want, `fabrication format ${f}: ${want ? 'offered' : 'refused, as the board model says'}`);
     }
-    const ipc = page.locator('.exp-ipc2581');
-    ok(await ipc.count() === 1 && await ipc.isDisabled() && /Not offered/.test((await ipc.getAttribute('title')) || ''), 'IPC-2581 is listed, disabled, with its reason');
+    ok(await page.locator('.exp-dl-off').count() === 0 && !/Not offered/.test(await page.locator('.exp-fab').innerText()), 'no fabrication format is listed as not offered');
+    if (gerbersOk) {
+      const ipc = await readDownload('.exp-ipc2581');
+      const stamp = (/ origination="([^"]*)"/.exec(ipc.text) || [])[1];
+      ok(ipc.name === 'offline-harness-board-ipc2581.xml' && ipc.text.includes(`fileRevisionId="${h.project.revision}"`)
+        && ipc.text === M.ipc2581(now, h.project.name, h.project.revision, stamp),
+      `IPC-2581 downloads as ${ipc.name}: the bytes the exporter builds for this board at revision ${h.project.revision}`);
+    } else skip('the restored board is not routed clean, so IPC-2581 is refused and was not downloaded');
     await page.keyboard.press('Escape');
     ok(h.errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${clean(h)})`);
   } finally {
@@ -171,8 +177,8 @@ async function emptyBoard() {
 }
 
 (async () => {
-  const [m, fab] = await Promise.all([studio('src/canvas/model.ts'), studio('src/canvas/fab.ts')]);
-  const M = { fabOf: (design) => fab.fabOf(design, m.refdesMap(m.listComps(design))) };
+  const [m, fab, exporters] = await Promise.all([studio('src/canvas/model.ts'), studio('src/canvas/fab.ts'), studio('src/panels/exporters.ts')]);
+  const M = { fabOf: (design) => fab.fabOf(design, m.refdesMap(m.listComps(design))), ipc2581: exporters.boardIpc2581 };
   await historyAndExport(M);
   await emptyBoard();
   process.exit(done('P9a version history + export dialogs') ? 0 : 1);

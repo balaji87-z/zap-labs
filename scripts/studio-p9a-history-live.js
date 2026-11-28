@@ -6,9 +6,9 @@
 // swaps the snapshot into the canvas behind the read-only banner, Restore
 // confirms then announces with the confirm banner, and Export… gates on the
 // derived checklist (empty board blocked), downloads a real design JSON /
-// netlist / BOM CSV (bytes parse), offers the fabrication files (P18; their
-// contents are checked by scripts/studio-p18-*) and lists IPC-2581 disabled
-// with its reason. Harness boards are prefix-scoped and always deleted.
+// netlist / BOM CSV (bytes parse) and offers the fabrication files, IPC-2581
+// among them (their contents are checked by scripts/studio-p18-* and
+// scripts/studio-p22-*). Harness boards are prefix-scoped and always deleted.
 //
 // Live: needs a running server and an account (scripts/harness-auth.js). The
 // two dialogs alone also run offline, in studio-p9a-history-export-verify.js;
@@ -206,15 +206,13 @@ const d2 = {
     ok(bomCsv.text.split('\n')[0] === 'Refs,Qty,Type,Value,Footprint,MPN,Manufacturer' && bomCsv.text.includes('RC0603FR-0710KL'),
       `BOM CSV header + MPN row (${bomCsv.name})`);
 
-    // fabrication files are offered once the board is routed; IPC-2581 stays off with its reason
+    // fabrication files are offered once the board is routed, IPC-2581 among them
     await page.waitForFunction(() => !document.querySelector('[data-check=pending]'), null, { timeout: 15000 });
-    for (const f of ['gerber', 'pnp', 'step', 'stl']) {
+    for (const f of ['gerber', 'ipc2581', 'pnp', 'step', 'stl']) {
       const b = page.locator(`.exp-${f}`);
       ok(await b.count() === 1 && await b.isEnabled(), `fab format offered: ${f}`);
     }
-    const ipc = page.locator('.exp-ipc2581');
-    ok(await ipc.count() === 1 && await ipc.isDisabled() && /Not offered/.test((await ipc.getAttribute('title')) || ''),
-      'IPC-2581 disabled with its reason');
+    ok(await page.locator('.exp-dl-off').count() === 0, 'no fabrication format is listed as not offered');
     await page.keyboard.press('Escape');
 
     // empty board: the checklist hard-gates the downloads
