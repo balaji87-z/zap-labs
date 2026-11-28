@@ -43,6 +43,31 @@ jobs:
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
 
+  # The Studio's browser harnesses that need no server of their own, no database
+  # and no credentials: the built app over a stand-in API, and the public site
+  # from the real server started on the runner. Kept out of `unit` so a slow or
+  # failing browser run never hides the fast checks.
+  studio-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          # The harnesses import the Studio's .ts modules directly (type stripping).
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            studio/app/package-lock.json
+      - run: npm ci
+      - name: Install Studio app dependencies (the build and the harnesses use them)
+        run: npm ci --prefix studio/app
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Build the app and run every offline harness
+        run: npm run studio:e2e
+
   # Typecheck every lab's Fastify server + React SPA so a shared-code change (bot.ts,
   # api patterns, the scaffold) can't silently break a lab. One job per lab, in parallel.
   labs-typecheck:
