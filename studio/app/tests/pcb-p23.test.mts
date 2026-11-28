@@ -18,7 +18,7 @@ import { fabOf } from '../src/canvas/fab.ts';
 import { gapBetween } from '../src/canvas/pcbcheck.ts';
 import { copperGerber, maskGerber } from '../src/canvas/gerber.ts';
 import { ipc2581Of } from '../src/canvas/ipc2581.ts';
-import { addRoute } from '../src/canvas/pcbmanual.ts';
+import { addRoute, drawnFault, lockNet, settleCopper, storedCopper } from '../src/canvas/pcbmanual.ts';
 import { exportChecklist, fabBlocked, fabChecklist, tightPad } from '../src/panels/exporters.ts';
 import { P23_FIXTURES, breakouts, megaQfn, megaQfp, rp2040, rp2040Thin, stm32Lqfp } from './fab-fixtures.mts';
 
@@ -386,6 +386,87 @@ test('board pins go to pads by the names the board prints; any other name keeps 
   // The catalog part with its Footprint set by hand to the board in hand.
   assert.equal(footprintFor({ id: 'x', type: 'module', name: 'ESP32 Dev Board', footprint: 'ESP32-DEVKIT-V1-30', partNumber: 'ESP32-DEVKIT-V1', x: 0, y: 0 }, ['GPIO4', 'GND']).fp!.id, 'ESP32-DEVKIT-V1-30');
   assert.equal(footprintFor({ id: 'x', type: 'generic', name: '0.96" I2C OLED', footprint: 'ER_OLEDM0.91_1x-I2C', partNumber: 'SSD1306', x: 0, y: 0 }, ['GND', 'VCC', 'SCL', 'SDA']).fp!.id, 'ER_OLEDM0.91_1x-I2C');
+});
+
+test('a locked track on a fine-pitch pad follows its part: off the grid it is laid again along the pad\'s axis, as the autorouter lays it', () => {
+  // The LQFP-48 has the most fine-pitch pads, so the grid is lined up with it;
+  // the TSSOP-20 starts on that grid and is then moved half a grid step off it.
+  const base = {
+    components: [
+      ic('LQFP48', { id: 'u1' }), ic('TSSOP-20_4.4x5mm_P0.5mm', { id: 'u2' }),
+      { id: 'r1', type: 'resistor', name: 'Resistor', value: '1k', footprint: '0603', x: 0, y: 0 },
+    ],
+    nets: [
+      { id: 's', name: 'SIG', connections: [{ componentId: 'u2', pinId: '3' }, { componentId: 'r1', pinId: 'Pin1' }] },
+      { id: 'a', name: 'A', connections: [{ componentId: 'u2', pinId: '2' }, { componentId: 'u1', pinId: '30' }] },
+      { id: 'b', name: 'B', connections: [{ componentId: 'u2', pinId: '4' }, { componentId: 'u1', pinId: '28' }] },
+    ],
+    wires: [], texts: [],
+    pcb: { u1: { x: 28, y: 10 }, u2: { x: 14, y: 10 }, r1: { x: 6, y: 16 } },
+  } as unknown as Design & { pcb: Record<string, { x: number; y: number; rot?: number }> };
+  const plain = fab(base);
+  const sig = plain.board.nets.findIndex((n) => n.name === 'SIG');
+  assert.deepEqual(plain.routing.unrouted, []);
+  const locked = settleCopper(lockNet(base, plain.board, plain.routing, sig), boardOf(base, refs(base))).design;
+  assert.deepEqual(storedCopper(locked).tracks.map((t) => t.ends), [[{ part: 'u2', pad: '3' }, { part: 'r1', pad: '1' }]]);
+  // As placed the pad's axis is a grid line: the locked track runs straight out of the pad.
+  assert.equal(storedCopper(locked).tracks[0].pts[1].y, storedCopper(locked).tracks[0].pts[0].y);
+
+  const rect = (p: { x: number; y: number; w: number; h: number; r?: number }) => ({ t: 'r' as const, x0: p.x - p.w / 2, y0: p.y - p.h / 2, x1: p.x + p.w / 2, y1: p.y + p.h / 2, ...(p.r ? { k: p.r } : {}) });
+  for (const [dx, dy, rot] of [[0, 0.125, 0], [0.5, 0.125, 0], [-1, 0.625, 0], [0.3, 0.125, 180], [0.125, 0.125, 90]]) {
+    const label = `moved ${dx}, ${dy}, turned ${rot}`;
+    const pcb = { ...base.pcb, u2: { x: 14 + dx, y: 10 + dy, ...(rot ? { rot } : {}) } };
+    const moved = { ...locked, pcb } as Design;
+    const f = fab(moved);
+    assert.deepEqual(f.routing.followed, { moved: 0, rerouted: 1, stretched: 0 }, label);
+    assert.deepEqual(f.routing.unrouted, [], label);
+    assert.deepEqual(f.check.violations, [], label);
+    const laid = f.routing.tracks.filter((t) => t.manual);
+    assert.equal(laid.length, 1, label);
+    const pad = f.board.pads.find((p) => f.board.parts[p.part].id === 'u2' && p.num === '3')!;
+    const [p0, elbow, node] = laid[0].pts;
+    assert.deepEqual(p0, { x: pad.x, y: pad.y }, label);
+    const g = f.routing.grid;
+    const alongX = pad.w > pad.h;
+    const [axis, len] = alongX ? ['y' as const, 'x' as const] : ['x' as const, 'y' as const];
+    // The pad's axis now lies halfway between two grid lines …
+    near(Math.abs(node[axis] - pad[axis]), g / 2);
+    // … and a 0.25 mm track from the pad's centre to any of the four nodes round it would pass a neighbour too closely:
+    const beside = f.board.pads.filter((p) => p.part === pad.part && p !== pad && Math.hypot(p.x - pad.x, p.y - pad.y) < 0.6);
+    assert.equal(beside.length, 2, label);
+    const first = node[len] + Math.floor((pad[len] - node[len]) / g) * g;
+    for (const along of [first, first + g]) {
+      for (const across of [pad[axis] - g / 2, pad[axis] + g / 2]) {
+        const q = alongX ? { x: along, y: across } : { x: across, y: along };
+        const gap = Math.min(...beside.map((p) => gapBetween({ t: 's', ax: pad.x, ay: pad.y, bx: q.x, by: q.y, r: 0.125 }, rect(p))));
+        assert.ok(gap < 0.2 - 0.05, `${label}: ${gap}`);
+      }
+    }
+    // So it runs along the axis to beyond the pad's end, and steps across to the grid there.
+    near(elbow[axis], pad[axis]);
+    assert.ok(Math.abs(elbow[len] - pad[len]) > (alongX ? pad.w : pad.h) / 2, label);
+    near(elbow[len], node[len]);
+    // The autorouter, given the same board with nothing stored, leaves the pad by the same points.
+    const auto = fab({ ...base, pcb } as Design).routing.tracks.find((t) => t.net === sig)!;
+    assert.deepEqual(laid[0].pts.slice(0, 3), auto.pts.slice(0, 3), label);
+    // The design that carries the move carries the track as it was laid, still attached to its pads.
+    const kept = storedCopper(settleCopper(moved, f.board).design).tracks;
+    assert.deepEqual(kept.map((t) => [t.pts, t.ends]), [[laid[0].pts, [{ part: 'u2', pad: '3' }, { part: 'r1', pad: '1' }]]], label);
+  }
+});
+
+test('drawing beside a rounded pad: the piece is measured to the rounded corner, as the check measures it', () => {
+  const f = fab({ components: [ic(QFN32, { id: 'u' }), { id: 'r', type: 'resistor', name: 'Resistor', value: '1k', footprint: '0603', x: 0, y: 0 }],
+    nets: [{ id: 'n', name: 'N', connections: [{ componentId: 'u', pinId: '20' }, { componentId: 'r', pinId: 'Pin1' }] }], pcb: { u: { x: 20, y: 20 }, r: { x: 28, y: 20 } } } as Design);
+  const pad = f.board.pads.find((p) => f.board.parts[p.part].id === 'u' && p.num === '1')!;       // top of the left side: nothing up and to the left of it
+  assert.equal(pad.r, 0.0625);
+  const corner = { x: pad.x - pad.w / 2, y: pad.y - pad.h / 2 };
+  const dot = (d: number) => drawnFault(f.board, f.routing.rules, { tracks: [], vias: [] }, { net: 0, layers: [0], a: { x: corner.x - d, y: corner.y - d }, b: { x: corner.x - d, y: corner.y - d }, width: 0.25 });
+  // 0.215 mm out on the diagonal: 0.179 mm from a square corner, 0.205 mm from the rounded one.
+  near(Math.hypot(0.215, 0.215) - 0.125, 0.179, 1e-3);
+  assert.equal(dot(0.215), '');
+  assert.equal(dot(0.2), 'is 0.184 mm from U1 pad 1; the rule is 0.2 mm');
+  near(Math.hypot(0.2625, 0.2625) - 0.0625 - 0.125, 0.184, 1e-3);
 });
 
 test('sixty random boards of fine-pitch packages wired pin to pin: whatever the router draws, the check finds no fault in it', (t) => {
