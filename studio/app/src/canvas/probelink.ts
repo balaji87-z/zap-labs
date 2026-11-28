@@ -36,6 +36,8 @@ export interface ProbeTransport {
   close(): Promise<void>;
   /** Bytes to the probe. A transport without it can only listen. */
   send?(text: string): void;
+  /** What to tell the user when `open` has neither succeeded nor failed after a few seconds. */
+  readonly slowNote?: string;
 }
 
 /** The user closed the browser's port picker: not an error, nothing to report. */
@@ -131,13 +133,68 @@ export class WebSerialTransport implements ProbeTransport {
 // ── the relay (studio/probe/relay.js) for browsers without WebSerial ─────────
 
 // The address is fixed: the studio host's Content-Security-Policy allows exactly this one.
+// `ws://localhost:8787` was measured too: no browser that refuses this address accepts that one.
 export const RELAY_URL = 'ws://127.0.0.1:8787';
+
+/** What the browser showed of a relay connection that never opened. */
+export interface RelayRefusal {
+  /** The page's Content-Security-Policy refused the address (the browser reported a violation for it). */
+  policy: boolean;
+  /** A close event arrived: the browser went as far as the network, or its own permission check. */
+  closed: boolean;
+  /** The page itself was loaded over https. */
+  httpsPage: boolean;
+  /** The browser's setting for this site reaching this computer's own ports, where it keeps one (Chromium, Firefox). */
+  permission: 'granted' | 'denied' | 'prompt' | null;
+}
+
+/**
+ * Why the relay could not be reached, and what to do about it. A browser
+ * never tells a page why a WebSocket failed; these are the cases that look
+ * different from the page (studio/probe/README.md has what each browser does).
+ */
+export function relayRefusalText(r: RelayRefusal, url: string = RELAY_URL): string {
+  if (r.policy) {
+    return `The browser blocked the connection to ${url}: this site\u2019s Content-Security-Policy does not allow that address, so the relay cannot be used here. Whoever runs this site has to add it to connect-src. Until then, use Chrome or Edge with Connect USB probe, or open the Studio locally.`;
+  }
+  // Blocked before the network with no policy to blame: an insecure connection from a secure page (WebKit).
+  if (!r.closed && r.httpsPage) {
+    return 'This browser does not let an https page connect to a program on this computer, so the relay cannot be reached from here. Use Chrome or Edge with Connect USB probe, use the relay from Firefox, or open the Studio locally over http.';
+  }
+  if (r.permission === 'denied') {
+    return 'This browser has been told not to let this site connect to programs on this computer. Allow it in the site\u2019s permissions (the icon beside the address), then use the relay again.';
+  }
+  return `No relay answered at ${url}. Start it with: node studio/probe/relay.js. If it is running, the browser is blocking the connection: allow this site to reach devices on your local network.`;
+}
+
+async function loopbackPermission(): Promise<RelayRefusal['permission']> {
+  const permissions = typeof navigator !== 'undefined' ? navigator.permissions : undefined;
+  if (!permissions) return null;
+  // Firefox calls it loopback-network. Chromium answers to that and to its first name for it,
+  // local-network-access, separately: a refusal under either is a refusal.
+  let state: RelayRefusal['permission'] = null;
+  for (const name of ['loopback-network', 'local-network-access']) {
+    try {
+      const found = (await permissions.query({ name: name as PermissionName })).state;
+      if (found === 'denied') return 'denied';
+      state = state || found;
+    } catch { /* this browser keeps no such setting under this name */ }
+  }
+  return state;
+}
+
+// An error with no close after it, or a constructor that threw: how long the
+// policy violation or the close event that explains it is waited for.
+const RELAY_SETTLE_MS = 300;
 
 export class RelayTransport implements ProbeTransport {
   readonly source = 'relay' as const;
+  // Chromium and Firefox hold the connection open, silently, while they ask the user about it.
+  readonly slowNote = 'Still waiting for the browser. If it is asking whether this site may connect to apps or devices on this computer, allow it. Cancel stops waiting.';
   private ws: WebSocket | null = null;
   private closing = false;
   private url: string;
+  private abandon: (() => void) | null = null;
 
   constructor(url: string = RELAY_URL) { this.url = url; }
 
@@ -149,30 +206,58 @@ export class RelayTransport implements ProbeTransport {
   open(onData: (text: string) => void, onClose: (reason: string) => void): Promise<void> {
     return new Promise((resolve, reject) => {
       let opened = false;
+      let settled = false;
+      let policy = false;
+      const page = typeof document !== 'undefined' ? document : null;
+      const target = this.url.replace(/\/$/, '');
+      const onViolation = (e: SecurityPolicyViolationEvent) => {
+        if (String(e.blockedURI || '').replace(/\/$/, '') === target) policy = true;
+      };
+      page?.addEventListener('securitypolicyviolation', onViolation);
+      const settle = () => {
+        if (settled) return false;
+        settled = true;
+        this.abandon = null;
+        page?.removeEventListener('securitypolicyviolation', onViolation);
+        return true;
+      };
+      const refused = (closed: boolean) => {
+        if (!settle()) return;
+        const httpsPage = typeof location !== 'undefined' && location.protocol === 'https:';
+        void loopbackPermission().then((permission) => {
+          reject(new Error(relayRefusalText({ policy, closed, httpsPage, permission }, this.url)));
+        });
+      };
+      this.abandon = () => { if (settle()) reject(new ProbeCancelled()); };
+
       let ws: WebSocket;
       try {
         ws = new WebSocket(this.url);
       } catch {
-        reject(new Error(`${this.url} is not an address the relay can be reached at.`));
+        // Firefox and WebKit throw for an address the policy refuses; the violation is reported just after
+        setTimeout(() => refused(false), RELAY_SETTLE_MS);
         return;
       }
       this.ws = ws;
       ws.binaryType = 'arraybuffer';
       const decoder = new TextDecoder();
-      ws.onopen = () => { opened = true; resolve(); };
+      ws.onopen = () => { if (settle()) { opened = true; resolve(); } };
       ws.onmessage = (e) => {
         onData(typeof e.data === 'string' ? e.data : decoder.decode(e.data as ArrayBuffer, { stream: true }));
       };
+      // A connection the browser itself blocks (Chromium by policy, WebKit as insecure) ends in an error and no close event
+      ws.onerror = () => { if (!opened) setTimeout(() => refused(false), RELAY_SETTLE_MS); };
       ws.onclose = () => {
         if (this.closing) return;
         if (opened) onClose('The relay closed the connection.');
-        else reject(new Error(`No relay answered at ${this.url}. Start it with: node studio/probe/relay.js. If it is running, the browser is blocking the connection: allow this site to reach devices on your local network.`));
+        else refused(true);
       };
     });
   }
 
   async close(): Promise<void> {
     this.closing = true;
+    this.abandon?.();
     this.ws?.close();
     this.ws = null;
   }
@@ -335,6 +420,8 @@ export interface ProbeState {
   phase: 'off' | 'connecting' | 'on';
   source: ProbeSource | null;
   error: string | null;
+  /** Said while connecting takes long: what the connection may be waiting for. */
+  waiting: string | null;
   snap: ProbeSnapshot | null;
   openMs: number;            // how long the connection has been up
   recording: boolean;
@@ -370,6 +457,9 @@ const NO_FAST: FastState = { support: 'unknown', busy: null, error: null };
 // Firmware that knows the question answers within a frame or two. One that has
 // said nothing by now never will: it predates fast capture.
 export const FAST_ASK_MS = 1500;
+// A relay on this machine answers at once. A connection still opening after
+// this long is waiting on something the page cannot see: a browser prompt.
+export const CONNECT_SLOW_MS = 4000;
 
 const EMPTY_TALLY: CompareTally = { mapped: 0, match: 0, diverges: 0, unsafe: 0 };
 const EMPTY_MEASURE: Characterisation = { findings: [], frames: 0, seconds: 0, points: 0, moving: 0, simulated: false };
@@ -390,7 +480,7 @@ function loadStoredLibrary(): PartLibrary {
 }
 
 export const useProbe = create<ProbeState>(() => ({
-  phase: 'off', source: null, error: null, snap: null, openMs: 0, recording: false, fault: null,
+  phase: 'off', source: null, error: null, waiting: null, snap: null, openMs: 0, recording: false, fault: null,
   map: {}, mapEdited: false, rows: [], tally: EMPTY_TALLY, measure: EMPTY_MEASURE, recorded: false,
   captured: false, fast: NO_FAST,
   library: loadStoredLibrary(),
@@ -411,6 +501,8 @@ function loadStoredMap(projectId: string): ProbeMap | null {
 
 export class ProbeController {
   private transport: ProbeTransport | null = null;
+  private opening: ProbeTransport | null = null;      // a connection that has not opened yet
+  private attempt = 0;
   private session: ProbeSession | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private openedAt = 0;
@@ -427,8 +519,9 @@ export class ProbeController {
   private askedAt: number | null = null;
   private measuredFor: unknown[] = [];
   private now: () => number;
+  private slowMs: number;
 
-  constructor(now: () => number = () => performance.now()) { this.now = now; }
+  constructor(now: () => number = () => performance.now(), slowMs: number = CONNECT_SLOW_MS) { this.now = now; this.slowMs = slowMs; }
 
   /** The board, the solver's latest net voltages (null: nothing is solved) and the parts' reference designators. */
   setContext(projectId: string, design: Design, predicted: Record<string, number> | null, refs: Map<string, string> = this.refs): void {
@@ -475,19 +568,32 @@ export class ProbeController {
   async connect(transport: ProbeTransport): Promise<void> {
     await this.disconnect();
     const session = new ProbeSession();
+    const attempt = ++this.attempt;
     this.askedHello = -1;
     this.askedAt = null;
-    useProbe.setState({ phase: 'connecting', source: transport.source, error: null, snap: null, openMs: 0, recording: false, fault: null, fast: NO_FAST });
+    this.opening = transport;
+    useProbe.setState({ phase: 'connecting', source: transport.source, error: null, waiting: null, snap: null, openMs: 0, recording: false, fault: null, fast: NO_FAST });
+    const note = transport.slowNote;
+    const slow = note ? setTimeout(() => { if (this.opening === transport) useProbe.setState({ waiting: note }); }, this.slowMs) : null;
+    let failure: unknown = null;
     try {
       await transport.open(
         (text) => session.feed(text, this.now()),
         (reason) => { if (this.transport === transport) void this.disconnect(reason); },
       );
     } catch (e) {
+      failure = e || new Error('The connection failed.');
+    }
+    if (slow) clearTimeout(slow);
+    // given up on while it was still opening (Cancel, or another connection): its outcome is nobody's news
+    if (attempt !== this.attempt) { await transport.close().catch(() => {}); return; }
+    this.opening = null;
+    if (failure) {
       await transport.close().catch(() => {});
-      useProbe.setState({ phase: 'off', source: null, error: e instanceof ProbeCancelled ? null : (e as Error).message });
+      useProbe.setState({ phase: 'off', source: null, waiting: null, error: failure instanceof ProbeCancelled ? null : (failure as Error).message });
       return;
     }
+    useProbe.setState({ waiting: null });
     this.transport = transport;
     this.session = session;
     this.openedAt = this.now();
@@ -499,13 +605,15 @@ export class ProbeController {
   async disconnect(error: string | null = null): Promise<void> {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    const t = this.transport;
+    const t = this.transport || this.opening;
+    this.attempt++;
     this.keepRecording();              // a recording cut short by an unplugged cable is still a recording
     this.transport = null;
+    this.opening = null;
     this.session = null;
     this.pending = null;
     if (t) await t.close().catch(() => {});
-    useProbe.setState({ phase: 'off', source: null, snap: null, openMs: 0, recording: false, fault: null, error, fast: NO_FAST });
+    useProbe.setState({ phase: 'off', source: null, waiting: null, snap: null, openMs: 0, recording: false, fault: null, error, fast: NO_FAST });
     this.refresh();
     this.measure();
   }

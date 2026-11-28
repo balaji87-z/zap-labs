@@ -64,7 +64,7 @@ interface Props {
 }
 
 export default function ProbePanel({ design, name, solving, readOnly, onChange, refdes, onControl }: Props) {
-  const { phase, source, error, snap, openMs, recording, fault, mapEdited, rows, tally, measure, recorded, captured, fast, library } = useProbe();
+  const { phase, source, error, waiting, snap, openMs, recording, fault, mapEdited, rows, tally, measure, recorded, captured, fast, library } = useProbe();
   const matches = useMemo(() => libraryMatches(library, design, refdes), [library, design, refdes]);
   const [allLeads, setAllLeads] = useState(false);
   const nets = design.nets || [];
@@ -119,9 +119,10 @@ export default function ProbePanel({ design, name, solving, readOnly, onChange, 
           </div>
         ) : (
           <div className="probe-connect">
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void probe.disconnect()}>Disconnect</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void probe.disconnect()}>{phase === 'connecting' ? 'Cancel' : 'Disconnect'}</button>
           </div>
         )}
+        {phase === 'connecting' && waiting && <p className="dock-note" role="status" data-testid="probe-waiting">{waiting}</p>}
         {phase === 'off' && !webSerialAvailable() && (
           <p className="dock-note">This browser cannot open serial ports. Use Chrome or Edge, or start the relay: <span className="mono">node studio/probe/relay.js</span></p>
         )}

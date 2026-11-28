@@ -1,12 +1,15 @@
 // P13 — the telemetry bridge's live half without a browser: the simulated
 // probe's frames and captures, and the controller that owns the connection
 // (and asks the probe for a fast capture), driven through a stand-in
-// transport and a clock the test moves.
+// transport and a clock the test moves; and the relay transport against a
+// stand-in WebSocket that fails the ways each browser was seen to fail
+// (studio/probe/README.md, "Which browsers reach the relay").
 // Run: node --test studio/app/tests/probelink.test.mts
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ProbeController, ProbeCancelled, SimulatedTransport, simulateFrame, simulateBurst, useProbe, SIM_HELLO, SIM_HELLO_FAST, FAST_ASK_MS,
+  RelayTransport, relayRefusalText, RELAY_URL,
 } from '../src/canvas/probelink.ts';
 import type { ProbeTransport } from '../src/canvas/probelink.ts';
 import {
@@ -165,6 +168,145 @@ test('the controller: a refused connection, a cancelled picker, and replacing a 
   await c.disconnect();
   assert.equal(second.closed, 1);
   assert.equal(s().phase, 'off');
+});
+
+/** A transport whose connection stays open-ing until the test settles it, as one does behind a browser prompt. */
+class PendingTransport implements ProbeTransport {
+  readonly source = 'relay' as const;
+  readonly slowNote = 'Still waiting for the browser.';
+  closed = 0;
+  succeed: () => void = () => {};
+  open() { return new Promise<void>((resolve) => { this.succeed = resolve; }); }
+  async close() { this.closed++; }
+}
+
+test('the controller: a connection that stays opening says what it may be waiting for, and can be cancelled', async () => {
+  const c = new ProbeController(() => 0, 30);
+  c.setContext('p1', design, predicted);
+  const held = new PendingTransport();
+  const connecting = c.connect(held);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(s().phase, 'connecting');
+  assert.equal(s().waiting, null, 'nothing is said while it has only just started');
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(s().waiting, 'Still waiting for the browser.');
+
+  await c.disconnect();
+  assert.equal(s().phase, 'off');
+  assert.equal(s().waiting, null);
+  assert.equal(s().error, null, 'cancelling is not an error');
+  assert.ok(held.closed >= 1, 'the abandoned connection is closed');
+  held.succeed();                                   // the user answers the prompt after all
+  await connecting;
+  assert.equal(s().phase, 'off', 'a connection that opens after it was cancelled does not come back');
+
+  // replaced while still opening: only the newer one counts
+  const stale = new PendingTransport();
+  const first = c.connect(stale);
+  await new Promise((r) => setTimeout(r, 5));
+  const second = new FakeTransport();
+  await c.connect(second);
+  stale.succeed();
+  await first;
+  assert.equal(s().phase, 'on');
+  assert.equal(s().source, 'serial');
+  second.feed(encodeHello(HELLO) + frame(0, 2.5, 0));
+  c.refresh();
+  assert.equal(s().snap?.hello?.firmware, 'zap-probe/1.0', 'and it is the newer connection that is read');
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(s().waiting, null, 'the replaced connection\u2019s note never appears');
+  await c.disconnect();
+});
+
+test('relayRefusalText: each way a browser refuses the relay gets its own advice', () => {
+  const none = { policy: false, closed: true, httpsPage: false, permission: null } as const;
+  assert.match(relayRefusalText(none), /^No relay answered at ws:\/\/127\.0\.0\.1:8787\. Start it with: node studio\/probe\/relay\.js\./);
+  assert.match(relayRefusalText({ ...none, permission: 'prompt' }), /^No relay answered/, 'an unanswered prompt looks like no relay: the text covers both');
+  assert.match(relayRefusalText({ ...none, permission: 'denied' }), /has been told not to let this site connect to programs on this computer\. Allow it in the site\u2019s permissions/);
+  assert.match(relayRefusalText({ ...none, closed: false, httpsPage: true }), /does not let an https page connect to a program on this computer/);
+  assert.match(relayRefusalText({ ...none, closed: false, httpsPage: false }), /^No relay answered/, 'an http page is not refused for being insecure');
+  for (const r of [{ ...none, policy: true }, { ...none, policy: true, closed: false, httpsPage: true, permission: 'denied' as const }]) {
+    assert.match(relayRefusalText(r), /Content-Security-Policy does not allow that address.*add it to connect-src/, 'the site\u2019s policy is named whatever else is true');
+  }
+});
+
+/** A WebSocket that does what the test tells it, in place of the browser's. */
+function fakeSockets(behaviour: (ws: { onopen?: () => void; onerror?: () => void; onclose?: () => void; readyState: number }) => void) {
+  const real = globalThis.WebSocket;
+  const made: { closed: number }[] = [];
+  class Fake {
+    readyState = 0;
+    binaryType = '';
+    closed = 0;
+    onopen?: () => void;
+    onerror?: () => void;
+    onclose?: () => void;
+    constructor() { made.push(this); behaviour(this); }
+    close() { this.closed++; }
+    send() {}
+  }
+  (globalThis as { WebSocket: unknown }).WebSocket = Fake;
+  return { made, restore: () => { (globalThis as { WebSocket: unknown }).WebSocket = real; } };
+}
+const refusal = (t: RelayTransport) => t.open(() => {}, () => {}).then(() => 'opened', (e: Error) => (e instanceof ProbeCancelled ? 'cancelled' : e.message));
+const later = (fn: () => void) => { setTimeout(fn, 5); };
+
+test('the relay transport: a connection the browser blocks without a close event is reported, not waited on for ever', async () => {
+  const g = globalThis as { location?: unknown; document?: unknown };
+  // WebKit on an https page (mixed content), and Chromium under a policy: an error, then nothing
+  const errorOnly = fakeSockets((ws) => later(() => ws.onerror?.()));
+  try {
+    assert.match(await refusal(new RelayTransport()), /^No relay answered at ws:\/\/127\.0\.0\.1:8787/, 'on an http page there is no better explanation');
+    g.location = { protocol: 'https:' };
+    assert.match(await refusal(new RelayTransport()), /does not let an https page connect to a program on this computer/);
+
+    // the same error with the browser reporting a policy violation for the relay's address
+    const listeners = new Set<(e: { blockedURI: string }) => void>();
+    g.document = { addEventListener: (_: string, fn: (e: { blockedURI: string }) => void) => listeners.add(fn), removeEventListener: (_: string, fn: (e: { blockedURI: string }) => void) => listeners.delete(fn) };
+    const blocked = refusal(new RelayTransport());
+    for (const fn of listeners) fn({ blockedURI: 'https://elsewhere.example/x' });
+    for (const fn of listeners) fn({ blockedURI: `${RELAY_URL}/` });
+    assert.match(await blocked, /Content-Security-Policy does not allow that address/);
+    assert.equal(listeners.size, 0, 'the listener is removed once the attempt is over');
+  } finally {
+    errorOnly.restore();
+  }
+
+  // Firefox and WebKit under a policy: the constructor throws, the violation follows
+  const throwing = fakeSockets(() => { throw new Error('The operation is insecure.'); });
+  try {
+    const listeners = new Set<(e: { blockedURI: string }) => void>();
+    g.document = { addEventListener: (_: string, fn: (e: { blockedURI: string }) => void) => listeners.add(fn), removeEventListener: (_: string, fn: (e: { blockedURI: string }) => void) => listeners.delete(fn) };
+    const blocked = refusal(new RelayTransport());
+    later(() => { for (const fn of listeners) fn({ blockedURI: RELAY_URL }); });
+    assert.match(await blocked, /Content-Security-Policy does not allow that address/);
+  } finally {
+    throwing.restore();
+    delete g.location;
+    delete g.document;
+  }
+
+  // no relay listening, in every browser: an error and a close
+  const refusedSockets = fakeSockets((ws) => later(() => { ws.onerror?.(); ws.onclose?.(); }));
+  try {
+    assert.match(await refusal(new RelayTransport()), /^No relay answered/);
+  } finally {
+    refusedSockets.restore();
+  }
+});
+
+test('the relay transport: closing a connection that has not opened ends the attempt as cancelled', async () => {
+  const silent = fakeSockets(() => {});               // held open by a prompt nobody answers
+  try {
+    const t = new RelayTransport();
+    const outcome = refusal(t);
+    await new Promise((r) => setTimeout(r, 20));
+    await t.close();
+    assert.equal(await outcome, 'cancelled');
+    assert.equal(silent.made[0].closed, 1, 'and the socket is closed');
+  } finally {
+    silent.restore();
+  }
 });
 
 test('the lead map: edits stick, the suggestion follows the design, deleted nets drop out', async () => {
