@@ -70,7 +70,7 @@ Build a professional-grade Hardware Lab module native to ZAP-LABS. Three deliver
 
 ## Deferred — P13: Physical Telemetry Bridge (live hardware)
 
-> Update 2026-11-27: the software parts below are built and tested against a mock probe (firmware, transports, receiver panel, compare mode, harness). No physical board has been connected yet. Status and what is still open: `tasks/todo.md`, P13; usage: `studio/probe/README.md`.
+> Update 2026-11-27: the software parts below are built and tested against a mock probe (firmware, transports, receiver panel, compare mode, harness, and recordings turned into measured part models). No physical board has been connected yet. Status and what is still open: `tasks/todo.md`, P13; usage: `studio/probe/README.md`.
 
 Recorded 2026-10-09 from the user's "simulate it live with real-time activity" vision — the physical-board half (option b), **explicitly deferred by the user** until the studio (§4.5/§5.4/§4.3/§7 + the AI loop) is complete. Design now, build later. This is a hardware product with months of firmware + supply chain work — not a studio milestone. Do not promote it into the active sequence.
 

@@ -151,7 +151,7 @@ Propose → verify → apply → fix → verify. The agent is still the scripted
 
 ## P13: Physical telemetry bridge (live hardware) — software DONE 2026-11-27, hardware not yet tried
 
-**Status:** started on the user's call (2026-11-27), software parts only, against a mock probe. PASSED `scripts/studio-p13-probe-bridge-verify.js` (67/67) in a real browser, offline; npm test 503 (499 pass, 4 skipped — the vendored avr-gcc is absent here). With an AVR toolchain present the 4 run and pass: the sketch compiles (avr-gcc 9.5, 4,112 B flash, no warnings) and, on a simulated ATmega328P, streams what is on its pins.
+**Status:** started on the user's call (2026-11-27), software parts only, against a mock probe. PASSED `scripts/studio-p13-probe-bridge-verify.js` (67/67) and `scripts/studio-p13-characterise-verify.js` (55/55) in a real browser, offline; npm test 524 (520 pass, 4 skipped — the vendored avr-gcc is absent here). With an AVR toolchain present the 4 run and pass: the sketch compiles (avr-gcc 9.5, 4,112 B flash, no warnings) and, on a simulated ATmega328P, streams what is on its pins.
 
 **No physical board has been connected.** Everything below is verified against the simulated chip, a stand-in serial port and a pseudo-terminal.
 
@@ -161,7 +161,7 @@ Propose → verify → apply → fix → verify. The agent is still the scripted
 - [x] Task P13-4: Receiver — the **Probe** tab in the panels dock (`canvas/ProbePanel.tsx`). The connection belongs to the workspace, so it survives tab switches; the lead-to-net map is browser-local per project and nothing touches the saved design (the run-scoped accessory the plan asked for).
 - [x] Task P13-5: Compare mode — `compareProbe()` in `canvas/probe.ts`: each lead's reading beside the solver's voltage for its net while the simulation runs; a divergence says what the reading suggests; a net the design drives outside 0–5 V is refused before anything is connected.
 - [x] Task P13-6: Mock-probe harness — `scripts/studio-p13-probe-bridge-verify.js` (simulated probe, a stand-in `navigator.serial` playing the firmware's byte stream, the real relay, the unsafe-net warning) plus `tests/probe.test.mts`, `probelink.test.mts`, `probe-firmware.test.mts` and `studio/probe/relay.test.js`.
-- [ ] Task P13-7: Recording → component-characterization dataset — recording to CSV ships (Record / Download CSV); nothing yet turns recordings into component models.
+- [x] Task P13-7: Recording → component-characterization dataset — `canvas/characterise.ts` and the **Measure parts** section of the Probe tab. A recording yields an LED's or diode's V-I points and forward voltage (through its series resistor), a resistor pair's ratio against tolerance, and a capacitor's value from the time constant of its RC edges; each result states its uncertainty and what it assumes, and a part that cannot be read says which net needs an analog lead. **Use … in the simulation** stores the measurement in the part's `simModel` (`measured 3.01V`), which all three solvers now honour and name in their warnings; `value` and the BOM are untouched. **Download dataset** writes `zaplabs-characterisation/1` JSON. Tests: `tests/characterise.test.mts` (the "board" is the solver run on an as-built design; measuring it recovers the as-built parts) and the harness above.
 
 **The protocol (ZP1):** one ASCII line per message, NMEA-style checksum — `$ZPH,1,<firmware>,<vref mV>,<frames/s>,<adc bits>*CS` and `$ZPF,<seq>,<ms>,<a0>…<a5>,<digital mask hex>*CS`. Text rather than binary so any serial monitor reads it and a damaged byte costs one line.
 
@@ -170,3 +170,5 @@ Propose → verify → apply → fix → verify. The agent is still the scripted
 - The relay in Firefox and Safari. Chromium asks the user before a page may reach loopback; the other two are untested.
 - The studio host's CSP allows `ws://127.0.0.1:8787` from Express (`server/index.js`). `deploy/Caddyfile` sets its own CSP and was left alone: a proxy in front of the studio host must allow the same source or the relay is blocked there.
 - A reading is a half-second average at 100 frames/s: it is a multimeter, not an oscilloscope.
+- Measure parts has only ever read boards the solver made up. Open on real hardware: how good the forward-voltage figure is with an uncalibrated reference, and whether real edges are clean enough for the time-constant fit.
+- Measure parts does not cover inductors, ESR, a potentiometer's position, or a part on a node shared with a third conducting part. Each recording is its own dataset file: nothing yet accumulates recordings into a library of part models, and the scripted agent does not read them.

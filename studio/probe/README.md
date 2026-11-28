@@ -11,6 +11,7 @@ predicts.
 | Firmware | `zap_probe/zap_probe.ino`, `zap_probe/zap_frame.h` |
 | Relay for browsers without serial access | `relay.js` |
 | Studio side | `studio/app/src/canvas/probe.ts`, `probelink.ts`, `ProbePanel.tsx` |
+| Recording to component models | `studio/app/src/canvas/characterise.ts` |
 
 ## 1. Flash the probe
 
@@ -49,11 +50,58 @@ row shows the board's reading beside the solver's, and whether they agree.
 
 An analog reading agrees within ±(0.10 V + 5 %). A digital reading agrees when
 it is the level the solved voltage implies (LOW below 0.3 × supply, HIGH above
-0.6 × supply). The lead map is stored in the browser per project; nothing the
-probe does changes the saved design.
+0.6 × supply). The lead map is stored in the browser per project; connecting,
+comparing and recording never change the saved design.
 
 **Record** captures frames; **Download CSV** saves them with one column per
 lead, named by its net.
+
+## 4. Measure the parts
+
+A recording also says what the board's parts actually are. The **Measure
+parts** section of the Probe tab lists every part the leads can pin down, and
+for each one either what the last recording measured or which net still needs
+an analog lead.
+
+| Part | How it is read | What to record |
+|---|---|---|
+| LED or diode with a series resistor | The resistor's drop gives the current, so each steady stretch is one point on the part's V-I curve. Reported as the forward voltage at 20 mA (LED) or 10 mA (diode). | The part lit. Change the drive (a pot, the supply) during the recording for several points. |
+| Two resistors in series | The ratio of their drops is the ratio of their values. Reported against the design ratio and the pair's combined tolerance. | The board powered. |
+| Capacitor fed through one resistor | The time constant of each rising or falling edge on the node, divided by the resistor. | The node switching, with time to settle between edges. |
+
+A part is only read from nets that have an **analog** lead, are ground, or are
+a supply rail. A rail with no lead is taken at its design voltage, and the
+result says so; put a lead on it for a tighter result. Each result opens to
+show how it was read and what it assumes.
+
+**Use … in the simulation** stores the measurement as the part's simulation
+model (`measured 3.01V`, `measured 8.2µF` in the Inspector's Model field).
+The solver then models the part as measured, and its warnings name every part
+it models this way. The part's value, and so the BOM, stays as designed.
+**Back to the design value** removes the model. This is the one probe action
+that edits the design.
+
+**Download dataset** saves the recording's measurements as JSON
+(`zaplabs-characterisation/1`): the probe and its reference, each measured
+part with its design value and part number, the V-I points, ratio or time
+constant, the uncertainty, and the assumptions behind it.
+
+Limits:
+
+- A voltage is only as accurate as the probe's reference (see Protocol, below,
+  for calibrating it). Ratios and time constants do not depend on it.
+- A reading at the top of the probe's range is a lower bound. A rail there is
+  taken at its design voltage; any other net cannot be read.
+- At 100 frames/s a time constant must be about 20 ms or longer, and the node
+  must settle between edges. Signals that switch faster than ten times a
+  second (PWM) give no steady reading.
+- The current through an LED comes from its resistor's design value, so the
+  resistor's tolerance is part of the stated ±.
+- A recording from the simulated probe is the solver's own numbers. It is
+  marked as such and never offered as a model.
+- Not measured: inductors, ESR, a potentiometer's position, parts on a node
+  shared with a third conducting part, and anything behind a net that has no
+  lead and no design voltage.
 
 ## The relay
 
@@ -98,8 +146,9 @@ measured ÷ reported.
 ## Tests
 
 ```sh
-npm test                                              # protocol, decoder, compare, controller, relay
+npm test                                              # protocol, decoder, compare, controller, relay, measuring parts
 npm run studio:build && node scripts/studio-p13-probe-bridge-verify.js   # the panel in a real browser
+node scripts/studio-p13-characterise-verify.js                           # Measure parts in a real browser
 ```
 
 `studio/app/tests/probe-firmware.test.mts` compiles `zap_frame.h` for the host
