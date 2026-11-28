@@ -1,0 +1,327 @@
+// The board model (P18): one description of the physical board, derived from
+// the design, that the PCB view, the 3D view and every fabrication export
+// read. What is exported is what is drawn because both come from here.
+//
+// Millimetres throughout; x to the right, y DOWN (the PCB view's axes). The
+// exports flip y and move the origin to the outline's lower-left corner.
+//
+// Placement: design.pcb[partId] = { x, y, rot? } is the part's centre. A part
+// with no stored position is auto-placed on rows below the stored ones, the
+// same way for every consumer. `rot` is degrees counter-clockwise seen from
+// above, in steps of 90; absent means 0. The schematic's own rotation is a
+// drawing choice and is not applied to the board.
+//
+// Net labels are not parts. A ground symbol or a named rail (5V, VCC) gets no
+// footprint; the nets that touch ground symbols become one net, and so do the
+// nets that touch rails of the same name, because that is what the labels
+// mean. A supply becomes a two-pin header so the board can be powered; with
+// one wired pin its second pad goes to ground, as the solver reads it.
+
+import { listComps, listNets } from './model.ts';
+import type { CComp, Design } from './model';
+import { roleOf } from './solver.ts';
+import { footprintFor } from './footprints.ts';
+import type { BodyDef, FootprintDef, PadShape } from './footprints.ts';
+
+export interface Pt { x: number; y: number }
+export interface Box { minX: number; minY: number; maxX: number; maxY: number }
+
+export interface BoardPad {
+  index: number;
+  part: number;            // index into board.parts
+  num: string;             // pad number on the footprint
+  pin: string;             // the schematic pin it serves; '' when none is named
+  x: number;
+  y: number;
+  w: number;               // extents along the board's x and y, after rotation
+  h: number;
+  shape: PadShape;
+  drill: number;           // 0 = surface-mount (top copper only)
+  net: number;             // index into board.nets, -1 = not connected
+}
+
+export interface BoardPart {
+  id: string;
+  ref: string;
+  name: string;
+  value: string;
+  type: string;
+  fp: FootprintDef;
+  x: number;
+  y: number;
+  rot: number;
+  auto: boolean;           // placed by the Studio, not by the user
+  reason: string;          // why a generic header stands in, when one does
+  box: Box;                // courtyard on the board
+  body: BodyDef;           // body extents on the board (w/h swap at 90°)
+  pads: number[];
+}
+
+export interface BoardNet {
+  name: string;
+  ids: string[];           // the design nets this board net stands for
+  pads: number[];
+}
+
+export interface BoardHole { x: number; y: number; d: number }
+
+/** A part of the design that is not on the board, and why. */
+export interface OffBoard { id: string; ref: string; name: string; reason: string }
+
+export interface Board {
+  parts: BoardPart[];
+  pads: BoardPad[];
+  nets: BoardNet[];
+  outline: Box;
+  holes: BoardHole[];      // non-plated mounting holes
+  thickness: number;
+  labels: OffBoard[];      // ground symbols and named rails
+  noFootprint: OffBoard[]; // parts whose pins are unknown
+  conflicts: string[];     // one pin wired to two different nets
+  notes: string[];         // derived connections worth saying out loud
+  overlaps: Array<[string, string]>;
+}
+
+export const OUTLINE_MARGIN = 6;     // board edge to the nearest courtyard
+export const MOUNT_HOLE_D = 3.2;     // M3 clearance
+export const MOUNT_HOLE_INSET = 3.5; // hole centre from each edge
+export const BOARD_THICKNESS = 1.6;
+export const COURTYARD = 0.25;
+
+type Stored = Record<string, { x?: number; y?: number; rot?: number } | undefined>;
+
+export const storedPcb = (design: Design | undefined): Stored =>
+  ((design as { pcb?: Stored } | undefined)?.pcb) || {};
+
+export const quarter = (deg: unknown): number => {
+  const n = Math.round((Number(deg) || 0) / 90);
+  return (((n % 4) + 4) % 4) * 90;
+};
+
+/** Footprint-local point → board offset for a rotation in quarter turns. */
+export function rotate(x: number, y: number, rot: number): Pt {
+  // "+ 0" keeps a negated zero from becoming -0 in coordinates.
+  switch (quarter(rot)) {
+    case 90: return { x: y, y: -x + 0 };
+    case 180: return { x: -x + 0, y: -y + 0 };
+    case 270: return { x: -y + 0, y: x };
+    default: return { x, y };
+  }
+}
+
+/** Half-extents of the courtyard: pads and body, plus the margin. */
+export function courtyardOf(fp: FootprintDef): { w: number; h: number } {
+  let hx = fp.body.w / 2;
+  let hy = fp.body.h / 2;
+  for (const p of fp.pads) {
+    hx = Math.max(hx, Math.abs(p.x) + p.w / 2);
+    hy = Math.max(hy, Math.abs(p.y) + p.h / 2);
+  }
+  return { w: 2 * (hx + COURTYARD), h: 2 * (hy + COURTYARD) };
+}
+
+/** Row placement for parts with no stored position (centres, mm): rows share a centre line. */
+export function autoPlace(sizes: Array<{ id: string; w: number; h: number }>, startY: number): Map<string, Pt> {
+  const out = new Map<string, Pt>();
+  const perRow = Math.max(4, Math.ceil(Math.sqrt(sizes.length || 1)) + 1);
+  let y = startY;
+  for (let i = 0; i < sizes.length; i += perRow) {
+    const row = sizes.slice(i, i + perRow);
+    const rowH = Math.max(...row.map((s) => s.h));
+    let x = 0;
+    for (const s of row) {
+      out.set(s.id, { x: x + s.w / 2, y: y + rowH / 2 });
+      x += s.w + 8;
+    }
+    y += rowH + 7;
+  }
+  return out;
+}
+
+const GROUND_NAME = /^(gnd|ground|vss|0v|earth)$/i;
+
+export function boardOf(design: Design | undefined, refs: Map<string, string>): Board {
+  const comps = listComps(design);
+  const dnets = listNets(design);
+  const byId = new Map(comps.map((c) => [c.id, c]));
+  const refOf = (c: CComp) => refs.get(c.id) || c.name || c.id;
+
+  // ── board nets: design nets, joined where labels say they are one net ─────
+  const parent = dnets.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const join = (a: number, b: number) => { const ra = find(a); const rb = find(b); if (ra !== rb) parent[Math.max(ra, rb)] = Math.min(ra, rb); };
+  const labelNets = new Map<string, number[]>();   // 'ground' or 'rail:<NAME>' → design net indexes
+  dnets.forEach((n, i) => {
+    for (const cn of n.connections || []) {
+      const c = cn && byId.get(cn.componentId);
+      if (!c) continue;
+      const role = roleOf(c);
+      const key = role === 'ground' ? 'ground' : role === 'rail' ? `rail:${String(c.name || '').trim().toUpperCase()}` : '';
+      if (!key) continue;
+      if (!labelNets.has(key)) labelNets.set(key, []);
+      labelNets.get(key)!.push(i);
+    }
+  });
+  for (const list of labelNets.values()) for (const i of list) join(list[0], i);
+  const groundRoot = labelNets.has('ground') ? find(labelNets.get('ground')![0]) : -1;
+
+  const netIndex = new Map<number, number>();      // union root → board net index
+  const nets: BoardNet[] = [];
+  dnets.forEach((n, i) => {
+    const r = find(i);
+    if (!netIndex.has(r)) { netIndex.set(r, nets.length); nets.push({ name: '', ids: [], pads: [] }); }
+    nets[netIndex.get(r)!].ids.push(n.id);
+  });
+  for (const [key, list] of labelNets) {
+    const net = nets[netIndex.get(find(list[0]))!];
+    if (key === 'ground') net.name = 'GND';
+    else if (!net.name && new Set(list).size > 1) net.name = key.slice(5);
+  }
+  dnets.forEach((n, i) => {
+    const net = nets[netIndex.get(find(i))!];
+    if (!net.name) net.name = n.name || n.id;
+  });
+  const boardNetOf = (i: number) => netIndex.get(find(i))!;
+
+  // ── the pins each part has on nets, in wiring order ─────────────────────────
+  // A connection that names no pin still joins the part to the net; it takes
+  // its own pad, keyed by the net.
+  const pinsOf = new Map<string, Map<string, number>>();   // part id → pin key → board net
+  const conflicts: string[] = [];
+  dnets.forEach((n, i) => {
+    const bn = boardNetOf(i);
+    for (const cn of n.connections || []) {
+      const c = cn && byId.get(cn.componentId);
+      if (!c) continue;
+      const key = cn.pinId ? String(cn.pinId) : `~${bn}`;
+      if (!pinsOf.has(c.id)) pinsOf.set(c.id, new Map());
+      const m = pinsOf.get(c.id)!;
+      const had = m.get(key);
+      if (had === undefined) m.set(key, bn);
+      else if (had !== bn) conflicts.push(`${refOf(c)} pin ${key} is on two nets (${nets[had].name} and ${nets[bn].name})`);
+    }
+  });
+
+  // ── footprints ───────────────────────────────────────────────────────────────
+  const labels: OffBoard[] = [];
+  const noFootprint: OffBoard[] = [];
+  const notes: string[] = [];
+  const chosen: Array<{ c: CComp; fp: FootprintDef; pinPad: Map<string, number>; reason: string }> = [];
+  for (const c of comps) {
+    const pins = [...(pinsOf.get(c.id)?.keys() || [])];
+    const choice = footprintFor(c, pins);
+    if (!choice.fp) {
+      (choice.skip === 'label' ? labels : noFootprint).push({ id: c.id, ref: refOf(c), name: c.name || '', reason: choice.reason });
+      continue;
+    }
+    chosen.push({ c, fp: choice.fp, pinPad: choice.pinPad, reason: choice.fp.generic ? choice.reason : '' });
+  }
+
+  // ── placement ────────────────────────────────────────────────────────────────
+  const stored = storedPcb(design);
+  const at = new Map<string, { x: number; y: number; rot: number; auto: boolean }>();
+  const fresh: Array<{ id: string; w: number; h: number }> = [];
+  let maxY = -Infinity;
+  for (const { c, fp } of chosen) {
+    const s = stored[c.id];
+    const size = courtyardOf(fp);
+    if (s && Number.isFinite(s.x) && Number.isFinite(s.y)) {
+      const rot = quarter(s.rot);
+      at.set(c.id, { x: s.x as number, y: s.y as number, rot, auto: false });
+      maxY = Math.max(maxY, (s.y as number) + (rot % 180 ? size.w : size.h) / 2);
+    } else fresh.push({ id: c.id, ...size });
+  }
+  for (const [id, p] of autoPlace(fresh, Number.isFinite(maxY) ? maxY + 10 : 0)) at.set(id, { ...p, rot: 0, auto: true });
+
+  // ── parts and pads ───────────────────────────────────────────────────────────
+  const parts: BoardPart[] = [];
+  const pads: BoardPad[] = [];
+  const groundNet = groundRoot >= 0
+    ? netIndex.get(groundRoot)!
+    : (() => { const named = nets.map((n, i) => (GROUND_NAME.test(n.name) ? i : -1)).filter((i) => i >= 0); return named.length === 1 ? named[0] : -1; })();
+  for (const { c, fp, pinPad, reason } of chosen) {
+    const p = at.get(c.id)!;
+    const size = courtyardOf(fp);
+    const turned = p.rot % 180 !== 0;
+    const w = turned ? size.h : size.w;
+    const h = turned ? size.w : size.h;
+    const part: BoardPart = {
+      id: c.id, ref: refOf(c), name: c.name || '', value: c.value || '', type: c.type || '',
+      fp, x: p.x, y: p.y, rot: p.rot, auto: p.auto, reason,
+      box: { minX: p.x - w / 2, minY: p.y - h / 2, maxX: p.x + w / 2, maxY: p.y + h / 2 },
+      body: { ...fp.body, w: turned ? fp.body.h : fp.body.w, h: turned ? fp.body.w : fp.body.h },
+      pads: [],
+    };
+    const pinOfPad = new Map<number, string>();
+    for (const [pin, idx] of pinPad) pinOfPad.set(idx, pin);
+    const wired = pinsOf.get(c.id) || new Map<string, number>();
+    fp.pads.forEach((pd, i) => {
+      const o = rotate(pd.x, pd.y, p.rot);
+      const key = pinOfPad.get(i);
+      const net = key !== undefined && wired.has(key) ? wired.get(key)! : -1;
+      const pad: BoardPad = {
+        index: pads.length, part: parts.length, num: pd.num,
+        pin: key && !key.startsWith('~') ? key : '',
+        x: p.x + o.x, y: p.y + o.y,
+        w: turned ? pd.h : pd.w, h: turned ? pd.w : pd.h,
+        shape: pd.shape, drill: pd.drill, net,
+      };
+      part.pads.push(pad.index);
+      pads.push(pad);
+    });
+    // A supply wired by one pin is a rail to ground: its second pad is the return.
+    if (roleOf(c) === 'supply' && !fp.generic && wired.size === 1) {
+      const second = pads[part.pads[1]];
+      const first = pads[part.pads[0]];
+      if (groundNet >= 0 && groundNet !== first.net) {
+        second.net = groundNet;
+        notes.push(`${part.ref} is a two-pin power header: pad 1 on ${nets[first.net]?.name || 'its net'}, pad 2 on ${nets[groundNet].name}`);
+      } else {
+        notes.push(`${part.ref} is a two-pin power header, but the design has no ground net for its second pad: that pad is not connected`);
+      }
+    }
+    parts.push(part);
+  }
+  for (const pad of pads) if (pad.net >= 0) nets[pad.net].pads.push(pad.index);
+
+  // ── outline and mounting holes ───────────────────────────────────────────────
+  let b: Box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  for (const part of parts) {
+    b = { minX: Math.min(b.minX, part.box.minX), minY: Math.min(b.minY, part.box.minY), maxX: Math.max(b.maxX, part.box.maxX), maxY: Math.max(b.maxY, part.box.maxY) };
+  }
+  if (!parts.length) b = { minX: 0, minY: 0, maxX: 60, maxY: 40 };
+  const outline: Box = { minX: b.minX - OUTLINE_MARGIN, minY: b.minY - OUTLINE_MARGIN, maxX: b.maxX + OUTLINE_MARGIN, maxY: b.maxY + OUTLINE_MARGIN };
+  const holes: BoardHole[] = [
+    [outline.minX + MOUNT_HOLE_INSET, outline.minY + MOUNT_HOLE_INSET],
+    [outline.maxX - MOUNT_HOLE_INSET, outline.minY + MOUNT_HOLE_INSET],
+    [outline.minX + MOUNT_HOLE_INSET, outline.maxY - MOUNT_HOLE_INSET],
+    [outline.maxX - MOUNT_HOLE_INSET, outline.maxY - MOUNT_HOLE_INSET],
+  ].map(([x, y]) => ({ x, y, d: MOUNT_HOLE_D }));
+
+  const overlaps: Array<[string, string]> = [];
+  for (let i = 0; i < parts.length; i++) {
+    for (let j = i + 1; j < parts.length; j++) {
+      const p = parts[i].box;
+      const q = parts[j].box;
+      if (p.minX < q.maxX && q.minX < p.maxX && p.minY < q.maxY && q.minY < p.maxY) overlaps.push([parts[i].ref, parts[j].ref]);
+    }
+  }
+
+  return { parts, pads, nets, outline, holes, thickness: BOARD_THICKNESS, labels, noFootprint, conflicts, notes, overlaps };
+}
+
+/** The pad-to-pad connections a finished board must make: Σ (pads − 1) over its nets. */
+export function connectionCount(board: Board): number {
+  let n = 0;
+  for (const net of board.nets) n += Math.max(0, net.pads.length - 1);
+  return n;
+}
+
+// ── Export coordinates ─────────────────────────────────────────────────────────────
+// Every export shares one frame: origin at the outline's lower-left corner as
+// seen from the top, x to the right, y UP.
+
+export const exportX = (board: Board, x: number): number => x - board.outline.minX;
+export const exportY = (board: Board, y: number): number => board.outline.maxY - y;
+export const boardSize = (board: Board): { w: number; h: number } =>
+  ({ w: board.outline.maxX - board.outline.minX, h: board.outline.maxY - board.outline.minY });
