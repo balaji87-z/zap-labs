@@ -1,12 +1,20 @@
-// Export builders (P9a, spec §9.6): pure helpers the Export dialog assembles
-// downloads from, kept unit-testable. Real formats per the plan: the native
+// Export builders (P9a, spec §9.6; fabrication P18): pure helpers the Export
+// dialog assembles downloads from, kept unit-testable. Native formats: the
 // design JSON, the connectivity netlist (reuses canvas/sim netlistOf) and the
-// BOM CSV (reuses canvas/bom csvOf); fabrication formats (Gerber/PnP/IPC-2581/
-// STEP/STL) stay disabled with reasons until the fab package ships. The
-// pre-export checklist is DERIVED from the design only — it never invents a
-// result.
+// BOM CSV (reuses canvas/bom csvOf). Fabrication formats: the Gerber and
+// drill package, pick and place, STL and STEP, all built from the one board
+// model (canvas/pcb.ts); a format that no independent reader has checked
+// stays listed and disabled with the reason. The pre-export checklist is
+// DERIVED from the design only — it never invents a result.
 import type { Design } from '../canvas/model.ts';
 import { bomGroups, missingGroups } from '../canvas/bom.ts';
+import type { Fab } from '../canvas/fab.ts';
+import type { Board } from '../canvas/pcb.ts';
+import { exportX, exportY } from '../canvas/pcb.ts';
+import { gerberFiles } from '../canvas/gerber.ts';
+import { zipText } from '../canvas/zip.ts';
+import { solidsOf, stlOf } from '../canvas/solid.ts';
+import { stepOf } from '../canvas/step.ts';
 
 // Same slug shape as sim.ts / bom.ts filenames (kept tiny + local on purpose).
 const slug = (s: string): string =>
@@ -38,9 +46,76 @@ export const designFilename = (projectName: string): string =>
 // ── Pre-export checklist (derived only) ─────────────────────────────────────
 
 export type CheckLevel = 'ok' | 'warn' | 'fail';
-export interface ExportCheck { key: string; level: CheckLevel; text: string; }
+export type FabKey = 'gerber' | 'pnp' | 'stl' | 'step';
+export interface ExportCheck {
+  key: string;
+  level: CheckLevel;
+  text: string;
+  /** A failed check that only stops these fabrication downloads, not the native ones. */
+  blocks?: FabKey[];
+}
 
-export function exportChecklist(design: Design | undefined, refs: Map<string, string>): ExportCheck[] {
+const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+const mm = (v: number): string => String(Math.round(v * 1000) / 1000);
+const listed = (items: string[], max = 4): string =>
+  items.length <= max ? items.join(', ') : `${items.slice(0, max).join(', ')} and ${items.length - max} more`;
+const EVERY_FAB: FabKey[] = ['gerber', 'pnp', 'stl', 'step'];
+
+/** The fabrication rows: footprints, routing and the copper check, straight from the board. */
+export function fabChecklist(fab: Fab): ExportCheck[] {
+  const { board, routing, check } = fab;
+  const out: ExportCheck[] = [];
+  const padName = (i: number) => `${board.parts[board.pads[i].part].ref} pad ${board.pads[i].num}`;
+
+  if (!board.parts.length) {
+    out.push({ key: 'footprints', level: 'fail', blocks: EVERY_FAB, text: 'No part on this board has a footprint, so there is nothing to fabricate' });
+  } else {
+    const generic = board.parts.filter((p) => p.fp.generic);
+    out.push(generic.length
+      ? { key: 'footprints', level: 'warn', text: `${plural(generic.length, 'part')} ${generic.length === 1 ? 'has' : 'have'} a generic pin header instead of a real footprint: ${listed(generic.map((p) => `${p.ref}${p.name ? ` (${p.name})` : ''} 1×${p.pads.length}`))}. The part will not drop into those holes` }
+      : { key: 'footprints', level: 'ok', text: `${board.parts.length === 1 ? 'The part has' : `All ${board.parts.length} parts have`} a real land pattern` });
+  }
+  if (board.labels.length) {
+    out.push({ key: 'labels', level: 'ok', text: `${listed(board.labels.map((l) => l.name || l.ref))} ${board.labels.length === 1 ? 'is a net label' : 'are net labels'}: no footprint, the nets are still routed` });
+  }
+  if (board.noFootprint.length) {
+    out.push({ key: 'nofootprint', level: 'warn', text: `${listed(board.noFootprint.map((p) => `${p.ref}${p.name ? ` (${p.name})` : ''}`))} ${board.noFootprint.length === 1 ? 'is' : 'are'} left off the board: none of ${board.noFootprint.length === 1 ? 'its' : 'their'} pins is on a net, so the pins are unknown` });
+  }
+  board.notes.forEach((text, i) => out.push({ key: `power-${i}`, level: /not connected/.test(text) ? 'warn' : 'ok', text }));
+  if (board.conflicts.length) {
+    out.push({ key: 'conflicts', level: 'fail', blocks: ['gerber'], text: `${listed(board.conflicts, 2)}. A pad can only be on one net: fix the schematic` });
+  }
+  if (board.overlaps.length) {
+    out.push({ key: 'overlaps', level: 'warn', text: `${listed(board.overlaps.map(([a, b]) => `${a} and ${b}`))} overlap on the PCB: move them apart on the PCB tab` });
+  }
+  if (!board.parts.length) return out;
+
+  if (!routing.connections) {
+    out.push({ key: 'routing', level: 'warn', text: 'No net joins two pads, so the copper layers hold pads only' });
+  } else if (routing.unrouted.length) {
+    const names = routing.unrouted.map((u) => `${padName(u.a)} to ${padName(u.b)} (${board.nets[u.net].name})`);
+    out.push({
+      key: 'routing', level: 'fail', blocks: ['gerber'],
+      text: `${routing.routed} of ${routing.connections} connections routed; ${routing.unrouted.length} ${routing.unrouted.length === 1 ? 'is' : 'are'} not: ${listed(names, 3)}. Move the parts apart on the PCB tab`,
+    });
+  } else {
+    out.push({ key: 'routing', level: 'ok', text: `${routing.routed} of ${plural(routing.connections, 'connection')} routed on 2 layers (${plural(routing.tracks.length, 'track')}, ${plural(routing.vias.length, 'via')})` });
+  }
+  out.push(check.ok
+    ? {
+      key: 'clearance', level: 'ok',
+      text: `Clearance check passed: ${plural(check.features, 'copper shape')} measured, ${check.minGap === null
+        ? `no two nets within ${mm(check.window)} mm`
+        : `smallest gap between nets ${mm(check.minGap)} mm (rule ${mm(check.minGapRule)} mm)`}`,
+    }
+    : {
+      key: 'clearance', level: 'fail', blocks: ['gerber'],
+      text: `Clearance check failed (${plural(check.count, 'problem')}): ${check.violations[0]?.text || 'see the PCB tab'}`,
+    });
+  return out;
+}
+
+export function exportChecklist(design: Design | undefined, refs: Map<string, string>, fab?: Fab): ExportCheck[] {
   const comps = Array.isArray(design?.components) ? design!.components! : [];
   const nets = Array.isArray(design?.nets) ? design!.nets! : [];
   const out: ExportCheck[] = [];
@@ -55,19 +130,76 @@ export function exportChecklist(design: Design | undefined, refs: Map<string, st
   out.push(missing
     ? { key: 'mpn', level: 'warn', text: `${missing} part group${missing === 1 ? '' : 's'} ${missing === 1 ? 'lacks' : 'lack'} an MPN — those BOM columns will be blank` }
     : { key: 'mpn', level: 'ok', text: 'Every BOM row has an MPN' });
+  if (fab) out.push(...fabChecklist(fab));
   return out;
 }
 
 // A failed check gates the downloads (an empty design exports nothing real).
+// A check that names the fabrication files it blocks leaves the rest alone.
 export const exportBlocked = (checks: ExportCheck[]): boolean =>
-  checks.some((c) => c.level === 'fail');
+  checks.some((c) => c.level === 'fail' && !c.blocks);
 
-// ── Fabrication formats (listed, disabled with reasons — §9.6 honest scope) ──
+/** Why a fabrication download is refused, or null when it may go ahead. */
+export function fabBlocked(checks: ExportCheck[], key: FabKey): string | null {
+  const hit = checks.find((c) => c.level === 'fail' && c.blocks?.includes(key));
+  return hit ? hit.text : null;
+}
 
-export const FAB_FORMATS: { key: string; label: string; reason: string }[] = [
-  { key: 'gerber', label: 'Gerber (RS-274X)', reason: 'Fabrication packages are planned — this release exports the native design, netlist and BOM.' },
-  { key: 'pnp', label: 'Pick & place (CSV)', reason: 'Centroid export ships with the fabrication package — the BOM CSV above has the placements it covers today.' },
-  { key: 'ipc2581', label: 'IPC-2581', reason: 'IPC-2581 ships with the fabrication package — the native design JSON carries the same data meanwhile.' },
-  { key: 'step', label: 'STEP (3D board)', reason: '3D model export is planned — the 3D tab gives a live preview today.' },
-  { key: 'stl', label: 'STL (3D print)', reason: '3D model export is planned — the 3D tab gives a live preview today.' },
+// ── Fabrication formats (§9.6 honest scope) ─────────────────────────────────
+// `ready` formats are built here and were read back by tools that are not
+// this code (studio/FABRICATION.md says which). The rest stay listed and
+// disabled, each with the real reason.
+
+export interface FabFormat { key: string; label: string; ready: boolean; note: string }
+
+export const FAB_FORMATS: FabFormat[] = [
+  { key: 'gerber', label: 'Gerber + drill (zip)', ready: true, note: 'RS-274X with X2 attributes: top and bottom copper, top and bottom soldermask, top silkscreen and the outline, plus Excellon files for plated and non-plated holes and a README. Millimetres; origin at the lower-left corner of the outline.' },
+  { key: 'pnp', label: 'Pick & place (CSV)', ready: true, note: 'Ref, Value, Package, X, Y, Rotation, Side, Mount for every part with a footprint. Millimetres from the lower-left corner of the outline, Y up, rotation counter-clockwise seen from the top. Through-hole parts are listed with Mount = THT; a placement machine wants the SMD rows.' },
+  { key: 'stl', label: 'STL (3D print)', ready: true, note: 'Binary STL in millimetres: the 1.6 mm board with its mounting holes and one closed box or cylinder per part body. Pads, copper and pad holes are not modelled.' },
+  { key: 'step', label: 'STEP (3D board)', ready: true, note: 'AP214 B-rep solids in millimetres: the same board and part bodies as the STL, exact, with true round mounting holes. For checking the fit in mechanical CAD.' },
+  { key: 'ipc2581', label: 'IPC-2581', ready: false, note: 'Not offered. An IPC-2581 file ships only once it validates against the IPC-2581 Consortium\'s schema, and no file has been built or validated. The Gerber package carries the same board.' },
 ];
+
+// ── Pick and place ──────────────────────────────────────────────────────────
+
+const csvCell = (v: unknown): string => {
+  const s = String(v ?? '');
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
+
+export const PNP_HEADER = 'Ref,Value,Package,X(mm),Y(mm),Rotation(deg),Side,Mount,Note';
+
+/**
+ * One row per part with a footprint, by designator. X and Y are the part's
+ * centre in the export frame (origin at the outline's lower-left corner, Y
+ * up); rotation is counter-clockwise seen from the top, 0 = pad 1 at the left.
+ * Every part is on the top side.
+ */
+export function pnpCsv(board: Board): string {
+  const rows = [...board.parts].sort((a, b) => natural(a.ref, b.ref)).map((p) => [
+    p.ref, p.value, p.fp.id,
+    exportX(board, p.x).toFixed(3), exportY(board, p.y).toFixed(3), p.rot,
+    'top', p.fp.mount === 'smd' ? 'SMD' : 'THT',
+    p.fp.generic ? 'generic pin header' : '',
+  ].map(csvCell).join(','));
+  return `${PNP_HEADER}\n${rows.length ? `${rows.join('\n')}\n` : ''}`;
+}
+
+// ── Fabrication downloads ───────────────────────────────────────────────────
+
+export const gerberZipFilename = (projectName: string): string => `${slug(projectName) || 'board'}-gerbers.zip`;
+export const pnpFilename = (projectName: string): string => `${slug(projectName) || 'board'}-pick-and-place.csv`;
+export const stlFilename = (projectName: string): string => `${slug(projectName) || 'board'}-board.stl`;
+export const stepFilename = (projectName: string): string => `${slug(projectName) || 'board'}-board.step`;
+
+/** The Gerber and drill package as one stored zip. */
+export function gerberZip(fab: Fab, projectName: string): Uint8Array {
+  return zipText(gerberFiles(fab.board, fab.routing, fab.check, projectName, slug(projectName) || 'board'));
+}
+
+export const boardStl = (board: Board): Uint8Array => stlOf(solidsOf(board));
+
+/** The same solids as the STL, exact: true round holes and bodies. */
+export const boardStep = (board: Board, projectName: string, timestamp?: string): string =>
+  stepOf(solidsOf(board), slug(projectName) || 'board', timestamp);

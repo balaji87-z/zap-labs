@@ -1,14 +1,15 @@
 // P7 3D view — the placed board as an axonometric turntable. Hand-rolled SVG
-// projection (no WebGL): the board extrudes from design.pcb placements, part
-// bodies rise as family-coloured prisms with pin stubs, drag orbits, wheel
-// zooms, and the view refits when the tab opens or the revision changes.
+// projection (no WebGL). It draws the board model (pcb.ts), the same one the
+// PCB view and the STL/STEP exports use: the outline at its real thickness,
+// the mounting holes, the pads, and each part's body envelope (a box or an
+// upright cylinder) at its footprint's height. Drag orbits, wheel zooms, and
+// the view refits when the tab opens or the revision changes.
 // Ships as a lazy chunk to keep the editor bundle under budget.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { PointerEvent as RPointerEvent, WheelEvent as RWheelEvent } from 'react';
-import { listComps } from './model';
+import type { PointerEvent as RPointerEvent } from 'react';
+import { listComps, refdesMap } from './model';
 import type { Design } from './model';
-import { pinNamesByComp } from './netroute';
-import { footprintOf } from './PcbStage';
+import { boardOf } from './pcb';
 
 interface Pt { x: number; y: number }
 
@@ -35,29 +36,12 @@ export default function ThreeView({ design, dirty }: { design: Design; dirty: nu
   const [vHeight, setVHeight] = useState(560);
 
   const comps = useMemo(() => listComps(design), [design]);
-  const pinNames = useMemo(() => pinNamesByComp(design), [design]);
-  const items = useMemo(() => {
-    const stored = (design as { pcb?: Record<string, Pt> }).pcb || {};
-    return comps.filter((c) => !c.hidden).map((c) => {
-      const fp = footprintOf(c, pinNames.get(c.id) || []);
-      const s = stored[c.id];
-      // Mirror PcbStage: stored mm placement, else auto-place on a row grid.
-      const p = s && Number.isFinite(s.x) && Number.isFinite(s.y)
-        ? s
-        : { x: 20 + (comps.indexOf(c) % 5) * 24, y: 20 + Math.floor(comps.indexOf(c) / 5) * 20 };
-      return { id: c.id, type: c.type || '', name: c.name || '', p, fp, color: familyColor(c.type || '') };
-    });
-  }, [comps, design, pinNames]);
-
-  const bounds = useMemo(() => {
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const it of items) {
-      minX = Math.min(minX, it.p.x - it.fp.w / 2); maxX = Math.max(maxX, it.p.x + it.fp.w / 2);
-      minY = Math.min(minY, it.p.y - it.fp.h / 2); maxY = Math.max(maxY, it.p.y + it.fp.h / 2);
-    }
-    if (!items.length) return { minX: -10, minY: -10, maxX: 70, maxY: 50 };
-    return { minX, minY, maxX, maxY };
-  }, [items]);
+  const board = useMemo(() => boardOf(design, refdesMap(comps)), [design, comps]);
+  const items = useMemo(() => board.parts.map((p) => ({
+    id: p.id, type: p.type, p: { x: p.x, y: p.y }, body: p.body,
+    pads: p.pads.map((i) => board.pads[i]), color: familyColor(p.type || p.name),
+  })), [board]);
+  const bounds = board.outline;
 
   useEffect(() => {
     const el = hostRef.current;
@@ -73,8 +57,8 @@ export default function ThreeView({ design, dirty }: { design: Design; dirty: nu
 
   // Fit zoom so the board (plus margin) always fills the view.
   useEffect(() => {
-    const spanX = bounds.maxX - bounds.minX + 24;
-    const spanY = bounds.maxY - bounds.minY + 24;
+    const spanX = bounds.maxX - bounds.minX + 8;
+    const spanY = bounds.maxY - bounds.minY + 8;
     const fit = Math.min(vWidth / (spanX * 1.15), vHeight / (spanY * 0.85));
     setZoom(Math.max(0.4, Math.min(6, fit)));
   }, [bounds, vWidth, vHeight, dirty]);
@@ -107,10 +91,17 @@ export default function ThreeView({ design, dirty }: { design: Design; dirty: nu
     setPitch(Math.max(0.15, Math.min(1.35, d.pitch + (e.clientY - d.y) * 0.006)));
   };
   const endDrag = () => { drag.current = null; };
-  const onWheel = (e: RWheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setZoom((z) => Math.max(0.4, Math.min(6, z * (e.deltaY < 0 ? 1.12 : 1 / 1.12))));
-  };
+  // Attached directly: React's own wheel handler is passive and cannot stop the page scrolling.
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      setZoom((z) => Math.max(0.4, Math.min(6, z * (e.deltaY < 0 ? 1.12 : 1 / 1.12))));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   // Painter's order: back-to-front by rotated depth, then by height.
   const depthKey = useCallback((wx: number, wy: number) => {
@@ -120,20 +111,22 @@ export default function ThreeView({ design, dirty }: { design: Design; dirty: nu
     return dx * Math.sin(yaw) + dy * Math.cos(yaw);
   }, [bounds, yaw]);
 
-  const m = 8;
   const corners: Pt[] = [
-    { x: bounds.minX - m, y: bounds.minY - m }, { x: bounds.maxX + m, y: bounds.minY - m },
-    { x: bounds.maxX + m, y: bounds.maxY + m }, { x: bounds.minX - m, y: bounds.maxY + m },
+    { x: bounds.minX, y: bounds.minY }, { x: bounds.maxX, y: bounds.minY },
+    { x: bounds.maxX, y: bounds.maxY }, { x: bounds.minX, y: bounds.maxY },
   ];
-  const H = 2.2;   // board thickness (mm)
+  const H = board.thickness;
   const topFace = corners.map((p) => project(p.x, p.y, H));
   const botFace = corners.map((p) => project(p.x, p.y, 0));
   const poly = (pts: Array<[number, number]>) => pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
-  const facePath = (a: Pt, b: Pt, h: number): string => {
-    const p1 = project(a.x, a.y, h); const p2 = project(b.x, b.y, h);
-    const p3 = project(b.x, b.y, 0); const p4 = project(a.x, a.y, 0);
+  // A wall of a prism standing on the board, between heights z0 and z1.
+  const facePath = (a: Pt, b: Pt, z1: number, z0 = 0): string => {
+    const p1 = project(a.x, a.y, z1); const p2 = project(b.x, b.y, z1);
+    const p3 = project(b.x, b.y, z0); const p4 = project(a.x, a.y, z0);
     return poly([p1, p2, p3, p4]);
   };
+  const ring = (cx: number, cy: number, r: number, n: number): Pt[] =>
+    Array.from({ length: n }, (_, k) => ({ x: cx + r * Math.cos((2 * Math.PI * k) / n), y: cy + r * Math.sin((2 * Math.PI * k) / n) }));
 
   const parts3d = items
     .map((it) => ({ it, depth: depthKey(it.p.x, it.p.y) }))
@@ -147,7 +140,6 @@ export default function ThreeView({ design, dirty }: { design: Design; dirty: nu
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
-      onWheel={onWheel}
       role="application"
       aria-label="3D board view — drag to rotate, wheel to zoom"
       data-yaw={yaw.toFixed(3)}
@@ -162,24 +154,31 @@ export default function ThreeView({ design, dirty }: { design: Design; dirty: nu
         })}
         {/* board top */}
         <polygon className="p3d-top" points={poly(topFace)} fill="#0E3A2F" stroke="#E8E4D8" strokeWidth="0.5" />
-        {/* parts: prism side walls + top, family-coloured, then pin stubs */}
+        {board.holes.map((h, i) => (
+          <polygon key={`h${i}`} className="p3d-hole" points={poly(ring(h.x, h.y, h.d / 2, 20).map((q) => project(q.x, q.y, H)))} fill="#061A15" />
+        ))}
+        {/* pads on the board surface, then each body: walls back to front, then its top */}
+        {items.flatMap((it) => it.pads).map((pad) => {
+          const [px, py] = project(pad.x, pad.y, H);
+          return <circle key={`p${pad.index}`} className="p3d-pad" cx={px} cy={py} r={Math.max(0.9, 0.4 * Math.min(pad.w, pad.h) * zoom)} fill="#E8C87A" stroke="#8a6d2f" strokeWidth="0.15" />;
+        })}
         {parts3d.map(({ it }) => {
-          const ph = it.type.toLowerCase().includes('mcu') ? 3.2 : it.type.toLowerCase().includes('led') ? 2.6 : 1.8;
-          const cA = { x: it.p.x - it.fp.w / 2, y: it.p.y - it.fp.h / 2 };
-          const cB = { x: it.p.x + it.fp.w / 2, y: it.p.y - it.fp.h / 2 };
-          const cC = { x: it.p.x + it.fp.w / 2, y: it.p.y + it.fp.h / 2 };
-          const cD = { x: it.p.x - it.fp.w / 2, y: it.p.y + it.fp.h / 2 };
+          const top = H + it.body.height;
+          const base: Pt[] = it.body.round
+            ? ring(it.p.x, it.p.y, it.body.w / 2, 20)
+            : [
+              { x: it.p.x - it.body.w / 2, y: it.p.y - it.body.h / 2 }, { x: it.p.x + it.body.w / 2, y: it.p.y - it.body.h / 2 },
+              { x: it.p.x + it.body.w / 2, y: it.p.y + it.body.h / 2 }, { x: it.p.x - it.body.w / 2, y: it.p.y + it.body.h / 2 },
+            ];
+          const walls = base
+            .map((a, i) => ({ a, b: base[(i + 1) % base.length], i }))
+            .sort((u, v) => depthKey((u.a.x + u.b.x) / 2, (u.a.y + u.b.y) / 2) - depthKey((v.a.x + v.b.x) / 2, (v.a.y + v.b.y) / 2));
           return (
             <g key={it.id} className="p3d-part">
-              <polygon points={facePath(cA, cB, ph)} fill={it.color} opacity="0.92" />
-              <polygon points={facePath(cB, cC, ph)} fill={it.color} opacity="0.78" />
-              <polygon points={facePath(cC, cD, ph)} fill={it.color} opacity="0.85" />
-              <polygon points={facePath(cD, cA, ph)} fill={it.color} opacity="0.78" />
-              <polygon points={poly([project(cA.x, cA.y, ph), project(cB.x, cB.y, ph), project(cC.x, cC.y, ph), project(cD.x, cD.y, ph)])} fill={it.color} stroke="rgba(255,255,255,.35)" strokeWidth="0.4" />
-              {it.fp.pads.slice(0, 8).map((pad, i) => {
-                const [px, py] = project(it.p.x + pad.dx, it.p.y + pad.dy, ph);
-                return <circle key={i} className="p3d-pad" cx={px} cy={py} r={Math.max(0.9, 0.55 * zoom)} fill="#E8C87A" stroke="#8a6d2f" strokeWidth="0.15" />;
-              })}
+              {walls.map(({ a, b, i }) => (
+                <polygon key={i} points={facePath(a, b, top, H)} fill={it.color} opacity={i % 2 ? 0.78 : 0.9} />
+              ))}
+              <polygon points={poly(base.map((q) => project(q.x, q.y, top)))} fill={it.color} stroke="rgba(255,255,255,.35)" strokeWidth="0.4" />
             </g>
           );
         })}

@@ -673,6 +673,21 @@
 .pcb-ref { font: 600 2.4px var(--font-mono); fill: var(--pcb-silk, #E8E4D8); pointer-events: none; }
 .pcb-empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--text-2); pointer-events: none; }
 .pcb-legend { position: absolute; left: 12px; bottom: 10px; margin: 0; font-size: 11px; color: var(--text-3); background: color-mix(in srgb, var(--surface) 85%, transparent); border: 1px solid var(--border); border-radius: var(--r-pill); padding: 3px 10px; pointer-events: none; }
+/* P18 — real footprints and routed copper: one colour per layer, pads in their true shapes. */
+.pcb-copper.pcb-l-top, .pcb-copper.pcb-l-bottom { opacity: .9; }
+.pcb-copper.pcb-l-bottom { stroke: var(--pcb-bottom-copper, #2F6FB5); }
+.pcb-stage.is-dragging .pcb-routed { opacity: .25; }
+.pcb-via { fill: #E8C87A; stroke: none; }
+.pcb-drill { fill: var(--pcb-substrate-deep, #0B2E26); pointer-events: none; }
+.pcb-pad.pcb-pad-tht { fill: #E8C87A; stroke: var(--pcb-bottom-copper, #2F6FB5); }
+.pcb-body { cursor: move; opacity: .28; }
+.pcb-part.is-generic .pcb-body { stroke-dasharray: 0.5 0.35; }
+/* Silkscreen ink is light on the dark board in every theme, so it does not follow --pcb-silk. */
+.pcb-silk { fill: none; stroke: #E8E4D8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.pcb-silk-dot { fill: #E8E4D8; pointer-events: none; }
+.pcb-key { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; background: var(--pcb-top-copper); }
+.pcb-key-bottom { background: var(--pcb-bottom-copper, #2F6FB5); }
+.pcb-status { position: absolute; left: 12px; bottom: 38px; margin: 0; font-size: 11px; color: var(--text-2); background: color-mix(in srgb, var(--surface) 85%, transparent); border: 1px solid var(--border); border-radius: var(--r-pill); padding: 3px 10px; pointer-events: none; }
 
 /* Tool pill — left edge, spec §9.3: active = soft accent bg + 2px accent bar. */
 .tool-palette {
@@ -1330,6 +1345,9 @@ html[data-board="large"] .c-net { transition: none; }
 .exp-dot.warn { background: var(--warning-fill, #C98A2B); }
 .exp-dot.fail { background: var(--error, #B3261E); }
 .exp-blocked { margin: 8px 0 0; font-size: 12.5px; color: var(--error, #B3261E); }
+.exp-refused { font-size: 11.5px; color: var(--error, #B3261E); line-height: 1.45; }
+.exp-check-item.pending { color: var(--text-3, #7A6E65); }
+.exp-check-item.pending .exp-dot { background: var(--border-strong, #C9BDB0); }
 .exp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--border, #E3D9CE); border-radius: 10px; }
 .exp-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--border, #E3D9CE); }
 .exp-row:last-child { border-bottom: 0; }
