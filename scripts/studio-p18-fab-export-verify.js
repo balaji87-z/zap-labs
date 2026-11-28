@@ -44,6 +44,15 @@
 //   circles and the IPC-2581 download names it RectRound. An RP2040 at the
 //   default track width is left unrouted, and the checklist and the refused
 //   downloads say that the track is too wide and what width fits.
+// Part 9 — parts on the bottom side (P25): a part is picked with the mouse
+//   and turned over with the Flip button, another picked and turned over with
+//   the keyboard alone (N, F); each is one saved design holding the side and
+//   the copper re-shaped to follow, the board draws the part mirrored and
+//   marked as a bottom part, the pick and what the flip did are announced,
+//   the downloads are the exporters' bytes for the two-sided board, and one
+//   undo takes each flip back with its copper. A header turned over carries
+//   the loop between its own pins to the bottom layer. The 3D tab hangs the
+//   bodies below the board and can show them from below.
 //
 // The boards are the shared fixtures (studio/app/tests/fab-fixtures.mts). The
 // files' contents are read back by independent tools in
@@ -68,14 +77,14 @@ async function until(cond, ms = 15000) {
 // The Studio's own modules, for what the board model says the page must show.
 async function model() {
   const load = (p) => import(path.join(APP, p));
-  const [fixtures, m, fab, pcb, solid, exporters, gerber, manual] = await Promise.all([
+  const [fixtures, m, fab, pcb, solid, exporters, gerber, manual, silk] = await Promise.all([
     load('tests/fab-fixtures.mts'), load('src/canvas/model.ts'), load('src/canvas/fab.ts'),
     load('src/canvas/pcb.ts'), load('src/canvas/solid.ts'), load('src/panels/exporters.ts'), load('src/canvas/gerber.ts'),
-    load('src/canvas/pcbmanual.ts'),
+    load('src/canvas/pcbmanual.ts'), load('src/canvas/silk.ts'),
   ]);
   const fabOf = (design) => fab.fabOf(design, m.refdesMap(m.listComps(design)));
   const fabOnce = (design) => fab.fabOf(design, m.refdesMap(m.listComps(design)), { ripup: 0 });
-  return { fixtures, fabOf, fabOnce, pcb, solid, exporters, gerber, manual };
+  return { fixtures, fabOf, fabOnce, pcb, solid, exporters, gerber, manual, silk };
 }
 
 const stage = (page) => page.locator('.pcb-stage[data-routed]');
@@ -845,10 +854,243 @@ async function finePitch(M) {
   }
 }
 
+async function sidesBoard(M) {
+  console.log('\n▸ Part 9 — parts on the bottom side');
+  const attr = (page, name) => stage(page).getAttribute(name);
+  const said = (page) => page.locator('[data-testid=pcb-part-note]').innerText();
+  const flipTool = (page) => page.locator('.pcb-tool[data-tool=flip]');
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const mm = (v) => String(Math.round(v * 1000) / 1000);
+  const pathOf = (pts) => pts.map((q, i) => `${i ? 'L' : 'M'}${mm(q.x)},${mm(q.y)}`).join(' ');
+  const strokes = (lines) => lines.map(([x1, y1, x2, y2]) => `M${mm(x1)},${mm(y1)} L${mm(x2)},${mm(y2)}`).join(' ');
+  const settled = (design, pcb) => {
+    const moved = { ...design, pcb: { ...design.pcb, ...pcb } };
+    return M.manual.settleCopper(moved, M.fabOf(moved).board);
+  };
+  // The page shows the board the model derives from this design: routed, checked, the same stored copper, the same parts on the bottom.
+  const shows = async (page, design, followed) => {
+    const want = M.fabOf(design);
+    const mine = want.routing.tracks.filter((t) => t.manual);
+    const below = want.board.parts.filter((p) => p.side === 'bottom').map((p) => p.ref);
+    return until(async () => await routedAttr(page) === `${want.routing.routed}/${want.routing.connections}` && await attr(page, 'data-check') === (want.check.ok ? 'pass' : 'fail')
+      && await attr(page, 'data-followed') === followed && await attr(page, 'data-bottom') === String(below.length)
+      && same(await page.locator('.pcb-part.is-bottom').evaluateAll((els) => els.map((e) => e.getAttribute('data-ref')).sort()), [...below].sort())
+      && (await Promise.all(mine.map(async (t) => await page.locator(`.pcb-copper.pcb-manual[data-manual="${t.id}"]`).getAttribute('d') === pathOf(t.pts)
+        && (await page.locator(`.pcb-copper.pcb-manual[data-manual="${t.id}"]`).getAttribute('class')).includes(t.layer === 0 ? 'pcb-l-top' : 'pcb-l-bottom')))).every(Boolean));
+  };
+  const dash = (page, ref) => page.locator(`.pcb-part[data-ref="${ref}"] .pcb-silk-outline`).evaluate((el) => getComputedStyle(el).strokeDasharray);
+
+  // ── with the mouse: pick a part, press Flip ─────────────────────────────────────────
+  const start = M.fixtures.byHandPlaced();
+  const h = await open({ design: start });
+  const { page } = h;
+  try {
+    await openPcb(page);
+    ok(await shows(page, start, '0/0/0') && await page.locator('.pcb-pad-below').count() === 0 && await dash(page, 'R1') === 'none',
+      'the board opens with every part on the top: none marked as a bottom part, every outline solid');
+    ok(await flipTool(page).innerText() === 'Flip part' && await flipTool(page).isDisabled() && await attr(page, 'data-selected') === null
+      && !/dashed outline/.test(await page.locator('.pcb-legend').innerText()), 'with nothing picked the Flip button is there and disabled, and the legend says nothing of sides');
+    ok((await stage(page).getAttribute('aria-label')).includes('F turns the picked part over to the other side')
+      && /N picks the next part .* F turns the picked part over .* Escape/.test(await page.locator('#pcb-move-keys').innerText())
+      && await stage(page).getAttribute('aria-describedby') === 'pcb-move-keys', 'the board\'s label and its description name the keys');
+
+    await page.locator('.pcb-pad[data-comp="r1"]').first().click();
+    ok(await until(async () => await attr(page, 'data-selected') === 'R1') && await page.locator('.pcb-part.is-selected').count() === 1
+      && await page.locator('.pcb-part.is-selected').getAttribute('data-ref') === 'R1' && h.saves.length === 0, 'pressing the resistor picks it and moves nothing');
+    ok(await said(page) === 'R1 220, 0603 chip, IPC-7351 nominal, on the top side. F turns it over to the bottom.'
+      && await page.locator('[data-testid=pcb-part-note]').getAttribute('role') === 'status' && await page.locator('[data-testid=pcb-part-note]').getAttribute('aria-live') === 'polite',
+    `the pick is announced with its side (${await said(page)})`);
+    ok(await flipTool(page).innerText() === 'Flip R1 to the bottom' && await flipTool(page).isEnabled()
+      && (await page.locator('[data-testid=pcb-picked] .pcb-mode-now').innerText()) === 'R1 · R_0603_1608Metric · top side', 'the button now says what it will do, and the picked part and its side are shown');
+
+    await flipTool(page).click();
+    ok(await until(async () => h.saves.length === 1), 'the Flip button saves the design once');
+    const flipped = settled(start, { r1: { ...start.pcb.r1, side: 'bottom' } });
+    ok(same(h.saves[0].pcb, flipped.design.pcb) && same(h.saves[0].pcb.r1, { x: 17.595, y: 1.52, side: 'bottom' }) && same(h.saves[0].fab, flipped.design.fab)
+      && same(flipped.followed, { moved: 0, rerouted: 1, stretched: 0 }), 'that one save holds the side beside the place, and the hand-drawn connection laid again to the pad\'s new layer, as the model settles it');
+    const now = M.fabOf(h.saves[0]);
+    const r1 = now.board.parts.find((q) => q.id === 'r1');
+    const pads = r1.pads.map((i) => now.board.pads[i]);
+    const t1 = h.saves[0].fab.tracks[0];
+    ok(t1.id === 't1' && t1.layer === 1 && Math.abs(t1.pts[0].x - pads[0].x) < 1e-6 && Math.abs(t1.pts[0].y - pads[0].y) < 1e-6 && same(t1.ends[0], { part: 'r1', pad: '1', side: 'bottom' }),
+      'the stored track now leaves R1 pad 1 on the bottom layer, and its attachment says the part is on the bottom');
+    ok(await shows(page, h.saves[0], '1/0/0') && /hand-drawn or locked copper followed its pads: 1 connection re-routed$/.test(await status(page)),
+      `the board draws it, routes ${now.routing.routed} of ${now.routing.connections} and passes the check (${await status(page)})`);
+    ok(await until(async () => await said(page) === 'R1 turned over: it is now on the bottom side.') && await flipTool(page).innerText() === 'Flip R1 to the top'
+      && await attr(page, 'data-selected') === 'R1', `what the flip did is announced, and the part stays picked (${await said(page)})`);
+
+    // The drawing: mirrored, and told from a top part without colour.
+    const drawn = await page.locator('.pcb-part[data-ref="R1"] .pcb-pad').evaluateAll((els) => els.map((e) => ({ x: Number(e.getAttribute('x')), w: Number(e.getAttribute('width')), cls: e.getAttribute('class'), dash: getComputedStyle(e).strokeDasharray, title: e.querySelector('title').textContent })));
+    const was = M.fabOf(start).board;
+    const before = was.parts.find((q) => q.id === 'r1').pads.map((i) => was.pads[i]);
+    ok(drawn.length === 2 && drawn.every((d, i) => Math.abs(d.x + d.w / 2 - pads[i].x) < 1e-9) && pads[0].x > r1.x && before[0].x < r1.x && Math.abs(pads[0].x + before[0].x - 2 * r1.x) < 1e-9,
+      `its pads are drawn mirrored about its centre: pad 1 was at the left (${mm(before[0].x)}), it is at the right (${mm(pads[0].x)})`);
+    ok(drawn.every((d) => /pcb-pad-below/.test(d.cls) && d.dash !== 'none' && / · bottom side$/.test(d.title)) && await page.locator('.pcb-pad-below').count() === 2
+      && await page.locator('.pcb-part[data-ref="R1"]').getAttribute('data-side') === 'bottom' && await page.locator('.pcb-part[data-ref="D1"]').getAttribute('data-side') === 'top',
+    'its pads are marked as bottom pads, drawn dashed, and their tooltips say bottom side');
+    const silk = M.silk.partSilk(now.board, r1);
+    const plain = M.silk.textStrokes(r1.ref, r1.x, r1.box.minY - M.silk.TEXT_GAP);
+    const letters = await page.locator('.pcb-part[data-ref="R1"] .pcb-silk-text').getAttribute('d');
+    ok(await dash(page, 'R1') !== 'none' && await dash(page, 'D1') === 'none' && letters === strokes(silk.lines.slice(silk.outline)) && letters !== strokes(plain)
+      && letters === strokes(plain.map(([x1, y1, x2, y2]) => [2 * r1.x - x1, y1, 2 * r1.x - x2, y2])),
+    `its outline is dashed (${await dash(page, 'R1')}) where a top part's is solid, and its designator is lettered backwards, as the bottom silkscreen has it`);
+    ok(/dashed outline = part on the bottom/.test(await page.locator('.pcb-legend').innerText())
+      && /\(1 on the bottom side: R1\)/.test(await page.locator('.pcb-stage > .sr-only').last().innerText()), 'the legend explains the dashed outline, and the summary for a screen reader names the part on the bottom');
+
+    // ── Export: the two-sided board's files ───────────────────────────────────────────
+    await openExport(page);
+    const sidesRow = M.exporters.fabChecklist(now).find((c) => c.key === 'sides').text;
+    ok(await checkText(page, 'sides') === sidesRow && /^1 part is on the bottom side: R1\./.test(sidesRow), `the checklist says which part is below (${sidesRow.slice(0, 60)}…)`);
+    const zip = await download(page, 'gerber');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zaplabs-p25-'));
+    const file = path.join(dir, zip.name);
+    fs.writeFileSync(file, zip.bytes);
+    const names = spawnSync('unzip', ['-Z1', file], { encoding: 'utf8' }).stdout.trim().split('\n').map((n) => n.replace('offline-harness-board-', ''));
+    const entry = (suffix) => spawnSync('unzip', ['-p', file, suffix === 'README.txt' ? suffix : `offline-harness-board-${suffix}`], { encoding: 'utf8' }).stdout;
+    ok(zip.bytes.equals(Buffer.from(M.exporters.gerberZip(now, 'Offline harness board'))) && spawnSync('unzip', ['-t', file]).status === 0,
+      'the Gerber package is the bytes the exporter builds for this board, and unzip finds no errors');
+    ok(same(names, ['F_Cu.gtl', 'B_Cu.gbl', 'F_Mask.gts', 'B_Mask.gbs', 'F_Silkscreen.gto', 'B_Silkscreen.gbo', 'Edge_Cuts.gm1', 'PTH.drl', 'NPTH.drl', 'README.txt']),
+      `it now holds ten files, the bottom silkscreen among them: ${names.join(', ')}`);
+    const tht = now.board.pads.filter((q) => q.drill > 0).length;
+    ok(count(entry('B_Cu.gbl'), /D03\*/g) === tht + 2 + now.routing.vias.length && count(entry('F_Cu.gtl'), /D03\*/g) === now.board.pads.length - 2 + now.routing.vias.length
+      && count(entry('B_Mask.gbs'), /D03\*/g) === tht + 2 && count(entry('F_Mask.gts'), /D03\*/g) === now.board.pads.length - 2,
+    `the resistor's two pads are flashed on the bottom copper and mask (${count(entry('B_Cu.gbl'), /D03\*/g)} and ${count(entry('B_Mask.gbs'), /D03\*/g)} flashes) and no longer on the top ones`);
+    const bottomSilk = entry('B_Silkscreen.gbo');
+    ok(bottomSilk.includes('%TF.FileFunction,Legend,Bot*%') && count(bottomSilk, /D01\*/g) === silk.lines.length && count(bottomSilk, /D03\*/g) === 1
+      && count(entry('F_Silkscreen.gto'), /D01\*/g) === M.silk.silkOf(now.board).lines.length,
+    `the bottom silkscreen holds the resistor's print (${silk.lines.length} strokes and its pin-1 dot), the top one the other parts'`);
+    ok(/\n1 of the parts is on the bottom side: R1\.\n/.test(entry('README.txt')) && /\nNot in this package: solder paste for either side, a fabrication drawing\.\n/.test(entry('README.txt')),
+      'the README names the part on the bottom and no longer lists the bottom silkscreen as missing');
+    fs.rmSync(dir, { recursive: true, force: true });
+    const pnp = await download(page, 'pnp');
+    const row = pnp.bytes.toString('utf8').split('\n').map((l) => l.split(',')).find((c) => c[0] === 'R1');
+    ok(pnp.bytes.toString('utf8') === M.exporters.pnpCsv(now.board) && row[6] === 'bottom' && row[5] === '180' && row[7] === 'SMD',
+      `pick and place lists it on the bottom, at the rotation a KiCad position file gives a flipped part (${row.join(',')})`);
+    const stl = await download(page, 'stl');
+    const solids = M.solid.solidsOf(now.board);
+    const body = solids.find((x) => x.name === 'R1');
+    ok(stl.bytes.equals(Buffer.from(M.exporters.boardStl(now.board))) && body.z1 === 0 && body.z0 < 0, `the STL is the exporter's, with the resistor's body below the board (z ${body.z0} to ${body.z1})`);
+    const step = (await download(page, 'step')).bytes.toString('utf8');
+    ok(step === M.exporters.boardStep(now.board, 'Offline harness board', /FILE_NAME\('[^']*','([^']*)'/.exec(step)[1]), 'and so is the STEP file');
+    const xml = (await download(page, 'ipc2581')).bytes.toString('utf8');
+    const stamp = (/ origination="([^"]*)"/.exec(xml) || [])[1];
+    const rev = Number((/ fileRevisionId="(\d+)"/.exec(xml) || [])[1]);
+    ok(xml === M.exporters.boardIpc2581(now, 'Offline harness board', rev, stamp) && /<Component refDes="R1"[^>]* layerRef="B_Cu"[^>]*>\s*<Xform mirror="true"\/>/.test(xml)
+      && xml.includes('<LayerRef name="B_Silkscreen"/>'), 'the IPC-2581 file is the exporter\'s: R1 a mirrored component on B_Cu, and a bottom silkscreen layer');
+    await page.keyboard.press('Escape');
+    await until(async () => await page.locator('.dialog[aria-label="Export"]').count() === 0);
+
+    // ── undo, redo ──────────────────────────────────────────────────────────────────────
+    await page.keyboard.press('Control+z');
+    ok(await until(async () => h.saves.length === 2) && same(h.saves[1].pcb, start.pcb) && same(h.saves[1].fab, start.fab), 'one undo puts the part back on the top and the copper back as it was drawn');
+    ok(await shows(page, start, '0/0/0') && await page.locator('.pcb-pad-below').count() === 0 && await dash(page, 'R1') === 'none', 'and the board draws it as a top part again');
+    await page.keyboard.press('Control+Shift+z');
+    ok(await until(async () => h.saves.length === 3) && same(h.saves[2], h.saves[0]) && await shows(page, h.saves[0], '1/0/0'), 'redo turns it over again with its re-routed copper');
+    // ── the 3D tab ──────────────────────────────────────────────────────────────────────
+    await page.locator('.view-tab', { hasText: '3D' }).click();
+    await page.waitForSelector('.three-stage', { timeout: 10000 });
+    const three = page.locator('.three-stage');
+    ok(await page.locator('.p3d-part[data-side=bottom]').count() === 1 && await page.locator('.p3d-part[data-side=bottom]').getAttribute('data-ref') === 'R1'
+      && await three.getAttribute('data-view') === 'top' && await three.getAttribute('data-bottom') === '1'
+      && await page.locator('.p3d-pad').count() === now.board.pads.length - 2, 'the 3D tab has the resistor\'s body under the board; seen from above its two bottom pads are out of sight');
+    const first = await page.locator('.three-stage .pcb-svg > *').evaluateAll((els) => els.findIndex((e) => e.getAttribute('data-side') === 'bottom') < els.findIndex((e) => e.classList.contains('p3d-top')));
+    ok(first, 'it is drawn before the board, which covers it');
+    const under = page.locator('.pcb-tool[data-tool=under]');
+    ok(await under.getAttribute('aria-pressed') === 'false' && await under.innerText() === 'View from below', 'a "View from below" switch is offered, off');
+    await under.focus();
+    await page.keyboard.press('Enter');
+    ok(await until(async () => await three.getAttribute('data-view') === 'bottom') && await under.getAttribute('aria-pressed') === 'true'
+      && await page.locator('.p3d-pad').count() === tht + 2, `switched on from the keyboard, the board is turned over: the ${tht} through-hole pads and the resistor's two are the ones in sight`);
+    const last = await page.locator('.three-stage .pcb-svg > *').evaluateAll((els) => els.findIndex((e) => e.getAttribute('data-side') === 'bottom') > els.findIndex((e) => e.classList.contains('p3d-top')));
+    ok(last && /3 parts, 1 on the bottom · seen from below/.test(await page.locator('.three-stage .pcb-ref').textContent()), 'the resistor now stands on the face in sight, and the caption says the view is from below');
+    await page.locator('.view-tab', { hasText: 'PCB' }).click();
+    await page.waitForSelector('.pcb-stage[data-routed]', { timeout: 10000 });
+    ok(await shows(page, h.saves[0], '0/0/0'), 'back on the PCB tab the board is as it was saved');
+
+    await page.keyboard.press('Control+z');
+    await until(async () => h.saves.length === 4);
+
+    // ── with the keyboard alone: N picks, F flips ─────────────────────────────────────
+    ok(await shows(page, start, '0/0/0'), 'back on the board with every part on the top');
+    await stage(page).focus();
+    await page.keyboard.press('Escape');
+    await until(async () => await attr(page, 'data-selected') === null);
+    const order = M.fabOf(start).board.parts.map((q) => q.ref);
+    await page.keyboard.press('n');
+    ok(await until(async () => await attr(page, 'data-selected') === order[0]) && (await said(page)).startsWith(`${order[0]}`) && / on the top side\. F turns it over to the bottom\.$/.test(await said(page)),
+      `N picks the first part and announces it (${await said(page)})`);
+    await page.keyboard.press('n');
+    await page.keyboard.press('n');
+    ok(await until(async () => await attr(page, 'data-selected') === 'D1') && await said(page) === 'D1 red, 0805 chip, IPC-7351 nominal, on the top side. F turns it over to the bottom.', `N again walks to the LED (${await said(page)})`);
+    await page.keyboard.press('Shift+n');
+    ok(await until(async () => await attr(page, 'data-selected') === 'R1'), 'Shift+N goes back one');
+    await page.keyboard.press('n');
+    await until(async () => await attr(page, 'data-selected') === 'D1');
+    await page.keyboard.press('f');
+    ok(await until(async () => h.saves.length === 5) && same(h.saves[4].pcb.d1, { ...start.pcb.d1, side: 'bottom' }) && same(h.saves[4].fab, settled(start, { d1: { ...start.pcb.d1, side: 'bottom' } }).design.fab),
+      'F turns the LED over: one save, the side stored beside its place');
+    ok(await shows(page, h.saves[4], '0/0/0') && await until(async () => await said(page) === 'D1 turned over: it is now on the bottom side.') && await page.locator('.pcb-part[data-ref="D1"] .pcb-pad-below').count() === 2,
+      `the board routes and checks with the LED below, draws it as a bottom part and announces it (${await said(page)})`);
+    await page.keyboard.press('f');
+    ok(await until(async () => h.saves.length === 6) && same(h.saves[5].pcb.d1, start.pcb.d1) && !('side' in h.saves[5].pcb.d1)
+      && await until(async () => await said(page) === 'D1 turned over: it is now on the top side.') && await shows(page, h.saves[5], '0/0/0'),
+    'F again turns it back: the top side is stored as no side at all, and that is announced too');
+    await page.keyboard.press('Escape');
+    ok(await until(async () => await attr(page, 'data-selected') === null) && await flipTool(page).isDisabled(), 'Escape lets go of the part');
+    const saves = h.saves.length;
+    await page.keyboard.press('f');
+    await sleep(300);
+    ok(h.saves.length === saves && await said(page) === 'Pick a part first: press it, or use N.', `with nothing picked F changes nothing and says why (${await said(page)})`);
+    // In the route-by-hand mode parts do not move, and F is not a key there.
+    await page.keyboard.press('n');
+    await until(async () => await attr(page, 'data-selected') === order[0]);
+    await page.locator('.pcb-tool', { hasText: 'Route by hand' }).click();
+    await stage(page).focus();
+    await page.keyboard.press('f');
+    await sleep(300);
+    ok(await attr(page, 'data-mode') === 'route' && h.saves.length === saves && await flipTool(page).count() === 0, 'while routing by hand there is no Flip button and F does nothing');
+    await page.keyboard.press('Escape');
+    ok(await until(async () => await attr(page, 'data-mode') === 'move'), 'Escape leaves the mode');
+    ok(h.errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${[...h.errors, ...h.unhandled].join(' | ') || 'clean'})`);
+  } finally {
+    await h.close();
+  }
+
+  // ── a through-hole part turned over takes the copper between its own pins with it ────
+  const loop = M.fixtures.looped();
+  const g = await open({ design: loop });
+  try {
+    await openPcb(g.page);
+    ok(await shows(g.page, loop, '0/0/0'), 'a header with two of its pins joined by hand on the top layer opens as drawn');
+    await stage(g.page).focus();
+    const refs = M.fabOf(loop).board.parts.map((q) => q.ref);
+    const j1 = M.fabOf(loop).board.parts.find((q) => q.id === 'j1').ref;
+    for (let i = 0; i <= refs.indexOf(j1); i++) await g.page.keyboard.press('n');
+    ok(await until(async () => await attr(g.page, 'data-selected') === j1), `N picks the header (${j1})`);
+    await g.page.keyboard.press('f');
+    ok(await until(async () => g.saves.length === 1) && same(g.saves[0].pcb.j1, { x: 10, y: 10, side: 'bottom' }), 'F turns it over');
+    const carried = M.fabOf(M.fixtures.P25_FIXTURES.carriedOver()).routing.tracks.find((t) => t.manual);
+    const kept = g.saves[0].fab.tracks[0];
+    const was = loop.fab.tracks[0];
+    ok(kept.layer === 1 && was.layer === 0 && kept.pts.length === was.pts.length && kept.pts.every((q, i) => Math.abs(q.x - (20 - was.pts[i].x)) < 1e-6 && Math.abs(q.y - was.pts[i].y) < 1e-6)
+      && same(kept.pts, carried.pts) && same(kept.ends, [{ part: 'j1', pad: '1', side: 'bottom' }, { part: 'j1', pad: '3', side: 'bottom' }]),
+    'the stored loop is the drawn loop mirrored about the header\'s centre, point for point, now on the bottom layer');
+    ok(await shows(g.page, g.saves[0], '0/1/0') && /copper followed its pads: 1 connection moved whole$/.test(await status(g.page)), `the board shows it, passes the check and says the connection moved whole (${await status(g.page)})`);
+    await g.page.keyboard.press('Control+z');
+    ok(await until(async () => g.saves.length === 2) && same(g.saves[1].fab, loop.fab) && same(g.saves[1].pcb, loop.pcb) && await shows(g.page, loop, '0/0/0'), 'one undo puts the header and its loop back on the top');
+    await g.page.locator('.view-tab', { hasText: '3D' }).click();
+    await g.page.waitForSelector('.three-stage', { timeout: 10000 });
+    ok(await g.page.locator('.pcb-tool[data-tool=under]').count() === 0 && await g.page.locator('.three-stage').getAttribute('data-view') === 'top', 'with every part on the top the 3D tab offers no view from below');
+    ok(g.errors.length === 0 && g.unhandled.length === 0, `no console errors, no unanswered requests (${[...g.errors, ...g.unhandled].join(' | ') || 'clean'})`);
+  } finally {
+    await g.close();
+  }
+}
+
 // Run every part, or only the ones named: node scripts/studio-p18-fab-export-verify.js 2 3
 (async () => {
   const M = await model();
-  const all = [routedBoard, unroutedBoard, tooClose, rippedBoard, pouredBoard, byHandBoard, followedBoard, finePitch];
+  const all = [routedBoard, unroutedBoard, tooClose, rippedBoard, pouredBoard, byHandBoard, followedBoard, finePitch, sidesBoard];
   const pick = process.argv.slice(2).map(Number);
   for (const [i, part] of all.entries()) if (!pick.length || pick.includes(i + 1)) await part(M);
   process.exit(done('P18 fabrication export') ? 0 : 1);
