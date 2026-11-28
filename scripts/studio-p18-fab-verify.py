@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""P18 fabrication exports, read back by tools that are not the Studio.
+
+Run through scripts/studio-p18-fab-verify.mjs, which writes the files and an
+expected.json per board (what the board model says each file must hold):
+
+    studio-p18-fab-verify.py <dir> <board> [<board> ...]
+
+gerbonara   parses every Gerber and Excellon file. Flashes, strokes and holes
+            are compared with the model in number, shape, size and position.
+shapely     rebuilds the copper from what gerbonara parsed, with no knowledge
+            of nets, joins the two layers at the plated holes, and extracts
+            the netlist: every pad group must be exactly one net of the design
+            (no short, no open). It then measures the smallest gap between
+            different nets and the distance to the board edge.
+pygerber    a second Gerber parser: each layer parses and has the same extents.
+trimesh     the STL is watertight, consistently wound, one body per solid,
+            and each body has its analytic volume.
+numpy-stl   a second STL reader agrees on closure, triangle count and volume.
+OCP         OpenCASCADE loads the STEP file: valid closed solids, one per
+            solid, each with its exact volume. (Only when the Studio offers STEP.)
+"""
+import csv
+import json
+import math
+import os
+import sys
+import warnings
+
+# gerbonara treats G90 as a header statement and warns when it follows the
+# header's closing %, which is where Excellon puts it (and KiCad writes it).
+warnings.filterwarnings('ignore', message='.*G90 header statement found after end of header.*', category=SyntaxWarning)
+
+from gerbonara import ExcellonFile, GerberFile
+from gerbonara.utils import MM
+from shapely import STRtree
+from shapely.geometry import LineString, Point, box
+
+TOL = 2e-4          # mm: files carry 6 (Gerber) or 4 (drill) decimals
+total = 0
+failed = 0
+
+
+def ok(cond, label):
+    global total, failed
+    total += 1
+    if not cond:
+        failed += 1
+    print(('  \u2713 ' if cond else '  \u2717 ') + label)
+    return bool(cond)
+
+
+def flashes_of(gf):
+    out = []
+    for o in gf.objects:
+        if type(o).__name__ != 'Flash':
+            continue
+        a = o.aperture
+        if type(a).__name__ == 'CircleAperture':
+            out.append((o.x, o.y, 'C', a.diameter, a.diameter))
+        elif type(a).__name__ == 'RectangleAperture':
+            out.append((o.x, o.y, 'R', a.w, a.h))
+        else:
+            out.append((o.x, o.y, type(a).__name__, 0, 0))
+    return out
+
+
+def lines_of(gf):
+    return [o for o in gf.objects if type(o).__name__ == 'Line']
+
+
+def same_set(found, expected):
+    """Two lists of (x, y, kind, w, h) hold the same items within TOL."""
+    if len(found) != len(expected):
+        return False
+    key = lambda f: (round(f[0], 3), round(f[1], 3), str(f[2]), round(f[3], 3), round(f[4], 3))
+    a = sorted(found, key=key)
+    b = sorted([tuple(e) for e in expected], key=key)
+    for f, e in zip(a, b):
+        if str(f[2]) != str(e[2]) or any(abs(f[i] - e[i]) > TOL for i in (0, 1, 3, 4)):
+            return False
+    return True
+
+
+def shape_of(o):
+    name = type(o).__name__
+    if name == 'Flash':
+        a = o.aperture
+        if type(a).__name__ == 'CircleAperture':
+            return Point(o.x, o.y).buffer(a.diameter / 2, quad_segs=64)
+        return box(o.x - a.w / 2, o.y - a.h / 2, o.x + a.w / 2, o.y + a.h / 2)
+    if name == 'Line':
+        return LineString([(o.x1, o.y1), (o.x2, o.y2)]).buffer(o.aperture.diameter / 2, quad_segs=64)
+    raise ValueError(f'unexpected object {name}')
+
+
+class Groups:
+    def __init__(self, n):
+        self.p = list(range(n))
+
+    def find(self, i):
+        while self.p[i] != i:
+            self.p[i] = self.p[self.p[i]]
+            i = self.p[i]
+        return i
+
+    def join(self, a, b):
+        self.p[self.find(a)] = self.find(b)
+
+
+def copper_check(exp, top, bottom, drill):
+    """Netlist and clearance from the parsed copper alone."""
+    shapes = [(0, shape_of(o)) for o in top.objects] + [(1, shape_of(o)) for o in bottom.objects]
+    geoms = [g for _, g in shapes]
+    groups = Groups(len(shapes))
+    tree = STRtree(geoms)
+    for i, (layer, g) in enumerate(shapes):
+        for j in tree.query(g, predicate='intersects'):
+            if j > i and shapes[j][0] == layer:
+                groups.join(i, int(j))
+    # A plated hole joins whatever copper it passes through on both layers.
+    for h in drill.objects:
+        hit = [int(j) for j in tree.query(Point(h.x, h.y), predicate='intersects')]
+        for j in hit[1:]:
+            groups.join(hit[0], j)
+
+    # Which design net does each piece of copper carry, judged by the pads inside it.
+    nets_of = {}
+    pieces_of = {}
+    lost = 0
+    for x, y, net, tht in exp['pads']:
+        hit = [int(j) for j in tree.query(Point(x, y), predicate='intersects') if shapes[int(j)][0] == 0]
+        if not hit:
+            lost += 1
+            continue
+        piece = groups.find(hit[0])
+        nets_of.setdefault(piece, set()).add(net)
+        pieces_of.setdefault(net, set()).add(piece)
+    shorts = sum(1 for nets in nets_of.values() if len(nets) > 1)
+    opens = sum(1 for pieces in pieces_of.values() if len(pieces) > 1)
+    stray = len({groups.find(i) for i in range(len(shapes))} - set(nets_of))
+
+    # Smallest gap between copper of different pieces, per layer, against the rule.
+    reach = max(exp['clearance'].values()) + 0.5
+    worst = None
+    for i, (layer, g) in enumerate(shapes):
+        for j in tree.query(g.buffer(reach)):
+            j = int(j)
+            if j <= i or shapes[j][0] != layer or groups.find(i) == groups.find(j):
+                continue
+            na = next(iter(nets_of.get(groups.find(i), {'?'})))
+            nb = next(iter(nets_of.get(groups.find(j), {'?'})))
+            need = max(exp['clearance'].get(na, exp['defaultClearance']), exp['clearance'].get(nb, exp['defaultClearance']))
+            gap = g.distance(geoms[j])
+            if worst is None or gap - need < worst[0] - worst[1]:
+                worst = (gap, need)
+    w, h = exp['size']['w'], exp['size']['h']
+    edge = min(min(g.bounds[0], g.bounds[1], w - g.bounds[2], h - g.bounds[3]) for g in geoms)
+    return {'pieces': len(nets_of), 'shorts': shorts, 'opens': opens, 'stray': stray, 'lost': lost, 'worst': worst, 'edge': edge}
+
+
+def check_gerbers(d, exp):
+    names = exp['names']
+    path = lambda key: os.path.join(d, 'gerbers', f"{exp['name']}-{names[key]}")
+    w, h = exp['size']['w'], exp['size']['h']
+    parsed = {}
+    for key, function in (('topCopper', ('Copper', 'L1', 'Top')), ('bottomCopper', ('Copper', 'L2', 'Bot')),
+                          ('topMask', ('Soldermask', 'Top')), ('bottomMask', ('Soldermask', 'Bot')),
+                          ('topSilk', ('Legend', 'Top')), ('outline', ('Profile', 'NP'))):
+        gf = GerberFile.open(path(key))
+        parsed[key] = gf
+        ok(gf.unit == MM and tuple(gf.file_attrs.get('.FileFunction', ())) == function,
+           f"gerbonara parses {names[key]}: millimetres, file function {','.join(function)}, {len(gf.objects)} objects")
+
+    for key, side in (('topCopper', 'top'), ('bottomCopper', 'bottom')):
+        gf = parsed[key]
+        e = exp[side]
+        lines = lines_of(gf)
+        length = sum(math.hypot(o.x2 - o.x1, o.y2 - o.y1) for o in lines)
+        ok(same_set(flashes_of(gf), e['flashes']), f"{side} copper: {len(e['flashes'])} pads and vias, each with the model's shape, size and position")
+        ok(len(lines) == e['segments'] and abs(length - e['length']) < 1e-3 * max(1, len(lines)),
+           f"{side} copper: {len(lines)} track segments, {length:.3f} mm of track (model: {e['segments']}, {e['length']:.3f} mm)")
+        ok(len(lines) + len(flashes_of(gf)) == len(gf.objects), f'{side} copper holds nothing but flashes and straight strokes')
+    for key, side in (('topMask', 'top'), ('bottomMask', 'bottom')):
+        gf = parsed[key]
+        ok(same_set(flashes_of(gf), exp[side]['mask']) and not lines_of(gf),
+           f"{side} soldermask: {len(exp[side]['mask'])} openings, each its pad grown by the expansion; vias covered")
+    silk = parsed['topSilk']
+    ok(len(lines_of(silk)) == exp['silk']['segments'] and same_set(flashes_of(silk), exp['silk']['dots']),
+       f"silkscreen: {exp['silk']['segments']} strokes and {len(exp['silk']['dots'])} pin-1 dots")
+    (sx0, sy0), (sx1, sy1) = silk.bounding_box(MM)
+    ok(sx0 >= 0 and sy0 >= 0 and sx1 <= w and sy1 <= h, 'silkscreen lies inside the outline')
+    outline = lines_of(parsed['outline'])
+    corners = sorted({(round(o.x1, 4), round(o.y1, 4)) for o in outline} | {(round(o.x2, 4), round(o.y2, 4)) for o in outline})
+    ok(len(outline) == 4 and corners == sorted([(0.0, 0.0), (round(w, 4), 0.0), (0.0, round(h, 4)), (round(w, 4), round(h, 4))]),
+       f'outline: a closed rectangle from (0, 0) to ({w:.3f}, {h:.3f}) mm')
+
+    pth = ExcellonFile.open(path('plated'))
+    npth = ExcellonFile.open(path('nonPlated'))
+    holes = lambda f: [(o.x, o.y, 'C', o.aperture.diameter, o.aperture.diameter) for o in f.objects]
+    ok(same_set(holes(pth), exp['plated']) and (not pth.objects or pth.is_plated),
+       f"gerbonara parses {names['plated']}: {len(pth.objects)} holes, all plated, at the model's positions and sizes")
+    ok(same_set(holes(npth), exp['nonPlated']) and npth.is_nonplated,
+       f"gerbonara parses {names['nonPlated']}: {len(npth.objects)} holes, all non-plated, at the model's positions and sizes")
+
+    # Each plated hole sits in copper on both layers with an annular ring.
+    ring = None
+    for hl in pth.objects:
+        for key in ('topCopper', 'bottomCopper'):
+            around = [f for f in flashes_of(parsed[key]) if abs(f[0] - hl.x) < TOL and abs(f[1] - hl.y) < TOL]
+            r = (min(around[0][3], around[0][4]) - hl.aperture.diameter) / 2 if around else -1
+            ring = r if ring is None else min(ring, r)
+    ok(ring is None or ring >= 0.15, 'every plated hole is centred in a pad or via on both layers' + ('' if ring is None else f' (smallest annular ring {ring:.3f} mm)'))
+
+    c = copper_check(exp, parsed['topCopper'], parsed['bottomCopper'], pth)
+    ok(c['lost'] == 0 and c['shorts'] == 0 and c['stray'] == 0,
+       f"shapely, netlist from the copper: {c['pieces']} separate pieces, none carrying two nets, none floating")
+    ok(c['opens'] == 0, f"shapely: every net of the design is one piece of copper ({len(set(p[2] for p in exp['pads']))} nets and unused pads)")
+    if c['worst'] is None:
+        ok(True, 'shapely: no two nets come near each other')
+    else:
+        ok(c['worst'][0] >= c['worst'][1] - 1e-3, f"shapely: smallest gap between different nets {c['worst'][0]:.4f} mm (rule {c['worst'][1]:.3f} mm)")
+    ok(c['edge'] >= exp['edge'] - 1e-3, f"shapely: copper stays {c['edge']:.3f} mm inside the outline (rule {exp['edge']:.2f} mm)")
+
+    try:
+        from pygerber.gerberx3.api.v2 import GerberFile as PyGerber
+    except ImportError:
+        print('  - pygerber is not installed: second Gerber parser skipped')
+        return
+    agree = True
+    for key in ('topCopper', 'bottomCopper', 'topMask', 'bottomMask', 'topSilk', 'outline'):
+        info = PyGerber.from_file(path(key)).parse().get_info()
+        if not parsed[key].objects:
+            continue
+        (x0, y0), (x1, y1) = parsed[key].bounding_box(MM)
+        agree = agree and all(abs(float(a) - b) < 1e-3 for a, b in ((info.min_x_mm, x0), (info.min_y_mm, y0), (info.max_x_mm, x1), (info.max_y_mm, y1)))
+    ok(agree, 'pygerber parses all six layers and reports the same extents as gerbonara')
+
+
+def check_pnp(d, exp):
+    with open(os.path.join(d, 'pnp.csv'), newline='') as f:
+        rows = list(csv.DictReader(f))
+    want = {p['ref']: p for p in exp['parts']}
+    good = len(rows) == len(want)
+    for r in rows:
+        p = want.get(r['Ref'])
+        good = good and p is not None and abs(float(r['X(mm)']) - p['x']) < 1e-3 and abs(float(r['Y(mm)']) - p['y']) < 1e-3 \
+            and int(r['Rotation(deg)']) == p['rot'] and r['Mount'] == p['mount'] and r['Package'] == p['pkg'] and r['Side'] == 'top' \
+            and 0 < float(r['X(mm)']) < exp['size']['w'] and 0 < float(r['Y(mm)']) < exp['size']['h']
+    ok(good, f'csv module reads the pick and place file: {len(rows)} parts, each at the model\'s centre, inside the board')
+    return rows
+
+
+def check_stl(d, exp):
+    import trimesh
+    path = os.path.join(d, 'board.stl')
+    mesh = trimesh.load(path, force='mesh')
+    solids = exp['solids']
+    faceted = sum(s['faceted'] for s in solids)
+    # Parts that overlap on the board have bodies that touch, so their shared
+    # edges belong to four triangles: such a file is judged body by body.
+    apart = exp['overlaps'] == 0
+    if apart:
+        ok(mesh.is_watertight and mesh.is_winding_consistent, f'trimesh: the STL is watertight and consistently wound ({len(mesh.faces)} triangles)')
+    else:
+        print(f"  - {exp['overlaps']} pair(s) of parts overlap on this board, so their bodies touch: judged body by body")
+    bodies = mesh.split(only_watertight=False)
+    ok(len(bodies) == len(solids) and all(b.is_watertight and b.volume > 0 for b in bodies), f'trimesh: {len(bodies)} closed outward-facing bodies, one per solid')
+    found = sorted(float(b.volume) for b in bodies)
+    want = sorted(s['faceted'] for s in solids)
+    worst = max(abs(a - b) / b for a, b in zip(found, want)) if len(found) == len(want) else 1
+    ok(worst < 1e-5, f'trimesh: every body has its analytic volume (worst relative error {worst:.1e}); total {mesh.volume:.3f} mm\u00b3')
+    plate = max(solids, key=lambda s: s['exact'])
+    ok(abs(plate['faceted'] - plate['exact']) / plate['exact'] < 2e-3,
+       f"the board is {plate['faceted']:.3f} mm\u00b3 as faceted and {plate['exact']:.3f} mm\u00b3 with true round holes ({plate['holes']} holes)")
+    (x0, y0, z0), (x1, y1, z1) = mesh.bounds
+    ok(abs(x0) < 1e-4 and abs(y0) < 1e-4 and abs(z0) < 1e-4 and abs(x1 - exp['size']['w']) < 1e-3 and abs(y1 - exp['size']['h']) < 1e-3,
+       f'trimesh: the model spans the board, {x1 - x0:.3f} x {y1 - y0:.3f} mm, {z1:.2f} mm tall with its parts')
+    try:
+        from stl import mesh as npstl
+    except ImportError:
+        print('  - numpy-stl is not installed: second STL reader skipped')
+        return
+    m = npstl.Mesh.from_file(path)
+    if not apart:
+        ok(len(m.vectors) == sum(s['triangles'] for s in solids), f'numpy-stl: {len(m.vectors)} triangles (its volume needs one closed surface, which touching bodies are not)')
+        return
+    volume = float(m.get_mass_properties()[0])
+    ok(len(m.vectors) == sum(s['triangles'] for s in solids) and m.is_closed(exact=True) and abs(volume - faceted) / faceted < 1e-5,
+       f'numpy-stl: {len(m.vectors)} triangles, closed, volume {volume:.3f} mm\u00b3 (analytic {faceted:.3f})')
+
+
+def check_step(d, exp):
+    try:
+        from OCP.BRepCheck import BRepCheck_Analyzer
+        from OCP.BRepGProp import BRepGProp
+        from OCP.GProp import GProp_GProps
+        from OCP.IFSelect import IFSelect_RetDone
+        from OCP.STEPControl import STEPControl_Reader
+        from OCP.TopAbs import TopAbs_SOLID
+        from OCP.TopExp import TopExp_Explorer
+        from OCP.TopoDS import TopoDS
+    except ImportError:
+        print('  - OCP (cadquery-ocp) is not installed: STEP not read back')
+        return
+    reader = STEPControl_Reader()
+    status = reader.ReadFile(os.path.join(d, 'board.step'))
+    if not ok(status == IFSelect_RetDone, 'OpenCASCADE reads the STEP file'):
+        return
+    reader.TransferRoots()
+    shape = reader.OneShape()
+    # The static methods lost their _s suffix between OCP releases.
+    to_solid = getattr(TopoDS, 'Solid_s', None) or TopoDS.Solid
+    volume_of = getattr(BRepGProp, 'VolumeProperties_s', None) or BRepGProp.VolumeProperties
+    volumes = []
+    valid = True
+    ex = TopExp_Explorer(shape, TopAbs_SOLID)
+    while ex.More():
+        solid = to_solid(ex.Current())
+        valid = valid and BRepCheck_Analyzer(solid).IsValid()
+        props = GProp_GProps()
+        volume_of(solid, props)
+        volumes.append(props.Mass())
+        ex.Next()
+    solids = exp['solids']
+    ok(len(volumes) == len(solids) and valid, f'OpenCASCADE: {len(volumes)} solids, one per body, each a valid closed B-rep')
+    found = sorted(volumes)
+    want = sorted(s['exact'] for s in solids)
+    worst = max(abs(a - b) / b for a, b in zip(found, want)) if len(found) == len(want) else 1
+    ok(worst < 1e-6, f'OpenCASCADE: every solid has its exact volume (worst relative error {worst:.1e}); board {max(volumes):.4f} mm\u00b3')
+
+
+def main():
+    root = sys.argv[1]
+    for name in sys.argv[2:]:
+        d = os.path.join(root, name)
+        with open(os.path.join(d, 'expected.json')) as f:
+            exp = json.load(f)
+        print(f'\n\u25b8 {name}, read back independently')
+        if exp['gerbers']:
+            check_gerbers(d, exp)
+        else:
+            print('  - no Gerber package: the Studio refused to export this board')
+        check_pnp(d, exp)
+        check_stl(d, exp)
+        if exp['step']:
+            check_step(d, exp)
+    print(f'\nP18 fabrication files, independent readers: {total - failed}/{total}')
+    sys.exit(0 if failed == 0 else 1)
+
+
+main()
