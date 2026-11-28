@@ -219,11 +219,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
 
   // The design with its copper stored as the board shows it: what every edit here starts from.
   const settled = (): Design => settleCopper(design, board).design;
-  const commit = (next: Design): Followed => {
-    const s = settleCopper(next, boardOf(next, refdesMap(listComps(next))));
-    onChange(s.design);
-    return s.followed;
-  };
+  const commit = (next: Design) => onChange(settleCopper(next, boardOf(next, refdesMap(listComps(next)))).design);
 
   // A placement keeps whatever else is stored for the part (its rotation).
   // The copper attached to the part is re-shaped in the same change.
