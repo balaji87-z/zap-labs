@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  partKey, addMeasurements, entryValue, libraryMatches, removeEntry, parseLibrary, mergeLibraries, libraryJson,
+  partKey, esrKey, addMeasurements, entryValue, libraryMatches, removeEntry, parseLibrary, mergeLibraries, libraryJson,
   withLibraryValue, emptyLibrary, LIBRARY_FORMAT,
 } from '../src/canvas/partlib.ts';
 import type { PartLibrary } from '../src/canvas/partlib.ts';
@@ -53,6 +53,13 @@ test('a part is recognised by its part number, else by what the design says it i
   assert.equal(partKey(part('a', 'capacitor', 'C', '10000nF', { footprint: '0805' }))!.key, 'capacitor:10µF:0805', 'the same value written another way is the same part');
   assert.equal(partKey(part('a', 'capacitor', 'C', 'big')), null);
   assert.equal(partKey(part('a', 'resistor', 'R', '10k')), null, 'only parts a recording can model are kept');
+  assert.deepEqual(partKey(part('a', 'inductor', 'L', '100mH', { footprint: 'THT' })), { key: 'inductor:100mH:tht', label: 'Inductor 100mH THT', quantity: 'inductance' });
+  assert.equal(partKey(part('a', 'inductor', 'L', 'coil')), null);
+  // a capacitor's ESR is kept beside its capacitance, under a key of its own
+  assert.deepEqual(esrKey(part('a', 'capacitor', 'C', '10uF', { footprint: '0805' })), { key: 'capacitor:10µF:0805#esr', label: 'Capacitor 10µF 0805 ESR', quantity: 'esr' });
+  assert.deepEqual(esrKey(part('a', 'capacitor', 'C', '10uF', { partNumber: 'UVR1H100MDD' })), { key: 'mpn:uvr1h100mdd#esr', label: 'UVR1H100MDD ESR', quantity: 'esr' });
+  assert.equal(esrKey(part('a', 'led', 'LED', 'red')), null);
+  assert.equal(esrKey(part('a', 'capacitor', 'C', 'big')), null);
 });
 
 test('measurements accumulate by part across boards; a part measured again replaces its sample', () => {
@@ -168,4 +175,99 @@ test('the library survives storage and import, and refuses what is not one', () 
   assert.deepEqual(merged.entries.map((e) => e.label), ['Capacitor 10µF 0805', 'Diode 1N4148', 'LED red THT']);
   assert.deepEqual(merged.entries[2].samples.map((s) => s.value), [1.9, 1.96]);
   assert.deepEqual(mergeLibraries(merged, theirs), merged, 'importing the same file twice changes nothing');
+});
+
+// ── what a fast capture measures: ESR and inductance ─────────────────────────
+
+const esrOf = (partId: string, ohms: number | null, farads: number | null, more: Partial<Finding> = {}): Finding => ({
+  key: `esr:${partId}`, kind: 'esr', title: 'x', partIds: [partId, 'r1'], state: 'measured', line: '', notes: [],
+  apply: null, inUse: false, control: null, fast: null, trace: null,
+  measured: {
+    kind: 'esr', ohms, plusMinus: ohms === null ? 0 : 0.6, under: ohms === null ? 0.9 : null, stepVolts: 0.04, stepCounts: 8, stepUncertaintyCounts: 2.5,
+    seriesOhms: 245, tau: 0.002, farads, faradsUncertainty: 0.15, designFarads: 1e-5, deviation: farads === null ? null : farads / 1e-5 - 1, tolerance: 0.2, within: true, samplesPerSecond: 71428,
+  },
+  ...more,
+});
+const inductanceOf = (partId: string, henries: number, more: Partial<Finding> = {}): Finding => ({
+  key: `inductance:${partId}`, kind: 'inductance', title: 'x', partIds: [partId, 'r1'], state: 'measured', line: '', notes: [],
+  apply: null, inUse: false, control: null, fast: null, trace: null,
+  measured: { kind: 'inductance', henries, uncertainty: 0.07, designHenries: 0.1, deviation: henries / 0.1 - 1, tolerance: 0.2, within: true, tau: 3e-4, loopOhms: 270, seriesOhms: 220, samplesPerSecond: 71428 },
+  ...more,
+});
+const boardC: Design = {
+  components: [
+    part('c1', 'capacitor', 'C1', '10µF', { footprint: '0805' }),
+    part('c2', 'capacitor', 'C2', '10µF', { footprint: '0805' }),
+    part('l1', 'inductor', 'L1', '100mH'),
+    part('r1', 'resistor', 'R1', '220'),
+  ],
+};
+
+test('an ESR is filed beside the capacitance as a record; an inductance as a value a board can use', () => {
+  const refs = refsOf(boardC);
+  const meta = { boardId: 'p1', board: 'Filter', at: '2026-11-27' };
+  const { lib, added, skipped } = addMeasurements(emptyLibrary(), [esrOf('c1', 2.2, 8.2e-6), inductanceOf('l1', 0.082)], boardC, refs, meta);
+  assert.equal(added, 3, 'the ESR, the capacitance from the same capture, and the inductance');
+  assert.deepEqual(skipped, []);
+  assert.deepEqual(lib.entries.map((e) => [e.key, e.quantity, e.samples[0].value, e.samples[0].plusMinus]), [
+    ['capacitor:10µF:0805', 'capacitance', 8.2e-6, 8.2e-6 * 0.15],
+    ['capacitor:10µF:0805#esr', 'esr', 2.2, 0.6],
+    ['inductor:100mH:', 'inductance', 0.082, 0.082 * 0.07],
+  ]);
+
+  const [cap, esr, coil] = lib.entries.map(entryValue);
+  assert.deepEqual([cap.text, cap.spreadText, cap.model], ['8.2 µF', '±15 %', 'measured 8.2µF']);
+  assert.deepEqual([esr.text, esr.spreadText, esr.model], ['2.2 Ω', '±600 mΩ', null], 'no solver models an ESR, so there is no model to offer');
+  assert.deepEqual([coil.text, coil.spreadText, coil.model], ['82 mH', '±7 %', 'measured 82mH']);
+
+  const matches = libraryMatches(lib, boardC, refs);
+  assert.deepEqual(matches.map((m) => [m.entry.quantity, m.here, m.open.map((o) => o.ref)]), [
+    ['capacitance', ['C1', 'C2'], ['C1', 'C2']],
+    ['esr', ['C1', 'C2'], []],                       // listed, with the parts it describes, and nothing to apply
+    ['inductance', ['L1'], ['L1']],
+  ]);
+  const used = withLibraryValue(boardC, ['l1'], coil.model!);
+  assert.equal(measuredValue(used.components!.find((c) => c.id === 'l1')!), '82mH');
+  assert.equal(used.components!.find((c) => c.id === 'l1')!.value, '100mH');
+  assert.deepEqual(libraryMatches(lib, used, refs)[2].using, ['L1']);
+  assert.deepEqual(libraryMatches(lib, used, refs)[2].open, []);
+
+  // an ESR that was refused is not a value: only the capacitance of that capture is filed
+  const refused = addMeasurements(emptyLibrary(), [esrOf('c1', null, 9.6e-6)], boardC, refs, meta);
+  assert.deepEqual(refused.lib.entries.map((e) => e.quantity), ['capacitance']);
+  assert.equal(refused.added, 1);
+  // and a capture too short to time the capacitor files only the ESR
+  assert.deepEqual(addMeasurements(emptyLibrary(), [esrOf('c1', 12, null)], boardC, refs, meta).lib.entries.map((e) => e.quantity), ['esr']);
+  assert.equal(addMeasurements(emptyLibrary(), [esrOf('c1', null, null)], boardC, refs, meta).added, 0);
+
+  // the capacitance a recording read from slow edges is the one kept; the fast capture adds only the ESR
+  const both = addMeasurements(emptyLibrary(), [rc('c1', 8.0e-6), esrOf('c1', 2.2, 8.4e-6)], boardC, refs, meta);
+  assert.equal(both.added, 2);
+  assert.equal(both.lib.entries[0].samples.length, 1);
+  assert.equal(both.lib.entries[0].samples[0].value, 8.0e-6);
+
+  // what the simulated probe played back is never filed
+  assert.equal(addMeasurements(emptyLibrary(), [esrOf('c1', 2.2, 8.2e-6, { simulated: true }), inductanceOf('l1', 0.1, { simulated: true })], boardC, refs, meta).added, 0);
+  // a part the design says nothing about is named, once
+  const vague: Design = { components: [part('c9', 'capacitor', 'C9', 'big'), part('r1', 'resistor', 'R1', '220')] };
+  assert.deepEqual(addMeasurements(emptyLibrary(), [esrOf('c9', 2.2, 8.2e-6)], vague, refsOf(vague), meta), { lib: emptyLibrary(), added: 0, skipped: ['C9'] });
+
+  // measured again on the same board: still one sample each
+  const again = addMeasurements(lib, [esrOf('c1', 2.6, 8.3e-6)], boardC, refs, { ...meta, at: '2026-11-28' });
+  assert.deepEqual(again.lib.entries.map((e) => e.samples.length), [1, 1, 1]);
+  assert.equal(again.lib.entries[1].samples[0].value, 2.6);
+});
+
+test('the new quantities survive storage; a file from a Studio that does not know them is still read', () => {
+  const refs = refsOf(boardC);
+  const { lib } = addMeasurements(emptyLibrary(), [esrOf('c1', 2.2, 8.2e-6), inductanceOf('l1', 0.082)], boardC, refs, { boardId: 'p1', board: 'Filter', at: '2026-11-27' });
+  assert.deepEqual(parseLibrary(libraryJson(lib)), lib);
+  assert.equal(JSON.parse(libraryJson(lib)).format, LIBRARY_FORMAT, 'the same format: older entries are untouched');
+  const doc = JSON.parse(libraryJson(lib));
+  doc.entries[1].samples.push({ boardId: 'p2', board: 'B', ref: 'C1', partId: 'c1', at: 'x', value: 0, plusMinus: 0 });       // an ESR of nothing
+  doc.entries[2].samples.push({ boardId: 'p2', board: 'B', ref: 'L1', partId: 'l1', at: 'x', value: 5000, plusMinus: 0 });    // five kilohenries
+  assert.deepEqual(parseLibrary(doc), lib, 'values no part can have are dropped');
+  const merged = mergeLibraries(lib, addMeasurements(emptyLibrary(), [esrOf('c2', 3.0, null)], boardC, refs, { boardId: 'p7', board: 'Other', at: '2026-11-29' }).lib);
+  assert.deepEqual(merged.entries[1].samples.map((s) => s.value), [2.2, 3.0]);
+  assert.deepEqual([entryValue(merged.entries[1]).text, entryValue(merged.entries[1]).spreadText, entryValue(merged.entries[1]).boards], ['2.6 Ω', '±400 mΩ', 2]);
 });
