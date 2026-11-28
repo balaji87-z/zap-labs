@@ -1,0 +1,247 @@
+// Ground pour (P20): copper that fills the free bottom layer and is tied to
+// the ground net. It is made after routing, from the finished copper, and it
+// is only ever added: no connection the router made depends on it.
+//
+// The pour is a set of axis-aligned rectangles on its own 0.25 mm raster (not
+// the router's grid). A raster cell is copper when the whole cell keeps the
+// clearance from every other net's copper on that layer, the edge distance
+// from the outline and the hole distance from the mounting holes, each
+// measured exactly from the cell's square to the shape.
+//
+// Through-hole ground pads get thermal reliefs: the pour stops 0.5 mm short of
+// the pad except for four spokes 0.5 mm wide (wider when the minimum track
+// width is), so the pad can be brought up to temperature with an iron. Ground vias and ground tracks are not soldered and
+// are joined solid.
+//
+// No strip of pour is narrower than the minimum track width (or 0.25 mm), and
+// two areas that meet over less than that count as separate. Any area left
+// with no ground pad, via or track in it is an island and is removed.
+//
+// pcbcheck.ts measures the rectangles this produces without knowing how they
+// were made.
+
+import type { Design } from './model';
+import type { Board, BoardPad } from './pcb.ts';
+import type { Pour, PourRect, Routing } from './pcbroute.ts';
+
+export const POUR_GRID = 0.25;
+export const THERMAL_GAP = 0.5;
+export const THERMAL_SPOKE = 0.5;
+const SLACK = 0.005;                 // mm kept beyond every rule, against rounding
+const GROUND_NAME = /^(gnd|ground|vss|0v|earth)$/i;
+
+export interface FabSettings { pour: boolean }
+
+/** The per-board fabrication switches, stored in design.fab. */
+export function fabSettingsOf(design: Design | undefined): FabSettings {
+  const fab = (design as { fab?: { pour?: unknown } } | undefined)?.fab;
+  return { pour: !!fab && fab.pour === true };
+}
+
+/** The board's ground net: the one net called GND (or ground, VSS, 0V, earth); -1 when there is none or several. */
+export function groundNetOf(board: Board): number {
+  const named = board.nets.map((n, i) => (GROUND_NAME.test(n.name) ? i : -1)).filter((i) => i >= 0);
+  return named.length === 1 ? named[0] : -1;
+}
+
+type Rect = [number, number, number, number];
+type Gap = (r: Rect) => number;      // distance from a rectangle to a shape; 0 when they touch or overlap
+
+const circleGap = (cx: number, cy: number, rad: number): Gap => (r) =>
+  Math.max(0, Math.hypot(Math.max(r[0] - cx, 0, cx - r[2]), Math.max(r[1] - cy, 0, cy - r[3])) - rad);
+const rectGap = (x0: number, y0: number, x1: number, y1: number): Gap => (r) =>
+  Math.hypot(Math.max(x0 - r[2], 0, r[0] - x1), Math.max(y0 - r[3], 0, r[1] - y1));
+const padGap = (p: BoardPad): Gap => (p.shape === 'circle'
+  ? circleGap(p.x, p.y, p.w / 2)
+  : rectGap(p.x - p.w / 2, p.y - p.h / 2, p.x + p.w / 2, p.y + p.h / 2));
+/** A stroke from a to b with a round pen of radius `rad`. */
+const strokeGap = (ax: number, ay: number, bx: number, by: number, rad: number): Gap => {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  const toSeg = (x: number, y: number) => {
+    const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2)) : 0;
+    return Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+  };
+  return (r) => {
+    // Does the centre line enter the rectangle? Clip it against the four sides.
+    let t0 = 0;
+    let t1 = 1;
+    let enters = true;
+    for (const [p, q] of [[-dx, ax - r[0]], [dx, r[2] - ax], [-dy, ay - r[1]], [dy, r[3] - ay]]) {
+      if (p === 0) { if (q < 0) { enters = false; break; } continue; }
+      const t = q / p;
+      if (p < 0) t0 = Math.max(t0, t); else t1 = Math.min(t1, t);
+      if (t0 > t1) { enters = false; break; }
+    }
+    if (enters) return 0;
+    const ends = Math.min(
+      Math.hypot(Math.max(r[0] - ax, 0, ax - r[2]), Math.max(r[1] - ay, 0, ay - r[3])),
+      Math.hypot(Math.max(r[0] - bx, 0, bx - r[2]), Math.max(r[1] - by, 0, by - r[3])),
+    );
+    return Math.max(0, Math.min(ends, toSeg(r[0], r[1]), toSeg(r[2], r[1]), toSeg(r[0], r[3]), toSeg(r[2], r[3])) - rad);
+  };
+};
+
+interface Copper { net: number; box: Rect; gap: Gap; clearance: number; pad?: BoardPad }
+
+/** Why nothing was poured, or the pour. */
+export type PourResult = { pour: Pour; note: '' } | { pour: null; note: string };
+
+export function pourOf(board: Board, routing: Routing): PourResult {
+  const rules = routing.rules;
+  const net = groundNetOf(board);
+  if (net < 0) {
+    const named = board.nets.filter((n) => GROUND_NAME.test(n.name)).length;
+    return { pour: null, note: named > 1 ? 'more than one net is named as ground: nothing was poured' : 'the board has no ground net: nothing was poured' };
+  }
+  const layer = 1;
+  const p = POUR_GRID;
+  const o = board.outline;
+  const nx = Math.floor((o.maxX - o.minX) / p + 1e-9);
+  const ny = Math.floor((o.maxY - o.minY) / p + 1e-9);
+  const cell = (i: number, j: number): Rect => [o.minX + i * p, o.minY + j * p, o.minX + (i + 1) * p, o.minY + (j + 1) * p];
+  const own = rules.nets[net].clearance;
+
+  // ── the copper already on this layer ─────────────────────────────────────────
+  const others: Copper[] = [];
+  const ground: Copper[] = [];
+  const put = (n: number, box: Rect, gap: Gap, clearance: number, pad?: BoardPad) => (n === net ? ground : others).push({ net: n, box, gap, clearance, pad });
+  for (const pad of board.pads) {
+    if (!(pad.drill > 0)) continue;
+    put(pad.net, [pad.x - pad.w / 2, pad.y - pad.h / 2, pad.x + pad.w / 2, pad.y + pad.h / 2], padGap(pad),
+      pad.net >= 0 ? rules.nets[pad.net].clearance : rules.clearance, pad);
+  }
+  for (const t of routing.tracks) {
+    if (t.layer !== layer) continue;
+    for (let k = 1; k < t.pts.length; k++) {
+      const a = t.pts[k - 1];
+      const b = t.pts[k];
+      const hw = t.width / 2;
+      put(t.net, [Math.min(a.x, b.x) - hw, Math.min(a.y, b.y) - hw, Math.max(a.x, b.x) + hw, Math.max(a.y, b.y) + hw],
+        strokeGap(a.x, a.y, b.x, b.y, hw), rules.nets[t.net].clearance);
+    }
+  }
+  for (const v of routing.vias) put(v.net, [v.x - v.d / 2, v.y - v.d / 2, v.x + v.d / 2, v.y + v.d / 2], circleGap(v.x, v.y, v.d / 2), rules.nets[v.net].clearance);
+  for (const h of board.holes) others.push({ net: -1, box: [h.x - h.d / 2, h.y - h.d / 2, h.x + h.d / 2, h.y + h.d / 2], gap: circleGap(h.x, h.y, h.d / 2), clearance: rules.hole });
+
+  // ── which cells may be copper ───────────────────────────────────────────────
+  const fill = new Uint8Array(nx * ny);
+  const edge = rules.edge + SLACK;
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      const c = cell(i, j);
+      if (c[0] - o.minX >= edge && c[1] - o.minY >= edge && o.maxX - c[2] >= edge && o.maxY - c[3] >= edge) fill[j * nx + i] = 1;
+    }
+  }
+  const eachCell = (box: Rect, reach: number, visit: (i: number, j: number, c: Rect) => void) => {
+    const i0 = Math.max(0, Math.floor((box[0] - reach - o.minX) / p));
+    const i1 = Math.min(nx - 1, Math.floor((box[2] + reach - o.minX) / p));
+    const j0 = Math.max(0, Math.floor((box[1] - reach - o.minY) / p));
+    const j1 = Math.min(ny - 1, Math.floor((box[3] + reach - o.minY) / p));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) visit(i, j, cell(i, j));
+  };
+  for (const s of others) {
+    // A mounting hole asks for its own distance; copper asks for the larger of the two nets' clearances.
+    const need = (s.net === -1 && !s.pad ? s.clearance : Math.max(own, s.clearance)) + SLACK;
+    eachCell(s.box, need, (i, j, c) => { if (fill[j * nx + i] && s.gap(c) < need) fill[j * nx + i] = 0; });
+  }
+  const minWidth = Math.max(rules.minTrace, p);
+  const k = Math.ceil(minWidth / p - 1e-9);
+  // Thermal reliefs: around a through-hole ground pad only the rows and
+  // columns of cells through its centre stay, as wide as a spoke.
+  const spokeCells = Math.max(Math.round(THERMAL_SPOKE / p), k);
+  let relieved = 0;
+  for (const s of ground) {
+    if (!s.pad) continue;
+    const ci = Math.round((s.pad.x - o.minX) / p);
+    const cj = Math.round((s.pad.y - o.minY) / p);
+    const first = Math.ceil(spokeCells / 2);
+    let cut = 0;
+    eachCell(s.box, THERMAL_GAP, (i, j, c) => {
+      const spoke = (i >= ci - first && i < ci - first + spokeCells) || (j >= cj - first && j < cj - first + spokeCells);
+      if (!spoke && fill[j * nx + i] && s.gap(c) < THERMAL_GAP) { fill[j * nx + i] = 0; cut += 1; }
+    });
+    if (cut) relieved += 1;
+  }
+
+  // ── nothing narrower than the minimum width ───────────────────────────────────
+  if (k > 1) {
+    // A cell stays when some k × k block of copper cells holds it.
+    const solid = new Uint8Array(nx * ny);
+    for (let j = 0; j + k <= ny; j++) {
+      for (let i = 0; i + k <= nx; i++) {
+        let all = true;
+        for (let b = 0; b < k && all; b++) for (let a = 0; a < k; a++) if (!fill[(j + b) * nx + i + a]) { all = false; break; }
+        if (all) for (let b = 0; b < k; b++) for (let a = 0; a < k; a++) solid[(j + b) * nx + i + a] = 1;
+      }
+    }
+    fill.set(solid);
+  }
+
+  // ── rectangles: runs along x, grown down while the next row has the same run ──
+  interface Piece { i0: number; i1: number; j0: number; j1: number }
+  const pieces: Piece[] = [];
+  let open = new Map<string, number>();        // "i0:i1" of the row above → piece
+  const rows: number[][] = [];                 // pieces present in each row
+  for (let j = 0; j < ny; j++) {
+    const next = new Map<string, number>();
+    const here: number[] = [];
+    for (let i = 0; i < nx;) {
+      if (!fill[j * nx + i]) { i += 1; continue; }
+      let e = i;
+      while (e + 1 < nx && fill[j * nx + e + 1]) e += 1;
+      const key = `${i}:${e}`;
+      const above = open.get(key);
+      if (above !== undefined) pieces[above].j1 = j;
+      else pieces.push({ i0: i, i1: e, j0: j, j1: j });
+      const id = above !== undefined ? above : pieces.length - 1;
+      next.set(key, id);
+      here.push(id);
+      i = e + 1;
+    }
+    open = next;
+    rows.push(here);
+  }
+
+  // ── which pieces are one area, and which areas hold ground copper ─────────────
+  const link = pieces.map((_, i) => i);
+  const find = (i: number): number => (link[i] === i ? i : (link[i] = find(link[i])));
+  for (let j = 1; j < ny; j++) {
+    for (const a of rows[j - 1]) {
+      for (const b of rows[j]) {
+        if (a === b) continue;
+        const shared = (Math.min(pieces[a].i1, pieces[b].i1) - Math.max(pieces[a].i0, pieces[b].i0) + 1) * p;
+        if (shared >= k * p - 1e-9) link[find(a)] = find(b);
+      }
+    }
+  }
+  const rectOf = (q: Piece): Rect => [o.minX + q.i0 * p, o.minY + q.j0 * p, o.minX + (q.i1 + 1) * p, o.minY + (q.j1 + 1) * p];
+  const tied = new Uint8Array(pieces.length);  // by area root
+  const inset = p / 2;
+  pieces.forEach((q, i) => {
+    const r = rectOf(q);
+    const core: Rect = [r[0] + inset, r[1] + inset, r[2] - inset, r[3] - inset];
+    for (const s of ground) {
+      if (s.box[0] > core[2] || s.box[2] < core[0] || s.box[1] > core[3] || s.box[3] < core[1]) continue;
+      if (s.gap(core) <= 0) { tied[find(i)] = 1; break; }
+    }
+  });
+  const rects: PourRect[] = [];
+  const islands = new Set<number>();
+  let area = 0;
+  pieces.forEach((q, i) => {
+    const root = find(i);
+    if (!tied[root]) { islands.add(root); return; }
+    const r = rectOf(q);
+    rects.push({ x0: r[0], y0: r[1], x1: r[2], y1: r[3] });
+    area += (r[2] - r[0]) * (r[3] - r[1]);
+  });
+  if (!rects.length) {
+    return { pour: null, note: `${board.nets[net].name} has no pad, via or track on the bottom layer for a pour to join: nothing was poured` };
+  }
+  return {
+    pour: { net, layer, rects, minWidth: k * p, area, islands: islands.size, relieved, thermalGap: THERMAL_GAP, spoke: spokeCells * p },
+    note: '',
+  };
+}

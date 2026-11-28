@@ -30,9 +30,10 @@
 // attempts, and no more search steps than the first pass used (with a floor
 // for small boards and a ceiling for large ones).
 //
-// Not here: length matching, copper pours, manual editing. The result is
-// derived from the design each time and is not stored. pcbcheck.ts
-// re-measures the finished copper without this grid.
+// Not here: length matching, manual editing. The ground pour is laid over the
+// finished routing by pcbpour.ts. The result is derived from the design each
+// time and is not stored. pcbcheck.ts re-measures the finished copper without
+// this grid.
 
 import type { Design } from './model';
 import type { Board, BoardPad, Pt } from './pcb.ts';
@@ -57,6 +58,22 @@ export interface Track { net: number; layer: 0 | 1; width: number; pts: Pt[] }  
 export interface Via { net: number; x: number; y: number; d: number; drill: number }
 export interface Unrouted { net: number; a: number; b: number; reason: 'blocked' | 'no-path' | 'budget' }
 
+/** One rectangle of poured copper, board coordinates (y down), mm. */
+export interface PourRect { x0: number; y0: number; x1: number; y1: number }
+
+/** A copper pour: the union of its rectangles, all on one layer and one net. */
+export interface Pour {
+  net: number;
+  layer: 0 | 1;
+  rects: PourRect[];
+  minWidth: number;         // no strip of it is narrower
+  area: number;             // mm²
+  islands: number;          // areas that reached no copper of the net and were removed
+  relieved: number;         // through-hole pads of the net joined by thermal spokes
+  thermalGap: number;
+  spoke: number;
+}
+
 export interface Routing {
   tracks: Track[];
   vias: Via[];
@@ -67,6 +84,8 @@ export interface Routing {
   expansions: number;
   rules: RouteRules;
   ripup?: { tried: number; kept: number };   // rip-up attempts made, and how many improved the board
+  pours?: Pour[];           // present when the board asks for a pour; empty when none could be made
+  pourNote?: string;        // why no pour was made
 }
 
 export const DEFAULT_TRACK = 0.25;
