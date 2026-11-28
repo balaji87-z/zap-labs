@@ -437,7 +437,7 @@ export function drawnFault(board: Board, rules: RouteRules, fixed: { tracks: Tra
     if (p.net === piece.net || !padLayers(p).some((l) => piece.layers.includes(l))) continue;
     const pad = p.shape === 'circle'
       ? { t: 'c' as const, x: p.x, y: p.y, r: p.w / 2 }
-      : { t: 'r' as const, x0: p.x - p.w / 2, y0: p.y - p.h / 2, x1: p.x + p.w / 2, y1: p.y + p.h / 2 };
+      : { t: 'r' as const, x0: p.x - p.w / 2, y0: p.y - p.h / 2, x1: p.x + p.w / 2, y1: p.y + p.h / 2, ...(p.r ? { k: p.r } : {}) };
     see(gapBetween(shape, pad), p.net >= 0 ? rules.nets[p.net].clearance : rules.clearance, `${board.parts[p.part].ref} pad ${p.num}`);
   }
   for (const t of fixed.tracks) {
