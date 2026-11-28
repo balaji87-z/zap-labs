@@ -254,6 +254,19 @@ def check_board(d, exp):
        f"silkscreen: {len(p18.lines_of(silk))} strokes covering what the model's {exp['silk']['segments']} cover (the two differ by {diff:.1e} mm\u00b2), and {len(exp['silk']['dots'])} pin-1 dots")
     (sx0, sy0), (sx1, sy1) = silk.bounding_box(MM)
     ok(sx0 >= 0 and sy0 >= 0 and sx1 <= w and sy1 <= h, 'silkscreen lies inside the outline')
+    layers = ['topCopper', 'bottomCopper', 'topMask', 'bottomMask', 'topSilk', 'outline']
+    if exp.get('silkBottom'):
+        below = GerberFile.open(path('bottomSilk'))
+        parsed['bottomSilk'] = below
+        layers.insert(5, 'bottomSilk')
+        ok(below.unit == MM and tuple(below.file_attrs.get('.FileFunction', ())) == ('Legend', 'Bot'),
+           f"gerbonara parses pcbc's {names['bottomSilk']}: millimetres, file function Legend,Bot, {len(below.objects)} objects")
+        same, length, diff = same_strokes(p18.lines_of(below), exp['silkBottom']['strokes'])
+        ok(same and len(p18.lines_of(below)) <= exp['silkBottom']['segments'] and p18.same_set(p18.flashes_of(below), exp['silkBottom']['dots']),
+           f"bottom silkscreen: {len(p18.lines_of(below))} strokes covering what the model's {exp['silkBottom']['segments']} cover (the two differ by {diff:.1e} mm\u00b2), and {len(exp['silkBottom']['dots'])} pin-1 dots")
+        (bx0, by0), (bx1, by1) = below.bounding_box(MM)
+        ok(bx0 >= 0 and by0 >= 0 and bx1 <= w and by1 <= h, 'bottom silkscreen lies inside the outline')
+        p18.lettering_check(exp, silk, below)
     outline = p18.lines_of(parsed['outline'])
     corners = sorted({(round(o.x1, 4), round(o.y1, 4)) for o in outline} | {(round(o.x2, 4), round(o.y2, 4)) for o in outline})
     ok(len(outline) == 4 and corners == sorted([(0.0, 0.0), (round(w, 4), 0.0), (0.0, round(h, 4)), (round(w, 4), round(h, 4))]),
@@ -296,17 +309,18 @@ def check_board(d, exp):
         return
     agree = True
     loose = False
-    for key in ('topCopper', 'bottomCopper', 'topMask', 'bottomMask', 'topSilk', 'outline'):
+    for key in layers:
         info = PyGerber.from_file(path(key)).parse().get_info()
         if not parsed[key].objects:
             continue
         (x0, y0), (x1, y1) = parsed[key].bounding_box(MM)
         # With pads drawn as regions pygerber's extent may run half an aperture past the copper (see the top of this file).
-        outlines = key in ('topCopper', 'topMask') and any(l[5] > 0 for l in exp['top']['lands'])
+        side = {'topCopper': 'top', 'topMask': 'top', 'bottomCopper': 'bottom', 'bottomMask': 'bottom'}.get(key)
+        outlines = side is not None and any(l[5] > 0 for l in exp[side]['lands'])
         over = max([max(f[3], f[4]) for f in p18.flashes_of(parsed[key])] + [0]) / 2 if outlines else 0
         loose = loose or over > 0
         agree = agree and all(-1e-3 < d < over + 1e-3 for d in (x0 - float(info.min_x_mm), y0 - float(info.min_y_mm), float(info.max_x_mm) - x1, float(info.max_y_mm) - y1))
-    ok(agree, 'pygerber parses all six layers and reports the same extents as gerbonara'
+    ok(agree, f"pygerber parses all {'seven' if len(layers) == 7 else 'six'} layers and reports the same extents as gerbonara"
        + (' (within half an aperture on the layers with rounded pads)' if loose else ''))
 
 

@@ -4,7 +4,8 @@
 //
 // Builds the fabrication files for the shared test boards
 // (studio/app/tests/fab-fixtures.mts; the P24 ones are boards whose parts were
-// moved after copper was drawn to them) with the Studio's own exporters, then
+// moved after copper was drawn to them, the P25 ones have parts on the bottom
+// side) with the Studio's own exporters, then
 // hands them to independent readers and compares what they see with the
 // board model:
 //   unzip -t            the zip is a zip and every entry's CRC holds
@@ -12,7 +13,11 @@
 //                       vias and holes are where the model says, in number
 //                       and position; extents and file functions match
 //   shapely             the copper rebuilt from the Gerbers alone, pour and
-//                       all: its netlist, gaps, and the pour's thermal reliefs
+//                       all: its netlist, gaps, and the pour's thermal reliefs.
+//                       On a two-sided board: each surface-mount pad on its
+//                       own side's copper and mask only, the bottom
+//                       silkscreen's lettering the mirror image of the top's,
+//                       and bottom bodies below the board in STL and STEP
 //   pygerber            a second Gerber parser accepts every layer
 //   trimesh, numpy-stl  the STL is closed, faces outward, and each solid's
 //                       volume is the analytic one
@@ -31,7 +36,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = (p) => path.join(ROOT, 'studio', 'app', p);
-const { FIXTURES, P19_FIXTURES, P20_FIXTURES, P23_FIXTURES, P24_FIXTURES } = await import(src('tests/fab-fixtures.mts'));
+const { FIXTURES, P19_FIXTURES, P20_FIXTURES, P23_FIXTURES, P24_FIXTURES, P25_FIXTURES } = await import(src('tests/fab-fixtures.mts'));
 const { listComps, refdesMap } = await import(src('src/canvas/model.ts'));
 const { fabOf } = await import(src('src/canvas/fab.ts'));
 const exporters = await import(src('src/panels/exporters.ts'));
@@ -47,13 +52,14 @@ let failed = 0;
 const ok = (cond, label) => { total += 1; if (!cond) failed += 1; console.log((cond ? '  ✓ ' : '  ✗ ') + label); return !!cond; };
 
 const boards = [];
-for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES, ...P23_FIXTURES, ...P24_FIXTURES })) {
+for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES, ...P23_FIXTURES, ...P24_FIXTURES, ...P25_FIXTURES })) {
   const design = make();
   const fab = fabOf(design, refdesMap(listComps(design)));
   const dir = path.join(out, name);
   fs.mkdirSync(dir);
   const blocked = exporters.fabBlocked(exporters.exportChecklist(design, refdesMap(listComps(design)), fab), 'gerber');
-  console.log(`\n▸ ${name}: ${fab.board.parts.length} parts, ${fab.routing.routed}/${fab.routing.connections} connections routed, check ${fab.check.ok ? 'passed' : 'FAILED'}${blocked ? ' — Gerber refused, as it should be' : ''}`);
+  const below = fab.board.parts.filter((p) => p.side === 'bottom').length;
+  console.log(`\n▸ ${name}: ${fab.board.parts.length} parts${below ? ` (${below} on the bottom)` : ''}, ${fab.routing.routed}/${fab.routing.connections} connections routed, check ${fab.check.ok ? 'passed' : 'FAILED'}${blocked ? ' — Gerber refused, as it should be' : ''}`);
   // The 3D and placement files do not depend on the copper; the Gerbers do.
   fs.writeFileSync(path.join(dir, 'board.stl'), exporters.boardStl(fab.board));
   fs.writeFileSync(path.join(dir, 'pnp.csv'), exporters.pnpCsv(fab.board));
@@ -64,7 +70,10 @@ for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20
     const t = spawnSync('unzip', ['-t', zip], { encoding: 'utf8' });
     ok(t.status === 0 && /No errors detected/.test(t.stdout), `unzip -t: ${(t.stdout.match(/No errors detected.*/) || [String(t.stderr || t.error || 'failed').trim()])[0]}`);
     const listing = spawnSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).stdout.trim().split('\n');
-    ok(listing.length === 9 && listing.includes('README.txt'), `unzip lists ${listing.length} entries: 6 Gerbers, 2 drill files and the README`);
+    // A board with a part on the bottom has a seventh Gerber, the bottom silkscreen; a board with none must not.
+    const gerbers = below ? 7 : 6;
+    ok(listing.length === gerbers + 3 && listing.includes('README.txt') && listing.some((n) => /B_Silkscreen\.gbo$/.test(n)) === below > 0,
+      `unzip lists ${listing.length} entries: ${gerbers} Gerbers, 2 drill files and the README`);
     fs.mkdirSync(path.join(dir, 'gerbers'));
     spawnSync('unzip', ['-o', '-q', zip, '-d', path.join(dir, 'gerbers')]);
   }

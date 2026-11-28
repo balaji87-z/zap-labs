@@ -12,7 +12,10 @@
 //                     the board model on layers, stackup and copper weight,
 //                     drills, every part's package, position, rotation and
 //                     side, the BOM with each part number and manufacturer,
-//                     and where each package pin lands once the part is placed
+//                     and where each package pin lands once the part is placed,
+//                     mirrored for a part on the bottom; the placement list
+//                     pcbc writes must be the Studio's own pick and place
+//                     file, row for row
 //   3 pcbc + Python   `pcbc ipc2581 gerber` turns each file back into Gerber
 //                     and drill files; scripts/studio-p22-ipc2581-verify.py
 //                     compares those with the board model the way the P18
@@ -23,7 +26,7 @@
 //                     says is printed, it fails nothing here. One control: the
 //                     board the Studio refuses for clearance is built anyway
 //                     and the check must flag its clearance
-//   5 mutations       the file is broken on purpose in ten ways and each
+//   5 mutations       the file is broken on purpose in twelve ways and each
 //                     must be noticed by one of the checks above
 //
 // Nothing it needs is stored in this repository. The schema and the pcbc
@@ -46,10 +49,10 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = (p) => path.join(ROOT, 'studio', 'app', p);
-const { FIXTURES, P19_FIXTURES, P20_FIXTURES, P22_FIXTURES, P23_FIXTURES } = await import(src('tests/fab-fixtures.mts'));
+const { FIXTURES, P19_FIXTURES, P20_FIXTURES, P22_FIXTURES, P23_FIXTURES, P25_FIXTURES } = await import(src('tests/fab-fixtures.mts'));
 const { listComps, refdesMap } = await import(src('src/canvas/model.ts'));
 const { fabOf } = await import(src('src/canvas/fab.ts'));
-const { boardSize, COPPER_THICKNESS, COPPER_WEIGHT_OZ, exportX, exportY } = await import(src('src/canvas/pcb.ts'));
+const { boardSize, COPPER_THICKNESS, COPPER_WEIGHT_OZ, exportX, exportY, padLayers } = await import(src('src/canvas/pcb.ts'));
 const { IPC2581_LAYERS } = await import(src('src/canvas/ipc2581.ts'));
 const exporters = await import(src('src/panels/exporters.ts'));
 const { expectations } = await import('./studio-fab-expected.mjs');
@@ -146,7 +149,7 @@ function netFacts(fab) {
       tracks[name(t.net)] = (tracks[name(t.net)] || 0) + t.pts.slice(1).reduce((s, p, i) => s + Math.hypot(p.x - t.pts[i].x, p.y - t.pts[i].y), 0);
     }
     return {
-      pads: board.pads.filter((p) => l === 0 || p.drill > 0).map((p) => [exportX(board, p.x), exportY(board, p.y), board.parts[p.part].ref, p.num, name(p.net)]),
+      pads: board.pads.filter((p) => padLayers(p).includes(l)).map((p) => [exportX(board, p.x), exportY(board, p.y), board.parts[p.part].ref, p.num, name(p.net)]),
       vias: routing.vias.map((v) => [exportX(board, v.x), exportY(board, v.y), name(v.net)]),
       tracks,
     };
@@ -177,15 +180,19 @@ function readByPcbc(file, fab, say) {
   const size = boardSize(board);
   const byRef = new Map(board.parts.map((p) => [p.ref, p]));
   const L = IPC2581_LAYERS;
+  const below = board.parts.filter((p) => p.side === 'bottom');
+  const sideOf = (p) => (p.side === 'bottom' ? 'bottom' : 'top');
+  // A board with a part on the bottom has an eighth layer, the bottom silkscreen.
+  const layers = below.length ? 8 : 7;
 
   const info = json(pcbc('info', '-f', 'json', file));
   if (!say(!!info, 'pcbc ipc2581 info reads the file')) return;
   say(info.revision === 'C' && info.mode === 'ASSEMBLY' && info.source_units === 'MILLIMETER', `info: IPC-2581 revision ${info.revision}, ${info.mode}, ${info.source_units}`);
   const stack = (info.stackup_details?.layers || []).map((l) => `${l.name}:${l.kind}:${l.thickness_mm}`).join(' ');
   const core = Math.round((board.thickness - 2 * COPPER_THICKNESS) * 1e6) / 1e6;
-  say(info.layers?.copper === 2 && info.layers?.total === 7 && stack === `${L.topCopper}:copper:${COPPER_THICKNESS} ${L.core}:core:${core} ${L.bottomCopper}:copper:${COPPER_THICKNESS}`
+  say(info.layers?.copper === 2 && info.layers?.total === layers && stack === `${L.topCopper}:copper:${COPPER_THICKNESS} ${L.core}:core:${core} ${L.bottomCopper}:copper:${COPPER_THICKNESS}`
     && near(info.stackup?.overall_thickness_mm, board.thickness) && info.stackup_details?.outer_copper_nominal_oz === COPPER_WEIGHT_OZ,
-  `info: 7 layers, 2 of them copper; stackup ${stack}; ${info.stackup?.overall_thickness_mm} mm overall; pcbc names the outer copper ${info.stackup_details?.outer_copper_nominal_oz} oz`);
+  `info: ${layers} layers, 2 of them copper; stackup ${stack}; ${info.stackup?.overall_thickness_mm} mm overall; pcbc names the outer copper ${info.stackup_details?.outer_copper_nominal_oz} oz`);
   say(near(info.board_dimensions?.width_mm, size.w) && near(info.board_dimensions?.height_mm, size.h), `info: board ${info.board_dimensions?.width_mm} x ${info.board_dimensions?.height_mm} mm, the model's outline`);
   const smt = board.parts.filter((p) => p.fp.mount === 'smd').length;
   say(info.components?.total === board.parts.length && info.components?.smt === smt && info.components?.tht === board.parts.length - smt && info.nets?.count === board.nets.filter((n) => n.pads.length).length,
@@ -199,8 +206,9 @@ function readByPcbc(file, fab, say) {
   const placed = info.component_placements || [];
   say(placed.length === board.parts.length && placed.every((c) => {
     const p = byRef.get(c.designator);
-    return p && c.package === p.fp.id && c.pin_count === p.pads.length && c.side === 'TOP' && c.layer_ref === L.topCopper && c.mount_type === (p.fp.mount === 'smd' ? 'SMT' : 'THT') && c.dnp === false;
-  }), `info: every designator with its package, pin count and mount type, on the top side (${placed.length})`);
+    return p && c.package === p.fp.id && c.pin_count === p.pads.length && c.side === sideOf(p).toUpperCase() && c.layer_ref === (p.side === 'bottom' ? L.bottomCopper : L.topCopper)
+      && c.mount_type === (p.fp.mount === 'smd' ? 'SMT' : 'THT') && c.dnp === false;
+  }), `info: every designator with its package, pin count and mount type, ${below.length ? `${below.length} on the bottom side and ${placed.length - below.length} on the top` : `on the top side (${placed.length})`}`);
   // Parts are one BOM item exactly when the Studio groups them: same type, name, value, package, part number and manufacturer.
   const group = (p) => JSON.stringify([p.type, p.name, p.value, p.fp.id, p.fp.generic, p.partNumber, p.manufacturer]);
   const itemOf = new Map(placed.map((c) => [c.designator, c.mpn]));
@@ -219,12 +227,22 @@ function readByPcbc(file, fab, say) {
     return p && (row.mpn || '') === p.partNumber && (row.manufacturer || '') === (p.partNumber ? p.manufacturer : '');
   }), `pcbc ipc2581 bom: ${numbered.length} of ${board.parts.length} parts have a part number and pcbc reads each one back, ${numbered.filter((p) => p.manufacturer).length} with the manufacturer the design names; the other ${board.parts.length - numbered.length} come back with neither`);
 
+  // pcbc writes rotations the way a KiCad position file does. For a top part that is the board's own rotation; for a
+  // bottom part it is the footprint flipped top to bottom and then turned, half a turn from the board's (pnpRotation).
+  const turn = (v) => ((Number(v) % 360) + 360) % 360;
   const cpl = csvRows(pcbc('cpl', file).stdout || '');
   say(cpl.length === board.parts.length && cpl.every((row) => {
     const p = byRef.get(row.Designator);
     return p && near(Number(row['Mid X']), exportX(board, p.x)) && near(Number(row['Mid Y']), exportY(board, p.y))
-      && near(((Number(row.Rotation) % 360) + 360) % 360, p.rot) && row.Layer === 'top' && row.Val === p.value && row.Package === p.fp.id;
-  }), `pcbc ipc2581 cpl: ${cpl.length} placements, each at the model's centre and rotation, on top (${board.parts.filter((p) => p.rot).length} turned)`);
+      && near(turn(row.Rotation), p.side === 'bottom' ? (p.rot + 180) % 360 : p.rot) && row.Layer === sideOf(p) && row.Val === p.value && row.Package === p.fp.id;
+  }), `pcbc ipc2581 cpl: ${cpl.length} placements, each at the model's centre and rotation, ${below.length ? `${below.length} on the bottom` : 'on top'} (${board.parts.filter((p) => p.rot).length} turned)`);
+  // The Studio's own pick and place file against the one pcbc wrote from the IPC-2581 file: two files, two routes, one placement.
+  const pnp = new Map(csvRows(exporters.pnpCsv(board)).map((row) => [row.Ref, row]));
+  say(pnp.size === cpl.length && cpl.every((row) => {
+    const own = pnp.get(row.Designator);
+    return own && near(Number(own['X(mm)']), Number(row['Mid X']), 5.1e-4) && near(Number(own['Y(mm)']), Number(row['Mid Y']), 5.1e-4)
+      && near(turn(own['Rotation(deg)']), turn(row.Rotation)) && own.Side === row.Layer;
+  }), `the Studio's pick and place file and pcbc's placement list agree row for row: position, rotation and side of ${cpl.length} parts${below.length ? `, ${below.length} of them on the bottom` : ''}`);
 
   const asm = json(pcbc('assembly', file));
   if (!say(!!asm && asm.readiness === 'ready' && asm.diagnostics.length === 0, `pcbc ipc2581 assembly: readiness ${asm?.readiness}, ${asm?.diagnostics?.length} diagnostics`)) return;
@@ -238,8 +256,11 @@ function readByPcbc(file, fab, say) {
   let worst = 0;
   let pins = 0;
   let model = true;
+  let handed = true;
   for (const c of asm.components) {
     const [m11, m12, m21, m22, tx, ty] = c.transform;
+    // A top part is turned; a bottom part is turned and mirrored, which is what a negative determinant says.
+    handed = handed && near(m11 * m22 - m12 * m21, byRef.get(c.reference_designator)?.side === 'bottom' ? -1 : 1);
     const local = new Map((packages.get(c.package_id)?.pins || []).map((p) => [p.number, p.location_mm]));
     const part = byRef.get(c.reference_designator);
     for (const id of c.termination_ids) {
@@ -254,12 +275,17 @@ function readByPcbc(file, fab, say) {
   }
   say(pins === board.pads.length && worst < 1e-6 && model,
     `assembly: each of the ${pins} package pins, moved by its part's position and rotation as pcbc reads them, lands on that pin's pad, where the model has it (worst ${worst.toExponential(1)} mm)`);
+  if (below.length) {
+    say(handed, `assembly: pcbc places the ${below.length} bottom parts mirrored (a reflection) and the ${board.parts.length - below.length} top parts not (a rotation)`);
+  }
 }
 
 const FILE_FUNCTIONS = {
   topCopper: 'Copper,L1,Top', bottomCopper: 'Copper,L2,Bot', topMask: 'Soldermask,Top', bottomMask: 'Soldermask,Bot',
   topSilk: 'Legend,Top', outline: 'Profile,NP', plated: 'Plated,1,2,PTH', nonPlated: 'NonPlated,1,2,NPTH',
 };
+// Only a board with a part on the bottom has this one.
+const BOTTOM_SILK = { bottomSilk: 'Legend,Bot' };
 
 /** pcbc turns the file into Gerber and drill files; returns where each layer went, for the Python readers. */
 function gerbersByPcbc(file, fab, dir, say) {
@@ -269,8 +295,9 @@ function gerbersByPcbc(file, fab, dir, say) {
   let job = null;
   try { job = JSON.parse(fs.readFileSync(path.join(gerbers, 'job.gbrjob'), 'utf8')); } catch { /* reported below */ }
   const files = new Map((job?.FilesAttributes || []).map((f) => [f.FileFunction, f.Path]));
-  const names = Object.fromEntries(Object.entries(FILE_FUNCTIONS).map(([key, fn]) => [key, files.get(fn)]));
-  const complete = files.size === 8 && Object.values(names).every((n) => n && fs.existsSync(path.join(gerbers, n)));
+  const wanted = fab.board.parts.some((p) => p.side === 'bottom') ? { ...FILE_FUNCTIONS, ...BOTTOM_SILK } : FILE_FUNCTIONS;
+  const names = Object.fromEntries(Object.entries(wanted).map(([key, fn]) => [key, files.get(fn)]));
+  const complete = files.size === Object.keys(wanted).length && Object.values(names).every((n) => n && fs.existsSync(path.join(gerbers, n)));
   say(complete, `it writes the layers the model has and no others: ${[...files.keys()].join('; ')}`);
   if (!complete) return false;
   fs.writeFileSync(path.join(dir, 'expected.json'), JSON.stringify({ ...expectations(fab), names, ipc: netFacts(fab) }));
@@ -359,6 +386,14 @@ const MUTATIONS = [
     },
   },
   {
+    key: 'mirror-lost', what: 'a bottom part is no longer mirrored', schema: true,
+    apply: (x) => { const m = /(<Component [^>]*>\n *<Xform[^>]*?) mirror="true"/.exec(x); return m && x.replace(m[0], m[1]); },
+  },
+  {
+    key: 'side-swapped', what: 'a bottom part is put on the top layer', schema: true,
+    apply: (x) => { const m = /(<Component [^>]*layerRef=")B_Cu(")/.exec(x); return m && x.replace(m[0], `${m[1]}F_Cu${m[2]}`); },
+  },
+  {
     key: 'hole-unplated', what: 'a plated hole is marked non-plated', schema: true,
     apply: (x) => { const m = /(<Hole name="[^"]*" diameter="[^"]*" platingStatus=")PLATED"/.exec(x); return m && x.replace(m[0], `${m[1]}NONPLATED"`); },
   },
@@ -385,13 +420,14 @@ const MUTATIONS = [
 
 const exported = [];     // { name, fab, xml, dir, file }
 let refused = 0;
-for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES, ...P22_FIXTURES, ...P23_FIXTURES })) {
+for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES, ...P22_FIXTURES, ...P23_FIXTURES, ...P25_FIXTURES })) {
   const design = make();
   const refs = refdesMap(listComps(design));
   const fab = fabOf(design, refs);
   const checklist = exporters.exportChecklist(design, refs, fab);
   const blocked = exporters.fabBlocked(checklist, 'ipc2581');
-  console.log(`\n\u25b8 ${name}: ${fab.board.parts.length} parts, ${fab.routing.routed}/${fab.routing.connections} connections routed, check ${fab.check.ok ? 'passed' : 'FAILED'}`);
+  const under = fab.board.parts.filter((p) => p.side === 'bottom').length;
+  console.log(`\n\u25b8 ${name}: ${fab.board.parts.length} parts${under ? ` (${under} on the bottom)` : ''}, ${fab.routing.routed}/${fab.routing.connections} connections routed, check ${fab.check.ok ? 'passed' : 'FAILED'}`);
   if (blocked) {
     refused += 1;
     ok(blocked === exporters.fabBlocked(checklist, 'gerber') && (fab.routing.unrouted.length > 0 || !fab.check.ok), `IPC-2581 is refused, with the reason the Gerbers are refused for: ${blocked.slice(0, 90)}${blocked.length > 90 ? '…' : ''}`);
@@ -429,13 +465,13 @@ if (can.gerbers) {
   if (py.crashed) ok(false, 'the Python readers ran to the end');
 }
 
-// Mutations: on the board with a pour and vias, the one with turned parts and the one with part numbers.
+// Mutations: on the board with a pour and vias, the one with turned parts, the one with part numbers and one with parts on the bottom.
 let caught = 0;
 let tried = 0;
 if (can.xsd && can.gerbers) {
   console.log('\n\u25b8 the file broken on purpose: each fault must be noticed');
   const mutants = [];
-  for (const base of exported.filter((b) => ['mixedPour', 'turned', 'sourced'].includes(b.name))) {
+  for (const base of exported.filter((b) => ['mixedPour', 'turned', 'sourced', 'smdBelow'].includes(b.name))) {
     for (const mutation of MUTATIONS) {
       const xml = mutation.apply(base.xml);
       if (!xml || xml === base.xml) continue;

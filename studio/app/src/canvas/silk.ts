@@ -16,7 +16,7 @@ import { partAreas } from './pcb.ts';
 export const SILK_WIDTH = 0.15;      // pen width, mm
 export const TEXT_HEIGHT = 1.0;
 export const PIN1_DOT = 0.5;
-const TEXT_GAP = 0.45;               // courtyard to the text's baseline
+export const TEXT_GAP = 0.45;        // courtyard to the text's baseline
 const DOT_GAP = 0.5;                 // courtyard to the dot's centre
 
 // Glyphs on a 4 × 6 grid, baseline at y = 0, y up. Each string is one

@@ -9,9 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = (p) => path.join(ROOT, 'studio', 'app', p);
-const { boardSize, exportX, exportY } = await import(src('src/canvas/pcb.ts'));
+const { boardSize, exportX, exportY, padLayers } = await import(src('src/canvas/pcb.ts'));
 const { GERBER_NAMES, MASK_EXPANSION, holesOf } = await import(src('src/canvas/gerber.ts'));
-const { silkOf } = await import(src('src/canvas/silk.ts'));
+const { silkOf, TEXT_GAP, TEXT_HEIGHT } = await import(src('src/canvas/silk.ts'));
 const { FACETS, meshOf, solidsOf, volumeOf } = await import(src('src/canvas/solid.ts'));
 const exporters = await import(src('src/panels/exporters.ts'));
 
@@ -32,7 +32,7 @@ export function expectations(fab) {
     ];
   };
   const layer = (l) => {
-    const pads = board.pads.filter((p) => l === 0 || p.drill > 0);
+    const pads = board.pads.filter((p) => padLayers(p).includes(l));
     const tracks = routing.tracks.filter((t) => t.layer === l);
     return {
       flashes: [
@@ -50,33 +50,44 @@ export function expectations(fab) {
       vias: routing.vias.map((v) => [...at(v.x, v.y), 'C', v.d, v.d]),
     };
   };
-  const silk = silkOf(board);
+  const silkSide = (side) => {
+    const silk = silkOf(board, side);
+    return {
+      segments: silk.lines.length,
+      strokes: silk.lines.map(([x1, y1, x2, y2]) => [...at(x1, y1), ...at(x2, y2), silk.width]),
+      dots: silk.dots.map((d) => [...at(d.x, d.y), 'C', d.d, d.d]),
+      // Where each designator is lettered: the middle of the text and its baseline. The glyphs
+      // themselves are not given: the readers compare the two sides' lettering with each other.
+      text: board.parts.filter((p) => (p.side === 'bottom') === (side === 'bottom')).map((p) => ({ ref: p.ref.toUpperCase(), at: at(p.x, p.box.minY - TEXT_GAP), height: TEXT_HEIGHT })),
+    };
+  };
+  const below = board.parts.filter((p) => p.side === 'bottom');
   const solids = solidsOf(board);
   // A pad's net by name; a pad on no net is its own net.
   const netKey = (p) => (p.net >= 0 ? `net:${p.net}:${board.nets[p.net].name}` : `pad:${p.index}`);
   return {
     size: boardSize(board),
-    pads: board.pads.map((p) => [...at(p.x, p.y), netKey(p), p.drill > 0]),
+    // Each pad: where, its net, whether it is drilled, and the copper layers it is on (0 = top).
+    pads: board.pads.map((p) => [...at(p.x, p.y), netKey(p), p.drill > 0, [...padLayers(p)]]),
     clearance: Object.fromEntries(board.pads.map((p) => [netKey(p), p.net >= 0 ? routing.rules.nets[p.net].clearance : routing.rules.clearance])),
     defaultClearance: routing.rules.clearance,
     minTrace: routing.rules.minTrace,
     pour: Object.fromEntries((routing.pours || []).map((p) => [p.layer === 0 ? 'top' : 'bottom', {
-      net: netKey({ net: p.net }), name: board.nets[p.net].name, rects: p.rects.length, area: p.area, thermalGap: p.thermalGap, relieved: p.relieved,
+      net: netKey({ net: p.net }), name: board.nets[p.net].name, rects: p.rects.length, area: p.area, thermalGap: p.thermalGap, relieved: p.relieved, relievedSmd: p.relievedSmd,
     }])),
     edge: routing.rules.edge,
     overlaps: board.overlaps.length,
     names: GERBER_NAMES,
     top: layer(0),
     bottom: layer(1),
-    silk: {
-      segments: silk.lines.length,
-      strokes: silk.lines.map(([x1, y1, x2, y2]) => [...at(x1, y1), ...at(x2, y2), silk.width]),
-      dots: silk.dots.map((d) => [...at(d.x, d.y), 'C', d.d, d.d]),
-    },
+    silk: silkSide('top'),
+    // Present only when a part is on the bottom: such a board has a bottom silkscreen file.
+    ...(below.length ? { silkBottom: silkSide('bottom') } : {}),
+    thickness: board.thickness,
     plated: holesOf(board, routing, true).map((h) => [...at(h.x, h.y), 'C', h.d, h.d]),
     nonPlated: holesOf(board, routing, false).map((h) => [...at(h.x, h.y), 'C', h.d, h.d]),
-    parts: board.parts.map((p) => ({ ref: p.ref, x: exportX(board, p.x), y: exportY(board, p.y), rot: p.rot, mount: p.fp.mount === 'smd' ? 'SMD' : 'THT', pkg: p.fp.id })),
-    solids: solids.map((s) => ({ name: s.name, kind: s.kind, exact: volumeOf(s), faceted: volumeOf(s, FACETS), triangles: meshOf(s).length, holes: s.kind === 'plate' ? s.holes.length : 0 })),
+    parts: board.parts.map((p) => ({ ref: p.ref, x: exportX(board, p.x), y: exportY(board, p.y), rot: p.rot, side: p.side, pnpRot: exporters.pnpRotation(p), mount: p.fp.mount === 'smd' ? 'SMD' : 'THT', pkg: p.fp.id })),
+    solids: solids.map((s) => ({ name: s.name, kind: s.kind, exact: volumeOf(s), faceted: volumeOf(s, FACETS), triangles: meshOf(s).length, holes: s.kind === 'plate' ? s.holes.length : 0, z0: s.z0, z1: s.z1 })),
     step: typeof exporters.boardStep === 'function',
   };
 }
