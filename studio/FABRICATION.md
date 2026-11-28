@@ -434,8 +434,9 @@ or fit a socket and jumper leads. The checklist, the README in the zip and the
 ## The autorouter
 
 Copper is routed automatically each time the design changes
-(`studio/app/src/canvas/pcbroute.ts`). It is not stored and it cannot be edited
-by hand.
+(`studio/app/src/canvas/pcbroute.ts`). What it routes is not stored. Tracks
+drawn or locked by hand are stored, and it routes the rest around them; see
+[Routing by hand](#routing-by-hand).
 
 - Two layers, a 0.25 mm grid, tracks in eight directions, vias 0.8 mm pad /
   0.4 mm hole (larger if the fab's minimum drill is larger).
@@ -481,6 +482,51 @@ Limits to know:
   unrouted.
 - The stackup presets for 4 and 6 layers are not used: routing is always on
   top and bottom.
+
+### Routing by hand
+
+"Route by hand" on the PCB tab's toolbar is a mode: its button shows pressed, a
+banner says what the next click does, and the pointer is a crosshair. Parts do
+not move in it; dragging still pans.
+
+- **Draw a connection:** pick a pad, add points on the board (they sit on a
+  0.25 mm grid), pick another pad of the same net. Changing layer on the way
+  (the Layer button, or V) drops a via where the track stands. A track starts
+  and ends on pads only; a pad of another net is refused with the reason.
+- **Lock a net:** pick one of its routed tracks and press Lock (or L). The
+  copper the autorouter gave the net is stored as it stands and stays put from
+  then on. Unlock deletes everything stored for the net.
+- **Delete:** pick a hand-drawn or locked track and press Delete track (or
+  Delete). A hand-drawn connection goes as a whole, with its vias; a locked
+  track goes alone.
+- **By keyboard:** the board takes focus. Arrow keys move a cursor (Shift for
+  2.5 mm), N goes to the next pad, Enter does what a click would do there, V
+  changes layer, Backspace takes the last point back, T picks the next track,
+  Delete removes it, L locks its net, Escape cancels the track, then the mode.
+  The banner carries the same list, and each step is announced.
+
+Hand-drawn and locked copper is stored in the design as `design.fab.tracks`
+and `design.fab.vias` (board millimetres; the net by its id), so undo, redo,
+version history and reload treat it like a moved part. It is **fixed**: the
+autorouter routes the remaining connections around it, does not route again
+what it already joins, and rip-up never takes it up. It goes through the same
+copper check as everything else. A drawn track that is too close to other
+copper, off the board, too thin, or that reaches no pad of its net is listed on
+the PCB tab with the place ringed, fails the "Clearance check" row and blocks
+the Gerbers with that reason, exactly as a fault in routed copper would.
+
+Limits to know:
+
+- Nothing is checked while a track is being drawn; the check runs when it is
+  finished. Undo takes a bad track back.
+- Stored copper does not follow a part that is moved afterwards. The track
+  stays where it was drawn and the check reports what is now wrong with it.
+- A track cannot be dragged or re-shaped: delete it and draw it again. It
+  cannot end on another track or a via, only on a pad.
+- Its width is the net's width rule at the moment it is drawn, and a via is
+  the router's size. Neither can be chosen per track.
+- If the net a track was drawn on is deleted, the track is kept, drawn dashed,
+  reported as a fault, and removed with the "Delete stray tracks" button.
 
 ### The ground pour
 
@@ -534,6 +580,11 @@ router's grid. It reports, by pad name and distance:
   it by half that width, so a hairline neck or a corner touching a pad is
   reported as floating copper.
 
+- copper stored in the design (hand-drawn or locked): measured like the
+  router's and named as hand-drawn where it is at fault; also a stored track
+  or via that reaches no pad of its net, and stored copper whose net the board
+  no longer has.
+
 The check does not know how the pour was made: it is handed rectangles. It
 does not measure the width of a strip of pour; the generator keeps that, and
 the independent readers below measure it on the Gerbers of the test boards.
@@ -555,7 +606,7 @@ npm test                                         # unit tests, no Python needed
 The first script needs Python packages (its header says how to install them)
 and says so and stops after the zip check when they are missing.
 
-It builds the files for sixteen test boards
+It builds the files for seventeen test boards
 (`studio/app/tests/fab-fixtures.mts`): `blink` (3 parts), `mixed` (14 parts,
 one of every footprint family, 25 connections), `crossed` (two 12-pin headers
 wired in reverse), `caged` (a resistor fenced in by header pins; 2 connections
@@ -563,15 +614,16 @@ cannot be routed), `overlapped` (pads 0.1 mm apart), the four IC and dev-board
 boards (`soicTimer`, `dipTimer`, `unoShield`, `carrier`), `boxed` (four
 parts packed 0.5 mm apart, which routes fully only with rip-up), and six of
 those again with the ground pour on (`blink`, `mixed` and the four IC and
-dev-board boards). The Gerbers of `caged` and `overlapped` are refused, as they
-should be. Result on 27 November 2026: 28 of 28 zip checks and 538 of 538
-reader checks passed.
+dev-board boards), and `byHand` (`blink` with one net drawn by hand through a
+via). The Gerbers of `caged` and `overlapped` are refused, as they should be.
+Result on 27 November 2026: 30 of 30 zip checks and 573 of 573 reader checks
+passed.
 
 | Tool | What it checked | Result |
 | --- | --- | --- |
-| `unzip -t`, `unzip -Z1` | The zip opens, every CRC holds, nine entries | 14 packages, no errors |
-| gerbonara 1.6.3 | All 84 Gerber and 28 Excellon files parse; units and X2 file function of each; every flash has the model's shape, size and position; stroke counts and total track length; mask openings; silkscreen inside the outline; outline is the closed rectangle; holes at the model's positions and sizes, plated or not | `mixed`: 47 top and 37 bottom flashes, 96 and 43 strokes, 290.911 and 239.641 mm of track, 37 plated and 4 non-plated holes, all as the model. With the pour on, the bottom layer also holds the model's regions and nothing else: 426 for `mixed` |
-| shapely 2.2.0 on gerbonara's parse | Rebuilt the copper with no knowledge of nets, joined layers at the plated holes, and extracted the netlist: no piece of copper carries two nets, none floats, every net is one piece. Then measured the smallest gap between nets and the distance to the edge | `blink` 4 nets, gap 0.295 mm; `mixed` 13 nets, gap 0.255 mm; `crossed` 12 nets, gap 0.241 mm; `soicTimer` 0.244 mm; `dipTimer` 0.227 mm; `unoShield` 0.312 mm; `carrier` 0.265 mm (rule 0.2 mm); `boxed` 0.434 mm between the pair that must keep 0.4 mm. Smallest annular ring 0.2 mm. Copper at least 5.6 mm inside the edge |
+| `unzip -t`, `unzip -Z1` | The zip opens, every CRC holds, nine entries | 15 packages, no errors |
+| gerbonara 1.6.3 | All 90 Gerber and 30 Excellon files parse; units and X2 file function of each; every flash has the model's shape, size and position; stroke counts and total track length; mask openings; silkscreen inside the outline; outline is the closed rectangle; holes at the model's positions and sizes, plated or not | `mixed`: 47 top and 37 bottom flashes, 96 and 43 strokes, 290.911 and 239.641 mm of track, 37 plated and 4 non-plated holes, all as the model. With the pour on, the bottom layer also holds the model's regions and nothing else: 426 for `mixed` |
+| shapely 2.2.0 on gerbonara's parse | Rebuilt the copper with no knowledge of nets, joined layers at the plated holes, and extracted the netlist: no piece of copper carries two nets, none floats, every net is one piece. Then measured the smallest gap between nets and the distance to the edge | `blink` 4 nets, gap 0.295 mm; `mixed` 13 nets, gap 0.255 mm; `crossed` 12 nets, gap 0.241 mm; `soicTimer` 0.244 mm; `dipTimer` 0.227 mm; `unoShield` 0.312 mm; `carrier` 0.265 mm (rule 0.2 mm); `boxed` 0.434 mm between the pair that must keep 0.4 mm; `byHand` 4 nets, the hand-drawn one a single piece through its via, gap 0.295 mm. Smallest annular ring 0.2 mm. Copper at least 4.6 mm inside the edge on the boards without a pour |
 | shapely, on the poured boards | The pour's regions are closed rectangles that do not overlap and have the model's area. Joined into areas, the pour is counted as connected to other copper only where it laps it by half the minimum track width, and the netlist is extracted again: no short, no open, no floating area. Opening the pour by a square just under the minimum track width removes nothing, so it has no thinner strip. In the ring 0.25 mm outside each through-hole ground pad the pour is only spokes | `blink` 80 regions, 495.06 mm², gap to other nets 0.209 mm; `mixed` 426, 2,876.88 mm², 0.206 mm; `soicTimer` 151, 0.229 mm; `dipTimer` 332, 0.206 mm; `unoShield` 471, 0.205 mm; `carrier` 637, 0.206 mm (rule 0.2 mm). 19 ground pads, 2 to 4 spokes each, the pour filling at most 33 % of the ring. Pour at least 0.54 mm inside the edge |
 | pygerber 2.4.3 | A second Gerber parser accepts all six layers of each package and reports the same extents. Its tokenizer reads the pour's regions: `.AperFunction` Conductor and `.N` with the net's name are set before the first region and deleted after the last, before any track or pad | agreed; attributes as stated on all six poured boards |
 | Python `csv` | The pick & place file parses; each part at the model's centre, inside the board | 3 to 14 parts a board |
@@ -592,7 +644,11 @@ copper must be exactly what one pass gave), and its bounds; the pour's
 clearances, thermal reliefs and removed islands measured shape by shape, and
 the check against hand-made pour copper that is too close, off the board, on a
 mounting hole, floating, or joined only by a neck or a corner; 20 random
-boards with a ground net and the pour on; every builder's bytes.
+boards with a ground net and the pour on; hand-drawn copper kept by the router
+and routed around, a drawn track that breaks a rule reported by name and
+refusing the Gerbers, drawn copper that reaches no pad or whose net is gone,
+every net of four boards locked and found to be the same board, rip-up leaving
+locked copper alone; every builder's bytes.
 
 The independent readers were also turned on bad files once by hand, to see
 that they notice: a pour region laid across another net's pad (reported as a
@@ -600,13 +656,18 @@ short), one 0.1 mm from it (reported as a 0.1 mm gap against the 0.2 mm rule)
 and a lone region (reported as floating copper). That run is not part of the
 script.
 
-The browser harness (78 checks) confirms that the PCB tab draws the model's
+The browser harness (114 checks) confirms that the PCB tab draws the model's
 copper, that panning and zooming do not route again, that the downloads are the
 exporters' bytes, that an unrouted or failing board is refused with the reason,
 that a board that needs rip-up is routed the same way in the worker, and that
 the ground pour switch works by mouse and keyboard, is saved in the design,
 can be undone, and puts on screen and in the downloaded Gerber the rectangles
-the model poured.
+the model poured. For routing by hand it draws a connection with the mouse
+(pad, point, layer change with its via, pad), finds it in the saved design,
+in the re-routed board, after a reload and in the downloaded Gerber; then,
+with the keyboard alone, picks and deletes a track, undoes and redoes that,
+locks a net, and draws a track across another net's pad, which the PCB tab
+lists and rings and the Export dialog refuses until it is deleted.
 
 ### What rip-up and exact clearances changed
 
@@ -647,9 +708,13 @@ rip-up costs about 30 % more time than one pass.
   CAM shows a pour made of several hundred abutting rectangles was not looked
   at: they are valid regions and two readers join them into solid areas, but a
   viewer may draw hairlines between them.
-- That the server keeps `design.fab` on save was read in its code (a design is
-  stored whole; only its being an object is checked), not tried against a
-  running server.
+- That the server keeps `design.fab` (the pour switch and the hand-drawn
+  copper) on save was read in its code (a design is stored whole; only its
+  being an object is checked), not tried against a running server. The browser
+  harness saves to a stand-in that keeps the design whole in the same way.
+- Routing by hand was driven by a script in Chromium, with mouse and keyboard.
+  No person drew a board with it, no screen reader was run on it, and no touch
+  screen was tried.
 - The footprints were copied from published patterns and compared by number in
   the tests; no real part has been soldered to one.
 - STEP was read by OpenCASCADE only. No other CAD kernel was tried.
@@ -666,8 +731,9 @@ rip-up costs about 30 % more time than one pass.
 - Solder paste layers, bottom silkscreen, a fabrication drawing, a drill map.
 - Parts on the bottom side.
 - Board shapes other than the rectangle, cut-outs, slots, panels.
-- Manual track editing, pours other than ground on the bottom layer, 4- and
-  6-layer routing.
+- Dragging or re-shaping a track, tracks that end on another track, a
+  clearance check while drawing, pours other than ground on the bottom layer,
+  4- and 6-layer routing.
 - Footprints beyond the table: SOIC, QFN, SOT-23, connectors, module outlines.
 - Text on the silkscreen other than designators; designators print capitals,
   digits and `- + _` only.
