@@ -1,0 +1,232 @@
+// The copper check (P18): measures a routed board from its shapes alone and
+// says whether it is fit to fabricate. It shares nothing with the router but
+// the result types: no grid, no cost fields. Pads are circles and rectangles,
+// tracks are stadiums (a segment with a round pen), vias are circles; every
+// distance below is exact for those shapes.
+//
+// It proves, or names the first places where it is not true, that
+//   - copper of different nets is at least the clearance apart on each layer,
+//   - copper stays the edge distance inside the outline and off the mounting
+//     holes, and drilled holes do not run into each other,
+//   - every connection the router says it made is made: the pads are joined
+//     through copper that actually touches,
+//   - no track is narrower and no via hole smaller than the fab minimum.
+
+import type { Board } from './pcb.ts';
+import type { Routing } from './pcbroute.ts';
+
+export interface Violation {
+  kind: 'clearance' | 'edge' | 'hole' | 'drill' | 'open' | 'width';
+  text: string;
+}
+
+export interface CheckReport {
+  ok: boolean;
+  violations: Violation[];   // at most MAX_LISTED, in a fixed order
+  count: number;             // all violations found
+  features: number;          // copper shapes measured
+  pairs: number;             // different-net pairs close enough to need measuring
+  minGap: number | null;     // smallest different-net gap among them, mm
+  minGapRule: number;        // the clearance that pair had to keep
+  window: number;            // pairs further apart than this were not measured: they pass
+}
+
+const MAX_LISTED = 12;
+const EPS = 1e-6;
+const DRILL_GAP = 0.25;      // wall to wall between two drilled holes
+
+type Shape =
+  | { t: 'c'; x: number; y: number; r: number }
+  | { t: 'r'; x0: number; y0: number; x1: number; y1: number }
+  | { t: 's'; ax: number; ay: number; bx: number; by: number; r: number };
+
+interface Feature {
+  shape: Shape;
+  owner: number;             // net index, or a unique negative id for copper on no net
+  top: boolean;
+  bottom: boolean;
+  clearance: number;
+  label: string;
+  pad: number;               // pad index, -1 for tracks and vias
+  box: [number, number, number, number];
+}
+
+const pointSeg = (px: number, py: number, ax: number, ay: number, bx: number, by: number): number => {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+};
+
+const cross = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number =>
+  (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+
+/** Distance between two segments: 0 when they cross, else the nearest end to the other segment. */
+function segSeg(a: [number, number, number, number], b: [number, number, number, number]): number {
+  const d1 = cross(a[0], a[1], a[2], a[3], b[0], b[1]);
+  const d2 = cross(a[0], a[1], a[2], a[3], b[2], b[3]);
+  const d3 = cross(b[0], b[1], b[2], b[3], a[0], a[1]);
+  const d4 = cross(b[0], b[1], b[2], b[3], a[2], a[3]);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return 0;
+  return Math.min(
+    pointSeg(a[0], a[1], b[0], b[1], b[2], b[3]), pointSeg(a[2], a[3], b[0], b[1], b[2], b[3]),
+    pointSeg(b[0], b[1], a[0], a[1], a[2], a[3]), pointSeg(b[2], b[3], a[0], a[1], a[2], a[3]),
+  );
+}
+
+const pointRect = (px: number, py: number, r: { x0: number; y0: number; x1: number; y1: number }): number =>
+  Math.hypot(Math.max(r.x0 - px, 0, px - r.x1), Math.max(r.y0 - py, 0, py - r.y1));
+
+function segRect(s: [number, number, number, number], r: { x0: number; y0: number; x1: number; y1: number }): number {
+  if (pointRect(s[0], s[1], r) === 0 || pointRect(s[2], s[3], r) === 0) return 0;
+  return Math.min(
+    segSeg(s, [r.x0, r.y0, r.x1, r.y0]), segSeg(s, [r.x1, r.y0, r.x1, r.y1]),
+    segSeg(s, [r.x1, r.y1, r.x0, r.y1]), segSeg(s, [r.x0, r.y1, r.x0, r.y0]),
+  );
+}
+
+/** Copper-to-copper gap between two shapes; zero or less means they touch or overlap. */
+export function gapBetween(a: Shape, b: Shape): number {
+  if (a.t === 'c' && b.t === 'c') return Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r;
+  if (a.t === 'c' && b.t === 'r') return pointRect(a.x, a.y, b) - a.r;
+  if (a.t === 'c' && b.t === 's') return pointSeg(a.x, a.y, b.ax, b.ay, b.bx, b.by) - a.r - b.r;
+  if (a.t === 'r' && b.t === 'r') return Math.hypot(Math.max(a.x0 - b.x1, 0, b.x0 - a.x1), Math.max(a.y0 - b.y1, 0, b.y0 - a.y1));
+  if (a.t === 'r' && b.t === 's') return segRect([b.ax, b.ay, b.bx, b.by], a) - b.r;
+  if (a.t === 's' && b.t === 's') return segSeg([a.ax, a.ay, a.bx, a.by], [b.ax, b.ay, b.bx, b.by]) - a.r - b.r;
+  return gapBetween(b, a);
+}
+
+const boxOf = (s: Shape): [number, number, number, number] => {
+  if (s.t === 'c') return [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r];
+  if (s.t === 'r') return [s.x0, s.y0, s.x1, s.y1];
+  return [Math.min(s.ax, s.bx) - s.r, Math.min(s.ay, s.by) - s.r, Math.max(s.ax, s.bx) + s.r, Math.max(s.ay, s.by) + s.r];
+};
+
+const mm = (v: number): string => String(Math.round(v * 1000) / 1000);
+const LAYER = ['top', 'bottom'];
+
+export function checkBoard(board: Board, routing: Routing): CheckReport {
+  const rules = routing.rules;
+  const feats: Feature[] = [];
+  const add = (shape: Shape, owner: number, top: boolean, bottom: boolean, clearance: number, label: string, pad: number) => {
+    feats.push({ shape, owner, top, bottom, clearance, label, pad, box: boxOf(shape) });
+  };
+
+  for (const p of board.pads) {
+    const part = board.parts[p.part];
+    const shape: Shape = p.shape === 'circle'
+      ? { t: 'c', x: p.x, y: p.y, r: p.w / 2 }
+      : { t: 'r', x0: p.x - p.w / 2, y0: p.y - p.h / 2, x1: p.x + p.w / 2, y1: p.y + p.h / 2 };
+    add(shape, p.net >= 0 ? p.net : -1 - p.index, true, p.drill > 0,
+      p.net >= 0 ? rules.nets[p.net].clearance : rules.clearance, `${part.ref} pad ${p.num}`, p.index);
+  }
+  for (const t of routing.tracks) {
+    for (let k = 1; k < t.pts.length; k++) {
+      const a = t.pts[k - 1];
+      const b = t.pts[k];
+      add({ t: 's', ax: a.x, ay: a.y, bx: b.x, by: b.y, r: t.width / 2 }, t.net, t.layer === 0, t.layer === 1,
+        rules.nets[t.net].clearance, `${board.nets[t.net].name} track`, -1);
+    }
+  }
+  for (const v of routing.vias) {
+    add({ t: 'c', x: v.x, y: v.y, r: v.d / 2 }, v.net, true, true, rules.nets[v.net].clearance, `${board.nets[v.net].name} via`, -1);
+  }
+
+  const violations: Violation[] = [];
+  let count = 0;
+  const report = (kind: Violation['kind'], text: string) => {
+    count += 1;
+    if (violations.length < MAX_LISTED) violations.push({ kind, text });
+  };
+  const where = (f: Feature) => {
+    const cx = (f.box[0] + f.box[2]) / 2 - board.outline.minX;
+    const cy = board.outline.maxY - (f.box[1] + f.box[3]) / 2;
+    return `near x ${mm(cx)}, y ${mm(cy)} mm`;
+  };
+
+  // ── clearance between nets, and which copper touches ─────────────────────────
+  let clrMax = rules.clearance;
+  for (const f of feats) clrMax = Math.max(clrMax, f.clearance);
+  const window = clrMax + 1;
+  const order = feats.map((_, i) => i).sort((i, j) => feats[i].box[0] - feats[j].box[0] || i - j);
+  const link = feats.map((_, i) => i);
+  const find = (i: number): number => (link[i] === i ? i : (link[i] = find(link[i])));
+  let pairs = 0;
+  let minGap: number | null = null;
+  let minGapRule = rules.clearance;
+  for (let oi = 0; oi < order.length; oi++) {
+    const a = feats[order[oi]];
+    for (let oj = oi + 1; oj < order.length; oj++) {
+      const b = feats[order[oj]];
+      if (b.box[0] > a.box[2] + window) break;
+      if (!((a.top && b.top) || (a.bottom && b.bottom))) continue;
+      if (b.box[1] > a.box[3] + window || a.box[1] > b.box[3] + window) continue;
+      const gap = gapBetween(a.shape, b.shape);
+      if (a.owner === b.owner) {
+        if (gap <= EPS) link[find(order[oi])] = find(order[oj]);
+        continue;
+      }
+      if (gap > window) continue;
+      pairs += 1;
+      const need = Math.max(a.clearance, b.clearance);
+      if (minGap === null || gap < minGap) { minGap = gap; minGapRule = need; }
+      if (gap < need - EPS) {
+        const layer = a.top && b.top ? LAYER[0] : LAYER[1];
+        report('clearance', gap <= EPS
+          ? `${a.label} touches ${b.label} on the ${layer} layer (${where(a)})`
+          : `${a.label} is ${mm(gap)} mm from ${b.label} on the ${layer} layer; the rule is ${mm(need)} mm (${where(a)})`);
+      }
+    }
+  }
+
+  // ── outline, mounting holes, drilled holes ───────────────────────────────────
+  const o = board.outline;
+  for (const f of feats) {
+    const inset = Math.min(f.box[0] - o.minX, f.box[1] - o.minY, o.maxX - f.box[2], o.maxY - f.box[3]);
+    if (inset < rules.edge - EPS) report('edge', `${f.label} is ${mm(inset)} mm from the board edge; copper must stay ${mm(rules.edge)} mm inside (${where(f)})`);
+    for (const h of board.holes) {
+      const gap = gapBetween(f.shape, { t: 'c', x: h.x, y: h.y, r: h.d / 2 });
+      if (gap < rules.hole - EPS) report('hole', `${f.label} is ${mm(gap)} mm from a mounting hole; copper must stay ${mm(rules.hole)} mm clear (${where(f)})`);
+    }
+  }
+  const drills: Array<{ x: number; y: number; r: number; label: string }> = [];
+  for (const p of board.pads) if (p.drill > 0) drills.push({ x: p.x, y: p.y, r: p.drill / 2, label: `${board.parts[p.part].ref} pad ${p.num}` });
+  for (const v of routing.vias) drills.push({ x: v.x, y: v.y, r: v.drill / 2, label: `${board.nets[v.net].name} via` });
+  for (const h of board.holes) drills.push({ x: h.x, y: h.y, r: h.d / 2, label: 'a mounting hole' });
+  drills.sort((a, b) => a.x - b.x);
+  for (let i = 0; i < drills.length; i++) {
+    for (let j = i + 1; j < drills.length && drills[j].x - drills[i].x < drills[i].r + drills[j].r + DRILL_GAP; j++) {
+      const gap = Math.hypot(drills[i].x - drills[j].x, drills[i].y - drills[j].y) - drills[i].r - drills[j].r;
+      if (gap < DRILL_GAP - EPS) report('drill', `the holes of ${drills[i].label} and ${drills[j].label} are ${mm(Math.max(0, gap))} mm apart; drilled holes need ${mm(DRILL_GAP)} mm between them`);
+    }
+  }
+
+  // ── connections: a net's pads fall into exactly as many pieces as the
+  //    router left it in ─────────────────────────────────────────────────────────
+  const left = new Map<number, number>();
+  for (const u of routing.unrouted) left.set(u.net, (left.get(u.net) || 0) + 1);
+  const padFeature = new Map<number, number>();
+  feats.forEach((f, i) => { if (f.pad >= 0) padFeature.set(f.pad, i); });
+  board.nets.forEach((net, ni) => {
+    if (net.pads.length < 2) return;
+    const pieces = new Set(net.pads.map((p) => find(padFeature.get(p)!)));
+    const expected = 1 + (left.get(ni) || 0);
+    if (pieces.size > expected) {
+      report('open', `${net.name} is in ${pieces.size} separate pieces of copper where ${expected === 1 ? 'one piece is' : `${expected} pieces are`} expected: a routed connection does not actually join its pads`);
+    }
+  });
+
+  // ── fab minimums ───────────────────────────────────────────────────────────
+  for (const t of routing.tracks) {
+    if (t.width < rules.minTrace - EPS) { report('width', `a ${board.nets[t.net].name} track is ${mm(t.width)} mm wide; the minimum is ${mm(rules.minTrace)} mm`); break; }
+  }
+  for (const v of routing.vias) {
+    if (v.drill < rules.minDrill - EPS) { report('width', `a via hole is ${mm(v.drill)} mm; the minimum drill is ${mm(rules.minDrill)} mm`); break; }
+  }
+  for (const p of board.pads) {
+    if (p.drill > 0 && p.drill < rules.minDrill - EPS) { report('width', `${board.parts[p.part].ref} pad ${p.num} has a ${mm(p.drill)} mm hole; the minimum drill is ${mm(rules.minDrill)} mm`); break; }
+  }
+
+  return { ok: count === 0, violations, count, features: feats.length, pairs, minGap, minGapRule, window };
+}
