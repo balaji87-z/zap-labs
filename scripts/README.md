@@ -73,7 +73,7 @@ node scripts/studio-p5a-verify.js
 
 `studio-p18-fab-verify.mjs` reads the fabrication files back with independent Python tools. It needs a Python venv (see the file's header) and stays out of the one command.
 
-`studio-p22-ipc2581-verify.mjs` does the same for the IPC-2581 file: xmllint against the revision C schema, Diode's `pcbc` reading the file, and the P18 Python readers on the Gerbers `pcbc` makes from it. It fetches the schema and `pcbc` at run time (pinned by SHA-256, kept in `/tmp/ipc2581`), says what it could not check when a tool is missing, and stays out of the one command too. `studio-fab-expected.mjs` is what both verifiers expect of a Gerber, from the board model.
+`studio-p22-ipc2581-verify.mjs` does the same for the IPC-2581 file: xmllint against the revision C schema, Diode's `pcbc` reading the file (part numbers and manufacturers included), `pcbc`'s design-rule check on each file as exported, and the P18 Python readers on the Gerbers `pcbc` makes from it. It fetches the schema and `pcbc` at run time (pinned by SHA-256, kept in `/tmp/ipc2581`), says what it could not check when a tool is missing, and stays out of the one command too. `studio-fab-expected.mjs` is what both verifiers expect of a Gerber, from the board model.
 
 ## Other scripts
 
