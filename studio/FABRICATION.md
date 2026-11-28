@@ -606,24 +606,24 @@ npm test                                         # unit tests, no Python needed
 The first script needs Python packages (its header says how to install them)
 and says so and stops after the zip check when they are missing.
 
-It builds the files for seventeen test boards
+It builds the files for eighteen test boards
 (`studio/app/tests/fab-fixtures.mts`): `blink` (3 parts), `mixed` (14 parts,
 one of every footprint family, 25 connections), `crossed` (two 12-pin headers
 wired in reverse), `caged` (a resistor fenced in by header pins; 2 connections
-cannot be routed), `overlapped` (pads 0.1 mm apart), the four IC and dev-board
-boards (`soicTimer`, `dipTimer`, `unoShield`, `carrier`), `boxed` (four
+cannot be routed), `overlapped` (pads 0.1 mm apart), the five IC, dev-board and
+catalog boards (`soicTimer`, `dipTimer`, `unoShield`, `carrier`, `catalogKit`), `boxed` (four
 parts packed 0.5 mm apart, which routes fully only with rip-up), and six of
 those again with the ground pour on (`blink`, `mixed` and the four IC and
 dev-board boards), and `byHand` (`blink` with one net drawn by hand through a
 via). The Gerbers of `caged` and `overlapped` are refused, as they should be.
-Result on 27 November 2026: 30 of 30 zip checks and 573 of 573 reader checks
+Result on 27 November 2026: 32 of 32 zip checks and 608 of 608 reader checks
 passed.
 
 | Tool | What it checked | Result |
 | --- | --- | --- |
-| `unzip -t`, `unzip -Z1` | The zip opens, every CRC holds, nine entries | 15 packages, no errors |
-| gerbonara 1.6.3 | All 90 Gerber and 30 Excellon files parse; units and X2 file function of each; every flash has the model's shape, size and position; stroke counts and total track length; mask openings; silkscreen inside the outline; outline is the closed rectangle; holes at the model's positions and sizes, plated or not | `mixed`: 47 top and 37 bottom flashes, 96 and 43 strokes, 290.911 and 239.641 mm of track, 37 plated and 4 non-plated holes, all as the model. With the pour on, the bottom layer also holds the model's regions and nothing else: 426 for `mixed` |
-| shapely 2.2.0 on gerbonara's parse | Rebuilt the copper with no knowledge of nets, joined layers at the plated holes, and extracted the netlist: no piece of copper carries two nets, none floats, every net is one piece. Then measured the smallest gap between nets and the distance to the edge | `blink` 4 nets, gap 0.295 mm; `mixed` 13 nets, gap 0.255 mm; `crossed` 12 nets, gap 0.241 mm; `soicTimer` 0.244 mm; `dipTimer` 0.227 mm; `unoShield` 0.312 mm; `carrier` 0.265 mm (rule 0.2 mm); `boxed` 0.434 mm between the pair that must keep 0.4 mm; `byHand` 4 nets, the hand-drawn one a single piece through its via, gap 0.295 mm. Smallest annular ring 0.2 mm. Copper at least 4.6 mm inside the edge on the boards without a pour |
+| `unzip -t`, `unzip -Z1` | The zip opens, every CRC holds, nine entries | 16 packages, no errors |
+| gerbonara 1.6.3 | All 96 Gerber and 32 Excellon files parse; units and X2 file function of each; every flash has the model's shape, size and position; stroke counts and total track length; mask openings; silkscreen inside the outline; outline is the closed rectangle; holes at the model's positions and sizes, plated or not | `mixed`: 47 top and 37 bottom flashes, 96 and 43 strokes, 290.911 and 239.641 mm of track, 37 plated and 4 non-plated holes, all as the model. With the pour on, the bottom layer also holds the model's regions and nothing else: 426 for `mixed` |
+| shapely 2.2.0 on gerbonara's parse | Rebuilt the copper with no knowledge of nets, joined layers at the plated holes, and extracted the netlist: no piece of copper carries two nets, none floats, every net is one piece. Then measured the smallest gap between nets and the distance to the edge | `blink` 4 nets, gap 0.295 mm; `mixed` 13 nets, gap 0.255 mm; `crossed` 12 nets, gap 0.241 mm; `soicTimer` 0.244 mm; `dipTimer` 0.227 mm; `unoShield` 0.312 mm; `carrier` 0.265 mm; `catalogKit` 37 nets and unused pads, 0.250 mm (rule 0.2 mm); `boxed` 0.434 mm between the pair that must keep 0.4 mm; `byHand` 4 nets, the hand-drawn one a single piece through its via, gap 0.295 mm. Smallest annular ring 0.2 mm. Copper at least 4.6 mm inside the edge on the boards without a pour |
 | shapely, on the poured boards | The pour's regions are closed rectangles that do not overlap and have the model's area. Joined into areas, the pour is counted as connected to other copper only where it laps it by half the minimum track width, and the netlist is extracted again: no short, no open, no floating area. Opening the pour by a square just under the minimum track width removes nothing, so it has no thinner strip. In the ring 0.25 mm outside each through-hole ground pad the pour is only spokes | `blink` 80 regions, 495.06 mm², gap to other nets 0.209 mm; `mixed` 426, 2,876.88 mm², 0.206 mm; `soicTimer` 151, 0.229 mm; `dipTimer` 332, 0.206 mm; `unoShield` 471, 0.205 mm; `carrier` 637, 0.206 mm (rule 0.2 mm). 19 ground pads, 2 to 4 spokes each, the pour filling at most 33 % of the ring. Pour at least 0.54 mm inside the edge |
 | pygerber 2.4.3 | A second Gerber parser accepts all six layers of each package and reports the same extents. Its tokenizer reads the pour's regions: `.AperFunction` Conductor and `.N` with the net's name are set before the first region and deleted after the last, before any track or pad | agreed; attributes as stated on all six poured boards |
 | Python `csv` | The pick & place file parses; each part at the model's centre, inside the board | 3 to 14 parts a board |
