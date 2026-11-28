@@ -128,16 +128,17 @@ type. Pad 1 is square on through-hole parts.
 | | `1206` | chip | 1.25 × 1.75 at ±1.40 | – |
 | Resistor, inductor | `THT` or empty | axial, 10.16 mm pitch | 1.6 | 0.8 |
 | Diode | `THT` or empty | axial DO-41, 10.16 mm pitch | 2.2 | 1.1 |
-| LED | `THT` or empty | 5 mm, 2.54 mm pitch | 1.8 | 0.9 |
-| | contains `3mm` | 3 mm, 2.54 mm pitch | 1.8 | 0.9 |
+| LED | `THT`, `LED-5MM` or empty | 5 mm, 2.54 mm pitch | 1.8 | 0.9 |
+| | `LED-3MM`, or contains `3mm` | 3 mm, 2.54 mm pitch | 1.8 | 0.9 |
 | Capacitor | `THT` or empty | radial, 2.54 mm pitch | 1.6 | 0.8 |
-| | contains `5mm` or `P5` | radial electrolytic, 5.0 mm pitch | 2.0 | 1.0 |
-| Button, switch | `THT` or empty | 6 × 6 mm tactile, pins on 6.5 × 4.5 mm | 2.0 | 1.1 |
+| | contains `5mm` or `P5` (`RADIAL-5MM`) | radial electrolytic, 5.0 mm pitch | 2.0 | 1.0 |
+| Button, switch | `THT`, `BTN-6MM`, `SW_PUSH_6mm` or empty | 6 × 6 mm tactile, pins on 6.5 × 4.5 mm | 2.0 | 1.1 |
 | Potentiometer | `THT` or empty | trimmer, 3 pins at 2.54 mm | 1.44 | 0.8 |
 | | `Panel` | 16 mm pot, 3 pins at 5.0 mm | 3.0 | 1.2 |
 | Supply | any | 1×2 pin header, 2.54 mm | 1.7 | 1.0 |
 | An IC | a package name, see [IC packages](#ic-packages) | DIP, SOIC, SOT-23, TO-220, TO-92 | | |
 | A dev board | a board name, see [Dev boards](#dev-boards) | Arduino Uno R3, Arduino Nano, ESP32-DevKitC V4 | 1.6 or 1.7 | 1.0 |
+| DHT11, DHT22, buzzer | a part name, see [Sensors and the buzzer](#sensors-and-the-buzzer) | 4 pins in a row at 2.54 mm; 2 pins 7.6 mm apart | 1.5; 2.0 | 0.8; 1.0 |
 | Anything else | any | **generic** 1×N pin header, 2.54 mm | 1.7 | 1.0 |
 
 All dimensions are millimetres. The chip patterns are the IPC-7351 nominal
@@ -246,6 +247,55 @@ not drilled.
   Nano or DevKitC sits: check the height of anything placed under one.
 - On the PCB tab, drag a board pattern by one of its pads.
 
+### Sensors and the buzzer
+
+| Footprint field | Matches | Library file | Pads | Drill |
+| --- | --- | --- | --- | --- |
+| `DHT11` (also `Aosong_DHT11_5.5x12.0_P2.54mm`), or Part number `DHT11` | Aosong DHT11, **the bare four-pin sensor** | `Sensor:Aosong_DHT11_5.5x12.0_P2.54mm`: 4 pins in a row at 2.54 mm under a 12 × 5.5 mm body | 1.5 round, pad 1 square | 0.8 |
+| `DHT22` or `AM2302` (also `ASAIR_AM2302_P2.54mm_Vertical`), or Part number `DHT22`, `AM2302`, `DHT22/AM2302` | Aosong DHT22 (AM2302), the bare four-pin sensor, standing up | `Sensor:ASAIR_AM2302_P2.54mm_Vertical`: the same four pins; the 15.4 × 7.8 mm body reaches 2.5 mm to one side of the row and 5.3 mm to the other | 1.5 round, pad 1 square | 0.8 |
+| `Buzzer_12x9.5RM7.6` | A 12 mm buzzer 9.5 mm tall **with its pins 7.6 mm apart** | `Buzzer_Beeper:Buzzer_12x9.5RM7.6` | 2.0 round, pad 1 square | 1.0 |
+
+- DHT pins by name: `VCC` or `VDD` is pad 1, `DATA` (or `SDA`) pad 2, `NC` pad
+  3, `GND` pad 4; `1` to `4` and `Pin1` to `Pin4` also work. That is the order
+  of Aosong's data sheets. Pad 3 is drilled and carries no net unless the
+  design wires `NC`. Any other pin name keeps the part on the generic header.
+- A DHT11 or DHT22 **on a three-pin carrier board** is a different part with a
+  different pin order. Do not give it these patterns.
+- A part only *named* DHT11 or DHT22, with no Footprint and no part number,
+  keeps the generic header, as a dev board does.
+- Buzzer pins: `Positive` or `+` is pad 1, the square one; `Negative` or `-`
+  is pad 2. KiCad's pattern prints "+" beside pad 1. Pins with other names
+  keep the generic header: a polarised part is never placed by wiring order.
+- For the DHT22 the part's centre is the centre of its body, 1.4 mm from the
+  row of pins.
+
+### The part catalog
+
+What each part of the Studio's own catalog gets when it is dropped from the
+Library. A dropped part keeps the catalog's Footprint text and part number.
+
+| Catalog part | Footprint, part number | On the PCB |
+| --- | --- | --- |
+| Arduino Uno | `DIP-28`, `A000066` | Uno R3 shield headers, by the part number. Its pins must be the board's names (`D13`, `A0`, `5V`); wiring the symbol's `VCC` pin puts it back on the generic header |
+| DHT11, DHT22 | `TO-92`, `DHT11`, `DHT22/AM2302` | the sensor's own pattern, by the part number |
+| LED | `LED-5MM` | 5 mm LED |
+| Resistor | `AXIAL-0.4` | axial, 10.16 mm (0.4 in) pitch |
+| Capacitor | `RADIAL-5MM` | radial electrolytic with the leads **5.0 mm apart** (a 10 mm can). The catalog's text could also mean a 5 mm can, whose leads are closer: check the part |
+| Push Button | `BTN-6MM` | 6 × 6 mm tactile switch |
+| 5V Supply, 3.3V Supply | `RAIL` | 1×2 pin header for the supply |
+| GND | `RAIL` | no part: a net label |
+| ESP32 Dev Board | `DIP-38`, `ESP32-DEVKIT-V1` | **generic** 1×N header. The ESP32-DEVKIT-V1 is not in KiCad's or Espressif's footprint library, and the row itself gives 38 pins, which is the DevKitC's count, not that board's. See [Dev boards](#dev-boards) |
+| BMP280 | `LGA-8`, `BMP280` | **generic** 1×N header. The chip is a 2.0 × 2.5 mm LGA; the catalog's six pins are a breakout board's, and breakouts differ by maker (Adafruit's has seven pins) |
+| 0.96" I2C OLED | `OLED-28`, `SSD1306` | **generic** 1×4 header. These modules are sold with GND first and with VCC first |
+| Buzzer | `BZ-12MM` | **generic** 1×2 header. 12 mm buzzers are made with pins 7.6 mm and 5.0 mm apart; measure the part and set Footprint to `Buzzer_12x9.5RM7.6` if it is the first |
+| Potentiometer | `POT-6MM` | **generic** 1×3 header. The text names neither of the Studio's two patterns; clear the Footprint field for the 3296W trimmer or set it to `Panel` |
+
+**On the BMP280 and OLED headers the pin order is the Studio's, not the
+module's.** The header has the pins in the order of the Studio's symbol (OLED:
+GND, VCC, SCL, SDA; BMP280: VCC, GND, SCL, SDA, then CSB and SDO if wired).
+Check that order against the module in hand before soldering it in: a module
+with VCC and GND the other way round will be powered backwards.
+
 ### Pad shapes
 
 Pads are rectangles and circles only; the copper check, the Gerber apertures
@@ -271,9 +321,9 @@ node scripts/studio-p19-footprints-verify.mjs      # needs the network; --verbos
 
 The script downloads the library files, reads pad number, position, size,
 shape and drill out of them with its own parser, and compares every pad of
-every IC and board pattern with the Studio's definition. Nothing it downloads
-is stored in this repository, and `npm test` does not run it. Result on
-27 November 2026: **798 of 798 checks passed.**
+every IC, board, sensor and buzzer pattern with the Studio's definition.
+Nothing it downloads is stored in this repository, and `npm test` does not run
+it. Result on 27 November 2026: **847 of 847 checks passed.**
 
 | Source | What was compared | Result |
 | --- | --- | --- |
@@ -284,19 +334,39 @@ is stored in this repository, and `npm test` does not run it. Result on
 | Espressif `ESP32-DevKitC` footprint, KiCad `PinHeader_1x19` | 38 positions to 0.005 mm (Espressif's file has two pads 0.004 mm off the grid); pad and drill against the pin-header pattern | agree |
 | Espressif's ESP32-DevKitC V4 dimension drawing (DXF) | Row spacing 25.40 mm and pitch 2.54 mm are dimensions on the drawing | agree |
 | KiCad symbols `Arduino_UNO_R3`, `Arduino_Nano_v3.x`; Espressif's `ESP32-DevKitC` symbol; the J2 and J3 tables of Espressif's V4 user guide | Every pad's name: 32, 30, 38 and 38 pads | agree |
+| KiCad `Sensor:Aosong_DHT11_5.5x12.0_P2.54mm`, `Sensor:ASAIR_AM2302_P2.54mm_Vertical` | 4 pads each, body outline, pad gap. The library draws the DHT11 as a column; the Studio's row is that file turned a quarter, not mirrored | agree; gap 1.04 mm |
+| KiCad symbols `Sensor:DHT11`, `Sensor:AM2302` | Pin names of pads 1, 2 and 4 (and 3 for the DHT11). The AM2302 symbol ties pin 3 to GND where Aosong's sheet says not connected; the Studio leaves it unconnected | agree |
+| KiCad `Buzzer_Beeper:Buzzer_12x9.5RM7.6`, symbol `Device:Buzzer` | 2 pads, body, pad gap; the "+" on the silkscreen is beside pad 1 and the symbol's pin 1 is "+" | agree |
+| KiCad `Buzzer_TDK_PS1240P02BT_D12.2mm_H6.5mm` | Its pins are 5.0 mm apart, so a 12 mm diameter alone names no pattern | as stated |
+| KiCad `LED_THT:LED_D5.0mm`, `Button_Switch_THT:SW_PUSH_6mm` | What the catalog's `LED-5MM` and `BTN-6MM` select: every pad's position, size and drill, and which switch pins share a terminal. The switch's pad 1 is square here and round in the library | agree |
+| File lists of KiCad `Module.pretty` and `Espressif.pretty` | Neither has a footprint for the ESP32-DEVKIT-V1 | none |
 
 Also done:
 
 - Arduino's pinout diagrams for the Uno Rev3 and the Nano and Espressif's
   pin-layout diagram for the DevKitC V4 were read by eye to confirm which way
   up each pattern is. Only the Uno's handedness is checked by the script.
-- The four test boards that use the new patterns (`soicTimer`, `dipTimer`,
-  `unoShield`, `carrier` in `studio/app/tests/fab-fixtures.mts`) route
-  completely and pass the clearance check, in the unit tests and in the
+- Aosong's "DHT11 User Manual" and its DHT22 data sheet are PDFs and were
+  read by eye: both give pin 1 VDD, 2 DATA, 3 not connected, 4 GND.
+- The four test boards that use the IC and board patterns (`soicTimer`,
+  `dipTimer`, `unoShield`, `carrier` in `studio/app/tests/fab-fixtures.mts`)
+  route completely and pass the clearance check, in the unit tests and in the
   browser. Their exported files were also put through the independent readers
   of `scripts/studio-p18-fab-verify.mjs` once, by hand: 140 of 140 reader
   checks and 8 of 8 zip checks passed; smallest gap between nets 0.227 mm
   (rule 0.2 mm). Those four are not in that script's standing list.
+- `catalogKit`, a board of catalog parts as the Library drops them (Uno,
+  DHT22, DHT11, LED, resistor, button, capacitor, and a buzzer with its
+  Footprint set to `Buzzer_12x9.5RM7.6`), routes all 15 connections and passes
+  the clearance check in the unit tests. Its exported files were put through
+  the same independent readers once, by hand: 35 of 35 reader checks and 2 of
+  2 zip checks passed; 52 plated holes at the model's positions; smallest gap
+  between nets 0.250 mm. It has not been run in the browser.
+- A unit test reads the catalog's seed (`server/hardware-schema.sql`) and
+  checks all 15 rows against the table in
+  [The part catalog](#the-part-catalog), and another builds every template's
+  board: the "Arduino shield skeleton" template has the Uno's shield headers
+  (32 pads), and with an LED and a button added it routes and passes the check.
 - 600 random boards mixing these patterns with chip parts (10,204
   connections): 93.5 % of connections routed, no fault in any routed track or
   via, no auto-placed board failing the check.
@@ -321,10 +391,12 @@ What the router does with them:
 Not verified:
 
 - Body heights (DIP 3.8, SOIC 1.75, SOT-23 1.1, SOT-23-5/6 1.45, TO-220 19,
-  TO-92 7 mm) are typical seated heights, not taken from any file. They only
-  shape the 3D envelopes.
-- No real IC, Uno, Nano or DevKitC has been put into a board made from these
-  patterns.
+  TO-92 7, DHT11 15.5, DHT22 25.1 mm) are typical heights, not taken from any
+  file. They only shape the 3D envelopes.
+- No real IC, Uno, Nano, DevKitC, DHT sensor or buzzer has been put into a
+  board made from these patterns.
+- Which face of a DHT22 looks which way was not checked against a part: the
+  body's offset from the pin row is the library's.
 - Uno clones and the Uno R4 are assumed to keep the R3 header positions; only
   the R3 was checked. Boards older than the R3 have no SCL, SDA, IOREF and NC
   sockets, so pins fitted in those four holes have nowhere to go.
@@ -336,12 +408,19 @@ part (the pins the symbol declares, then the others the nets use, in natural
 order), when:
 
 - its Footprint field is empty or names something not in the tables above (a
-  sensor, a display, a module such as the DHT22 or an OLED);
-- it is a dev board and the Footprint field does not name one of the three
-  boards. The part's name alone ("Arduino Uno", "ESP32 Dev Board") picks
-  nothing, because boards of one name differ by vendor;
+  display, a breakout module such as a BMP280 board or an OLED);
+- it is a dev board, a DHT sensor or a buzzer and neither the Footprint field
+  nor the part number names one of the patterns above. The part's name alone
+  ("Arduino Uno", "ESP32 Dev Board", "DHT22") picks nothing, because parts of
+  one name differ by vendor;
 - it names an IC package but has a pin with a name instead of a number;
-- it names a board but has a pin the board does not print.
+- it names a board, a DHT sensor or the buzzer but has a pin that part does
+  not have.
+
+**The order of the pins on a generic header is the Studio's, not the part's.**
+It says nothing about the order on a module's own header. Where the part is
+wired to the header with leads that does not matter; where a module is meant
+to plug in or be soldered on, check every pin first.
 
 Each such part carries the reason on the board model (`BoardPart.reason`), for
 example “pin “VCC” is not on the headers of the Arduino Uno R3: use D0 to D13,
