@@ -231,6 +231,7 @@ test('the package: nine files in a fixed order, and a README that only repeats t
   assert.ok(readme.includes(`Board: ${Math.round(size.w * 1000) / 1000} x ${Math.round(size.h * 1000) / 1000} mm, 2 copper layers, 14 parts`));
   assert.ok(readme.includes(`${f.routing.routed} of ${f.routing.connections} connections routed`));
   assert.ok(readme.includes('Clearance check passed'));
+  assert.ok(readme.includes('\nThe board is specified as 1.6 mm, 2 layers, 1 oz copper; choose the same when ordering.\nMaterial, finish and colours are chosen when ordering.\n'), readme);
   assert.match(readme, /U\d+ \(Arduino Uno\) 1×7 pin header.*pins 1=VCC, 2=GND, 3=5V, 4=A0, 5=D2, 6=D4, 7=D9/);
   assert.match(readme, /The part itself will not fit these holes/);
   assert.match(readme, /Not on the board: GND \(net label, no footprint\)/);

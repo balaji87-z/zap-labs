@@ -9,18 +9,20 @@
 //                     schema, key and keyref constraints included
 //   2 pcbc            Diode's IPC-2581 tools (an independent parser) read each
 //                     file: `info`, `bom`, `cpl` and `assembly` must agree with
-//                     the board model on layers, stackup, drills, every part's
-//                     package, position, rotation and side, the BOM, and where
-//                     each package pin lands once the part is placed
+//                     the board model on layers, stackup and copper weight,
+//                     drills, every part's package, position, rotation and
+//                     side, the BOM, and where each package pin lands once the
+//                     part is placed
 //   3 pcbc + Python   `pcbc ipc2581 gerber` turns each file back into Gerber
 //                     and drill files; scripts/studio-p22-ipc2581-verify.py
 //                     compares those with the board model the way the P18
 //                     verifier compares the Studio's own Gerbers, netlist
 //                     extracted from the copper included
-//   4 pcbc dfm check  with the `standard` and `jlc` (JLCPCB) design kits.
-//                     Advisory: what it says is printed, it fails nothing here.
-//                     One control: the board the Studio refuses for clearance
-//                     is built anyway and the check must flag its clearance
+//   4 pcbc dfm check  with the `standard` and `jlc` (JLCPCB) design kits, on
+//                     each file as the Studio exports it. Advisory: what it
+//                     says is printed, it fails nothing here. One control: the
+//                     board the Studio refuses for clearance is built anyway
+//                     and the check must flag its clearance
 //   5 mutations       the file is broken on purpose in eight ways and each
 //                     must be noticed by one of the checks above
 //
@@ -47,7 +49,7 @@ const src = (p) => path.join(ROOT, 'studio', 'app', p);
 const { FIXTURES, P19_FIXTURES, P20_FIXTURES, P22_FIXTURES } = await import(src('tests/fab-fixtures.mts'));
 const { listComps, refdesMap } = await import(src('src/canvas/model.ts'));
 const { fabOf } = await import(src('src/canvas/fab.ts'));
-const { boardSize, exportX, exportY } = await import(src('src/canvas/pcb.ts'));
+const { boardSize, COPPER_THICKNESS, COPPER_WEIGHT_OZ, exportX, exportY } = await import(src('src/canvas/pcb.ts'));
 const { IPC2581_LAYERS } = await import(src('src/canvas/ipc2581.ts'));
 const exporters = await import(src('src/panels/exporters.ts'));
 const { expectations } = await import('./studio-fab-expected.mjs');
@@ -72,10 +74,6 @@ const PCBC = {
   'linux-x64': ['pcbc-x86_64-unknown-linux-gnu', 'e35d6f3804a2188e9e160a25e42249dd0801b27b4d095c525bec62ece0fce3c4'],
 };
 const PDKS = ['standard', 'jlc'];
-// The Studio states no copper weight (the file has 0 mm copper). For a second,
-// labelled DFM run this script writes 1 oz in, to see what the design kits say
-// about the copper itself.
-const ONE_OZ_MM = 0.035;
 
 let total = 0;
 let failed = 0;
@@ -184,8 +182,10 @@ function readByPcbc(file, fab, say) {
   if (!say(!!info, 'pcbc ipc2581 info reads the file')) return;
   say(info.revision === 'C' && info.mode === 'ASSEMBLY' && info.source_units === 'MILLIMETER', `info: IPC-2581 revision ${info.revision}, ${info.mode}, ${info.source_units}`);
   const stack = (info.stackup_details?.layers || []).map((l) => `${l.name}:${l.kind}:${l.thickness_mm}`).join(' ');
-  say(info.layers?.copper === 2 && info.layers?.total === 7 && stack === `${L.topCopper}:copper:0 ${L.core}:core:${board.thickness} ${L.bottomCopper}:copper:0` && near(info.stackup?.overall_thickness_mm, board.thickness),
-    `info: 7 layers, 2 of them copper; stackup ${stack}; ${info.stackup?.overall_thickness_mm} mm overall`);
+  const core = Math.round((board.thickness - 2 * COPPER_THICKNESS) * 1e6) / 1e6;
+  say(info.layers?.copper === 2 && info.layers?.total === 7 && stack === `${L.topCopper}:copper:${COPPER_THICKNESS} ${L.core}:core:${core} ${L.bottomCopper}:copper:${COPPER_THICKNESS}`
+    && near(info.stackup?.overall_thickness_mm, board.thickness) && info.stackup_details?.outer_copper_nominal_oz === COPPER_WEIGHT_OZ,
+  `info: 7 layers, 2 of them copper; stackup ${stack}; ${info.stackup?.overall_thickness_mm} mm overall; pcbc names the outer copper ${info.stackup_details?.outer_copper_nominal_oz} oz`);
   say(near(info.board_dimensions?.width_mm, size.w) && near(info.board_dimensions?.height_mm, size.h), `info: board ${info.board_dimensions?.width_mm} x ${info.board_dimensions?.height_mm} mm, the model's outline`);
   const smt = board.parts.filter((p) => p.fp.mount === 'smd').length;
   say(info.components?.total === board.parts.length && info.components?.smt === smt && info.components?.tht === board.parts.length - smt && info.nets?.count === board.nets.filter((n) => n.pads.length).length,
@@ -289,26 +289,20 @@ function readGerbers(names, print) {
 }
 
 const DFM = [];
+/** The design-kit checks on the file as the Studio exported it. */
 function dfm(name, file) {
-  const oneOz = path.join(path.dirname(file), 'one-oz.xml');
-  const text = fs.readFileSync(file, 'utf8');
-  const copper = (layer) => `layerOrGroupRef="${layer}" thickness="0"`;
-  fs.writeFileSync(oneOz, text.replace(copper(IPC2581_LAYERS.topCopper), copper(IPC2581_LAYERS.topCopper).replace('"0"', `"${ONE_OZ_MM}"`))
-    .replace(copper(IPC2581_LAYERS.bottomCopper), copper(IPC2581_LAYERS.bottomCopper).replace('"0"', `"${ONE_OZ_MM}"`)));
   let ran = true;
   for (const pdk of PDKS) {
-    for (const [label, input] of [['as exported', file], ['with 1 oz copper written in by this script', oneOz]]) {
-      const report = json(pcbc('dfm', 'check', '--pdk', pdk, input));
-      const s = report?.summary;
-      if (!s) { ran = false; note(`dfm ${pdk}, ${label}: no report`); continue; }
-      const open = report.rules.filter((r) => r.status !== 'pass' && r.status !== 'not_applicable');
-      note(`dfm ${pdk} (profile ${report.pdk.profile}), ${label}: verdict ${report.verdict}; ${s.rules_configured} rules: ${s.rules_passed} passed, ${s.rules_warned} warned, ${s.rules_failed} failed, `
-        + `${s.rules_not_applicable} not applicable, ${s.rules_incomplete} not evaluated; ${s.findings} findings (${s.errors} errors, ${s.warnings} warnings)`);
-      for (const r of open) note(`    ${r.status}: ${r.id}, "${r.finding_title}", ${r.finding_count} finding${r.finding_count === 1 ? '' : 's'}, limit ${r.limit?.pdk_value}${r.skip_reason ? ` (${r.skip_reason})` : ''}`);
-      DFM.push({ name, pdk, label, verdict: report.verdict, ...s, open: open.map((r) => `${r.status} ${r.id} x${r.finding_count}`) });
-    }
+    const report = json(pcbc('dfm', 'check', '--pdk', pdk, file));
+    const s = report?.summary;
+    if (!s) { ran = false; note(`dfm ${pdk}: no report`); continue; }
+    const open = report.rules.filter((r) => r.status !== 'pass' && r.status !== 'not_applicable');
+    note(`dfm ${pdk} (profile ${report.pdk.profile}): verdict ${report.verdict}; ${s.rules_configured} rules: ${s.rules_passed} passed, ${s.rules_warned} warned, ${s.rules_failed} failed, `
+      + `${s.rules_not_applicable} not applicable, ${s.rules_incomplete} not evaluated; ${s.findings} findings (${s.errors} errors, ${s.warnings} warnings)`);
+    for (const r of open) note(`    ${r.status}: ${r.id}, "${r.finding_title}", ${r.finding_count} finding${r.finding_count === 1 ? '' : 's'}, limit ${r.limit?.pdk_value}${r.skip_reason ? ` (${r.skip_reason})` : ''}`);
+    DFM.push({ name, pdk, verdict: report.verdict, ...s, open: open.map((r) => `${r.status} ${r.id} x${r.finding_count}`) });
   }
-  ok(ran, `pcbc ipc2581 dfm check ran with the ${PDKS.join(' and ')} design kits (advisory: printed above, nothing it finds fails this script)`);
+  ok(ran, `pcbc ipc2581 dfm check ran on the exported file with the ${PDKS.join(' and ')} design kits (advisory: printed above, nothing it finds fails this script)`);
 }
 
 // ── the file, broken on purpose ────────────────────────────────────────────────────
@@ -387,11 +381,11 @@ for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20
       const dir = path.join(out, name);
       fs.mkdirSync(dir);
       const file = path.join(dir, 'refused.xml');
-      fs.writeFileSync(file, exporters.boardIpc2581(fab, name, REVISION, STAMP).replace(/(layerOrGroupRef="(?:F_Cu|B_Cu)" thickness=")0"/g, `$1${ONE_OZ_MM}"`));
+      fs.writeFileSync(file, exporters.boardIpc2581(fab, name, REVISION, STAMP));
       const report = json(pcbc('dfm', 'check', '--pdk', 'standard', file));
       const hits = (report?.rules || []).filter((r) => r.status === 'fail');
       ok(report?.verdict === 'fail' && hits.some((r) => /clearance/.test(r.id)),
-        `built anyway with 1 oz copper, pcbc dfm (standard) flags it too: ${hits.map((r) => `${r.id}, ${r.finding_count} finding${r.finding_count === 1 ? '' : 's'}, limit ${r.limit?.pdk_value}`).join('; ') || 'nothing'}`);
+        `built anyway, pcbc dfm (standard) flags it too: ${hits.map((r) => `${r.id}, ${r.finding_count} finding${r.finding_count === 1 ? '' : 's'}, limit ${r.limit?.pdk_value}`).join('; ') || 'nothing'}`);
     }
     continue;
   }
@@ -458,16 +452,14 @@ if (can.xsd && can.gerbers) {
 // ── summary ─────────────────────────────────────────────────────────────────────
 
 if (DFM.length) {
-  console.log('\npcbc dfm check, all boards (advisory)');
+  console.log('\npcbc dfm check on the files as exported, all boards (advisory)');
   for (const pdk of PDKS) {
-    for (const label of [...new Set(DFM.map((d) => d.label))]) {
-      const rows = DFM.filter((d) => d.pdk === pdk && d.label === label);
-      const kinds = new Map();
-      for (const r of rows) for (const o of r.open) kinds.set(o, (kinds.get(o) || 0) + 1);
-      console.log(`  ${pdk}, ${label}: ${rows.filter((r) => r.verdict === 'pass').length} of ${rows.length} boards pass; ${rows.reduce((n, r) => n + r.errors, 0)} errors, ${rows.reduce((n, r) => n + r.warnings, 0)} warnings, `
-        + `${rows.reduce((n, r) => n + r.rules_incomplete, 0)} rules not evaluated`);
-      for (const [kind, n] of kinds) console.log(`      on ${n} board${n === 1 ? '' : 's'}: ${kind}`);
-    }
+    const rows = DFM.filter((d) => d.pdk === pdk);
+    const kinds = new Map();
+    for (const r of rows) for (const o of r.open) kinds.set(o, (kinds.get(o) || 0) + 1);
+    console.log(`  ${pdk}: ${rows.filter((r) => r.verdict === 'pass').length} of ${rows.length} boards pass; ${rows.reduce((n, r) => n + r.errors, 0)} errors, ${rows.reduce((n, r) => n + r.warnings, 0)} warnings, `
+      + `${rows.reduce((n, r) => n + r.rules_incomplete, 0)} rules not evaluated`);
+    for (const [kind, n] of kinds) console.log(`      on ${n} board${n === 1 ? '' : 's'}: ${kind}`);
   }
 }
 

@@ -86,6 +86,12 @@ export const OUTLINE_MARGIN = 6;     // board edge to the nearest courtyard
 export const MOUNT_HOLE_D = 3.2;     // M3 clearance
 export const MOUNT_HOLE_INSET = 3.5; // hole centre from each edge
 export const BOARD_THICKNESS = 1.6;
+// Finished copper on each of the two layers: 1 oz/ft². An ounce of copper over
+// a square foot is 28.35 g / (929.03 cm² x 8.96 g/cm³) = 34.1 µm thick, and
+// fabricators quote it as 35 µm (JLCPCB, "Copper Weight (Thickness) Guide":
+// "1oz copper = copper thickness of 35 µm"). BOARD_THICKNESS includes both layers.
+export const COPPER_THICKNESS = 0.035;
+export const COPPER_WEIGHT_OZ = 1;
 export const COURTYARD = 0.25;
 
 type Stored = Record<string, { x?: number; y?: number; rot?: number } | undefined>;

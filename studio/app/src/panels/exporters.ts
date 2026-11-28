@@ -10,7 +10,7 @@ import type { Design } from '../canvas/model.ts';
 import { bomGroups, missingGroups } from '../canvas/bom.ts';
 import type { Fab } from '../canvas/fab.ts';
 import type { Board } from '../canvas/pcb.ts';
-import { exportX, exportY } from '../canvas/pcb.ts';
+import { BOARD_THICKNESS, COPPER_WEIGHT_OZ, exportX, exportY } from '../canvas/pcb.ts';
 import { gerberFiles } from '../canvas/gerber.ts';
 import { zipText } from '../canvas/zip.ts';
 import { solidsOf, stlOf } from '../canvas/solid.ts';
@@ -165,7 +165,7 @@ export const FAB_FORMATS: FabFormat[] = [
   { key: 'pnp', label: 'Pick & place (CSV)', ready: true, note: 'Ref, Value, Package, X, Y, Rotation, Side, Mount for every part with a footprint. Millimetres from the lower-left corner of the outline, Y up, rotation counter-clockwise seen from the top. Through-hole parts are listed with Mount = THT; a placement machine wants the SMD rows.' },
   { key: 'stl', label: 'STL (3D print)', ready: true, note: 'Binary STL in millimetres: the 1.6 mm board with its mounting holes and one closed box or cylinder per part body. Pads, copper and pad holes are not modelled.' },
   { key: 'step', label: 'STEP (3D board)', ready: true, note: 'AP214 B-rep solids in millimetres: the same board and part bodies as the STL, exact, with true round mounting holes. For checking the fit in mechanical CAD.' },
-  { key: 'ipc2581', label: 'IPC-2581 (XML)', ready: true, note: 'One IPC-2581 revision C file: the same copper, holes, soldermask and silkscreen as the Gerber package, with the parts, their packages and pins, the nets and a BOM. Millimetres; origin at the lower-left corner of the outline. It states no copper weight, material, finish or tolerance: choose those with the fabricator.' },
+  { key: 'ipc2581', label: 'IPC-2581 (XML)', ready: true, note: `One IPC-2581 revision C file: the same copper, holes, soldermask and silkscreen as the Gerber package, with the parts, their packages and pins, the nets and a BOM. Millimetres; origin at the lower-left corner of the outline. It specifies a ${BOARD_THICKNESS} mm board with ${COPPER_WEIGHT_OZ} oz copper on both layers. It states no material, finish or tolerance: choose those with the fabricator.` },
 ];
 
 // ── Pick and place ──────────────────────────────────────────────────────────

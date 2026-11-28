@@ -176,7 +176,7 @@ async function routedBoard(M) {
       && await button(page, 'pnp').isEnabled() && await button(page, 'stl').isEnabled() && await button(page, 'step').isEnabled(),
     'Gerber, IPC-2581, pick and place, STL and STEP can be downloaded');
     const ipcNote = await page.locator('[data-format=ipc2581] .exp-note').innerText();
-    ok(/^One IPC-2581 revision C file/.test(ipcNote) && /states no copper weight, material, finish or tolerance/.test(ipcNote) && await page.locator('.exp-dl-off').count() === 0,
+    ok(/^One IPC-2581 revision C file/.test(ipcNote) && /It specifies a 1\.6 mm board with 1 oz copper on both layers\. It states no material, finish or tolerance/.test(ipcNote) && await page.locator('.exp-dl-off').count() === 0,
       'IPC-2581 says what it holds and what it does not state; no format is listed as not offered');
 
     if (gerbersOk) {

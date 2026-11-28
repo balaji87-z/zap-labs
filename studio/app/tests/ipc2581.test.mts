@@ -15,7 +15,7 @@ import type { Design } from '../src/canvas/model.ts';
 import { listComps, refdesMap } from '../src/canvas/model.ts';
 import { fabOf } from '../src/canvas/fab.ts';
 import type { Fab } from '../src/canvas/fab.ts';
-import { boardSize, exportX, exportY } from '../src/canvas/pcb.ts';
+import { BOARD_THICKNESS, boardSize, COPPER_THICKNESS, exportX, exportY } from '../src/canvas/pcb.ts';
 import { copperGerber, holesOf, maskGerber, MASK_EXPANSION } from '../src/canvas/gerber.ts';
 import { silkOf } from '../src/canvas/silk.ts';
 import { ipc2581Of, ipcName, ipcNum, IPC2581_LAYERS, xmlEscape } from '../src/canvas/ipc2581.ts';
@@ -130,7 +130,11 @@ test('layers, the two-layer stackup and the outline', () => {
   const stackup = kid(data, 'Stackup');
   assert.equal(stackup.at.overallThickness, '1.6');
   assert.equal(stepOf(root).at.stackupRef, stackup.at.name);
-  assert.deepEqual(all(stackup, 'StackupLayer').map((l) => [l.at.layerOrGroupRef, l.at.thickness, l.at.sequence]), [['F_Cu', '0', '1'], ['Core', '1.6', '2'], ['B_Cu', '0', '3']]);
+  // 1 oz copper on both sides, and the dielectric is what is left of the 1.6 mm.
+  assert.deepEqual([BOARD_THICKNESS, COPPER_THICKNESS], [1.6, 0.035]);
+  assert.equal(kid(stackup, 'StackupGroup').at.thickness, '1.6');
+  assert.deepEqual(all(stackup, 'StackupLayer').map((l) => [l.at.layerOrGroupRef, l.at.thickness, l.at.sequence]), [['F_Cu', '0.035', '1'], ['Core', '1.53', '2'], ['B_Cu', '0.035', '3']]);
+  near(all(stackup, 'StackupLayer').reduce((sum, l) => sum + Number(l.at.thickness), 0), f.board.thickness);
 
   const size = boardSize(f.board);
   const profile = kid(kid(stepOf(root), 'Profile'), 'Polygon');

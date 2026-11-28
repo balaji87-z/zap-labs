@@ -18,7 +18,7 @@
 // drawn as seen through the board from the top, which is the convention.
 
 import type { Board } from './pcb.ts';
-import { boardSize, exportX, exportY } from './pcb.ts';
+import { boardSize, COPPER_WEIGHT_OZ, exportX, exportY } from './pcb.ts';
 import type { Routing } from './pcbroute.ts';
 import type { CheckReport } from './pcbcheck.ts';
 import { silkOf } from './silk.ts';
@@ -239,7 +239,8 @@ export function fabReadme(board: Board, routing: Routing, check: CheckReport, pr
   }
   lines.push(
     'Not in this package: solder paste, bottom silkscreen, a fabrication drawing.',
-    'Board thickness, copper weight, finish and colours are chosen when ordering.',
+    `The board is specified as ${mm(board.thickness)} mm, 2 layers, ${COPPER_WEIGHT_OZ} oz copper; choose the same when ordering.`,
+    'Material, finish and colours are chosen when ordering.',
     `The copper was placed by an autorouter${byHand ? ', apart from the tracks drawn by hand or locked' : ''}. Look at it in a Gerber viewer before ordering.`,
     '',
   );

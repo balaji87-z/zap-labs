@@ -8,14 +8,16 @@
 // lower-left corner seen from the top, x right, y up. Rotation is degrees
 // counter-clockwise seen from the top.
 //
+// The stackup is the board the Studio designs for: BOARD_THICKNESS overall,
+// COPPER_THICKNESS on each outer layer, the dielectric the rest.
+//
 // The schema requires some values the Studio has no basis for. Each takes the
 // schema's neutral value and is listed in studio/FABRICATION.md:
-//   every tolerance (stackup, holes) is 0; the copper layers have thickness 0
-//   and the dielectric carries the whole board thickness, which is how the
-//   Studio's own 3D model has it; the stackup is PROPOSED and measured OTHER;
-//   the enterprise and person are UNKNOWN; every package is type OTHER with
-//   pinOneOrientation OTHER; a BOM item's OEMDesignNumberRef is the Studio's
-//   own key for the group (value and package), not a manufacturer's number.
+//   every tolerance (stackup, holes) is 0; the stackup is PROPOSED and
+//   measured OTHER; the enterprise and person are UNKNOWN; every package is
+//   type OTHER with pinOneOrientation OTHER; a BOM item's OEMDesignNumberRef
+//   is the Studio's own key for the group (value and package), not a
+//   manufacturer's number.
 //
 // Names: IPC-2581 names allow at most one colon and must not be empty, and
 // net, package and designator names are keys, so a name is cleaned and, where
@@ -23,7 +25,7 @@
 
 import type { Fab } from './fab.ts';
 import type { BoardPad, BoardPart } from './pcb.ts';
-import { boardSize, exportX, exportY } from './pcb.ts';
+import { boardSize, COPPER_THICKNESS, exportX, exportY } from './pcb.ts';
 import type { FootprintDef, PadShape } from './footprints.ts';
 import { MASK_EXPANSION } from './gerber.ts';
 import { partSilk } from './silk.ts';
@@ -415,9 +417,9 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
       x.within('Layer', { name: L.drill, layerFunction: 'DRILL', side: 'ALL', polarity: 'POSITIVE' }, () => x.leaf('Span', { fromLayer: L.topCopper, toLayer: L.bottomCopper }));
       x.within('Stackup', { name: IPC2581_STACKUP, overallThickness: board.thickness, tolPlus: 0, tolMinus: 0, whereMeasured: 'OTHER', stackupStatus: 'PROPOSED' }, () => {
         x.within('StackupGroup', { name: `${IPC2581_STACKUP}_group`, thickness: board.thickness, tolPlus: 0, tolMinus: 0 }, () => {
-          x.leaf('StackupLayer', { layerOrGroupRef: L.topCopper, thickness: 0, tolPlus: 0, tolMinus: 0, sequence: 1 });
-          x.leaf('StackupLayer', { layerOrGroupRef: L.core, thickness: board.thickness, tolPlus: 0, tolMinus: 0, sequence: 2 });
-          x.leaf('StackupLayer', { layerOrGroupRef: L.bottomCopper, thickness: 0, tolPlus: 0, tolMinus: 0, sequence: 3 });
+          x.leaf('StackupLayer', { layerOrGroupRef: L.topCopper, thickness: COPPER_THICKNESS, tolPlus: 0, tolMinus: 0, sequence: 1 });
+          x.leaf('StackupLayer', { layerOrGroupRef: L.core, thickness: board.thickness - 2 * COPPER_THICKNESS, tolPlus: 0, tolMinus: 0, sequence: 2 });
+          x.leaf('StackupLayer', { layerOrGroupRef: L.bottomCopper, thickness: COPPER_THICKNESS, tolPlus: 0, tolMinus: 0, sequence: 3 });
         });
       });
       x.within('Step', { name: IPC2581_STEP, type: 'BOARD', stackupRef: IPC2581_STACKUP }, () => {
