@@ -444,20 +444,37 @@ by hand.
 - Copper keeps 0.5 mm from the board edge and 0.3 mm from the mounting holes.
   No via is placed in or against a pad.
 - Each net's pads are joined shortest connection first. The same design always
-  routes the same way.
-- A connection it cannot make is **left unrouted and reported**: dashed on the
-  PCB tab, counted in the status and the checklist, and it blocks the Gerbers.
+  routes the same way: nothing in it is random or timed.
+- Each net keeps its own clearance. A net with a wider clearance rule pushes
+  other copper back from itself; it does not make its neighbours keep that
+  distance from each other.
+- **Rip-up and retry.** A connection that finds no way after the first pass is
+  searched for again with other nets' tracks and vias passable at a price (pads,
+  holes and the board edge stay solid). The nets in its way are taken up, the
+  connection is routed, and those nets are routed again around it. The result
+  is kept if fewer connections are left unrouted, and at most four times a
+  board when the count is the same but a different connection is now the open
+  one; otherwise every track goes back exactly where it was. A retry never
+  leaves more unrouted than it found.
+- A connection it still cannot make is **left unrouted and reported**: dashed
+  on the PCB tab, counted in the status and the checklist, and it blocks the
+  Gerbers.
 
 Limits to know:
 
-- There is no rip-up and retry. An early track can box in a later one; moving
-  parts apart usually fixes it. On 3,000 random test boards about 6 % of
-  connections were left unrouted (half of those boards had parts thrown at
-  random positions, some on top of each other).
+- Rip-up is bounded: 40 attempts a board, and no more search steps than the
+  first pass used (at least 150,000, at most 1.5 million). On a crowded board
+  it can stop with connections still open; moving parts apart is then the fix.
+- Three kinds of connection are never routed, and say so: a pad that lies on or
+  against another net's pad (the placement is already a short), a pad fenced in
+  by other pads so that no track fits between them at the net's clearance, and
+  a track wider than its pad beside a net whose clearance it would break. The
+  track is never narrowed to fit.
 - No copper pours, no ground plane, no length or impedance matching, no
   differential pairs. Every net is routed the same way.
 - The search has a budget (4 million steps per board, 400,000 per connection).
-  Past it the remaining connections are reported as unrouted.
+  Past it the remaining connections are reported as unrouted; rip-up does not
+  retry those.
 - A board over about 75,000 mm² is routed on a 0.5 mm grid, where small chip
   pads (0402 to 0805) can be out of reach. Those connections are reported as
   unrouted.
@@ -495,21 +512,23 @@ npm test                                         # unit tests, no Python needed
 The first script needs Python packages (its header says how to install them)
 and says so and stops after the zip check when they are missing.
 
-It builds the files for five test boards
+It builds the files for ten test boards
 (`studio/app/tests/fab-fixtures.mts`): `blink` (3 parts), `mixed` (14 parts,
 one of every footprint family, 25 connections), `crossed` (two 12-pin headers
 wired in reverse), `caged` (a resistor fenced in by header pins; 2 connections
-cannot be routed) and `overlapped` (pads 0.1 mm apart). The Gerbers of the last
-two are refused, as they should be. Result on 27 November 2026: 6 of 6 zip
-checks and 123 of 123 reader checks passed.
+cannot be routed), `overlapped` (pads 0.1 mm apart), the four IC and dev-board
+boards (`soicTimer`, `dipTimer`, `unoShield`, `carrier`) and `boxed` (four
+parts packed 0.5 mm apart, which routes fully only with rip-up). The Gerbers of
+`caged` and `overlapped` are refused, as they should be. Result on 27 November
+2026: 16 of 16 zip checks and 298 of 298 reader checks passed.
 
 | Tool | What it checked | Result |
 | --- | --- | --- |
-| `unzip -t`, `unzip -Z1` | The zip opens, every CRC holds, nine entries | 3 packages, no errors |
-| gerbonara 1.6.3 | All 18 Gerber and 6 Excellon files parse; units and X2 file function of each; every flash has the model's shape, size and position; stroke counts and total track length; mask openings; silkscreen inside the outline; outline is the closed rectangle; holes at the model's positions and sizes, plated or not | `mixed`: 47 top and 37 bottom flashes, 96 and 43 strokes, 291.058 and 239.641 mm of track, 37 plated and 4 non-plated holes, all as the model |
-| shapely 2.2.0 on gerbonara's parse | Rebuilt the copper with no knowledge of nets, joined layers at the plated holes, and extracted the netlist: no piece of copper carries two nets, none floats, every net is one piece. Then measured the smallest gap between nets and the distance to the edge | `blink` 4 nets, gap 0.295 mm; `mixed` 13 nets, gap 0.255 mm; `crossed` 12 nets, gap 0.250 mm (rule 0.2 mm). Smallest annular ring 0.2 mm. Copper at least 5.6 mm inside the edge |
+| `unzip -t`, `unzip -Z1` | The zip opens, every CRC holds, nine entries | 8 packages, no errors |
+| gerbonara 1.6.3 | All 48 Gerber and 16 Excellon files parse; units and X2 file function of each; every flash has the model's shape, size and position; stroke counts and total track length; mask openings; silkscreen inside the outline; outline is the closed rectangle; holes at the model's positions and sizes, plated or not | `mixed`: 47 top and 37 bottom flashes, 96 and 43 strokes, 290.911 and 239.641 mm of track, 37 plated and 4 non-plated holes, all as the model |
+| shapely 2.2.0 on gerbonara's parse | Rebuilt the copper with no knowledge of nets, joined layers at the plated holes, and extracted the netlist: no piece of copper carries two nets, none floats, every net is one piece. Then measured the smallest gap between nets and the distance to the edge | `blink` 4 nets, gap 0.295 mm; `mixed` 13 nets, gap 0.255 mm; `crossed` 12 nets, gap 0.241 mm; `soicTimer` 0.244 mm; `dipTimer` 0.227 mm; `unoShield` 0.312 mm; `carrier` 0.265 mm (rule 0.2 mm); `boxed` 0.434 mm between the pair that must keep 0.4 mm. Smallest annular ring 0.2 mm. Copper at least 5.6 mm inside the edge |
 | pygerber 2.4.3 | A second Gerber parser accepts all six layers of each package and reports the same extents | agreed |
-| Python `csv` | The pick & place file parses; each part at the model's centre, inside the board | 3, 14, 2, 6 and 2 parts |
+| Python `csv` | The pick & place file parses; each part at the model's centre, inside the board | 3, 14, 2, 6, 2, 8, 9, 6, 4 and 4 parts |
 | trimesh 5.2.2 | The STL is watertight and consistently wound; one closed, outward-facing body per solid; each body has its analytic (faceted) volume | worst relative error 2.1 × 10⁻⁶ (STL stores 32-bit floats); `mixed`: 15 bodies, 1,452 triangles, 6,630.391 mm³ |
 | numpy-stl 4.1.4 | A second STL reader: triangle count, closed, same volume | agreed |
 | OpenCASCADE 8.0 (cadquery-ocp) | The STEP file loads; one valid closed solid per body; each solid's volume against the exact formula | worst relative error 1.2 × 10⁻¹⁴; `mixed` board 5,446.4302 mm³ |
@@ -521,14 +540,45 @@ round one.
 The unit tests add: the router against the check on those boards and on 40
 seeded random ones; the check against deliberately broken copper (a deleted
 track, a track pulled off its pad, a track laid across another net, copper
-nudged 0.05 mm inside the rule, off the board, onto a mounting hole); every
-builder's bytes. A separate run of 3,000 random boards (50,875 connections)
-found no fault in any routed track or via.
+nudged 0.05 mm inside the rule, off the board, onto a mounting hole); rip-up
+on boards one pass cannot finish, on a board where a retry is taken back (the
+copper must be exactly what one pass gave), and its bounds; every builder's
+bytes.
 
-The browser harness (56 checks) confirms that the PCB tab draws the model's
+The browser harness (62 checks) confirms that the PCB tab draws the model's
 copper, that panning and zooming do not route again, that the downloads are the
-exporters' bytes, and that an unrouted or failing board is refused with the
-reason.
+exporters' bytes, that an unrouted or failing board is refused with the reason,
+and that a board that needs rip-up is routed the same way in the worker.
+
+### What rip-up and exact clearances changed
+
+The random run of the unit tests takes more boards on request
+(`ROUTE_BOARDS=3000 node --test studio/app/tests/pcbroute.test.mts`). Half of
+its boards are placed automatically and half have parts thrown at random
+positions and turns, some on top of each other. The other rows pack the
+automatically placed boards in rows 0.51 mm apart, with 43 to 52 parts for the
+large ones, and escape every pad of a surface-mount package to a pin header.
+Measured on 27 November 2026 on one machine (Apple M-series, Node 26); the
+independent check found no fault in any track or via of any board, before or
+after.
+
+| Run | Connections | Unrouted before | Unrouted now | Time a board before | Now |
+| --- | --- | --- | --- | --- | --- |
+| Random run, seeds 1 to 3,000 | 34,685 | 1,337 (3.86 %) | 1,088 (3.14 %) | mean 7.1 ms, 99th percentile 35 ms, slowest 85 ms | 6.9 ms, 34 ms, 134 ms |
+| of it, the 1,500 placed automatically | 17,217 | 37 (0.21 %) | 7 (0.04 %) | | |
+| The same 1,500, packed 0.51 mm apart | 17,217 | 52 (0.30 %) | 5 (0.03 %) | mean 4.0 ms, slowest 42 ms | 3.7 ms, 48 ms |
+| 150 large packed boards (43 to 52 parts) | 13,065 | 468 (3.58 %) | 65 (0.50 %) | mean 481 ms, slowest 1.44 s | 516 ms, 1.30 s |
+| SOT-23-5 and SOT-23-6 escapes, 96 boards | 528 | 60 routed fully | all 96 | | |
+| SOIC-8, -14, -16 and SOT-23 escapes, 192 boards | 1,968 | all routed | all routed | | |
+
+Of the 1,088 still unrouted in the random run, about 1,070 have a pad lying on
+another net's pad (those boards fail the clearance check whatever is routed),
+17 would need a 0.6 mm track into an 0402 pad beside a net that asks for
+0.4 mm, and 3 found no path. Keeping each net's own clearance accounts for 232
+of the 249 connections gained in that run and for the SOT-23-5 and -6 escapes;
+rip-up for the rest, and for most of the gain on packed boards (21 left by one
+pass against 5, and 291 against 65 on the large ones). On the large boards
+rip-up costs about 30 % more time than one pass.
 
 ### Not verified
 
