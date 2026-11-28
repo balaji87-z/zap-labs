@@ -299,7 +299,7 @@ test('the Footprint field names a package only when it says exactly which', () =
   assert.deepEqual(packageNamed('DIP-38'), { fp: null, name: 'DIP-38 (600 mil)' });
   assert.deepEqual(packageNamed('SOIC-20'), { fp: null, name: 'SOIC-20' });
   // Other packages are not mistaken for these.
-  for (const other of ['SOIC-16W', 'SOIC-16_7.5x10.3mm_P1.27mm', 'SOP-8', 'TSSOP-14', 'SOT-223', 'SOT-23-8', 'TO-220-5', 'TO-92L', 'QFN-16', 'LGA-8', 'OLED-28', '0603', '']) {
+  for (const other of ['SOIC-16W', 'SOIC-16_7.5x10.3mm_P1.27mm', 'SOP-8', 'SOT-223', 'SOT-23-8', 'TO-220-5', 'TO-92L', 'DFN-8', 'LGA-8', 'OLED-28', '0603', '']) {
     assert.equal(packageNamed(other), null, other);
   }
 });
@@ -327,7 +327,7 @@ test('IC pins reach pads by number only; a named pin keeps the part on the gener
   assert.equal(footprintFor(ic('SOIC-8'), ['1', '0']).fp!.generic, true);
   assert.equal(footprintFor(ic('SOIC-8'), ['1', 'Pin1']).reason, 'pins “1” and “Pin1” are the same pad of SOIC-8');
   assert.match(footprintFor(ic('SOIC-8'), ['1', '~3']).reason, /names no pin/);
-  assert.equal(footprintFor(ic('DIP-38'), ['1', '2']).reason, 'the Studio has no DIP-38 (600 mil) pattern (it has DIP-4/6/8/10/12/14/16/18/20/22/24/28, DIP-24/28/32/40/48 at 600 mil, SOIC-8/14/16, SOT-23, SOT-23-5, SOT-23-6)');
+  assert.equal(footprintFor(ic('DIP-38'), ['1', '2']).reason, 'the Studio has no DIP-38 (600 mil) pattern (it has DIP-4/6/8/10/12/14/16/18/20/22/24/28, DIP-24/28/32/40/48 at 600 mil, SOIC-8/14/16, SOT-23, SOT-23-5, SOT-23-6, and TQFP, LQFP, QFN, TSSOP, SSOP and MSOP packages by their library names)');
   assert.match(footprintFor(ic('SOIC-16W'), ['1', '2']).reason, /SOIC-16W.*not in the Studio's library/);
   // A two-pin part keeps its own rules: the package names do not reach it.
   assert.equal(footprintFor(comp({ footprint: 'SOT-23' }), ['Pin1', 'Pin2']).fp!.generic, true);
@@ -558,7 +558,7 @@ function catalogRows(): Array<{ name: string; partNumber: string; pins: string[]
 test('every part of the catalog, dropped as the Library drops it: its real pattern, or the reason it has none', () => {
   // Catalog name → the pattern, and for a stand-in header what its reason has to say.
   const expected: Record<string, [string, RegExp?]> = {
-    'ESP32 Dev Board': ['PinHeader_1x12_P2.54mm', /no land pattern for the ESP32-DEVKIT-V1: it is not in the KiCad or Espressif footprint libraries.*set Footprint to ESP32-DevKitC-V4/],
+    'ESP32 Dev Board': ['PinHeader_1x12_P2.54mm', /does not pick a land pattern for “ESP32-DEVKIT-V1”: it is not in the KiCad or Espressif footprint libraries.*with 30 and with 36 pins.*set Footprint to ESP32-DEVKIT-V1-30;.*set it to ESP32-DevKitC-V4$/],
     'Arduino Uno': ['Arduino_UNO_R3_Shield'],
     DHT11: ['Aosong_DHT11_5.5x12.0_P2.54mm'],
     DHT22: ['ASAIR_AM2302_P2.54mm_Vertical'],

@@ -419,3 +419,139 @@ export const P24_FIXTURES: Record<string, () => Design> = {
   // R1 dragged into the cage, where no track can follow it: the drawn track is stretched across the fence.
   stretched: replaced(fenced, { r1: { x: 30, y: 30 } }),
 };
+
+// ── P23: fine-pitch packages and breakout boards ──────────────────────────────
+// IC pins are numbered, as the Studio requires; the numbers are those of the
+// part each board is modelled on, from its KiCad symbol.
+
+/** An ATmega328P-AU (TQFP-32, 0.8 mm pitch) driving four LEDs through a 74HC595 in TSSOP-16. */
+export const megaQfp = (): Design => ({
+  components: [
+    { id: 'v1', type: 'supply', name: 'DC source', value: '5V', x: 60, y: 60 },
+    { id: 'g1', type: 'generic', name: 'GND', x: 60, y: 420 },
+    { id: 'u1', type: 'ic', name: 'ATmega328P-AU', footprint: 'TQFP-32_7x7mm_P0.8mm', x: 240, y: 220 },
+    { id: 'u2', type: 'ic', name: '74HC595', footprint: 'TSSOP-16_4.4x5mm_P0.65mm', x: 420, y: 220 },
+    { id: 'c1', type: 'capacitor', name: 'Capacitor', value: '100nF', footprint: '0603', x: 240, y: 80 },
+    { id: 'c2', type: 'capacitor', name: 'Capacitor', value: '100nF', footprint: '0603', x: 420, y: 80 },
+    ...[1, 2, 3, 4].flatMap((n) => [
+      { id: `r${n}`, type: 'resistor', name: 'Resistor', value: '330', footprint: '0603', x: 560, y: 60 + 80 * n },
+      { id: `d${n}`, type: 'led', name: 'LED', value: 'red', footprint: '0805', x: 680, y: 60 + 80 * n },
+    ]),
+  ],
+  nets: [
+    net('vcc', 'VCC', [['v1', 'VCC'], ['u1', '4'], ['u1', '6'], ['u1', '18'], ['u2', '16'], ['u2', '10'], ['c1', 'Pin1'], ['c2', 'Pin1']]),
+    net('gnd', 'GND', [['g1', 'GND'], ['u1', '3'], ['u1', '5'], ['u1', '21'], ['u2', '8'], ['u2', '13'], ['c1', 'Pin2'], ['c2', 'Pin2'], ...[1, 2, 3, 4].map((n): Conn => [`d${n}`, 'Cathode'])]),
+    net('ser', 'SER', [['u1', '15'], ['u2', '14']]),
+    net('clk', 'SRCLK', [['u1', '17'], ['u2', '11']]),
+    net('lat', 'RCLK', [['u1', '14'], ['u2', '12']]),
+    ...[['15', 1], ['1', 2], ['2', 3], ['3', 4]].flatMap(([pin, n]) => [
+      net(`q${n}`, `Q${n}`, [['u2', String(pin)], [`r${n}`, 'Pin1']]),
+      net(`a${n}`, `LED${n}A`, [[`r${n}`, 'Pin2'], [`d${n}`, 'Anode']]),
+    ]),
+  ],
+  wires: [], texts: [],
+});
+
+/**
+ * An ATmega328P-MU (QFN-32, 0.5 mm pitch) with its exposed pad on ground
+ * beside ground pins 3, 5 and 21, and an eight-lead MSOP on its SPI pins.
+ */
+export const megaQfn = (): Design => ({
+  components: [
+    { id: 'v1', type: 'supply', name: 'DC source', value: '3.3V', x: 60, y: 60 },
+    { id: 'g1', type: 'generic', name: 'GND', x: 60, y: 420 },
+    { id: 'u1', type: 'ic', name: 'ATmega328P-MU', footprint: 'QFN-32-1EP_5x5mm_P0.5mm_EP3.1x3.1mm', x: 240, y: 220 },
+    { id: 'u2', type: 'ic', name: 'SPI flash', footprint: 'MSOP-8', x: 420, y: 220 },
+    { id: 'c1', type: 'capacitor', name: 'Capacitor', value: '100nF', footprint: '0603', x: 240, y: 80 },
+    { id: 'c2', type: 'capacitor', name: 'Capacitor', value: '100nF', footprint: '0603', x: 420, y: 80 },
+    { id: 'r1', type: 'resistor', name: 'Resistor', value: '330', footprint: '0603', x: 560, y: 140 },
+    { id: 'd1', type: 'led', name: 'LED', value: 'green', footprint: '0805', x: 680, y: 140 },
+  ],
+  nets: [
+    net('vcc', 'VCC', [['v1', 'VCC'], ['u1', '4'], ['u1', '6'], ['u1', '18'], ['u2', '8'], ['c1', 'Pin1'], ['c2', 'Pin1']]),
+    net('gnd', 'GND', [['g1', 'GND'], ['u1', '3'], ['u1', '5'], ['u1', '21'], ['u1', 'EP'], ['u2', '4'], ['c1', 'Pin2'], ['c2', 'Pin2'], ['d1', 'Cathode']]),
+    net('cs', 'CS', [['u1', '14'], ['u2', '1']]),
+    net('miso', 'MISO', [['u1', '16'], ['u2', '2']]),
+    net('mosi', 'MOSI', [['u1', '15'], ['u2', '5']]),
+    net('sck', 'SCK', [['u1', '17'], ['u2', '6']]),
+    net('led', 'LED', [['u1', '9'], ['r1', 'Pin1']]),
+    net('leda', 'LEDA', [['r1', 'Pin2'], ['d1', 'Anode']]),
+  ],
+  wires: [], texts: [],
+});
+
+/** An STM32F103C8 (LQFP-48, 0.5 mm pitch) with an FT232RL (SSOP-28) on its serial port. */
+export const stm32Lqfp = (): Design => ({
+  components: [
+    { id: 'v1', type: 'supply', name: 'DC source', value: '3.3V', x: 60, y: 60 },
+    { id: 'g1', type: 'generic', name: 'GND', x: 60, y: 420 },
+    { id: 'u1', type: 'ic', name: 'STM32F103C8T6', footprint: 'LQFP48', x: 260, y: 220 },
+    { id: 'u2', type: 'ic', name: 'FT232RL', footprint: 'SSOP-28_5.3x10.2mm_P0.65mm', x: 460, y: 220 },
+    ...[1, 2, 3, 4].map((n) => ({ id: `c${n}`, type: 'capacitor', name: 'Capacitor', value: '100nF', footprint: '0402', x: 160 + 80 * n, y: 80 })),
+    { id: 'r1', type: 'resistor', name: 'Resistor', value: '1k', footprint: '0402', x: 620, y: 140 },
+    { id: 'd1', type: 'led', name: 'LED', value: 'blue', footprint: '0603', x: 700, y: 140 },
+  ],
+  nets: [
+    net('vdd', '3V3', [['v1', 'VCC'], ['u1', '1'], ['u1', '9'], ['u1', '24'], ['u1', '36'], ['u1', '48'], ['u2', '4'], ['u2', '20'], ...[1, 2, 3, 4].map((n): Conn => [`c${n}`, 'Pin1']), ['r1', 'Pin1']]),
+    net('gnd', 'GND', [['g1', 'GND'], ['u1', '8'], ['u1', '23'], ['u1', '35'], ['u1', '47'], ['u2', '7'], ['u2', '18'], ['u2', '21'], ...[1, 2, 3, 4].map((n): Conn => [`c${n}`, 'Pin2'])]),
+    net('tx', 'TX', [['u1', '30'], ['u2', '5']]),
+    net('rx', 'RX', [['u1', '31'], ['u2', '1']]),
+    net('rts', 'RTS', [['u1', '32'], ['u2', '3']]),
+    net('cts', 'CTS', [['u1', '33'], ['u2', '11']]),
+    net('leda', 'LEDA', [['r1', 'Pin2'], ['d1', 'Anode']]),
+    net('ledk', 'PC13', [['u1', '2'], ['d1', 'Cathode']]),
+  ],
+  wires: [], texts: [],
+});
+
+/** The 30-pin DOIT ESP32 board with three breakouts on its I2C pins, each named by its Footprint. */
+export const breakouts = (): Design => ({
+  components: [
+    { id: 'e1', type: 'module', name: 'ESP32 Dev Board', footprint: 'ESP32-DEVKIT-V1-30', partNumber: 'ESP32-DEVKIT-V1', x: 120, y: 200 },
+    { id: 'p1', type: 'generic', name: 'BMP280', footprint: 'Adafruit_BMP280', x: 420, y: 80 },
+    { id: 'o1', type: 'generic', name: 'OLED', footprint: 'ER_OLEDM0.91_1x-I2C', x: 420, y: 220 },
+    { id: 'o2', type: 'generic', name: 'OLED', footprint: 'Adafruit_SSD1306', x: 420, y: 360 },
+    { id: 'r1', type: 'resistor', name: 'Resistor', value: '4.7k', footprint: '0603', x: 280, y: 100 },
+    { id: 'r2', type: 'resistor', name: 'Resistor', value: '4.7k', footprint: '0603', x: 280, y: 180 },
+    { id: 'g1', type: 'generic', name: 'GND', x: 280, y: 420 },
+  ],
+  nets: [
+    net('v', '3V3', [['e1', '3V3'], ['p1', 'VIN'], ['o1', 'VCC'], ['o2', 'Vin'], ['r1', 'Pin1'], ['r2', 'Pin1']]),
+    net('gnd', 'GND', [['g1', 'GND'], ['e1', 'GND'], ['p1', 'GND'], ['o1', 'GND'], ['o2', 'GND']]),
+    net('sda', 'SDA', [['e1', 'D21'], ['p1', 'SDI'], ['o1', 'SDA'], ['o2', 'Data'], ['r1', 'Pin2']]),
+    net('scl', 'SCL', [['e1', 'D22'], ['p1', 'SCK'], ['o1', 'SCL'], ['o2', 'Clk'], ['r2', 'Pin2']]),
+    net('rst', 'RST', [['e1', 'D4'], ['o2', 'Rst']]),
+  ],
+  wires: [], texts: [],
+});
+
+/**
+ * An RP2040 (QFN-56, 0.4 mm pitch). At the default 0.25 mm track no pad of it
+ * can be left: every connection to it stays unrouted and the Gerbers are refused.
+ */
+export const rp2040 = (): Design => ({
+  components: [
+    { id: 'v1', type: 'supply', name: 'DC source', value: '3.3V', x: 60, y: 60 },
+    { id: 'g1', type: 'generic', name: 'GND', x: 60, y: 420 },
+    { id: 'u1', type: 'ic', name: 'RP2040', footprint: 'QFN-56-1EP_7x7mm_P0.4mm_EP3.2x3.2mm', x: 260, y: 220 },
+    { id: 'c1', type: 'capacitor', name: 'Capacitor', value: '100nF', footprint: '0402', x: 240, y: 80 },
+    { id: 'c2', type: 'capacitor', name: 'Capacitor', value: '100nF', footprint: '0402', x: 320, y: 80 },
+    { id: 'r1', type: 'resistor', name: 'Resistor', value: '1k', footprint: '0402', x: 480, y: 140 },
+    { id: 'd1', type: 'led', name: 'LED', value: 'green', footprint: '0603', x: 560, y: 140 },
+  ],
+  nets: [
+    net('vdd', '3V3', [['v1', 'VCC'], ['u1', '1'], ['u1', '10'], ['u1', '22'], ['u1', '33'], ['u1', '42'], ['u1', '49'], ['c1', 'Pin1'], ['c2', 'Pin1']]),
+    net('gnd', 'GND', [['g1', 'GND'], ['u1', '57'], ['c1', 'Pin2'], ['c2', 'Pin2'], ['d1', 'Cathode']]),
+    net('led', 'GPIO25', [['u1', '37'], ['r1', 'Pin1']]),
+    net('leda', 'LEDA', [['r1', 'Pin2'], ['d1', 'Anode']]),
+  ],
+  wires: [], texts: [],
+});
+
+/** The same board on a fabricator's 0.127 mm minimum with every track 0.15 mm wide: thin enough to leave a 0.4 mm pitch pad. */
+export const rp2040Thin = (): Design => ({
+  ...rp2040(),
+  meta: { rules: { minTraceMm: 0.127, minClearanceMm: 0.127, minDrillMm: 0.3, rules: [{ id: '1', sel: 'net != "none"', prop: 'width', mm: 0.15 }] } },
+} as Design);
+
+export const P23_FIXTURES: Record<string, () => Design> = { megaQfp, megaQfn, stm32Lqfp, breakouts, rp2040, rp2040Thin };
