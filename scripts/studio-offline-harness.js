@@ -13,6 +13,8 @@
 //     boards   more boards for the dashboard: [{ name, design, … }]
 //     history  true: every design save leaves a restore point, and the
 //              revision routes answer the way server/hardware.js does
+//     catalog  true: the component catalog holds the parts the schema seeds
+//              (server/hardware-schema.sql); otherwise it is empty
 //     start    the path to open (default: the board); waitFor: the selector
 //              that says the page is up (default: the canvas; null: do not wait)
 //   The handle also carries context, origin, projects (id → board) and
@@ -43,6 +45,28 @@ const TYPES = {
 // Hand-assembled so the harness needs no avr-gcc.
 const D13_HIGH_HEX = ':06000000259A2D9AFFCFA6\n:00000001FF\n';
 
+// The component catalog as the schema seeds it (server/hardware-schema.sql),
+// in the order the server asks the database for: category, then name.
+function seededCatalog() {
+  const sql = fs.readFileSync(path.join(ROOT, 'server', 'hardware-schema.sql'), 'utf8');
+  const head = /insert into public\.hardware_component_catalog \(([^)]*)\)\s*values/i.exec(sql);
+  if (!head) throw new Error('server/hardware-schema.sql no longer seeds hardware_component_catalog');
+  const cols = head[1].split(',').map((c) => c.trim());
+  const body = sql.slice(head.index + head[0].length, sql.indexOf('on conflict', head.index));
+  // One value: a quoted string ('' is a quote) with an optional ::jsonb cast, or null.
+  const value = /'((?:[^']|'')*)'(::jsonb)?|\bnull\b/gi;
+  const flat = [];
+  for (let m = value.exec(body); m; m = value.exec(body)) {
+    if (m[1] === undefined) flat.push(null);
+    else flat.push(m[2] ? JSON.parse(m[1].replace(/''/g, "'")) : m[1].replace(/''/g, "'"));
+  }
+  if (!flat.length || flat.length % cols.length) throw new Error('could not read the catalog seed in server/hardware-schema.sql');
+  const rows = [];
+  for (let i = 0; i < flat.length; i += cols.length) rows.push(Object.fromEntries(cols.map((c, k) => [c, flat[i + k]])));
+  const by = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  return rows.sort((a, b) => by(a.category, b.category) || by(a.name, b.name));
+}
+
 const checkRows = (design) => computeValidations(design || {}).map((v, i) => ({
   id: `row-${i}`, severity: v.severity, category: v.category, message: v.message,
   component_ids: v.componentIds || [], net_ids: v.netIds || [],
@@ -54,7 +78,7 @@ const notFound = (what) => reply(404, { ok: false, error: `${what} not found` })
 
 async function open({
   design, viewport = { width: 1440, height: 900 }, init, launchArgs = [],
-  project: fields, boards = [], history = false, start, waitFor = '.stage-svg',
+  project: fields, boards = [], history = false, catalog = false, start, waitFor = '.stage-svg',
 } = {}) {
   if (!fs.existsSync(path.join(DIST, 'index.html'))) {
     throw new Error('studio/app/dist is missing — run: npm run studio:build');
@@ -70,6 +94,7 @@ async function open({
   const errors = [];         // console errors + page errors
   let changeSeq = 0;
   let boardSeq = 0;
+  const parts = catalog ? seededCatalog() : [];
   const projects = new Map([[project.id, project]]);
   const snapshots = new Map();   // board id → restore points, oldest first (history only)
   const newBoard = (body, seeded = {}) => {
@@ -148,7 +173,7 @@ async function open({
       if (!target) return notFound('Project');
       return board(method, target, m[2] || '', body);
     }
-    if (p === '/api/studio/components') return { ok: true, components: [] };
+    if (p === '/api/studio/components') return { ok: true, components: parts };
     if (p === '/api/studio/compile') return { ok: true, hex: D13_HIGH_HEX, stderr: '', flashBytes: 6, fitsTarget: true };
     if (p.startsWith('/api/studio/track')) return {};
     return null;
