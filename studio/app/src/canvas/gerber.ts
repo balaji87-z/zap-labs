@@ -1,0 +1,237 @@
+// Gerber and drill files (P18): the board model and its routed copper as the
+// files a fabricator reads. Pure text builders; nothing here decides anything
+// about the board.
+//
+// Gerber: RS-274X with X2 file attributes, millimetres, absolute coordinates,
+// format 4.6 (six decimals written as integers). Pads are flashed with circle
+// and rectangle apertures; tracks, silkscreen and the outline are drawn with
+// round pens. Only standard apertures, linear moves and one polarity are used.
+// Drills: Excellon, millimetres with explicit decimal points, one file for
+// plated holes (through-hole pads and vias) and one for the non-plated
+// mounting holes.
+//
+// One frame for every file: origin at the outline's lower-left corner seen
+// from the top, x right, y up. The bottom layers are NOT mirrored: they are
+// drawn as seen through the board from the top, which is the convention.
+
+import type { Board } from './pcb.ts';
+import { boardSize, exportX, exportY } from './pcb.ts';
+import type { Routing } from './pcbroute.ts';
+import type { CheckReport } from './pcbcheck.ts';
+import { silkOf } from './silk.ts';
+
+export interface FabFile { name: string; text: string }
+
+export const MASK_EXPANSION = 0.05;   // soldermask opening beyond the pad, each side
+export const OUTLINE_PEN = 0.1;
+const SOFTWARE = '%TF.GenerationSoftware,ZapLabs,Studio,P18*%';
+
+const coord = (v: number): string => String(Math.round(v * 1e6));
+const dim = (v: number): string => v.toFixed(6).replace(/0+$/, '').replace(/\.$/, '.0');
+
+class Plot {
+  apertures = new Map<string, number>();
+  body: string[] = [];
+  current = 0;
+  board: Board;
+  constructor(board: Board) { this.board = board; }
+
+  select(def: string) {
+    let code = this.apertures.get(def);
+    if (!code) { code = 10 + this.apertures.size; this.apertures.set(def, code); }
+    if (code !== this.current) { this.body.push(`D${code}*`); this.current = code; }
+  }
+  at(x: number, y: number): string { return `X${coord(exportX(this.board, x))}Y${coord(exportY(this.board, y))}`; }
+  circle(x: number, y: number, d: number) { this.select(`C,${dim(d)}`); this.body.push(`${this.at(x, y)}D03*`); }
+  rect(x: number, y: number, w: number, h: number) { this.select(`R,${dim(w)}X${dim(h)}`); this.body.push(`${this.at(x, y)}D03*`); }
+  line(width: number, pts: Array<{ x: number; y: number }>) {
+    if (pts.length < 2) return;
+    this.select(`C,${dim(width)}`);
+    this.body.push(`${this.at(pts[0].x, pts[0].y)}D02*`);
+    for (let i = 1; i < pts.length; i++) this.body.push(`${this.at(pts[i].x, pts[i].y)}D01*`);
+  }
+  text(title: string, attributes: string[]): string {
+    return [
+      `G04 ${title}*`,
+      SOFTWARE,
+      '%TF.SameCoordinates,Original*%',
+      ...attributes,
+      '%FSLAX46Y46*%',
+      '%MOMM*%',
+      '%LPD*%',
+      'G01*',
+      ...[...this.apertures].map(([def, code]) => `%ADD${code}${def}*%`),
+      ...this.body,
+      'M02*',
+      '',
+    ].join('\n');
+  }
+}
+
+/** Copper for one layer: 0 = top, 1 = bottom. */
+export function copperGerber(board: Board, routing: Routing, layer: 0 | 1): string {
+  const g = new Plot(board);
+  for (const t of routing.tracks) if (t.layer === layer) g.line(t.width, t.pts);
+  for (const p of board.pads) {
+    if (layer === 1 && !(p.drill > 0)) continue;
+    if (p.shape === 'circle') g.circle(p.x, p.y, p.w); else g.rect(p.x, p.y, p.w, p.h);
+  }
+  for (const v of routing.vias) g.circle(v.x, v.y, v.d);
+  return g.text(layer === 0 ? 'Top copper' : 'Bottom copper', [
+    `%TF.FileFunction,Copper,L${layer + 1},${layer === 0 ? 'Top' : 'Bot'}*%`,
+    '%TF.FilePolarity,Positive*%',
+  ]);
+}
+
+/** Soldermask openings: every pad on the layer, grown by the expansion. Vias stay covered. */
+export function maskGerber(board: Board, layer: 0 | 1): string {
+  const g = new Plot(board);
+  const e = 2 * MASK_EXPANSION;
+  for (const p of board.pads) {
+    if (layer === 1 && !(p.drill > 0)) continue;
+    if (p.shape === 'circle') g.circle(p.x, p.y, p.w + e); else g.rect(p.x, p.y, p.w + e, p.h + e);
+  }
+  return g.text(layer === 0 ? 'Top soldermask openings' : 'Bottom soldermask openings', [
+    `%TF.FileFunction,Soldermask,${layer === 0 ? 'Top' : 'Bot'}*%`,
+    '%TF.FilePolarity,Negative*%',
+  ]);
+}
+
+export function silkGerber(board: Board): string {
+  const g = new Plot(board);
+  const silk = silkOf(board);
+  for (const [x1, y1, x2, y2] of silk.lines) g.line(silk.width, [{ x: x1, y: y1 }, { x: x2, y: y2 }]);
+  for (const d of silk.dots) g.circle(d.x, d.y, d.d);
+  return g.text('Top silkscreen', ['%TF.FileFunction,Legend,Top*%', '%TF.FilePolarity,Positive*%']);
+}
+
+export function outlineGerber(board: Board): string {
+  const g = new Plot(board);
+  const o = board.outline;
+  g.line(OUTLINE_PEN, [
+    { x: o.minX, y: o.minY }, { x: o.maxX, y: o.minY }, { x: o.maxX, y: o.maxY }, { x: o.minX, y: o.maxY }, { x: o.minX, y: o.minY },
+  ]);
+  return g.text('Board outline, centred on the board edge', ['%TF.FileFunction,Profile,NP*%', '%TF.FilePolarity,Positive*%']);
+}
+
+export interface Hole { x: number; y: number; d: number; use: 'ViaDrill' | 'ComponentDrill' | 'MechanicalDrill' }
+
+/** The holes of one kind, in board coordinates. */
+export function holesOf(board: Board, routing: Routing, plated: boolean): Hole[] {
+  if (!plated) return board.holes.map((h) => ({ x: h.x, y: h.y, d: h.d, use: 'MechanicalDrill' as const }));
+  return [
+    ...board.pads.filter((p) => p.drill > 0).map((p) => ({ x: p.x, y: p.y, d: p.drill, use: 'ComponentDrill' as const })),
+    ...routing.vias.map((v) => ({ x: v.x, y: v.y, d: v.drill, use: 'ViaDrill' as const })),
+  ];
+}
+
+// Plating is stated three ways because readers differ in which they honour:
+// the X2 file function, the X2 function of each tool, and the ;TYPE= comment.
+export function drillFile(board: Board, routing: Routing, plated: boolean): string {
+  const holes = holesOf(board, routing, plated);
+  const toolOf = (h: Hole) => `${h.d.toFixed(3)} ${h.use}`;
+  const tools = [...new Set(holes.map(toolOf))].sort((a, b) => parseFloat(a) - parseFloat(b) || a.localeCompare(b));
+  const out = [
+    'M48',
+    `; ${plated ? 'Plated holes: through-hole pads and vias' : 'Non-plated holes: mounting holes'}`,
+    '; FORMAT={-:-/ absolute / metric / decimal}',
+    '; #@! TF.GenerationSoftware,ZapLabs,Studio,P18',
+    '; #@! TF.SameCoordinates,Original',
+    `; #@! TF.FileFunction,${plated ? 'Plated,1,2,PTH' : 'NonPlated,1,2,NPTH'}`,
+    `;TYPE=${plated ? 'PLATED' : 'NON_PLATED'}`,
+    'FMAT,2',
+    'METRIC',
+  ];
+  tools.forEach((t, i) => {
+    const [size, use] = t.split(' ');
+    out.push(`; #@! TA.AperFunction,${plated ? 'Plated,PTH' : 'NonPlated,NPTH'},${use}`, `T${i + 1}C${size}`);
+  });
+  out.push('%', 'G90', 'G05');
+  tools.forEach((t, i) => {
+    out.push(`T${i + 1}`);
+    for (const h of holes) if (toolOf(h) === t) out.push(`X${exportX(board, h.x).toFixed(4)}Y${exportY(board, h.y).toFixed(4)}`);
+  });
+  out.push('M30', '');
+  return out.join('\n');
+}
+
+export const GERBER_NAMES = {
+  topCopper: 'F_Cu.gtl',
+  bottomCopper: 'B_Cu.gbl',
+  topMask: 'F_Mask.gts',
+  bottomMask: 'B_Mask.gbs',
+  topSilk: 'F_Silkscreen.gto',
+  outline: 'Edge_Cuts.gm1',
+  plated: 'PTH.drl',
+  nonPlated: 'NPTH.drl',
+} as const;
+
+const mm = (v: number): string => String(Math.round(v * 1000) / 1000);
+
+/** What the package is, for whoever opens the zip. Every number comes from the board. */
+export function fabReadme(board: Board, routing: Routing, check: CheckReport, projectName: string): string {
+  const size = boardSize(board);
+  const widths = [...new Set(routing.tracks.map((t) => mm(t.width)))].sort((a, b) => Number(a) - Number(b));
+  const generic = board.parts.filter((p) => p.fp.generic);
+  const lines = [
+    `${projectName || 'Board'}: fabrication files from ZapLabs Studio`,
+    '',
+    `Board: ${mm(size.w)} x ${mm(size.h)} mm, 2 copper layers, ${board.parts.length} parts, ${board.pads.length} pads.`,
+    'Units: millimetres. Origin: the lower-left corner of the outline seen from the top; x right, y up.',
+    'Bottom-side files are drawn as seen from the top (not mirrored).',
+    '',
+    'Files',
+    `  ${GERBER_NAMES.topCopper}         top copper`,
+    `  ${GERBER_NAMES.bottomCopper}         bottom copper`,
+    `  ${GERBER_NAMES.topMask}       top soldermask openings (pads + ${mm(MASK_EXPANSION)} mm each side; vias are covered)`,
+    `  ${GERBER_NAMES.bottomMask}       bottom soldermask openings`,
+    `  ${GERBER_NAMES.topSilk} top silkscreen: part outlines, pin-1 dots, designators`,
+    `  ${GERBER_NAMES.outline}    board outline, a ${mm(OUTLINE_PEN)} mm line centred on the edge`,
+    `  ${GERBER_NAMES.plated}          plated holes (Excellon): ${holesOf(board, routing, true).length}`,
+    `  ${GERBER_NAMES.nonPlated}         non-plated holes (Excellon): ${holesOf(board, routing, false).length} mounting holes of ${mm(board.holes[0]?.d || 0)} mm`,
+    '',
+    'Copper',
+    `  ${routing.routed} of ${routing.connections} connections routed, ${routing.tracks.length} tracks, ${routing.vias.length} vias.`,
+    `  Track widths: ${widths.length ? widths.join(', ') : 'none'} mm. Via: ${mm(routing.rules.viaDia)} mm pad, ${mm(routing.rules.viaDrill)} mm hole.`,
+    `  Copper keeps ${mm(routing.rules.edge)} mm from the board edge and ${mm(routing.rules.hole)} mm from the mounting holes.`,
+    check.ok
+      ? `  Clearance check passed: ${check.features} copper shapes; smallest gap between nets ${check.minGap === null ? `over ${mm(check.window)}` : mm(check.minGap)} mm (rule ${mm(check.minGapRule)} mm).`
+      : `  Clearance check FAILED: ${check.count} problem${check.count === 1 ? '' : 's'}.`,
+    '',
+  ];
+  if (generic.length) {
+    lines.push(
+      'Generic footprints',
+      '  These parts have a plain single-row pin header instead of their real footprint.',
+      '  The part itself will not fit these holes; wire it to the header or fit a socket.',
+      ...generic.map((p) => `  ${p.ref} ${p.name ? `(${p.name}) ` : ''}${p.fp.label}: pins ${p.pads.map((i) => `${board.pads[i].num}=${board.pads[i].pin || 'unused'}`).join(', ')}`),
+      '',
+    );
+  }
+  if (board.labels.length) {
+    lines.push(`Not on the board: ${board.labels.map((l) => l.name || l.ref).join(', ')} (net label${board.labels.length === 1 ? '' : 's'}, no footprint).`, '');
+  }
+  lines.push(
+    'Not in this package: solder paste, bottom silkscreen, a fabrication drawing.',
+    'Board thickness, copper weight, finish and colours are chosen when ordering.',
+    'The copper was placed by an autorouter. Look at it in a Gerber viewer before ordering.',
+    '',
+  );
+  return lines.join('\n');
+}
+
+/** The whole package, in a fixed order. */
+export function gerberFiles(board: Board, routing: Routing, check: CheckReport, projectName: string, slug: string): FabFile[] {
+  const n = (suffix: string) => `${slug}-${suffix}`;
+  return [
+    { name: n(GERBER_NAMES.topCopper), text: copperGerber(board, routing, 0) },
+    { name: n(GERBER_NAMES.bottomCopper), text: copperGerber(board, routing, 1) },
+    { name: n(GERBER_NAMES.topMask), text: maskGerber(board, 0) },
+    { name: n(GERBER_NAMES.bottomMask), text: maskGerber(board, 1) },
+    { name: n(GERBER_NAMES.topSilk), text: silkGerber(board) },
+    { name: n(GERBER_NAMES.outline), text: outlineGerber(board) },
+    { name: n(GERBER_NAMES.plated), text: drillFile(board, routing, true) },
+    { name: n(GERBER_NAMES.nonPlated), text: drillFile(board, routing, false) },
+    { name: 'README.txt', text: fabReadme(board, routing, check, projectName) },
+  ];
+}
