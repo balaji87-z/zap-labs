@@ -361,6 +361,42 @@ test('a locked net follows too: each locked track is laid again from its moved p
   assert.equal(copper(fab(settle(place(locked, { c1: { x: c1.x + 2, y: c1.y + 1 } })).design)), copper(f));
 });
 
+test('locked nets, every part on them moved three ways: every connection is still made, and what was laid again is clean', (t) => {
+  const base = turned();
+  const plain = fab(base);
+  const pcb = (base as unknown as { pcb: Placed }).pcb;
+  let moves = 0;
+  let failed = 0;
+  let added = 0;
+  let relaid = 0;
+  for (const name of ['GND', 'VCC']) {
+    const n = plain.board.nets.findIndex((x) => x.name === name);
+    const locked = settle(lockNet(base, plain.board, plain.routing, n)).design;
+    const was = new Map(manual(fab(locked)).map((x) => [x.id, JSON.stringify(x.pts)]));
+    for (const part of plain.board.parts.filter((p) => p.pads.some((i) => plain.board.pads[i].net === n))) {
+      for (const [dx, dy] of [[2, 1], [-3, 0], [0, 4]]) {
+        const f = fab(place(locked, { [part.id]: { ...pcb[part.id], x: pcb[part.id].x + dx, y: pcb[part.id].y + dy } }));
+        const label = `${name}, ${part.ref} by ${dx}, ${dy}`;
+        moves += 1;
+        assert.equal(f.routing.unrouted.length, 0, label);
+        assert.equal(f.routing.followed?.stretched || 0, 0, label);
+        assert.equal(f.check.violations.filter((v) => v.kind === 'open' || v.kind === 'manual').length, 0, label);
+        // Each track that was laid again, measured on its own against the pads and the rest of the stored copper.
+        const fixed = { tracks: manual(f), vias: f.routing.vias.filter((v) => v.manual) };
+        for (const x of manual(f).filter((y) => was.get(y.id!) !== JSON.stringify(y.pts))) {
+          relaid += 1;
+          for (let k = 1; k < x.pts.length; k++) assert.equal(drawnFault(f.board, f.routing.rules, fixed, { net: x.net, layers: [x.layer], a: x.pts[k - 1], b: x.pts[k], width: x.width }), '', `${label}: ${x.id}`);
+        }
+        if (!f.check.ok) failed += 1;
+        if (f.routing.tracks.some((x) => x.net === n && !x.manual)) added += 1;
+      }
+    }
+  }
+  assert.ok(moves >= 50 && relaid >= moves);
+  // A branch that ended on a track, not on a pad, stays where it is: sometimes the moved part lands on it.
+  t.diagnostic(`${moves} moves, ${relaid} locked tracks laid again, none stretched; the check failed after ${failed} (a branch left behind under the moved part); the autorouter re-made a connection after ${added}`);
+});
+
 test('the single-connection search: it keeps to the layers it is given and says when there is no way', () => {
   const d = { ...byHandPlaced(), fab: undefined } as Design;
   const b = board(d);
