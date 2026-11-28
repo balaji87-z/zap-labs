@@ -18,7 +18,7 @@ looking at it first; see [Before you order](#before-you-order).
 | Pick & place (CSV) | offered | One row per part with a footprint |
 | STL | offered | The board and part bodies as closed meshes |
 | STEP | offered | The same solids as exact B-rep (AP214) |
-| IPC-2581 | not offered | Nothing is built; see [Not covered](#not-covered) |
+| IPC-2581 (XML) | offered | One revision C file: the Gerbers' copper, holes, mask and silkscreen, with parts, packages, nets and a BOM |
 
 Every file uses one frame: **millimetres, origin at the lower-left corner of
 the board outline seen from the top, X to the right, Y up.** Bottom-side files
@@ -51,7 +51,8 @@ readers differ in which they honour.
 
 The Gerber download is **refused** while any connection is unrouted, the
 clearance check fails, or a pin is wired to two nets. The dialog shows the
-checklist row that says why.
+checklist row that says why. The IPC-2581 file carries the same copper and is
+refused by the same rows, in the same words.
 
 ### Pick & place
 
@@ -79,6 +80,73 @@ the package's nominal size.
 Bodies are envelopes for checking fit, not vendor models. Pads, copper, pad
 holes, vias and leads are not modelled. If parts overlap on the PCB their
 bodies touch or intersect in these files too.
+
+### IPC-2581
+
+`<project>-ipc2581.xml` is one IPC-2581 **revision C** document
+(`studio/app/src/canvas/ipc2581.ts`), function mode `ASSEMBLY`, in the frame
+of the Gerbers. It is built from the same board and the same routed copper as
+the Gerber package, and describes the same copper shape for shape.
+
+| In the file | Holds |
+| --- | --- |
+| `Content` | The step, the seven layers and the BOM it refers to; a dictionary of the circles and rectangles the pads, vias, mask openings and pin-1 dots use |
+| `LogisticHeader`, `HistoryRecord` | Who sent it (see neutral values below); the time of the download, the project's name and revision, and "ZapLabs Studio" as the software, certification status `SELFTEST` |
+| `Bom` | One item per group of parts with the same type, name, value and package; each part's designator, package and `populate="true"`; the value, the package and "generic pin header" where that applies |
+| Layers | `F_Cu` and `B_Cu` (conductor), `Core` (dielectric), `F_Mask` and `B_Mask` (soldermask), `F_Silkscreen`, `Drill` (spanning `F_Cu` to `B_Cu`) |
+| `Stackup` | Two copper layers and one core, 1.6 mm overall |
+| `Step` `board` | The outline as the step's `Profile`, which is where the standard puts it (there is no separate outline layer); a `PadStackDef` per kind of pad and via; a `Package` per footprint with its pins; a `Component` per part; a `LogicalNet` per net; the features of each layer |
+
+What is on each layer:
+
+- **Copper.** Every pad, with its net, its part and its pad number (and the
+  schematic's pin name as the pin's title). Every track as a polyline with
+  round ends at its own width, on its net. Tracks drawn or locked by hand are
+  ordinary copper here, as they are in the Gerbers. Vias as pads on both
+  layers. A ground pour as filled rectangles on the ground net, one per
+  rectangle of the model, exactly the regions of the bottom copper Gerber.
+- **Drill.** Through-hole pads as `PLATED` holes and vias as `VIA` holes, each
+  with its net and the padstack it belongs to; the four mounting holes as
+  `NONPLATED`.
+- **Soldermask.** One opening per pad, 0.05 mm larger a side. Vias have none.
+  The layers are written `POSITIVE` with the openings as their features, and
+  the reader used below takes them that way.
+- **Silkscreen.** The strokes and dots of the Gerber legend, grouped by part.
+- **Parts.** A component's position is the centre of its pad pattern, its
+  rotation is counter-clockwise seen from the top, every part is on `F_Cu`,
+  and `mountType` is `SMT` or `THMT`. A package's pins are at the footprint's
+  own positions; its outline is the part body as the 3D exports have it (a
+  rectangle or a circle), or the box round the pads for a dev-board pattern,
+  which has no body.
+
+**Neutral values.** The schema requires these and the Studio has no basis for
+them. Each carries the value that says nothing, and none should be read as a
+specification:
+
+| Field | Written | Why |
+| --- | --- | --- |
+| `StackupLayer` thickness of `F_Cu` and `B_Cu` | `0` | The Studio states no copper weight. The core carries the whole 1.6 mm, which is how the Studio's own 3D model has the board: one slab, copper of no thickness |
+| `tolPlus`, `tolMinus` on the stackup, its group and its layers | `0` | No thickness tolerance is known |
+| `plusTol`, `minusTol` on every hole | `0` | No drill tolerance is known. The diameters are the nominal ones of the Gerber drill files |
+| `Stackup` `whereMeasured`, `stackupStatus` | `OTHER`, `PROPOSED` | The 1.6 mm is nominal; nothing says where it is measured, and no fabricator has agreed to it |
+| `Enterprise`, `Person` | id `UNKNOWN`, code `NONE`; name `UNKNOWN` | The Studio does not put an account or a company into a file. The role is `SENDER` |
+| `Package` `type`, `pinOneOrientation` | `OTHER`, `OTHER` | The schema's lists do not map onto the Studio's footprints without guessing (a DIP is not known to be plastic or ceramic). `pinOne` names pad 1, and the pin positions say where it is |
+| `Package` outline line width | `0` | The outline is a boundary, not a drawn line |
+| `BomItem` `OEMDesignNumberRef`, `Component` `part` | the value and the package, for example `10k R_0402_1005Metric` | The schema wants a key for the item. This one is the Studio's, made of what it knows. **It is not a manufacturer's part number**, though a reader may list it under that heading |
+| `Certification` | `SELFTEST` | The file was checked by the tests below, not certified by the IPC-2581 Consortium |
+
+Not in the file, because the Studio does not know them or does not have them:
+copper weight, laminate, surface finish, soldermask and silkscreen colour,
+impedance, any `Spec`, an approved vendor list, manufacturer part numbers
+(even where the design's BOM has them: the board model does not carry them),
+part heights, solder paste, bottom silkscreen, test points, and anything on
+the bottom side.
+
+Names: an IPC-2581 name may hold one colon and may not be empty, and nets,
+packages and designators must be unique. A further colon in a name becomes
+`_`, and the second of two nets (or designators) with one name gets `_2`, so
+two nets called the same stay two nets. The Studio's own designators and the
+usual net names pass through unchanged.
 
 ## The board
 
@@ -599,12 +667,14 @@ Run it again with:
 
 ```
 node scripts/studio-p18-fab-verify.mjs          # files read back by independent tools
+node scripts/studio-p22-ipc2581-verify.mjs      # the IPC-2581 file, the same way
 npm run studio:build && node scripts/studio-p18-fab-export-verify.js   # the browser
 npm test                                         # unit tests, no Python needed
 ```
 
 The first script needs Python packages (its header says how to install them)
-and says so and stops after the zip check when they are missing.
+and says so and stops after the zip check when they are missing. The second
+is described under [IPC-2581, read back](#ipc-2581-read-back).
 
 It builds the files for eighteen test boards
 (`studio/app/tests/fab-fixtures.mts`): `blink` (3 parts), `mixed` (14 parts,
@@ -656,9 +726,11 @@ short), one 0.1 mm from it (reported as a 0.1 mm gap against the 0.2 mm rule)
 and a lone region (reported as floating copper). That run is not part of the
 script.
 
-The browser harness (114 checks) confirms that the PCB tab draws the model's
+The browser harness (121 checks) confirms that the PCB tab draws the model's
 copper, that panning and zooming do not route again, that the downloads are the
-exporters' bytes, that an unrouted or failing board is refused with the reason,
+exporters' bytes (the IPC-2581 file among them, on a plain board, a poured one
+and a hand-routed one), that an unrouted or failing board is refused with the
+reason, for the Gerbers and for IPC-2581 alike,
 that a board that needs rip-up is routed the same way in the worker, and that
 the ground pour switch works by mouse and keyboard, is saved in the design,
 can be undone, and puts on screen and in the downloaded Gerber the rectangles
@@ -668,6 +740,100 @@ in the re-routed board, after a reload and in the downloaded Gerber; then,
 with the keyboard alone, picks and deletes a track, undoes and redoes that,
 locks a net, and draws a track across another net's pad, which the PCB tab
 lists and rings and the Export dialog refuses until it is deleted.
+
+### IPC-2581, read back
+
+```
+node scripts/studio-p22-ipc2581-verify.mjs [--keep] [--tools DIR] [--offline]
+```
+
+The script builds the IPC-2581 file for the eighteen boards above and for
+`turned` (`mixed` with ten of its parts turned, at all three quarter turns),
+and hands each to readers that share no code with the Studio. It fetches the
+revision C schema and Diode Inc's `pcbc` 0.4.105 (MIT) at run time into
+`/tmp/ipc2581` from `github.com/diodeinc/pcb` and checks their SHA-256; neither
+is stored here, and `npm test` needs neither. Where a tool is missing and
+cannot be fetched it lists what was not checked and exits 0. Result on
+27 November 2026: **882 of 882 checks passed**: 325 on the files (the schema,
+pcbc's reading of them, the faults put in on purpose) and 557 on the Gerbers
+pcbc made from them. 17 boards were exported; `caged` and `overlapped` were
+refused with the Gerbers' reason.
+
+| Tool | What it checked | Result |
+| --- | --- | --- |
+| xmllint (libxml2 2.9.13) against `IPC-2581C.xsd` | Every exported file is valid revision C, the schema's key and key-reference rules included (every pin names a part of the BOM, every pad a padstack, every feature a layer) | 17 files valid. A file with one pin moved to a part the BOM lacks is rejected |
+| `pcbc ipc2581 info` | Revision, mode and units; 7 layers, 2 of them copper; the stackup's three layers and 1.6 mm; the board size; component, net and hole counts, holes by kind and size; every designator's package, pin count, mount type and side; which parts share a BOM item | agreed on every board. `mixed`: 14 components (5 SMT, 9 through-hole), 9 nets, 9 via, 28 plated and 4 non-plated holes |
+| `pcbc ipc2581 bom`, `cpl` | Each designator's value, package and name, generic headers noted; each part's centre to 0.000001 mm, its rotation and side | agreed; `turned` has 10 parts at 90°, 180° and 270° |
+| `pcbc ipc2581 assembly` | Reported ready with no diagnostics; a termination per pad; and, from pcbc's own reading of each package's pins and each part's position and rotation, that every pin lands on the pad the model has for it | all pads of all boards, worst difference 1.4 × 10⁻¹⁴ mm |
+| `pcbc ipc2581 gerber`, then gerbonara 1.6.3, shapely 2.2.0 and pygerber 2.4.3 | pcbc writes six Gerber layers and two drill files from the IPC-2581 file alone. They are put through the checks the Studio's own Gerbers get above: every flash's shape, size and position, the tracks, mask openings, silkscreen, outline, holes plated and not, the pour's regions and thermal reliefs, and the netlist extracted from the copper with no knowledge of nets | every check passes on all 17 boards, with the numbers of the first table: `mixed` 47 top and 37 bottom flashes, 290.911 and 239.641 mm of track, gap 0.255 mm; `mixedPour` 426 regions, 2,876.88 mm², gap 0.206 mm |
+| the same Gerbers, their X2 attributes | pcbc labels each pad with its part, pin and net, and each via and stroke with its net, from the IPC-2581 file. Compared pad by pad, via by via, and by length of track per net | agreed on every board |
+
+Three differences from how the Studio's own Gerbers are read, each because the
+files are pcbc's:
+
+- pcbc joins two strokes of one net that continue each other in a straight
+  line into a single stroke (`mixed`, bottom layer: 42 strokes for the model's
+  43 segments). The copper is the same. Strokes are therefore compared by
+  total length and by the area they cover. The difference found is under
+  10⁻¹² mm² on every copper layer and at most 0.000024 mm² on a silkscreen,
+  whose lettering is not on a grid; the allowance is 0.000002 mm² for each
+  millimetre of stroke, which is what rounding to the six decimals of a Gerber
+  file can move an edge. Nothing else is approximated: pads and vias come back
+  as standard circle and rectangle apertures of the exact size, the pour as
+  the same rectangles, positions to 0.0002 mm.
+- pcbc states plating in each drill file's X2 file function and writes no
+  `;TYPE=` line, the only place gerbonara looks, so the script reads the file
+  function itself.
+- pcbc's file names differ (`F_SilkS.gto`); layers are found by file function
+  in the job file it writes.
+
+**Faults put in on purpose.** The file of `mixedPour` and of `turned` is
+broken in eight ways and read again; every one of the 15 broken files was
+noticed. Seven of the faults leave the file valid against the schema, so only
+a reader that understands the board can see them:
+
+| Fault | Noticed by |
+| --- | --- |
+| one pad loses its net | the pad's net in pcbc's Gerber attributes |
+| a via moves 0.3 mm, pads and hole together | flash positions on both layers, hole positions; on `mixedPour` also the gap to the next net (0.139 mm against the 0.2 mm rule) |
+| the ground pour is left out | the bottom layer's regions |
+| a track is put on another net | length of track per net |
+| a track starts 1 mm off | the area the strokes cover, length of track per net |
+| a part is turned a quarter turn | `cpl` rotation; package pins no longer land on the pads |
+| a plated hole is marked non-plated | `info` hole counts, both drill files, the netlist from the copper |
+| a net names a part the BOM does not have | the schema (key reference) |
+
+**What pcbc's design-rule check says** (`pcbc ipc2581 dfm check`, design kits
+`standard` and `jlc`, the latter built from JLCPCB's published limits). This is
+advisory: it fails nothing in the script. It is the nearest thing to a
+fabricator's checker these boards have been put through, and it is not one.
+
+- **As exported, every file fails, for one reason: it states no copper
+  weight.** Both kits report "Copper weight is not supported on an outer
+  layer" twice a board (`F_Cu` and `B_Cu` at 0.00 oz) under two rules, 4 errors
+  a board, 68 over the 17 boards. With the `jlc` kit two more rules, minimum
+  copper width and minimum copper clearance, cannot be evaluated at all,
+  because JLCPCB's limits depend on the weight. This is the neutral value
+  above, seen by a checker: **whoever receives the file must be told the
+  copper weight**, as with the Gerbers.
+- **With 1 oz copper written into a copy by the script** (0.035 mm on both
+  layers, nothing else changed), all 17 boards pass both kits with no error and
+  no warning. `mixedPour`: `standard` 61 rules, 44 passed, 17 not applicable;
+  `jlc` 82 rules, 37 passed, 45 not applicable. The rules that ran include
+  annular ring of pads and vias, hole to hole, hole to copper, copper to board
+  edge, minimum copper width and clearance, and soldermask web. No finding
+  about the Studio's footprints or its router came out of it.
+- As a control, `overlapped` (which the Studio refuses) is built anyway: the
+  `standard` kit flags its 0.1 mm pad gap against a 5 mil limit.
+
+The unit tests (`studio/app/tests/ipc2581.test.mts`) read the document with a
+small XML reader of their own and compare it with the board model and with
+the Gerber builders: as many pads, vias, strokes and regions as the Gerbers
+draw, in the same places; package pins that land on the placed pads at every
+quarter turn; the nets; the neutral values; the same bytes twice; names with
+XML's own characters, colons and duplicates; and that the file is refused
+exactly when the Gerbers are. One test validates against the schema and runs
+only where xmllint and the schema file are present.
 
 ### What rip-up and exact clearances changed
 
@@ -720,14 +886,32 @@ rip-up costs about 30 % more time than one pass.
 - STEP was read by OpenCASCADE only. No other CAD kernel was tried.
 - Whether a given placement machine accepts the pick & place columns as they
   are was not tested.
+- IPC-2581 was read by one implementation, Diode Inc's `pcbc` 0.4.105, and
+  validated by libxml2. No fabricator's CAM system (Valor, CAM350, Genesis,
+  UCAMCO's tools), no IPC-2581 viewer and no other design tool has opened one
+  of these files, and none was sent to a fabricator.
+- The schema used is the copy of `IPC-2581C.xsd` in the `diodeinc/pcb`
+  repository (SHA-256 `17dd8848…6602`); the IPC-2581 Consortium's own host
+  refused the download, so it was not compared with theirs. The consortium's
+  conformance tools were not used.
+- IPC-2581 revision B was not built or tried.
+- How pcbc reads a soldermask layer written `POSITIVE` with openings as
+  features agrees with the Studio's intent (its Gerber of the layer is the
+  Studio's, opening for opening). That another reader takes it the same way
+  was not tested.
+- pcbc's design-rule check is advisory software by a third party, run with its
+  bundled kits. Its `jlc` kit is Diode's reading of JLCPCB's limits, not
+  JLCPCB's checker, and it could judge copper width and clearance only on the
+  copy with 1 oz copper written in.
+- The unit test that validates against the schema runs only on a machine that
+  has xmllint and the schema file at `/tmp/ipc2581/IPC-2581C.xsd` (or where
+  `IPC2581_XSD` points); elsewhere it is skipped and says so.
 
 ## Not covered
 
-- **IPC-2581.** Nothing is built. The rule for it is that the file must
-  validate against the IPC-2581 Consortium's schema before it is offered, and
-  that work has not been done. The consortium's own host refused the schema
-  download; a copy of `IPC-2581C.xsd` is in the `diodeinc/pcb` repository on
-  GitHub and would be the place to start.
+- In the IPC-2581 file: copper weight, materials, finish, colours,
+  tolerances, manufacturer part numbers, part heights. See
+  [IPC-2581](#ipc-2581).
 - Solder paste layers, bottom silkscreen, a fabrication drawing, a drill map.
 - Parts on the bottom side.
 - Board shapes other than the rectangle, cut-outs, slots, panels.
@@ -747,4 +931,6 @@ rip-up costs about 30 % more time than one pass.
    look at both copper layers, the drill hits and the outline.
 4. Compare the board size in `README.txt` with what you expect, and choose
    thickness, copper weight and finish with the fabricator; the files do not
-   set them.
+   set them. The IPC-2581 file says 1.6 mm and writes the copper as 0 mm thick:
+   that 0 means "not stated", and a checker will stop on it until a weight is
+   given.
