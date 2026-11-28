@@ -17,7 +17,7 @@
 //
 // The readers are Python packages. Set them up once:
 //   uv venv --python 3.13 /tmp/fab-verify/venv
-//   uv pip install --python /tmp/fab-verify/venv/bin/python gerbonara pygerber trimesh numpy-stl cadquery-ocp
+//   uv pip install --python /tmp/fab-verify/venv/bin/python gerbonara pygerber shapely trimesh numpy-stl cadquery-ocp
 // Without them this script says so and exits 0 having checked only the zip;
 // `npm test` never depends on it.
 import { spawnSync } from 'node:child_process';

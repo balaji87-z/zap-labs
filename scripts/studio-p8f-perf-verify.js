@@ -5,10 +5,10 @@
 // the corpus nobody downloads whole); home LCP <2.5s and CLS <0.05 via
 // buffered PerformanceObservers. Browser (heavy board): a board with Σ p² ≥
 // 500k chaining AND ≥1000 objects opens to the canvas summary fast, still
-// reports the degraded-large chip, hands the O(n²) ratsnest chaining to the
-// layout worker (window.__zsLayout.mode === 'worker'), draws every chain,
-// selects an object quickly, while a small board stays on the synchronous
-// path and a Worker-less page falls back to the sync path with chains still
+// reports the degraded-large chip, routes the copper in the layout worker
+// (window.__zsLayout.mode === 'worker'; since P18 every board is routed
+// there), draws every connection as copper, selects an object quickly, and a
+// Worker-less page falls back to routing on the page with the copper still
 // drawn. Zero console errors; harness boards are prefix-scoped and always
 // deleted.
 const fs = require('fs');
@@ -180,31 +180,34 @@ const gz = (p) => zlib.gzipSync(fs.readFileSync(p)).length;
   ok(pcbMs < 4000, `PCB tab draws worker copper in ${pcbMs}ms < 4000ms`);
 
   const layout = await page.evaluate(() => window.__zsLayout || null);
-  ok(!!layout && layout.mode === 'worker', `chaining ran off the main thread (mode=${layout && layout.mode})`);
+  ok(!!layout && layout.mode === 'worker', `routing ran off the main thread (mode=${layout && layout.mode})`);
   ok(!!layout && layout.cost >= 500_000 && layout.computes >= 1,
     `worker saw the heavy cost (cost=${layout && layout.cost.toLocaleString('en-US')}, computes=${layout && layout.computes}, ms=${layout && layout.ms.toFixed(1)})`);
 
-  const counts = await page.evaluate(() => ({
+  // One fat net of FAT pins is FAT - 1 connections, plus the two small nets.
+  const drawn = () => ({
+    routed: document.querySelector('.pcb-stage').getAttribute('data-routed'),
     copper: document.querySelectorAll('.pcb-copper').length,
     rats: document.querySelectorAll('.pcb-rat').length,
-  }));
-  ok(counts.copper === 3 && counts.rats >= FAT - 1,
-    `every chain drawn — ${counts.copper} copper paths, ${counts.rats} ratsnest lines (expect 3 / ≥${FAT - 1})`);
+  });
+  const counts = await page.evaluate(drawn);
+  ok(counts.routed === `${FAT + 1}/${FAT + 1}` && counts.copper >= FAT + 1 && counts.rats === 0,
+    `every connection drawn as copper — routed ${counts.routed}, ${counts.copper} tracks, ${counts.rats} left dashed (expect ${FAT + 1}/${FAT + 1}, ≥${FAT + 1}, 0)`);
 
   ok(errors.length === 0, 'browser: no console/page errors');
   errors.forEach((e) => console.log('    ' + e.slice(0, 160)));
 
-  /* ── small boards stay synchronous ─────────────────────────────────────── */
+  /* ── small boards are routed in the worker too ─────────────────────────── */
   await page.goto(`${BASE}/app/p/${smallId}`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('.topbar', { timeout: 15000 });
   await page.locator('.view-tab', { hasText: 'PCB' }).click();
   await page.waitForSelector('.pcb-copper', { timeout: 10000 });
   const sync = await page.evaluate(() => window.__zsLayout || null);
-  ok(!!sync && sync.mode === 'sync',
-    `small boards keep the synchronous path (mode=${sync && sync.mode}, cost=${sync && sync.cost})`);
+  ok(!!sync && sync.mode === 'worker',
+    `small boards are routed off the main thread as well (mode=${sync && sync.mode}, cost=${sync && sync.cost})`);
   ok(errors.length === 0, 'marketing pages + both boards: no console/page errors');
 
-  /* ── no Worker at all → sync fallback still draws the chains ───────────── */
+  /* ── no Worker at all → routed on the page, copper still drawn ─────────── */
   const ctx2 = await browser.newContext();
   await ctx2.addCookies([{ name: COOKIE, value: token, domain: '.zaplabs.me', path: '/' }]);
   await ctx2.addInitScript(() => { try { window.Worker = undefined; } catch (e) { /* older engine */ } });
@@ -217,8 +220,9 @@ const gz = (p) => zlib.gzipSync(fs.readFileSync(p)).length;
   await page2.locator('.view-tab', { hasText: 'PCB' }).click();
   await page2.waitForSelector('.pcb-copper', { timeout: 15000 });
   const fb = await page2.evaluate(() => window.__zsLayout || null);
-  ok(!!fb && fb.mode === 'fallback' && (await page2.locator('.pcb-rat').count()) >= FAT - 1,
-    `without Worker the sync fallback draws every chain (mode=${fb && fb.mode})`);
+  const fbCounts = await page2.evaluate(drawn);
+  ok(!!fb && fb.mode === 'fallback' && fbCounts.routed === `${FAT + 1}/${FAT + 1}` && fbCounts.rats === 0,
+    `without Worker the page routes every connection itself (mode=${fb && fb.mode}, routed ${fbCounts.routed})`);
   ok(errors2.length === 0, 'Worker-less page: no console/page errors');
   errors2.forEach((e) => console.log('    ' + e.slice(0, 160)));
 

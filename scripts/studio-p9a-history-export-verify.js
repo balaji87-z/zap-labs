@@ -6,8 +6,9 @@
 // swaps the snapshot into the canvas behind the read-only banner, Restore
 // confirms then announces with the confirm banner, and Export… gates on the
 // derived checklist (empty board blocked), downloads a real design JSON /
-// netlist / BOM CSV (bytes parse) and lists Gerber/PnP/IPC-2581/STEP/STL
-// disabled with reasons. Harness boards are prefix-scoped and always deleted.
+// netlist / BOM CSV (bytes parse), offers the fabrication files (P18; their
+// contents are checked by scripts/studio-p18-*) and lists IPC-2581 disabled
+// with its reason. Harness boards are prefix-scoped and always deleted.
 const fs = require('fs');
 const http = require('http');
 const { chromium } = require('/var/labsstorage/home/Kavinharish/zap-labs/node_modules/playwright');
@@ -202,11 +203,15 @@ const d2 = {
     ok(bomCsv.text.split('\n')[0] === 'Refs,Qty,Type,Value,Footprint,MPN,Manufacturer' && bomCsv.text.includes('RC0603FR-0710KL'),
       `BOM CSV header + MPN row (${bomCsv.name})`);
 
-    // fabrication formats listed but disabled with reasons
-    for (const f of ['gerber', 'pnp', 'ipc2581', 'step', 'stl']) {
+    // fabrication files are offered once the board is routed; IPC-2581 stays off with its reason
+    await page.waitForFunction(() => !document.querySelector('[data-check=pending]'), null, { timeout: 15000 });
+    for (const f of ['gerber', 'pnp', 'step', 'stl']) {
       const b = page.locator(`.exp-${f}`);
-      ok(await b.count() === 1 && await b.isDisabled(), `fab format disabled with reason: ${f}`);
+      ok(await b.count() === 1 && await b.isEnabled(), `fab format offered: ${f}`);
     }
+    const ipc = page.locator('.exp-ipc2581');
+    ok(await ipc.count() === 1 && await ipc.isDisabled() && /Not offered/.test((await ipc.getAttribute('title')) || ''),
+      'IPC-2581 disabled with its reason');
     await page.keyboard.press('Escape');
 
     // empty board: the checklist hard-gates the downloads

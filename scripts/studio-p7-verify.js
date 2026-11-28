@@ -1,4 +1,4 @@
-/* P7 harness — PCB view: tab switching, footprint render, ratsnest, pad drag persistence. */
+/* P7 harness — PCB view: tab switching, footprint render, routed copper, pad drag persistence. */
 const { chromium } = require('/home/Kavinharish/zap-labs/node_modules/playwright');
 const http = require('http');
 const BASE = 'http://studio.zaplabs.me:3000';
@@ -63,11 +63,13 @@ const req = (method, path, body, cookie) => new Promise((resolve, reject) => {
   const pcbBtn = page.locator('.view-tab', { hasText: 'PCB' });
   ok(!(await pcbBtn.isDisabled()), 'PCB tab enabled with design data');
   await pcbBtn.click();
-  await page.waitForSelector('.pcb-stage', { timeout: 10000 });
-  await sleep(700);
+  await page.waitForSelector('.pcb-stage[data-routed]', { timeout: 10000 });
+  await page.waitForFunction(() => /^\d+\/\d+$/.test(document.querySelector('.pcb-stage[data-routed]').getAttribute('data-routed')), null, { timeout: 15000 });
   ok((await page.locator('.pcb-body').count()) === 2, 'PCB: two footprint bodies');
   ok((await page.locator('.pcb-pad').count()) >= 2, 'PCB: pads rendered');
-  ok((await page.locator('.pcb-rat').count()) >= 1, 'PCB: ratsnest line for SIG net');
+  // The SIG net is routed as copper (P18); a dashed line would mean it was left unrouted.
+  ok((await page.getAttribute('.pcb-stage', 'data-routed')) === '1/1' && (await page.locator('.pcb-copper').count()) >= 1
+    && (await page.locator('.pcb-rat').count()) === 0, 'PCB: the SIG net is routed copper, nothing left dashed');
   ok((await page.locator('.pcb-outline').count()) === 1, 'PCB: board outline');
   const tabActive = await page.getAttribute('.view-tab.view-tab-active', 'aria-selected');
   ok(tabActive === 'true', 'PCB: tab is active/selected');
