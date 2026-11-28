@@ -132,7 +132,9 @@ function createStudioMiddleware(deps = {}) {
   }
 
   const sendAppIndex = (res, next) => {
-    res.sendFile(path.join(APP_DIST, 'index.html'), (err) => {
+    // With no root, send() refuses an absolute path that has a dot-directory
+    // anywhere in it, and a checkout under one would answer 503 here.
+    res.sendFile('index.html', { root: APP_DIST }, (err) => {
       if (!err) return;
       if (res.headersSent) return next(err);
       // Dist missing → friendly notice, never a stack or a leaked path.

@@ -84,7 +84,7 @@ function fakeRes() {
   r.redirect = (code, loc) => { r.statusCode = code; r.location = loc; return r; };
   r.status = (c) => { r.statusCode = c; return r; };
   r.json = (b) => { r.body = b; return r; };
-  r.sendFile = (...args) => { r.sent404 = true; return r; };
+  r.sendFile = (...args) => { r.sent404 = true; r.sentFile = args; return r; };
   r.end = () => r;
   r.type = () => r;
   r.send = () => r;
@@ -177,6 +177,15 @@ test('gate: a valid studio session passes through to the app shell', async () =>
   assert.equal(nexted, false);
   assert.equal(res.sent404, true);   // sendAppIndex → sendFile fired on the fake
   assert.equal(calls, 1);
+});
+
+test('the app shell is sent relative to the dist root, so a dot-directory above the checkout is not refused', async () => {
+  const mw = createStudioMiddleware({ resolveUserId: async () => 'user-1', configured: true });
+  const res = fakeRes();
+  await mw(fakeReq('/app', { authorization: 'Bearer good-token' }), res, () => {});
+  const [file, options] = res.sentFile;
+  assert.equal(file, 'index.html');
+  assert.ok(options && /studio[\\/]app[\\/]dist$/.test(options.root), JSON.stringify(options));
 });
 
 test('gate: STUDIO_REQUIRE_AUTH=0 opens the surface', async () => {
