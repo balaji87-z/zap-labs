@@ -8,14 +8,21 @@
 // Only the lead-to-net map is kept, in this browser, per project. The last
 // recording is kept in memory, and what it says about the board's parts
 // (characterise.ts) is published beside the comparison.
+//
+// The link is two-way for one purpose: asking the probe for a fast capture
+// (and, first, whether its firmware has one). A transport that can only
+// listen has no `send`, and the panel then says a fast capture cannot be made.
 import { create } from 'zustand';
 import {
-  ProbeSession, encodeFrame, encodeHello, compareProbe, tallyCompare, suggestMap, cleanMap, recordingCsv, netKey,
-  PROBE_BAUD, PROBE_ANALOG, PROBE_DIGITAL,
+  ProbeSession, encodeFrame, encodeHello, encodeAsk, encodeBurst, encodeBurstHead, encodeBurstRequest, parseCommand, burstRequestError,
+  compareProbe, tallyCompare, suggestMap, cleanMap, recordingCsv, netKey,
+  PROBE_BAUD, PROBE_ANALOG, PROBE_DIGITAL, BURST_OK, BURST_REFUSED, BURST_BUSY,
 } from './probe.ts';
-import type { ProbeSnapshot, ProbeMap, CompareRow, CompareTally, ProbeHello, ProbeFrame } from './probe.ts';
-import { characterise, datasetJson } from './characterise.ts';
-import type { Characterisation } from './characterise.ts';
+import type {
+  ProbeSnapshot, ProbeMap, CompareRow, CompareTally, ProbeHello, ProbeFrame, Burst, BurstCaps, BurstRequest,
+} from './probe.ts';
+import { characterise, datasetJson, EDGE_LEAD_S, FAST_DEFAULT_CAPS, PIN_OHMS } from './characterise.ts';
+import type { Characterisation, FastCapture, FastPlan } from './characterise.ts';
 import { addMeasurements, emptyLibrary, libraryJson, mergeLibraries, parseLibrary, removeEntry } from './partlib.ts';
 import type { PartLibrary } from './partlib.ts';
 import type { Design } from './model.ts';
@@ -27,6 +34,8 @@ export interface ProbeTransport {
   /** Resolves once bytes can flow. `onClose` fires only for a close the caller did not ask for. */
   open(onData: (text: string) => void, onClose: (reason: string) => void): Promise<void>;
   close(): Promise<void>;
+  /** Bytes to the probe. A transport without it can only listen. */
+  send?(text: string): void;
 }
 
 /** The user closed the browser's port picker: not an error, nothing to report. */
@@ -38,6 +47,7 @@ interface SerialPortLike {
   open(opts: { baudRate: number }): Promise<void>;
   close(): Promise<void>;
   readable: ReadableStream<Uint8Array> | null;
+  writable?: WritableStream<Uint8Array> | null;
 }
 interface SerialLike { requestPort(): Promise<SerialPortLike> }
 
@@ -51,6 +61,17 @@ export class WebSerialTransport implements ProbeTransport {
   private port: SerialPortLike | null = null;
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   private closing = false;
+  private sending: Promise<void> = Promise.resolve();
+
+  /** One write at a time: the port hands out a single writer. A failed write is the pump's to report. */
+  send(text: string): void {
+    this.sending = this.sending.then(async () => {
+      const writable = this.port?.writable;
+      if (!writable || this.closing) return;
+      const writer = writable.getWriter();
+      try { await writer.write(new TextEncoder().encode(text)); } finally { writer.releaseLock(); }
+    }).catch(() => {});
+  }
 
   async open(onData: (text: string) => void, onClose: (reason: string) => void): Promise<void> {
     const serial = serialApi();
@@ -101,6 +122,7 @@ export class WebSerialTransport implements ProbeTransport {
   async close(): Promise<void> {
     this.closing = true;
     await this.reader?.cancel().catch(() => {});
+    await this.sending;
     await this.port?.close().catch(() => {});
     this.port = null;
   }
@@ -118,6 +140,11 @@ export class RelayTransport implements ProbeTransport {
   private url: string;
 
   constructor(url: string = RELAY_URL) { this.url = url; }
+
+  /** The relay passes a command on to the probe only when it is a well-formed one. */
+  send(text: string): void {
+    if (this.ws && this.ws.readyState === 1) this.ws.send(text);
+  }
 
   open(onData: (text: string) => void, onClose: (reason: string) => void): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -181,14 +208,73 @@ export function simulateFrame(
   return { seq, ms, analog, dmask };
 }
 
+/** What the simulated probe says once it has been asked what its fast capture can do. */
+export const SIM_HELLO_FAST: ProbeHello = { ...SIM_HELLO, burst: FAST_DEFAULT_CAPS };
+
+/** A circuit on the probe's leads, as a fast capture sees it. Voltages are shares of the probe's supply. */
+export type BurstCircuit =
+  | { kind: 'rc'; ohms: number; farads: number; esr?: number; pinOhms?: number }      // pin ── R ── node ── C(+ESR) ── ground
+  | { kind: 'rl'; ohms: number; henries: number; dcr?: number; pinOhms?: number }     // pin ── L(+winding) ── node ── R ── ground
+  | { kind: 'level'; share: number };                                                  // a lead on a steady voltage
+
+/**
+ * The readings a probe would capture from `circuit` for this request: the
+ * pin's levels as the firmware drives them, the circuit's own exponentials,
+ * and the converter's quantisation with a count of noise. A circuit the
+ * request does not drive stays where it rests.
+ */
+export function simulateBurst(circuit: BurstCircuit, req: BurstRequest, caps: BurstCaps, rand: () => number = Math.random): number[] {
+  const ts = 1 / caps.rate;
+  const codes = 1 << caps.bits;
+  const driven = req.pin !== 0;
+  const flips = driven && req.flipAt >= 1 && req.flipAt < req.samples;
+  // sample k is taken at k·ts; an edge leads the sample after it by EDGE_LEAD_S
+  const firstAt = -req.leadUs * 1e-6 - EDGE_LEAD_S;
+  const flipAt = flips ? req.flipAt * ts - EDGE_LEAD_S : Infinity;
+  const pin = circuit.kind === 'level' ? 0 : circuit.pinOhms ?? PIN_OHMS;
+  const loop = circuit.kind === 'rc' ? circuit.ohms + pin + (circuit.esr ?? 0)
+    : circuit.kind === 'rl' ? circuit.ohms + pin + (circuit.dcr ?? 0) : 1;
+  const tau = circuit.kind === 'rc' ? loop * circuit.farads : circuit.kind === 'rl' ? circuit.henries / loop : 1;
+  let state = driven ? req.idle : 0;         // the capacitor's voltage, or the inductor's current against its final value
+  let at = -Infinity;
+  let drive: number = driven ? req.idle : 0;
+  const advance = (to: number) => {
+    if (at !== -Infinity) state = drive + (state - drive) * Math.exp(-(to - at) / tau);
+    at = to;
+  };
+  const out: number[] = [];
+  for (let k = 0; k < req.samples; k++) {
+    const t = k * ts;
+    if (driven && at < firstAt && t >= firstAt) { advance(firstAt); drive = req.first; }
+    if (at < flipAt && t >= flipAt) { advance(flipAt); drive = req.first ? 0 : 1; }
+    advance(t);
+    const share = circuit.kind === 'level' ? circuit.share
+      : circuit.kind === 'rc' ? state + ((drive - state) * (circuit.esr ?? 0)) / loop
+        : (state * circuit.ohms) / loop;
+    const noise = Math.floor(rand() * 3) - 1;
+    out.push(Math.max(0, Math.min(codes - 1, Math.floor(share * codes) + noise)));
+  }
+  return out;
+}
+
 export class SimulatedTransport implements ProbeTransport {
   readonly source = 'sim' as const;
   private timer: ReturnType<typeof setInterval> | null = null;
+  private capture: ReturnType<typeof setTimeout> | null = null;
   private read: () => { volts: Record<string, number | undefined>; fault: string | null };
+  private burst: (req: BurstRequest) => number[];
+  private onData: (text: string) => void = () => {};
+  private asked = false;
+  private helloNow = false;
 
-  constructor(read: () => { volts: Record<string, number | undefined>; fault: string | null }) { this.read = read; }
+  /** `burst` gives the readings for a capture request; without it every capture reads 0 V. */
+  constructor(
+    read: () => { volts: Record<string, number | undefined>; fault: string | null },
+    burst: (req: BurstRequest) => number[] = (req) => simulateBurst({ kind: 'level', share: 0 }, req, FAST_DEFAULT_CAPS),
+  ) { this.read = read; this.burst = burst; }
 
   async open(onData: (text: string) => void): Promise<void> {
+    this.onData = onData;
     const started = performance.now();
     let sent = 0;
     let mask = 0;
@@ -197,7 +283,8 @@ export class SimulatedTransport implements ProbeTransport {
       const due = Math.min(Math.floor((ms * SIM_HELLO.hz) / 1000) - sent + 1, 50);
       let bytes = '';
       for (let i = 0; i < due; i++) {
-        if (sent % (2 * SIM_HELLO.hz) === 0) bytes += encodeHello(SIM_HELLO);
+        if (sent % (2 * SIM_HELLO.hz) === 0 || this.helloNow) bytes += encodeHello(this.asked ? SIM_HELLO_FAST : SIM_HELLO);
+        this.helloNow = false;
         const { volts, fault } = this.read();
         const f = simulateFrame(sent, Math.round((sent * 1000) / SIM_HELLO.hz), volts, mask, fault);
         mask = f.dmask;
@@ -211,9 +298,34 @@ export class SimulatedTransport implements ProbeTransport {
     }, 40);
   }
 
+  /** Answers what the firmware answers: '?', the capability question, a capture request. */
+  send(text: string): void {
+    for (const line of text.split('\n')) {
+      const cmd = parseCommand(line);
+      if (!cmd) continue;
+      if (cmd.kind === 'hello') this.helloNow = true;
+      else if (cmd.kind === 'ask') { this.asked = true; this.helloNow = true; }
+      else this.answer(cmd.request);
+    }
+  }
+
+  private answer(req: BurstRequest): void {
+    const head = { id: req.id, channel: req.channel, samples: req.samples, pin: req.pin, idle: req.idle, first: req.first, flipAt: req.flipAt, elapsedUs: 0, bits: FAST_DEFAULT_CAPS.bits };
+    if (burstRequestError(req, FAST_DEFAULT_CAPS)) { this.onData(encodeBurstHead({ ...head, status: BURST_REFUSED })); return; }
+    if (this.capture) { this.onData(encodeBurstHead({ ...head, status: BURST_BUSY })); return; }
+    // no board to wait for: the rest is cut short
+    this.capture = setTimeout(() => {
+      this.capture = null;
+      const data = this.burst(req);
+      this.onData(encodeBurst({ ...head, status: BURST_OK, elapsedUs: Math.round((req.samples * 1e6) / FAST_DEFAULT_CAPS.rate), data }));
+    }, Math.min(req.restMs, 150) + 30);
+  }
+
   async close(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
+    if (this.capture) clearTimeout(this.capture);
     this.timer = null;
+    this.capture = null;
   }
 }
 
@@ -235,14 +347,36 @@ export interface ProbeState {
   measure: Characterisation;
   /** A finished recording is held (it outlives the connection). */
   recorded: boolean;
+  /** A fast capture is held. */
+  captured: boolean;
+  fast: FastState;
   /** Measured parts kept across boards, in this browser. */
   library: PartLibrary;
 }
+
+export interface FastState {
+  /**
+   * Whether the connected probe can make a fast capture: not known until it
+   * has answered, or been given time to; 'no' is firmware without one;
+   * 'read-only' a connection that cannot carry a request to the probe.
+   */
+  support: 'unknown' | 'yes' | 'no' | 'read-only';
+  /** The finding a capture is under way for. */
+  busy: string | null;
+  /** Why the last capture gave nothing, and for which finding. */
+  error: { key: string; text: string } | null;
+}
+const NO_FAST: FastState = { support: 'unknown', busy: null, error: null };
+// Firmware that knows the question answers within a frame or two. One that has
+// said nothing by now never will: it predates fast capture.
+export const FAST_ASK_MS = 1500;
 
 const EMPTY_TALLY: CompareTally = { mapped: 0, match: 0, diverges: 0, unsafe: 0 };
 const EMPTY_MEASURE: Characterisation = { findings: [], frames: 0, seconds: 0, points: 0, moving: 0, simulated: false };
 
 interface Recorded { frames: ProbeFrame[]; hello: ProbeHello; source: ProbeSource; at: string }
+interface Captured extends FastCapture { hello: ProbeHello; source: ProbeSource; at: string }
+interface Pending { id: number; key: string; request: BurstRequest; plan: FastPlan; deadline: number }
 
 const LIBRARY_KEY = 'zs-part-library';
 
@@ -258,6 +392,7 @@ function loadStoredLibrary(): PartLibrary {
 export const useProbe = create<ProbeState>(() => ({
   phase: 'off', source: null, error: null, snap: null, openMs: 0, recording: false, fault: null,
   map: {}, mapEdited: false, rows: [], tally: EMPTY_TALLY, measure: EMPTY_MEASURE, recorded: false,
+  captured: false, fast: NO_FAST,
   library: loadStoredLibrary(),
 }));
 
@@ -284,6 +419,12 @@ export class ProbeController {
   private predicted: Record<string, number> | null = null;
   private projectId: string | null = null;
   private recorded: Recorded | null = null;
+  private captures = new Map<string, Captured>();     // by finding key
+  private capturesVersion = 0;
+  private pending: Pending | null = null;
+  private nextBurstId = 0;
+  private askedHello = -1;                            // the hello count the capability question was last sent at
+  private askedAt: number | null = null;
   private measuredFor: unknown[] = [];
   private now: () => number;
 
@@ -294,6 +435,8 @@ export class ProbeController {
     if (projectId !== this.projectId) {
       this.projectId = projectId;
       this.recorded = null;          // a recording belongs to the board it was made on
+      this.captures.clear();
+      this.capturesVersion++;
       const stored = loadStoredMap(projectId);
       useProbe.setState({ map: stored ? cleanMap(stored, design) : suggestMap(design), mapEdited: !!stored });
     } else {
@@ -332,7 +475,9 @@ export class ProbeController {
   async connect(transport: ProbeTransport): Promise<void> {
     await this.disconnect();
     const session = new ProbeSession();
-    useProbe.setState({ phase: 'connecting', source: transport.source, error: null, snap: null, openMs: 0, recording: false, fault: null });
+    this.askedHello = -1;
+    this.askedAt = null;
+    useProbe.setState({ phase: 'connecting', source: transport.source, error: null, snap: null, openMs: 0, recording: false, fault: null, fast: NO_FAST });
     try {
       await transport.open(
         (text) => session.feed(text, this.now()),
@@ -358,8 +503,9 @@ export class ProbeController {
     this.keepRecording();              // a recording cut short by an unplugged cable is still a recording
     this.transport = null;
     this.session = null;
+    this.pending = null;
     if (t) await t.close().catch(() => {});
-    useProbe.setState({ phase: 'off', source: null, snap: null, openMs: 0, recording: false, fault: null, error });
+    useProbe.setState({ phase: 'off', source: null, snap: null, openMs: 0, recording: false, fault: null, error, fast: NO_FAST });
     this.refresh();
     this.measure();
   }
@@ -377,6 +523,101 @@ export class ProbeController {
   }
 
   setFault(channel: string | null): void { useProbe.setState({ fault: channel }); }
+
+  /**
+   * The simulated probe's fast capture: the circuit the request was planned
+   * for, with the design's own values (the solver models no ESR and no
+   * winding), or the solver's steady voltage on the lead for any other request.
+   */
+  simulatedBurst(req: BurstRequest): number[] {
+    const model = this.pending && this.pending.id === req.id ? this.pending.plan.model : null;
+    if (model) return simulateBurst(model, req, FAST_DEFAULT_CAPS);
+    const volts = this.simulatedInputs().volts[PROBE_ANALOG[req.channel]] ?? 0;
+    return simulateBurst({ kind: 'level', share: Math.max(0, Math.min(1, volts / SIM_VREF)) }, req, FAST_DEFAULT_CAPS);
+  }
+
+  /** Asks the probe for the fast capture this finding is read from. The answer arrives through refresh(). */
+  fastCapture(key: string): void {
+    const f = useProbe.getState().measure.findings.find((x) => x.key === key);
+    const plan = f?.fast;
+    const t = this.transport;
+    if (!plan || !t || !t.send || !this.session?.lastHello?.burst || this.pending || useProbe.getState().recording) return;
+    this.nextBurstId = (this.nextBurstId % 65535) + 1;
+    const request: BurstRequest = {
+      id: this.nextBurstId, channel: plan.channel, samples: plan.samples, pin: plan.pin,
+      idle: plan.idle, first: plan.first, restMs: plan.restMs, leadUs: plan.leadUs, flipAt: plan.flipAt,
+    };
+    this.pending = { id: request.id, key, request, plan, deadline: this.now() + plan.seconds * 1000 + 3000 };
+    t.send(encodeBurstRequest(request));
+    useProbe.setState({ fast: { ...useProbe.getState().fast, busy: key, error: null } });
+  }
+
+  /** Forgets the capture held for a finding. */
+  discardCapture(key: string): void {
+    if (!this.captures.delete(key)) return;
+    this.capturesVersion++;
+    this.measure();
+  }
+
+  /** Finds out whether the probe has a fast capture, and collects the captures that have arrived. */
+  private pollFast(now: number): void {
+    const s = this.session;
+    const t = this.transport;
+    if (!s || !t) return;
+    const state = useProbe.getState().fast;
+    const hello = s.lastHello;
+    let support: FastState['support'] = 'unknown';
+    if (hello?.burst) {
+      support = 'yes';
+      this.askedAt = null;
+    } else if (hello) {
+      if (!t.send) support = 'read-only';
+      else {
+        // asked again at every hello that says nothing of it: a question lost on the way costs two seconds, not the feature
+        if (this.askedHello !== s.hellos) {
+          this.askedHello = s.hellos;
+          t.send(encodeAsk());
+          if (this.askedAt === null) this.askedAt = now;
+        }
+        if (this.askedAt !== null && now - this.askedAt >= FAST_ASK_MS) support = 'no';
+      }
+    }
+    let { busy, error } = state;
+    let changed = false;
+    for (const c of s.takeCaptures()) {
+      const p = this.pending;
+      const id = 'burst' in c ? c.burst.id : c.failure.id;
+      if (!p || id !== p.id) continue;                   // not one this page asked for
+      this.pending = null;
+      busy = null;
+      if ('failure' in c) {
+        error = { key: p.key, text: `The capture did not arrive whole: ${c.failure.reason}. Try again.` };
+      } else if (c.burst.status !== BURST_OK) {
+        error = {
+          key: p.key,
+          text: c.burst.status === BURST_BUSY
+            ? 'The probe is still finishing another capture. Try again in a moment.'
+            : 'The probe refused the capture: its firmware cannot carry out this request.',
+        };
+      } else if (hello?.burst) {
+        const source = useProbe.getState().source || 'serial';
+        this.captures.set(p.key, {
+          burst: c.burst as Burst, request: p.request, caps: hello.burst, vrefMv: hello.vrefMv,
+          simulated: source === 'sim', hello, source, at: new Date().toISOString(),
+        });
+        this.capturesVersion++;
+        error = null;
+        changed = true;
+      }
+    }
+    if (this.pending && now > this.pending.deadline) {
+      error = { key: this.pending.key, text: 'The probe did not answer the capture request. Check the connection, then try again.' };
+      this.pending = null;
+      busy = null;
+    }
+    if (support !== state.support || busy !== state.busy || error !== state.error) useProbe.setState({ fast: { support, busy, error } });
+    if (changed || support !== state.support) this.measure();
+  }
 
   setRecording(on: boolean): void {
     if (!this.session) return;
@@ -399,22 +640,35 @@ export class ProbeController {
   /** Works out what the held recording says about the board's parts. Skipped when nothing it depends on changed. */
   private measure(): void {
     const map = useProbe.getState().map;
-    const key = [this.design, this.refs, this.recorded, JSON.stringify(map)];
+    const caps = this.session?.lastHello?.burst ?? null;
+    const key = [this.design, this.refs, this.recorded, JSON.stringify(map), this.capturesVersion, JSON.stringify(caps)];
     if (key.every((v, i) => v === this.measuredFor[i])) return;
     this.measuredFor = key;
     const rec = this.recorded;
     useProbe.setState({
-      measure: characterise(this.design, this.refs, map, rec ? { frames: rec.frames, hello: rec.hello, simulated: rec.source === 'sim' } : null),
+      measure: characterise(
+        this.design, this.refs, map,
+        rec ? { frames: rec.frames, hello: rec.hello, simulated: rec.source === 'sim' } : null,
+        { caps, captures: Object.fromEntries(this.captures) },
+      ),
       recorded: !!rec,
+      captured: this.captures.size > 0,
     });
   }
 
-  /** The held recording's measurements as a dataset document, or null when it measured nothing. */
+  /** The newest of the recording and the fast captures: what a dataset or a library sample is dated by. */
+  private newest(): { hello: ProbeHello; source: ProbeSource; at: string } | null {
+    const all = [...(this.recorded ? [this.recorded] : []), ...this.captures.values()];
+    return all.reduce<{ hello: ProbeHello; source: ProbeSource; at: string } | null>((best, x) => (!best || x.at > best.at ? x : best), null);
+  }
+
+  /** What the held recording and fast captures measured, as a dataset document, or null when they measured nothing. */
   datasetJson(board: string): string | null {
     const rec = this.recorded;
+    const from = rec || this.newest();
     const { measure } = useProbe.getState();
-    if (!rec || !measure.findings.some((f) => f.measured)) return null;
-    return datasetJson(measure, this.design, this.refs, { board, recordedAt: rec.at, source: rec.source, hello: rec.hello });
+    if (!from || !measure.findings.some((f) => f.measured)) return null;
+    return datasetJson(measure, this.design, this.refs, { board, recordedAt: from.at, source: from.source, hello: from.hello });
   }
 
   /** The recording as CSV, or null when there is nothing recorded. */
@@ -432,12 +686,14 @@ export class ProbeController {
     try { localStorage.setItem(LIBRARY_KEY, libraryJson(library)); } catch { /* best-effort */ }
   }
 
-  /** Files what the held recording measured under each part's kind. A simulated recording is refused. */
+  /** Files what the held recording and fast captures measured under each part's kind. What the simulated probe gave is left out. */
   saveToLibrary(board: string): { added: number; skipped: string[] } {
     const rec = this.recorded;
-    if (!rec || rec.source === 'sim' || !this.projectId) return { added: 0, skipped: [] };
+    const newest = this.newest();
+    if (!newest || !this.projectId) return { added: 0, skipped: [] };
     const { measure, library } = useProbe.getState();
-    const out = addMeasurements(library, measure.findings, this.design, this.refs, { boardId: this.projectId, board, at: rec.at });
+    const real = measure.findings.filter((f) => (f.fast !== undefined ? !f.simulated : !!rec && rec.source !== 'sim'));
+    const out = addMeasurements(library, real, this.design, this.refs, { boardId: this.projectId, board, at: newest.at });
     if (out.added) this.storeLibrary(out.lib);
     return { added: out.added, skipped: out.skipped };
   }
@@ -456,6 +712,7 @@ export class ProbeController {
   /** Publishes the session's state and the comparison. */
   refresh(): void {
     const now = this.now();
+    this.pollFast(now);
     const snap = this.session ? this.session.snapshot(now) : null;
     const rows = compareProbe(this.design, useProbe.getState().map, snap ? snap.summary : null, this.predicted);
     useProbe.setState({ snap, openMs: this.session ? now - this.openedAt : 0, rows, tally: tallyCompare(rows) });

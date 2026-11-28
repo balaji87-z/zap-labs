@@ -1,14 +1,20 @@
 // P13 — the telemetry bridge's live half without a browser: the simulated
-// probe's frames and the controller that owns the connection, driven through
-// a stand-in transport and a clock the test moves.
+// probe's frames and captures, and the controller that owns the connection
+// (and asks the probe for a fast capture), driven through a stand-in
+// transport and a clock the test moves.
 // Run: node --test studio/app/tests/probelink.test.mts
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ProbeController, ProbeCancelled, SimulatedTransport, simulateFrame, useProbe, SIM_HELLO,
+  ProbeController, ProbeCancelled, SimulatedTransport, simulateFrame, simulateBurst, useProbe, SIM_HELLO, SIM_HELLO_FAST, FAST_ASK_MS,
 } from '../src/canvas/probelink.ts';
 import type { ProbeTransport } from '../src/canvas/probelink.ts';
-import { encodeFrame, encodeHello, ProbeDecoder, countsToVolts } from '../src/canvas/probe.ts';
+import {
+  encodeFrame, encodeHello, encodeAsk, encodeBurst, encodeBurstHead, encodeBurstRequest, parseCommand,
+  ProbeDecoder, BurstAssembler, countsToVolts, BURST_REFUSED, BURST_BUSY,
+} from '../src/canvas/probe.ts';
+import type { Burst, BurstCaps, BurstRequest } from '../src/canvas/probe.ts';
+import { FAST_DEFAULT_CAPS } from '../src/canvas/characterise.ts';
 import type { Design } from '../src/canvas/model.ts';
 
 const design: Design = {
@@ -24,19 +30,22 @@ const HELLO = { proto: 1, firmware: 'zap-probe/1.0', vrefMv: 5000, hz: 100, adcB
 const frame = (seq: number, a0: number, dmask: number) =>
   encodeFrame({ seq, ms: seq * 10, analog: [Math.round((a0 / 5) * 1023), 0, 0, 0, 0, 0], dmask });
 
+/** A port the test plays the probe on: `feed` is what the probe says, `sent` what the Studio said to it. */
 class FakeTransport implements ProbeTransport {
   readonly source = 'serial' as const;
   closed = 0;
-  send: (text: string) => void = () => {};
+  sent: string[] = [];
+  feed: (text: string) => void = () => {};
   drop: (reason: string) => void = () => {};
   private failure: Error | null;
   constructor(failure: Error | null = null) { this.failure = failure; }
   async open(onData: (text: string) => void, onClose: (reason: string) => void) {
     if (this.failure) throw this.failure;
-    this.send = onData;
+    this.feed = onData;
     this.drop = onClose;
   }
   async close() { this.closed++; }
+  send(text: string) { this.sent.push(text); }
 }
 
 const s = () => useProbe.getState();
@@ -97,7 +106,7 @@ test('the controller: connect, read, compare, and lose the probe', async () => {
   assert.equal(s().source, 'serial');
   assert.equal(s().snap!.status, 'waiting');
 
-  t.send(encodeHello(HELLO) + frame(0, 2.5, 1 << 5) + frame(1, 2.5, 1 << 5));
+  t.feed(encodeHello(HELLO) + frame(0, 2.5, 1 << 5) + frame(1, 2.5, 1 << 5));
   now = 50;
   c.refresh();
   assert.equal(s().snap!.status, 'live');
@@ -108,7 +117,7 @@ test('the controller: connect, read, compare, and lose the probe', async () => {
 
   // the board changes under the probe: A0 falls to ground
   now = 700;
-  t.send(frame(2, 0, 1 << 5) + frame(3, 0, 1 << 5));
+  t.feed(frame(2, 0, 1 << 5) + frame(3, 0, 1 << 5));
   c.refresh();
   assert.equal(row('A0').status, 'diverges');
   assert.equal(s().tally.diverges, 1);
@@ -203,11 +212,11 @@ test('the simulated probe reads the solver\u2019s voltage on each mapped net, an
   const t = new FakeTransport();
   await c.connect(t);
   assert.equal(s().fault, null, 'a new connection starts with no broken lead');
-  t.send(encodeHello(HELLO) + frame(0, 2.5, 0));
+  t.feed(encodeHello(HELLO) + frame(0, 2.5, 0));
   c.setRecording(true);
   assert.equal(s().recording, true);
   now = 10;
-  t.send(frame(1, 2.5, 1 << 5) + frame(2, 2.6, 1 << 5));
+  t.feed(frame(1, 2.5, 1 << 5) + frame(2, 2.6, 1 << 5));
   c.setRecording(false);
   assert.equal(s().snap!.recorded, 2);
   const csv = c.recordingCsv()!.trimEnd().split('\n');
@@ -252,11 +261,11 @@ test('the controller measures the board\u2019s parts from a finished recording, 
 
   const t = new FakeTransport();
   await c.connect(t);
-  t.send(encodeHello(HELLO));
+  t.feed(encodeHello(HELLO));
   c.setRecording(true);
   let stream = '';
   for (let i = 0; i < 100; i++) stream += frame(i, 2.4, 0);       // MID at 2.4 V: R1 is the larger of the two
-  t.send(stream);
+  t.feed(stream);
   now = 1000;
   assert.equal(ratio().state, 'ready', 'nothing is measured while the recording runs');
   c.setRecording(false);
@@ -287,13 +296,13 @@ test('the controller measures the board\u2019s parts from a finished recording, 
   // a recording cut short by losing the probe is kept too
   const t2 = new FakeTransport();
   await c.connect(t2);
-  t2.send(encodeHello(HELLO));
+  t2.feed(encodeHello(HELLO));
   c.setRecording(true);
   assert.equal(s().recorded, false, 'a new recording replaces the old one');
   assert.equal(ratio().state, 'ready');
   let more = '';
   for (let i = 0; i < 50; i++) more += frame(i, 2.5, 0);
-  t2.send(more);
+  t2.feed(more);
   t2.drop('The probe stopped responding.');
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(s().phase, 'off');
@@ -323,13 +332,13 @@ test('the controller files a real recording\u2019s measurements in the part libr
     ],
   };
   const refs = new Map([['r1', 'R1'], ['d1', 'D1'], ['u', 'U1']]);
-  const record = async (c: ProbeController, t: ProbeTransport & { send: (text: string) => void }) => {
+  const record = async (c: ProbeController, t: FakeTransport) => {
     await c.connect(t);
-    t.send(encodeHello(HELLO));
+    t.feed(encodeHello(HELLO));
     c.setRecording(true);
     let stream = '';
     for (let i = 0; i < 100; i++) stream += frame(i, 1.9, 0);
-    t.send(stream);
+    t.feed(stream);
     c.setRecording(false);
   };
   class SimFake extends FakeTransport { readonly source = 'sim' as unknown as 'serial'; }
@@ -366,5 +375,356 @@ test('the controller files a real recording\u2019s measurements in the part libr
   assert.deepEqual(s().library.entries, [entry]);
   c.clearLibrary();
   assert.equal(s().library.entries.length, 0);
+  await c.disconnect();
+});
+
+// ── fast capture ────────────────────────────────────────────────────────────
+
+const CAPS: BurstCaps = FAST_DEFAULT_CAPS;
+const HELLO_FAST = { ...HELLO, firmware: 'zap-probe/1.1', burst: CAPS };
+const REQ: BurstRequest = { id: 1, channel: 0, samples: 200, pin: 8, idle: 0, first: 1, restMs: 20, leadUs: 0, flipAt: 100 };
+
+// DRV ── R1 ── VC ── C1 ── GND: the Uno's D8 is on DRV and its A2 on VC, which is where the leads start
+const filter: Design = {
+  components: [
+    { id: 'u', type: 'module', name: 'Arduino Uno', x: 0, y: 0 },
+    { id: 'g', type: 'ground', name: 'GND', x: 0, y: 0 },
+    { id: 'r1', type: 'resistor', name: 'R1', value: '220', x: 0, y: 0 },
+    { id: 'c1', type: 'capacitor', name: 'C1', value: '10µF', footprint: 'THT', x: 0, y: 0 },
+  ],
+  nets: [
+    { id: 'drv', name: 'DRV', connections: [{ componentId: 'u', pinId: 'D8' }, { componentId: 'r1', pinId: 'Pin1' }] },
+    { id: 'vc', name: 'VC', connections: [{ componentId: 'r1', pinId: 'Pin2' }, { componentId: 'c1', pinId: 'Pin1' }, { componentId: 'u', pinId: 'A2' }] },
+    { id: 'gnd', name: 'GND', connections: [{ componentId: 'g', pinId: 'GND' }, { componentId: 'c1', pinId: 'Pin2' }] },
+  ],
+};
+const filterRefs = new Map([['r1', 'R1'], ['c1', 'C1'], ['u', 'U1']]);
+const esr = () => s().measure.findings.find((f) => f.kind === 'esr')!;
+const lastRequest = (t: FakeTransport): BurstRequest => {
+  const cmd = parseCommand(t.sent[t.sent.length - 1]);
+  assert.ok(cmd && cmd.kind === 'burst', `the last thing sent is a capture request (${t.sent[t.sent.length - 1]})`);
+  return (cmd as { kind: 'burst'; request: BurstRequest }).request;
+};
+const fixed = () => 0.5;      // a converter with no noise
+
+test('simulateBurst: the pin\u2019s levels as the firmware drives them, the circuit\u2019s curve, ten-bit readings', () => {
+  // 220 Ω + 25 Ω of pin + 5 Ω of ESR into 10 µF: 2.5 ms; the jump is 5 / 250 of the swing
+  const rc = { kind: 'rc' as const, ohms: 220, farads: 1e-5, esr: 5 };
+  const data = simulateBurst(rc, REQ, CAPS, fixed);
+  assert.equal(data.length, 200);
+  const ts = 1 / CAPS.rate;
+  const tau = 250 * 1e-5;
+  const rise = (k: number) => 1 - (1 - 5 / 250) * Math.exp(-(k * ts + 2e-6) / tau);
+  for (const k of [0, 1, 50, 99]) assert.ok(Math.abs(data[k] - rise(k) * 1024) <= 1.01, `sample ${k} on the way up: ${data[k]} against ${(rise(k) * 1024).toFixed(1)}`);
+  assert.ok(data[0] >= 20 && data[0] <= 22, 'the first sample already shows the ESR\u2019s jump');
+  // switched back 2 µs before sample 100: the node drops by the jump and decays
+  const vc = 1 - Math.exp(-(100 * ts) / tau);
+  const fall = (k: number) => vc * (1 - 5 / 250) * Math.exp(-((k - 100) * ts + 2e-6) / tau);
+  for (const k of [100, 101, 199]) assert.ok(Math.abs(data[k] - fall(k) * 1024) <= 1.01, `sample ${k} on the way down: ${data[k]} against ${(fall(k) * 1024).toFixed(1)}`);
+  assert.ok(data[99] - data[100] > 15 && data[99] - data[100] < 25, 'a jump of 2 % of the range between the two samples');
+
+  assert.ok(simulateBurst(rc, { ...REQ, pin: 0 }, CAPS, fixed).every((v) => v === 0), 'a circuit the request does not drive stays at rest');
+  assert.ok(simulateBurst({ kind: 'level', share: 0.5 }, REQ, CAPS, fixed).every((v) => v === 512), 'a steady lead reads its level');
+  const noisy = simulateBurst({ kind: 'level', share: 0.5 }, REQ, CAPS);
+  assert.ok(noisy.every((v) => v >= 511 && v <= 513) && new Set(noisy).size > 1, 'with a count of noise by default');
+  assert.ok(simulateBurst({ kind: 'level', share: 1.2 }, REQ, CAPS, fixed).every((v) => v === 1023), 'and never past full scale');
+
+  // an inductor above a grounded resistor: at rest, then rising to R / (R + pin + winding) of the drive
+  const rl = simulateBurst({ kind: 'rl', ohms: 220, henries: 0.1, dcr: 30 }, { ...REQ, first: 0, flipAt: 16, samples: 300 }, CAPS, fixed);
+  assert.ok(rl.slice(0, 16).every((v) => v === 0));
+  assert.ok(Math.abs(rl[299] - (220 / 275) * 1024) <= 2, `settles at ${rl[299]} counts`);
+  const k = 16 + Math.round(0.1 / 275 / ts);     // one time constant after the edge
+  assert.ok(Math.abs(rl[k] / rl[299] - (1 - Math.exp(-1))) < 0.03, '63 % of the way after one time constant');
+  // a pulse that starts 3 ms before the capture: the capacitor is already part charged at sample 0
+  const led = simulateBurst({ kind: 'rc', ohms: 220, farads: 1e-5 }, { ...REQ, leadUs: 3000 }, CAPS, fixed);
+  assert.ok(Math.abs(led[0] / 1024 - (1 - Math.exp(-3.002e-3 / 2.45e-3))) < 0.005);
+});
+
+test('the simulated transport answers the host as the firmware does', async () => {
+  const asked: BurstRequest[] = [];
+  const t = new SimulatedTransport(() => ({ volts: { A0: 2.5 }, fault: null }), (req) => { asked.push(req); return simulateBurst({ kind: 'level', share: 0.25 }, req, CAPS, fixed); });
+  const decoder = new ProbeDecoder();
+  const assembler = new BurstAssembler();
+  const events: ReturnType<ProbeDecoder['push']> = [];
+  const bursts: Burst[] = [];
+  await t.open((text) => {
+    for (const ev of decoder.push(text)) { events.push(ev); const r = assembler.push(ev); if (r && 'burst' in r) bursts.push(r.burst); }
+  });
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  await wait(100);
+  assert.deepEqual(events[0], { kind: 'hello', hello: SIM_HELLO }, 'unasked, it says what firmware 1.0 said');
+  t.send(encodeAsk());
+  await wait(100);
+  const hellos = events.filter((e) => e.kind === 'hello');
+  assert.deepEqual(hellos[hellos.length - 1], { kind: 'hello', hello: SIM_HELLO_FAST }, 'asked, its next hello carries the capabilities');
+  assert.deepEqual(SIM_HELLO_FAST.burst, CAPS);
+  const before = hellos.length;
+  t.send('?\n');
+  await wait(100);
+  assert.equal(events.filter((e) => e.kind === 'hello').length, before + 1, '\u201c?\u201d is answered with a hello');
+
+  t.send(encodeBurstRequest({ ...REQ, id: 7, restMs: 2000 }));
+  t.send(encodeBurstRequest({ ...REQ, id: 8 }));
+  await wait(60);
+  assert.deepEqual(bursts.map((b) => [b.id, b.status]), [[8, BURST_BUSY]], 'a second request during a capture is told to wait');
+  await wait(250);
+  assert.equal(bursts.length, 2, 'a long rest is cut short: there is no board to wait for');
+  const done = bursts[1];
+  assert.equal(done.id, 7);
+  assert.equal(done.status, 0);
+  assert.equal(done.elapsedUs, Math.round((200 * 1e6) / CAPS.rate));
+  assert.ok(done.data.length === 200 && done.data.every((v) => v === 256));
+  assert.deepEqual(asked.map((r) => r.id), [7]);
+
+  t.send(encodeBurstRequest({ ...REQ, id: 9, samples: 600 }));
+  await wait(40);
+  assert.deepEqual([bursts[2].id, bursts[2].status], [9, BURST_REFUSED], 'more samples than it holds is refused');
+  t.send(encodeBurstRequest({ ...REQ, id: 10 }).replace(',200,', ',201,'));
+  await wait(120);
+  assert.equal(bursts.length, 3, 'a damaged request is not answered at all');
+  assert.equal(decoder.bad + decoder.dropped, 0, 'and the stream stayed clean throughout');
+  await t.close();
+
+  // with no circuit to play, a capture reads 0 V
+  const bare = new SimulatedTransport(() => ({ volts: {}, fault: null }));
+  const got: Burst[] = [];
+  const d2 = new ProbeDecoder(); const a2 = new BurstAssembler();
+  await bare.open((text) => { for (const ev of d2.push(text)) { const r = a2.push(ev); if (r && 'burst' in r) got.push(r.burst); } });
+  bare.send(encodeBurstRequest({ ...REQ, pin: 0, restMs: 0 }));
+  await wait(120);
+  await bare.close();
+  assert.ok(got.length === 1 && got[0].data.every((v) => v <= 1));
+});
+
+test('the controller asks what the probe can do: firmware 1.0 never answers and is told apart from one that has not yet', async () => {
+  let now = 0;
+  const c = new ProbeController(() => now);
+  c.setContext('f1', filter, null, filterRefs);
+  assert.equal(s().fast.support, 'unknown');
+  const t = new FakeTransport();
+  await c.connect(t);
+  c.refresh();
+  assert.deepEqual(t.sent, [], 'nothing is sent to a port that has not said it is a probe');
+  t.feed(encodeHello(HELLO) + frame(0, 0, 0));
+  now = 10;
+  c.refresh();
+  assert.deepEqual(t.sent, [encodeAsk()], 'the first hello is answered with the question');
+  assert.equal(s().fast.support, 'unknown', 'no answer yet is not a no');
+  now = 900;
+  c.refresh();
+  assert.equal(t.sent.length, 1, 'the question is not repeated between hellos');
+  assert.equal(s().fast.support, 'unknown');
+  now = FAST_ASK_MS + 10;
+  c.refresh();
+  assert.equal(s().fast.support, 'no', 'a firmware that knows the question answers at once: this one has no fast capture');
+  assert.equal(esr().state, 'ready', 'the part is still listed, with the capture it would take');
+  c.fastCapture('esr:c1');
+  assert.equal(t.sent.length, 1, 'and nothing is asked of a probe that cannot do it');
+  assert.equal(s().fast.busy, null);
+
+  // its next hello, two seconds on: asked again, in case the first question was lost
+  t.feed(encodeHello(HELLO));
+  now = 2010;
+  c.refresh();
+  assert.equal(t.sent.length, 2);
+  assert.equal(s().fast.support, 'no');
+  // this time the probe answers (a reflashed board on the same port)
+  t.feed(encodeHello(HELLO_FAST));
+  now = 2030;
+  c.refresh();
+  assert.equal(s().fast.support, 'yes');
+  assert.equal(t.sent.length, 2, 'a hello with capabilities needs no question');
+  // the probe restarts and says only the plain hello again
+  t.feed(encodeHello({ ...HELLO, firmware: 'zap-probe/1.1' }));
+  now = 4030;
+  c.refresh();
+  assert.equal(t.sent.length, 3);
+  assert.equal(s().fast.support, 'unknown', 'it is asked again and given time to answer');
+  t.feed(encodeHello(HELLO_FAST));
+  now = 4050;
+  c.refresh();
+  assert.equal(s().fast.support, 'yes');
+  await c.disconnect();
+  assert.equal(s().fast.support, 'unknown');
+
+  // a connection that can only listen
+  class ListenOnly implements ProbeTransport {
+    readonly source = 'serial' as const;
+    feed: (text: string) => void = () => {};
+    async open(onData: (text: string) => void) { this.feed = onData; }
+    async close() {}
+  }
+  const quiet = new ListenOnly();
+  await c.connect(quiet);
+  quiet.feed(encodeHello(HELLO));
+  c.refresh();
+  assert.equal(s().fast.support, 'read-only');
+  await c.disconnect();
+});
+
+test('a fast capture: asked for, answered, measured, kept past the connection, and filed in the library', async () => {
+  let now = 0;
+  const c = new ProbeController(() => now);
+  c.clearLibrary();
+  c.setContext('f2', filter, null, filterRefs);
+  assert.deepEqual(s().map, { A2: 'vc', D8: 'drv' }, 'the leads start on the Uno\u2019s pins');
+  assert.equal(esr().state, 'ready');
+  assert.equal(s().captured, false);
+  const t = new FakeTransport();
+  await c.connect(t);
+  c.fastCapture('esr:c1');
+  assert.deepEqual(t.sent, [], 'nothing is asked before the probe has said it can');
+  t.feed(encodeHello(HELLO_FAST) + frame(0, 0, 0));
+  now = 20;
+  c.refresh();
+  assert.equal(s().fast.support, 'yes');
+  assert.deepEqual(t.sent, [], 'a probe that already states its capabilities is not asked');
+
+  c.setRecording(true);
+  c.fastCapture('esr:c1');
+  assert.deepEqual(t.sent, [], 'not while recording: the probe would be driving the board under the recording');
+  c.setRecording(false);
+
+  c.fastCapture('esr:c1');
+  const plan = esr().fast!;
+  const req = lastRequest(t);
+  assert.deepEqual(req, { id: 1, channel: 2, samples: plan.samples, pin: 8, idle: 0, first: 1, restMs: plan.restMs, leadUs: 0, flipAt: plan.flipAt }, 'the request is the finding\u2019s plan');
+  assert.equal(s().fast.busy, 'esr:c1');
+  c.fastCapture('esr:c1');
+  assert.equal(t.sent.length, 1, 'one capture at a time');
+
+  // the board: 8.2 µF with 2.2 Ω of ESR. The capture arrives in pieces, with frames after it.
+  const data = simulateBurst({ kind: 'rc', ohms: 220, farads: 8.2e-6, esr: 2.2 }, req, CAPS, fixed);
+  const answer = encodeBurst({ id: req.id, status: 0, channel: 2, samples: req.samples, pin: 8, idle: 0, first: 1, flipAt: req.flipAt, elapsedUs: req.samples * 14, bits: 10, data });
+  t.feed(answer.slice(0, 500));
+  now = 200;
+  c.refresh();
+  assert.equal(s().fast.busy, 'esr:c1', 'half a capture is still a capture under way');
+  t.feed(answer.slice(500) + frame(1, 0, 0));
+  now = 300;
+  c.refresh();
+  assert.equal(s().fast.busy, null);
+  assert.equal(s().fast.error, null);
+  assert.equal(s().captured, true);
+  assert.equal(s().recorded, false, 'no recording was made');
+  const f = esr();
+  assert.equal(f.state, 'measured', f.line);
+  const m = f.measured!;
+  assert.ok(m.kind === 'esr' && m.ohms !== null && Math.abs(m.ohms - 2.2) <= m.plusMinus && m.farads !== null && Math.abs(m.farads / 8.2e-6 - 1) <= m.faradsUncertainty);
+  assert.ok(f.trace && f.trace.volts.length === req.samples && !f.simulated);
+  assert.equal(s().snap!.bad, 0, 'the capture\u2019s lines are not damaged frames');
+
+  const doc = JSON.parse(c.datasetJson('Filter')!);
+  assert.equal(doc.probe.firmware, 'zap-probe/1.1');
+  assert.deepEqual(doc.measurements.map((x: { what: string; method: string }) => [x.what, x.method]), [['C1 ESR', 'fast capture']]);
+  assert.ok(!Number.isNaN(Date.parse(doc.recordedAt)));
+
+  assert.deepEqual(c.saveToLibrary('Filter'), { added: 2, skipped: [] }, 'the ESR and the capacitance are both filed');
+  assert.deepEqual(s().library.entries.map((e) => [e.label, e.quantity]), [['Capacitor 10µF THT', 'capacitance'], ['Capacitor 10µF THT ESR', 'esr']]);
+  assert.ok(Math.abs(s().library.entries[1].samples[0].value - 2.2) < 1);
+
+  // a second capture replaces the first
+  c.fastCapture('esr:c1');
+  const again = lastRequest(t);
+  assert.equal(again.id, 2);
+  t.feed(encodeBurst({ id: 2, status: 0, channel: 2, samples: again.samples, pin: 8, idle: 0, first: 1, flipAt: again.flipAt, elapsedUs: again.samples * 14, bits: 10, data: simulateBurst({ kind: 'rc', ohms: 220, farads: 8.2e-6, esr: 6 }, again, CAPS, fixed) }));
+  c.refresh();
+  const m2 = esr().measured!;
+  assert.ok(m2.kind === 'esr' && m2.ohms !== null && Math.abs(m2.ohms - 6) <= m2.plusMinus);
+
+  await c.disconnect();
+  assert.equal(s().captured, true, 'the capture outlives the connection');
+  assert.equal(esr().state, 'measured');
+  assert.ok(c.datasetJson('Filter'));
+  c.discardCapture('esr:c1');
+  assert.equal(esr().state, 'ready');
+  assert.equal(s().captured, false);
+  assert.equal(c.datasetJson('Filter'), null);
+
+  c.setContext('f3', filter, null, filterRefs);
+  assert.equal(s().captured, false, 'another board starts with no capture');
+  c.clearLibrary();
+});
+
+test('a capture that fails says how: refused, busy, damaged on the way, or never answered', async () => {
+  let now = 0;
+  const c = new ProbeController(() => now);
+  c.setContext('f4', filter, null, filterRefs);
+  const t = new FakeTransport();
+  await c.connect(t);
+  t.feed(encodeHello(HELLO_FAST) + frame(0, 0, 0));
+  c.refresh();
+  const head = (req: BurstRequest, status: number) => encodeBurstHead({ id: req.id, status, channel: req.channel, samples: req.samples, pin: req.pin, idle: req.idle, first: req.first, flipAt: req.flipAt, elapsedUs: 0, bits: 10 });
+  const good = (req: BurstRequest) => encodeBurst({ id: req.id, status: 0, channel: req.channel, samples: req.samples, pin: req.pin, idle: req.idle, first: req.first, flipAt: req.flipAt, elapsedUs: req.samples * 14, bits: 10, data: simulateBurst({ kind: 'rc', ohms: 220, farads: 1e-5, esr: 3 }, req, CAPS, fixed) });
+
+  c.fastCapture('esr:c1');
+  t.feed(head(lastRequest(t), BURST_REFUSED));
+  c.refresh();
+  assert.deepEqual(s().fast, { support: 'yes', busy: null, error: { key: 'esr:c1', text: 'The probe refused the capture: its firmware cannot carry out this request.' } });
+  assert.equal(esr().state, 'ready');
+
+  c.fastCapture('esr:c1');
+  assert.equal(s().fast.error, null, 'asking again clears the last error');
+  t.feed(head(lastRequest(t), BURST_BUSY));
+  c.refresh();
+  assert.equal(s().fast.error!.text, 'The probe is still finishing another capture. Try again in a moment.');
+
+  // a line lost in transit
+  c.fastCapture('esr:c1');
+  const lines = good(lastRequest(t)).split(/(?<=\n)/);
+  t.feed([...lines.slice(0, 3), ...lines.slice(4)].join(''));
+  c.refresh();
+  assert.equal(s().fast.error!.text, 'The capture did not arrive whole: part of the capture was lost on the way. Try again.');
+  assert.equal(s().captured, false, 'a damaged capture is not kept');
+
+  // somebody else's capture (another page on the same relay) is not ours
+  c.fastCapture('esr:c1');
+  const mine = lastRequest(t);
+  t.feed(good({ ...mine, id: 999 }));
+  c.refresh();
+  assert.equal(s().fast.busy, 'esr:c1', 'a capture with another id is ignored');
+  assert.equal(s().captured, false);
+
+  // and ours never comes
+  now += esr().fast!.seconds * 1000 + 2900;
+  c.refresh();
+  assert.equal(s().fast.busy, 'esr:c1', 'still inside the time the capture can take');
+  now += 200;
+  c.refresh();
+  assert.deepEqual(s().fast, { support: 'yes', busy: null, error: { key: 'esr:c1', text: 'The probe did not answer the capture request. Check the connection, then try again.' } });
+
+  // losing the probe mid-capture ends the wait
+  c.fastCapture('esr:c1');
+  assert.equal(s().fast.busy, 'esr:c1');
+  await c.disconnect('The probe stopped responding.');
+  assert.equal(s().fast.busy, null);
+});
+
+test('the simulated probe plays a fast capture back from the design\u2019s own values, and it is marked as that', async () => {
+  const c = new ProbeController();
+  c.clearLibrary();
+  c.setContext('f5', filter, { DRV: 0, VC: 1.25 }, filterRefs);
+  await c.connect(new SimulatedTransport(() => c.simulatedInputs(), (req) => c.simulatedBurst(req)));
+  const until = async (cond: () => boolean, what: string) => {
+    const end = Date.now() + 3000;
+    while (Date.now() < end) { if (cond()) return; await new Promise((r) => setTimeout(r, 25)); }
+    assert.fail(`timed out waiting for ${what}`);
+  };
+  await until(() => s().fast.support === 'yes', 'the simulated probe to say it has a fast capture');
+  c.fastCapture('esr:c1');
+  assert.equal(s().fast.busy, 'esr:c1');
+  await until(() => esr().state === 'measured', 'the capture');
+  const f = esr();
+  assert.equal(f.simulated, true);
+  assert.equal(f.apply, null, 'nothing from the simulated probe is offered as a model');
+  const m = f.measured!;
+  assert.ok(m.kind === 'esr' && m.ohms === null && m.under !== null, 'the solver models no ESR, and none is read');
+  assert.ok(m.kind === 'esr' && m.farads !== null && Math.abs(m.farads / 1e-5 - 1) < 0.03, 'the capacitance read back is the design\u2019s own');
+  assert.deepEqual(c.saveToLibrary('Filter'), { added: 0, skipped: [] }, 'and it is not filed in the library');
+  const doc = JSON.parse(c.datasetJson('Filter')!);
+  assert.match(doc.measurements[0].warning, /simulated probe/);
+  // any other request reads the solver's steady voltage on that lead
+  const flat = c.simulatedBurst({ ...REQ, id: 500, channel: 2, pin: 0 });
+  assert.ok(flat.every((v) => Math.abs(v - 256) <= 1), '1.25 V of 5 V on A2');
   await c.disconnect();
 });

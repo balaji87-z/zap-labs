@@ -1044,6 +1044,19 @@
 .probe-library > summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--text); }
 .probe-library[open] > summary { margin-bottom: 6px; }
 .probe-library > * + * { margin-top: 6px; }
+.probe-finding.st-unmeasurable .probe-finding-title { color: var(--text-2); }
+.probe-fast { display: grid; gap: 6px; }
+.probe-fast-warn {
+  margin: 0; padding: 6px 8px; font-size: 11.5px; line-height: 1.45; color: var(--text);
+  border-left: 2px solid var(--warning-fill, #C98A2B); background: color-mix(in srgb, var(--warning-fill, #C98A2B) 10%, transparent);
+}
+.probe-plot { margin: 0; display: grid; gap: 3px; }
+.probe-plot svg { display: block; width: 100%; height: auto; max-height: 120px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2, transparent); }
+.probe-plot figcaption { font-size: 11px; line-height: 1.4; color: var(--text-3); }
+.probe-plot-axis { stroke: var(--border-strong); stroke-width: 1; }
+.probe-plot-edge { stroke: var(--text-3); stroke-width: 1; stroke-dasharray: 3 3; }
+.probe-plot-read { fill: none; stroke: var(--text-2); stroke-width: 1.2; stroke-linejoin: round; }
+.probe-plot-fit { fill: none; stroke: var(--accent, var(--zs-accent, #C2410C)); stroke-width: 1.6; stroke-linejoin: round; opacity: 0.85; }
 
 /* Settings dialog: browser-local preferences. */
 .settings-panel { display: grid; gap: var(--space-5); }

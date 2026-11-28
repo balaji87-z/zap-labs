@@ -9,14 +9,20 @@
 // Measurements can be kept in the part library, which carries them to other
 // boards that use the same parts.
 //
+// A capacitor's ESR and an inductor's inductance are read from a fast capture,
+// during which the probe drives one of its own leads. That is the only time
+// the probe is not passive, so the control names the net it will drive and
+// asks before it does.
+//
 // The connection belongs to the workspace (probelink.ts), so it survives
 // switching dock tabs; this panel only renders the store.
 import { useMemo, useRef, useState } from 'react';
 import { useProbe, probe, webSerialAvailable, WebSerialTransport, RelayTransport, SimulatedTransport, RELAY_URL } from './probelink';
 import { PROBE_TOL_ABS, PROBE_TOL_REL, netKey } from './probe';
 import type { CompareRow, CompareStatus } from './probe';
-import { withMeasuredModel } from './characterise';
-import type { Characterisation, Finding } from './characterise';
+import { withMeasuredModel, fmtEng } from './characterise';
+import type { Characterisation, Finding, Trace } from './characterise';
+import type { FastState } from './probelink';
 import { libraryMatches, withLibraryValue } from './partlib';
 import type { LibMatch } from './partlib';
 import type { Design } from './model';
@@ -58,7 +64,7 @@ interface Props {
 }
 
 export default function ProbePanel({ design, name, solving, readOnly, onChange, refdes, onControl }: Props) {
-  const { phase, source, error, snap, openMs, recording, fault, mapEdited, rows, tally, measure, recorded, library } = useProbe();
+  const { phase, source, error, snap, openMs, recording, fault, mapEdited, rows, tally, measure, recorded, captured, fast, library } = useProbe();
   const matches = useMemo(() => libraryMatches(library, design, refdes), [library, design, refdes]);
   const [allLeads, setAllLeads] = useState(false);
   const nets = design.nets || [];
@@ -109,7 +115,7 @@ export default function ProbePanel({ design, name, solving, readOnly, onChange, 
             <button type="button" className="btn btn-ghost btn-sm" title={`Connect through the relay at ${RELAY_URL}`}
               onClick={() => void probe.connect(new RelayTransport())}>Use relay</button>
             <button type="button" className="btn btn-ghost btn-sm" title="No hardware: replays the simulation\u2019s voltages as a probe would read them"
-              onClick={() => void probe.connect(new SimulatedTransport(() => probe.simulatedInputs()))}>Simulated probe</button>
+              onClick={() => void probe.connect(new SimulatedTransport(() => probe.simulatedInputs(), (req) => probe.simulatedBurst(req)))}>Simulated probe</button>
           </div>
         ) : (
           <div className="probe-connect">
@@ -198,7 +204,9 @@ export default function ProbePanel({ design, name, solving, readOnly, onChange, 
       )}
 
       {measure.findings.length > 0 && (
-        <MeasureParts measure={measure} recording={recording} recorded={recorded} readOnly={readOnly} solving={solving}
+        <MeasureParts measure={measure} recording={recording} recorded={recorded} captured={captured} readOnly={readOnly} solving={solving}
+          fast={fast} live={live} simulatedProbe={source === 'sim'} firmware={snap?.hello?.firmware || ''}
+          onFast={(key) => probe.fastCapture(key)}
           onModel={(partId, model) => onChange(withMeasuredModel(design, partId, model))}
           onControl={onControl}
           onSave={() => probe.saveToLibrary(name)}
@@ -248,10 +256,49 @@ function ProbeRow({ row, nets }: { row: CompareRow; nets: NonNullable<Design['ne
   );
 }
 
+/** The captured edge: the readings, the fitted curve over them, and a dashed line where the drive switched. */
+function EdgePlot({ trace, title }: { trace: Trace; title: string }) {
+  const W = 280; const H = 92; const PAD = 4;
+  const t0 = trace.seconds[0]; const t1 = trace.seconds[trace.seconds.length - 1];
+  const x = (t: number) => PAD + ((t - t0) / Math.max(1e-12, t1 - t0)) * (W - 2 * PAD);
+  const y = (v: number) => H - PAD - (Math.max(0, Math.min(trace.top, v)) / trace.top) * (H - 2 * PAD);
+  const at = (i: number, v: number) => `${x(trace.seconds[i]).toFixed(1)},${y(v).toFixed(1)}`;
+  // the fit is only drawn where it was made: runs of readings that were fitted
+  const runs: string[][] = [];
+  let run: string[] = [];
+  trace.fit.forEach((v, i) => {
+    if (v === null) { if (run.length > 1) runs.push(run); run = []; } else run.push(at(i, v));
+  });
+  if (run.length > 1) runs.push(run);
+  const span = fmtEng(t1 - t0, 's');
+  return (
+    <figure className="probe-plot" data-testid="probe-plot">
+      <svg viewBox={`0 0 ${W} ${H}`} role="img"
+        aria-label={`${title}: ${trace.volts.length} readings over ${span}, from ${Math.min(...trace.volts).toFixed(2)} V to ${Math.max(...trace.volts).toFixed(2)} V.`}>
+        <line className="probe-plot-axis" x1={PAD} x2={W - PAD} y1={H - PAD} y2={H - PAD} />
+        {trace.edges.map((e) => <line key={e} className="probe-plot-edge" x1={x(e)} x2={x(e)} y1={PAD} y2={H - PAD} />)}
+        <polyline className="probe-plot-read" points={trace.volts.map((v, i) => at(i, v)).join(' ')} />
+        {runs.map((r) => <polyline key={r[0]} className="probe-plot-fit" points={r.join(' ')} />)}
+      </svg>
+      <figcaption>
+        {trace.volts.length} readings over {span}, 0 to {trace.top.toFixed(2)} V. The drive switched at the dashed line{trace.edges.length === 1 ? '' : 's'}
+        {runs.length ? '; the fitted curve is drawn over the readings it was fitted to.' : '.'}
+      </figcaption>
+    </figure>
+  );
+}
+
 interface MeasureProps {
   measure: Characterisation;
   recording: boolean;
   recorded: boolean;
+  captured: boolean;
+  fast: FastState;
+  /** a probe is connected and delivering frames */
+  live: boolean;
+  simulatedProbe: boolean;
+  firmware: string;
+  onFast: (key: string) => void;
   readOnly: boolean;
   solving: boolean;
   onModel: (partId: string, model: string | null) => void;
@@ -260,10 +307,28 @@ interface MeasureProps {
   onDownload: () => void;
 }
 
-function MeasureParts({ measure, recording, recorded, readOnly, solving, onModel, onControl, onSave, onDownload }: MeasureProps) {
+/** Why a fast capture cannot be asked for right now, or null when it can. */
+function fastBlocked(fast: FastState, live: boolean, recording: boolean, firmware: string): string | null {
+  if (!live) return 'Connect a probe to make a fast capture.';
+  if (fast.support === 'unknown') return 'Asking the probe whether its firmware has a fast capture…';
+  if (fast.support === 'no') return `This firmware${firmware ? ` (${firmware})` : ''} has no fast capture. Upload the current zap_probe sketch (studio/probe) to the probe, then connect again.`;
+  if (fast.support === 'read-only') return 'This connection only listens to the probe, so it cannot ask for a fast capture.';
+  if (recording) return 'Stop the recording before making a fast capture.';
+  return null;
+}
+
+function MeasureParts({
+  measure, recording, recorded, captured, fast, live, simulatedProbe, firmware, onFast, readOnly, solving, onModel, onControl, onSave, onDownload,
+}: MeasureProps) {
   const measured = measure.findings.filter((f) => f.measured).length;
-  // what the library keeps: one part's own property, not a ratio or a knob position
-  const keepable = measure.findings.filter((f) => f.measured && (f.measured.kind === 'junction' || f.measured.kind === 'rc')).length;
+  // what the library keeps: one part's own property, not a ratio or a knob position; never what the simulated probe gave
+  const keepable = measure.findings.filter((f) => {
+    const m = f.measured;
+    if (!m) return false;
+    if (f.fast !== undefined) return !f.simulated && (m.kind === 'inductance' || (m.kind === 'esr' && (m.ohms !== null || m.farads !== null)));
+    return recorded && !measure.simulated && (m.kind === 'junction' || m.kind === 'rc');
+  }).length;
+  const [armed, setArmed] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const save = () => {
     const { added, skipped } = onSave();
@@ -272,7 +337,11 @@ function MeasureParts({ measure, recording, recorded, readOnly, solving, onModel
   };
   let intro: string;
   if (recording) intro = 'Recording. Stop to see what it measured.';
-  else if (!recorded) intro = 'A recording can work out what these parts really are. Record while the board runs, then stop.';
+  else if (!recorded) {
+    intro = captured
+      ? 'From fast captures only so far. A recording can work out the other parts: record while the board runs, then stop.'
+      : 'A recording can work out what these parts really are. Record while the board runs, then stop.';
+  }
   else {
     const secs = measure.seconds < 10 ? measure.seconds.toFixed(1) : String(Math.round(measure.seconds));
     const moving = measure.moving >= 0.05 ? `; the leads were moving for ${Math.round(measure.moving * 100)} % of it` : '';
@@ -295,12 +364,54 @@ function MeasureParts({ measure, recording, recorded, readOnly, solving, onModel
               {f.inUse && <span className="chip probe-inuse">measured model in use</span>}
             </p>
             <p className="probe-finding-line">{f.line}</p>
+            {f.simulated && (
+              <p className="dock-note" data-testid="probe-fast-sim">
+                Captured from the simulated probe: the design’s own values played back, not a measurement of a board.
+              </p>
+            )}
+            {f.measured?.kind === 'esr' && (
+              <p className="dock-note" data-testid="probe-esr-why">
+                {f.measured.ohms !== null ? 'The ESR is kept in the dataset and the part library. ' : ''}
+                The simulation models a capacitor without ESR, so an ESR is never offered to it.
+              </p>
+            )}
+            {f.trace && <EdgePlot trace={f.trace} title={f.title} />}
             {f.notes.length > 0 && (
               <details className="probe-finding-notes">
                 <summary>How it was read</summary>
                 <ul>{f.notes.map((n) => <li key={n}>{n}</li>)}</ul>
               </details>
             )}
+            {f.fast && (() => {
+              const plan = f.fast;
+              const blocked = fastBlocked(fast, live, recording, firmware);
+              const busy = fast.busy === f.key;
+              const error = fast.error && fast.error.key === f.key ? fast.error.text : null;
+              return (
+                <div className="probe-fast" data-testid="probe-fast">
+                  {busy ? (
+                    <p className="dock-note" role="status">Capturing: about {plan.seconds < 1.5 ? 'a second' : `${Math.ceil(plan.seconds)} seconds`}. The probe is driving {plan.driveNet}.</p>
+                  ) : armed === f.key && !blocked ? (
+                    <>
+                      <p className="probe-fast-warn">{simulatedProbe ? `Simulated probe: nothing is driven. On a board, ${plan.warning.replace(/^The probe will/, 'the probe would')}` : plan.warning}</p>
+                      <div className="probe-acts">
+                        <button type="button" className="btn btn-soft btn-sm" disabled={fast.busy !== null}
+                          onClick={() => { setArmed(null); onFast(f.key); }}>Drive {plan.drive} and capture</button>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setArmed(null)}>Cancel</button>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="probe-acts">
+                      <button type="button" className="btn btn-soft btn-sm" disabled={!!blocked || fast.busy !== null}
+                        title={`Samples ${plan.lead} at the probe’s full speed while it drives ${plan.driveNet} from ${plan.drive}`}
+                        onClick={() => setArmed(f.key)}>{f.trace ? 'Fast capture again' : 'Fast capture'}</button>
+                    </div>
+                  )}
+                  {blocked && !busy && <p className="dock-note" data-testid="probe-fast-blocked">{blocked}</p>}
+                  {error && !busy && <p className="probe-error" role="alert">{error}</p>}
+                </div>
+              );
+            })()}
             {f.control && (
               <div className="probe-acts">
                 <button type="button" className="btn btn-soft btn-sm" disabled={!solving}
@@ -323,12 +434,12 @@ function MeasureParts({ measure, recording, recorded, readOnly, solving, onModel
           </li>
         ))}
       </ul>
-      {recorded && measured > 0 && (
+      {(recorded || captured) && measured > 0 && (
         <div className="probe-acts">
           <button type="button" className="btn btn-ghost btn-sm" onClick={onDownload}>
             Download dataset ({measured} part{measured === 1 ? '' : 's'}, JSON)
           </button>
-          {keepable > 0 && !measure.simulated && (
+          {keepable > 0 && (
             <button type="button" className="btn btn-ghost btn-sm" onClick={save}
               title="Keeps these measurements by kind of part, for other boards that use the same parts">
               Save to part library
@@ -336,7 +447,7 @@ function MeasureParts({ measure, recording, recorded, readOnly, solving, onModel
           )}
         </div>
       )}
-      {recorded && saved && <p className="dock-note" role="status" data-testid="probe-saved">{saved}</p>}
+      {(recorded || captured) && saved && <p className="dock-note" role="status" data-testid="probe-saved">{saved}</p>}
     </section>
   );
 }
@@ -360,20 +471,25 @@ function PartLibrarySection({ matches, readOnly, onUse }: {
       </summary>
       <p className="dock-note">Parts measured on real boards, kept in this browser. A part is recognised by its part number, or by its type, value and footprint.</p>
       <ul className="probe-findings">
-        {matches.map(({ entry, value, open, using }) => (
+        {matches.map(({ entry, value, open, using, here: onBoard }) => (
           <li key={entry.key} className="probe-finding" data-entry={entry.key}>
             <p className="probe-finding-title">{entry.label}</p>
             <p className="probe-finding-line">
               {value.text}{entry.quantity === 'forward-voltage' ? ' at its reference current' : ''}
-              {`, ±${entry.quantity === 'forward-voltage' ? `${value.spread.toFixed(2)} V` : `${Math.max(1, Math.round((value.spread / value.value) * 100))} %`}`}
+              {`, ${value.spreadText}`}
               {` · ${value.n} measurement${value.n === 1 ? '' : 's'} on ${value.boards} board${value.boards === 1 ? '' : 's'}`}
               {using.length > 0 ? ` · in use by ${using.join(', ')}` : ''}
             </p>
+            {value.model === null && (
+              <p className="dock-note">
+                A record only{onBoard.length ? ` (${onBoard.join(', ')} on this board)` : ''}: the simulation models a capacitor without ESR, so there is nothing to put it in.
+              </p>
+            )}
             <div className="probe-acts">
-              {!readOnly && open.length > 0 && (
+              {!readOnly && open.length > 0 && value.model !== null && (
                 <button type="button" className="btn btn-soft btn-sm"
                   title="The simulation models these parts as measured. Their value, and the BOM, stay as designed."
-                  onClick={() => onUse(open.map((p) => p.id), value.model)}>
+                  onClick={() => onUse(open.map((p) => p.id), value.model!)}>
                   Use {value.text} for {open.map((p) => p.ref).join(', ')}
                 </button>
               )}
