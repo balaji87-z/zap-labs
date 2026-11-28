@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = (p) => path.join(ROOT, 'studio', 'app', p);
-const { FIXTURES, P19_FIXTURES, P20_FIXTURES, P24_FIXTURES } = await import(src('tests/fab-fixtures.mts'));
+const { FIXTURES, P19_FIXTURES, P20_FIXTURES, P23_FIXTURES, P24_FIXTURES } = await import(src('tests/fab-fixtures.mts'));
 const { listComps, refdesMap } = await import(src('src/canvas/model.ts'));
 const { fabOf } = await import(src('src/canvas/fab.ts'));
 const exporters = await import(src('src/panels/exporters.ts'));
@@ -47,7 +47,7 @@ let failed = 0;
 const ok = (cond, label) => { total += 1; if (!cond) failed += 1; console.log((cond ? '  ✓ ' : '  ✗ ') + label); return !!cond; };
 
 const boards = [];
-for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES, ...P24_FIXTURES })) {
+for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES, ...P23_FIXTURES, ...P24_FIXTURES })) {
   const design = make();
   const fab = fabOf(design, refdesMap(listComps(design)));
   const dir = path.join(out, name);

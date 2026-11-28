@@ -46,7 +46,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = (p) => path.join(ROOT, 'studio', 'app', p);
-const { FIXTURES, P19_FIXTURES, P20_FIXTURES, P22_FIXTURES } = await import(src('tests/fab-fixtures.mts'));
+const { FIXTURES, P19_FIXTURES, P20_FIXTURES, P22_FIXTURES, P23_FIXTURES } = await import(src('tests/fab-fixtures.mts'));
 const { listComps, refdesMap } = await import(src('src/canvas/model.ts'));
 const { fabOf } = await import(src('src/canvas/fab.ts'));
 const { boardSize, COPPER_THICKNESS, COPPER_WEIGHT_OZ, exportX, exportY } = await import(src('src/canvas/pcb.ts'));
@@ -385,7 +385,7 @@ const MUTATIONS = [
 
 const exported = [];     // { name, fab, xml, dir, file }
 let refused = 0;
-for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES, ...P22_FIXTURES })) {
+for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES, ...P22_FIXTURES, ...P23_FIXTURES })) {
   const design = make();
   const refs = refdesMap(listComps(design));
   const fab = fabOf(design, refs);

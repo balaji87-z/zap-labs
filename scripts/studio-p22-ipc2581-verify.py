@@ -13,8 +13,17 @@ own Gerbers, imported from that file: gerbonara parses every layer, flashes
 and holes are compared with the model in number, shape, size and position,
 and shapely rebuilds the copper with no knowledge of nets and extracts the
 netlist (no short, no open, gaps at least the rule), pour and thermal reliefs
-included. Three things differ, because the files are pcbc's and not the
+included. Four things differ, because the files are pcbc's and not the
 Studio's:
+
+  rounded   pcbc draws a pad with rounded corners (IPC-2581 RectRound) as a
+  pads      region: a polygon with three chords to each corner, on a 1 micron
+            grid. Each such pad is compared with the model's rounded
+            rectangle as a shape: the polygon may not reach outside it, and
+            may fall short of it by no more than those chords do. pygerber
+            reports a region's extent with the current aperture round it, so
+            on a layer with such pads its extents are only required to hold
+            gerbonara's and not to exceed them by more than half an aperture.
 
   strokes   pcbc joins two strokes of one net that continue each other in a
             straight line into one. The copper is the same, the count is not.
@@ -46,7 +55,7 @@ spec.loader.exec_module(p18)
 
 from gerbonara import ExcellonFile, GerberFile  # noqa: E402
 from gerbonara.utils import MM  # noqa: E402
-from shapely.geometry import LineString  # noqa: E402
+from shapely.geometry import LineString, Point, Polygon, box  # noqa: E402
 from shapely.ops import unary_union  # noqa: E402
 
 ok = p18.ok
@@ -67,6 +76,28 @@ def same_strokes(lines, want):
         return (not found and not want), length, 0.0
     diff = covered(found).symmetric_difference(covered(want)).area
     return diff < 1e-6 + AREA_TOL * length, length, diff
+
+
+def rounded_shape(land):
+    """The model's rounded rectangle (x, y, kind, w, h, r) as a polygon."""
+    x, y, _, w, h, r = land
+    return box(x - w / 2 + r, y - h / 2 + r, x + w / 2 - r, y + h / 2 - r).buffer(r, quad_segs=64)
+
+
+def same_rounded(regions, lands):
+    """Each rounded pad of the model is drawn by exactly one region: inside the pad, and short of it only at the corners."""
+    used = set()
+    for land in lands:
+        want = rounded_shape(land)
+        hit = [i for i, g in enumerate(regions) if i not in used and g.contains(Point(land[0], land[1]))]
+        if len(hit) != 1:
+            return False
+        used.add(hit[0])
+        g = regions[hit[0]]
+        # Three chords to a quarter circle leave under 0.04 r2 of it out; the 1 micron grid moves an edge by a micron.
+        if not g.within(want.buffer(2e-3)) or want.difference(g).area > 4 * 0.04 * land[5] ** 2 + want.length * 2e-3:
+            return False
+    return True
 
 
 def x2_objects(path):
@@ -108,7 +139,7 @@ def x2_objects(path):
         cmd = token[:-1].strip()
         if cmd == 'G36':
             region = True
-            out.append({'kind': 'region', 'attrs': dict(object_attrs)})
+            out.append({'kind': 'region', 'attrs': dict(object_attrs), 'pts': []})
             continue
         if cmd == 'G37':
             region = False
@@ -123,7 +154,9 @@ def x2_objects(path):
         nx = int(m.group(1)) * scale if m.group(1) else x
         ny = int(m.group(2)) * scale if m.group(2) else y
         op = int(m.group(3)) if m.group(3) else op
-        if not region:
+        if region:
+            out[-1]['pts'].append((nx, ny))
+        else:
             function = apertures.get(current, {}).get('.AperFunction', [])
             if op == 3:
                 out.append({'kind': 'flash', 'x': nx, 'y': ny, 'function': function, 'attrs': dict(object_attrs)})
@@ -144,6 +177,11 @@ def check_nets(exp, side, path):
     want = exp['ipc'][side]
     objects = x2_objects(path)
     flashes = [o for o in objects if o['kind'] == 'flash']
+    # A pad drawn as a region is where its outline's middle is.
+    for o in objects:
+        if o['kind'] == 'region' and o['pts'] and '.P' in o['attrs']:
+            xs, ys = [p[0] for p in o['pts']], [p[1] for p in o['pts']]
+            flashes.append({'kind': 'flash', 'x': (min(xs) + max(xs)) / 2, 'y': (min(ys) + max(ys)) / 2, 'function': [], 'attrs': o['attrs']})
     at = lambda x, y: [f for f in flashes if abs(f['x'] - x) < TOL and abs(f['y'] - y) < TOL]
     wrong = []
     for x, y, ref, num, net in want['pads']:
@@ -189,18 +227,27 @@ def check_board(d, exp):
         e = exp[side]
         lines = p18.lines_of(gf)
         flashes = p18.flashes_of(gf)
-        ok(p18.same_set(flashes, e['flashes']), f"{side} copper: {len(e['flashes'])} pads and vias, each with the model's shape, size and position")
+        rounded = [l for l in e['lands'] if l[5] > 0]
+        plain = [l[:5] for l in e['lands'] if l[5] == 0] + e['vias']
+        poured = (exp.get('pour') or {}).get(side)
+        regions = [] if poured else [Polygon(o.outline) for o in p18.regions_of(gf)]
+        ok(p18.same_set(flashes, plain) and same_rounded(regions, rounded),
+           f"{side} copper: {len(plain) + len(rounded)} pads and vias, each with the model's shape, size and position"
+           + (f" ({len(rounded)} of them rounded, drawn as outlines)" if rounded else ''))
         same, length, diff = same_strokes(lines, e['strokes'])
         ok(same and len(lines) <= e['segments'] and abs(length - e['length']) < 1e-3 * max(1, len(lines)),
            f"{side} copper: {len(lines)} strokes, {length:.3f} mm of track, covering what the model's {e['segments']} segments cover ({e['length']:.3f} mm; the two differ by {diff:.1e} mm\u00b2)")
-        poured = (exp.get('pour') or {}).get(side)
-        ok(len(lines) + len(flashes) + (poured['rects'] if poured else 0) == len(gf.objects) and (poured or not p18.regions_of(gf)),
-           f"{side} copper holds nothing but flashes and straight strokes" + (f" and the pour's {poured['rects']} regions" if poured else ''))
+        ok(len(lines) + len(flashes) + (poured['rects'] if poured else len(rounded)) == len(gf.objects) and (poured or len(regions) == len(rounded)),
+           f"{side} copper holds nothing but flashes and straight strokes" + (f" and the pour's {poured['rects']} regions" if poured else '')
+           + (f" and the {len(rounded)} rounded pads" if rounded else ''))
         check_nets(exp, side, path(key))
     for key, side in (('topMask', 'top'), ('bottomMask', 'bottom')):
         gf = parsed[key]
-        ok(p18.same_set(p18.flashes_of(gf), exp[side]['mask']) and not p18.lines_of(gf),
-           f"{side} soldermask: {len(exp[side]['mask'])} openings, each its pad grown by the expansion; vias covered")
+        lands = exp[side]['maskLands']
+        rounded = [l for l in lands if l[5] > 0]
+        ok(p18.same_set(p18.flashes_of(gf), [l[:5] for l in lands if l[5] == 0]) and not p18.lines_of(gf)
+           and same_rounded([Polygon(o.outline) for o in p18.regions_of(gf)], rounded) and len(p18.regions_of(gf)) == len(rounded),
+           f"{side} soldermask: {len(lands)} openings, each its pad grown by the expansion; vias covered")
     silk = parsed['topSilk']
     same, length, diff = same_strokes(p18.lines_of(silk), exp['silk']['strokes'])
     ok(same and len(p18.lines_of(silk)) <= exp['silk']['segments'] and p18.same_set(p18.flashes_of(silk), exp['silk']['dots']),
@@ -248,13 +295,19 @@ def check_board(d, exp):
         print('  - pygerber is not installed: second Gerber parser skipped')
         return
     agree = True
+    loose = False
     for key in ('topCopper', 'bottomCopper', 'topMask', 'bottomMask', 'topSilk', 'outline'):
         info = PyGerber.from_file(path(key)).parse().get_info()
         if not parsed[key].objects:
             continue
         (x0, y0), (x1, y1) = parsed[key].bounding_box(MM)
-        agree = agree and all(abs(float(a) - b) < 1e-3 for a, b in ((info.min_x_mm, x0), (info.min_y_mm, y0), (info.max_x_mm, x1), (info.max_y_mm, y1)))
-    ok(agree, 'pygerber parses all six layers and reports the same extents as gerbonara')
+        # With pads drawn as regions pygerber's extent may run half an aperture past the copper (see the top of this file).
+        outlines = key in ('topCopper', 'topMask') and any(l[5] > 0 for l in exp['top']['lands'])
+        over = max([max(f[3], f[4]) for f in p18.flashes_of(parsed[key])] + [0]) / 2 if outlines else 0
+        loose = loose or over > 0
+        agree = agree and all(-1e-3 < d < over + 1e-3 for d in (x0 - float(info.min_x_mm), y0 - float(info.min_y_mm), float(info.max_x_mm) - x1, float(info.max_y_mm) - y1))
+    ok(agree, 'pygerber parses all six layers and reports the same extents as gerbonara'
+       + (' (within half an aperture on the layers with rounded pads)' if loose else ''))
 
 
 def main():

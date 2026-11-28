@@ -146,6 +146,11 @@ def copper_check(exp, top, bottom, drill):
         regions = [Polygon(o.outline) for o in regions_of(gf)]
         if not regions:
             continue
+        # A region on a layer the model pours nothing on is a pad drawn as an
+        # outline (another toolchain's way with a rounded pad): plain copper.
+        if not (exp.get('pour') or {}).get('top' if layer == 0 else 'bottom'):
+            shapes.extend((layer, r, r) for r in regions)
+            continue
         whole = unary_union(regions)
         core = whole.buffer(-shrink, join_style='mitre')
         # Opening by a square: what is lost is every strip narrower than the square.
