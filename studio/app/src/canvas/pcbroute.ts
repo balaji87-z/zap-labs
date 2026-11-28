@@ -40,7 +40,9 @@
 // One given connection (RouteOptions.connect): instead of the board's nets,
 // a single path is searched between two given ends, round the pads, the holes
 // and the fixed copper, and returned like routed copper. pcbmanual.ts lays
-// stored copper again with it when the pad it ended on has moved.
+// stored copper again with it when the pad it ended on has moved. It is on
+// the same grid as the board's routing, and an end on a fine-pitch pad leaves
+// it the same way.
 //
 // Not here: length matching. The ground pour is laid over the finished routing
 // by pcbpour.ts. Apart from fixed copper the result is derived from the design
@@ -216,6 +218,9 @@ const RIP_SHARE = 1;               // and at most this many times what the first
 const RIP_FLOOR = 150_000;        // but always this many
 const RIP_MM = 12;                // crossing one blocked node costs as much as this much track: few nets are taken up
 const RIP_SIDEWAYS = 4;           // retries kept although they only moved which connection is open
+const NARROW_PAD = 0.5;           // mm: a surface-mount pad narrower than this is one the grid is lined up with
+const ESCAPE_REACH = 1;           // mm beyond a pad's end its track may run on the pad's axis before it joins the grid
+const ESCAPE_STEP = 0.05;         // mm between the points such a run is measured at
 const PENDING = 0;
 const ROUTED = 1;
 const FAILED = 2;
@@ -284,11 +289,32 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
   const H = outline.maxY - outline.minY;
   let g = opts.grid && opts.grid > 0 ? opts.grid : 0.25;
   while ((Math.floor(W / g) + 1) * (Math.floor(H / g) + 1) > MAX_NODES) g *= 2;
-  const nx = Math.floor(W / g) + 1;
-  const ny = Math.floor(H / g) + 1;
+  // The grid starts at the outline's corner, moved by less than a step so
+  // that its lines run down the middle of the board's narrow surface-mount
+  // pads: a fine-pitch pad can only be left along its own axis, and a track
+  // that is on a grid line there needs no step sideways beside its
+  // neighbours. A board with no such pad keeps the corner itself.
+  const lineUp = (alongX: boolean): number => {
+    const votes = new Map<number, number>();
+    for (const p of pads) {
+      if (p.drill > 0 || p.shape !== 'rect' || (p.w > p.h) !== alongX || Math.min(p.w, p.h) >= NARROW_PAD) continue;
+      const off = alongX ? p.y - outline.minY : p.x - outline.minX;
+      const um = Math.round((off - Math.floor(off / g) * g) * 1000) % Math.round(g * 1000);
+      votes.set(um, (votes.get(um) || 0) + 1);
+    }
+    let best = 0;
+    for (const [um, n] of votes) if (n > (votes.get(best) || 0) || (n === votes.get(best) && um < best)) best = um;
+    return best / 1000;
+  };
+  const offX = lineUp(false);
+  const offY = lineUp(true);
+  const x0 = outline.minX + offX;
+  const y0 = outline.minY + offY;
+  const nx = Math.floor((W - offX) / g) + 1;
+  const ny = Math.floor((H - offY) / g) + 1;
   const N = nx * ny;
-  const X = (ix: number) => outline.minX + ix * g;
-  const Y = (iy: number) => outline.minY + iy * g;
+  const X = (ix: number) => x0 + ix * g;
+  const Y = (iy: number) => y0 + iy * g;
 
   const K = board.nets.length;
   const HOLE = K + pads.length;                    // one id for every non-plated hole
@@ -320,10 +346,10 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
   const viaNet = new Int32Array(N).fill(-1);
 
   const span = (box: Rect, reach: number): Rect => [
-    Math.max(0, Math.ceil((box[0] - reach - outline.minX) / g)),
-    Math.max(0, Math.ceil((box[1] - reach - outline.minY) / g)),
-    Math.min(nx - 1, Math.floor((box[2] + reach - outline.minX) / g)),
-    Math.min(ny - 1, Math.floor((box[3] + reach - outline.minY) / g)),
+    Math.max(0, Math.ceil((box[0] - reach - x0) / g)),
+    Math.max(0, Math.ceil((box[1] - reach - y0) / g)),
+    Math.min(nx - 1, Math.floor((box[2] + reach - x0) / g)),
+    Math.min(ny - 1, Math.floor((box[3] + reach - y0) / g)),
   ];
   /** Record a shape in a field, inside `clip` (grid indices) when given. The result does not depend on the order shapes arrive in. */
   const mark = (f: Field, sh: Shape, clip?: Rect) => {
@@ -351,7 +377,9 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
   };
   const padDist = (p: BoardPad): Dist => (x, y) => {
     if (p.shape === 'circle') return Math.max(0, Math.hypot(x - p.x, y - p.y) - p.w / 2);
-    return Math.hypot(Math.max(0, Math.abs(x - p.x) - p.w / 2), Math.max(0, Math.abs(y - p.y) - p.h / 2));
+    // A rounded rectangle is its inner rectangle grown by the corner radius.
+    const k = p.r || 0;
+    return Math.max(0, Math.hypot(Math.max(0, Math.abs(x - p.x) - (p.w / 2 - k)), Math.max(0, Math.abs(y - p.y) - (p.h / 2 - k))) - k);
   };
   const circleDist = (cx: number, cy: number, r: number): Dist => (x, y) => Math.max(0, Math.hypot(x - cx, y - cy) - r);
   const eachNear = (box: Rect, dist: Dist, within: number, visit: (i: number) => void) => {
@@ -408,7 +436,9 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     (f.nA[s] === net ? f.a2[s] : f.a1[s]) >= needA && (f.nB[s] === net ? f.b2[s] : f.b1[s]) >= needB;
   const inside = (ix: number, iy: number, hw: number): boolean => {
     const m = hw + rules.edge + SLACK;
-    return ix * g >= m && W - ix * g >= m && iy * g >= m && H - iy * g >= m;
+    const px = offX + ix * g;
+    const py = offY + iy * g;
+    return px >= m && W - px >= m && py >= m && H - py >= m;
   };
 
   // ── connections, shortest first ──────────────────────────────────────────────
@@ -492,6 +522,20 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
   // measured against the copper near it directly: at three points, which bounds
   // its distance to a shape from below to within a few microns.
   const stubGap = (sh: Shape, p: Pt, q: Pt): number => {
+    const len = Math.hypot(q.x - p.x, q.y - p.y);
+    if (len > 2 * half + 1e-9) {
+      // A run along a pad's axis is longer than a stub: more points, the same bound between each two.
+      const n = Math.ceil(len / ESCAPE_STEP);
+      const h2 = (len / (2 * n)) ** 2;
+      let best = Infinity;
+      let prev = sh.dist(p.x, p.y);
+      for (let i = 1; i <= n; i++) {
+        const d = sh.dist(p.x + ((q.x - p.x) * i) / n, p.y + ((q.y - p.y) * i) / n);
+        best = Math.min(best, Math.sqrt(Math.max(0, Math.min(prev, d) ** 2 - h2)));
+        prev = d;
+      }
+      return best;
+    }
     const dp = sh.dist(p.x, p.y);
     const dm = sh.dist((p.x + q.x) / 2, (p.y + q.y) / 2);
     const dq = sh.dist(q.x, q.y);
@@ -506,7 +550,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
       if (sh.layer !== layer || sh.id === net) continue;
       const need = hw + Math.max(clr[net], clr[sh.id]) + SLACK;
       const r = need + g;
-      if (p.x < sh.box[0] - r || p.x > sh.box[2] + r || p.y < sh.box[1] - r || p.y > sh.box[3] + r) continue;
+      if (Math.max(p.x, q.x) < sh.box[0] - r || Math.min(p.x, q.x) > sh.box[2] + r || Math.max(p.y, q.y) < sh.box[1] - r || Math.min(p.y, q.y) > sh.box[3] + r) continue;
       if (stubGap(sh, p, q) >= need) continue;
       if (!into) return true;
       into.add(sh.id);
@@ -526,13 +570,28 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     return list;
   };
 
-  /** Adds to `out`, under `tag`, the grid states round the point `p` from which a stub to it is clear on one of `layers`. */
+  // ── leaving a fine-pitch pad ───────────────────────────────────────────────
+  // Between the pads of a 0.5 mm pitch package no grid node is far enough from
+  // the neighbours for a track to be centred on it, yet a track down the
+  // middle of the pad clears them. So when none of the nodes round a
+  // surface-mount pad's centre can be used, the track may run along the pad's
+  // long axis to beyond its end and step across to a node there. Both runs
+  // are measured against the copper near them like any stub. `elbow` holds
+  // the point where such a run turns, by node and pad.
+  const elbow = new Map<number, Pt>();
+  const elbowKey = (s: number, pi: number): number => s * pads.length + pi;
+  const stubRun = (pi: number, s: number): Pt[] => {
+    const e = elbow.get(elbowKey(s, pi));
+    return e ? [pads[pi], e, pt(s)] : [pads[pi], pt(s)];
+  };
+
+  /** Adds to `out`, under `tag` (a pad, or -1), the grid states round the point `p` from which a stub to it is clear on one of `layers`. */
   const stubStates = (out: Map<number, number>, tag: number, p: Pt, layers: number[], near: Shape[], net: number, hw: number, soft: boolean) => {
     const f = soft ? base! : cur;
     const needA = needOf(net, hw);
     const needB = hw + SLACK;
-    const fx = (p.x - outline.minX) / g;
-    const fy = (p.y - outline.minY) / g;
+    const fx = (p.x - x0) / g;
+    const fy = (p.y - y0) / g;
     for (const ix of new Set([Math.floor(fx), Math.ceil(fx)])) {
       for (const iy of new Set([Math.floor(fy), Math.ceil(fy)])) {
         if (ix < 0 || iy < 0 || ix >= nx || iy >= ny || !inside(ix, iy, hw)) continue;
@@ -544,9 +603,67 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
           if (stubHits(near, layer, net, hw, p, q)) continue;
           if (!soft && stubHits(routedShapes, layer, net, hw, p, q)) continue;
           out.set(s, tag);
+          if (tag >= 0) elbow.delete(elbowKey(s, tag));
         }
       }
     }
+  };
+
+  const nearAxis = new Map<number, Shape[]>();
+  /** Adds to `out` the first node beyond each end of the surface-mount pad `pi` that a run along its axis and a step across can reach. */
+  const escapes = (out: Map<number, number>, pi: number, net: number, hw: number, soft: boolean) => {
+    const f = soft ? base! : cur;
+    const needA = needOf(net, hw);
+    const needB = hw + SLACK;
+    const p = pads[pi];
+    const along = p.w > p.h;                      // the long axis is x
+    const halfLen = (along ? p.w : p.h) / 2;
+    let near = nearAxis.get(pi);
+    if (!near) {
+      const r = halfLen + ESCAPE_REACH + REACH + g;
+      near = fixedShapes.filter((sh) => sh.id !== idOf(p) && p.x >= sh.box[0] - r && p.x <= sh.box[2] + r && p.y >= sh.box[1] - r && p.y <= sh.box[3] + r);
+      nearAxis.set(pi, near);
+    }
+    const centre = along ? p.x : p.y;
+    const origin = along ? x0 : y0;
+    const across = ((along ? p.y : p.x) - (along ? y0 : x0)) / g;
+    // The grid line nearer the axis first, and the lower one when they are
+    // equally near: every pad of a row then steps the same way, and their
+    // tracks stay a pitch apart. The other line only if that one has no node.
+    const lo = Math.floor(across);
+    const rows = across === lo ? [lo] : across - lo <= 0.5 ? [lo, lo + 1] : [lo + 1, lo];
+    for (const dir of [-1, 1]) {
+      const first = dir > 0 ? Math.ceil((centre + halfLen - origin) / g) : Math.floor((centre - halfLen - origin) / g);
+      let found = false;
+      for (const row of rows) {
+        for (let k = 0; !found && k * g <= ESCAPE_REACH; k++) {
+          const ix = along ? first + dir * k : row;
+          const iy = along ? row : first + dir * k;
+          if (ix < 0 || iy < 0 || ix >= nx || iy >= ny || !inside(ix, iy, hw)) break;
+          const s = iy * nx + ix;
+          if (out.has(s) || !clearIn(f, s, net, needA, needB)) continue;
+          const q = { x: X(ix), y: Y(iy) };
+          const e = along ? { x: q.x, y: p.y } : { x: p.x, y: q.y };
+          if (stubHits(near, 0, net, hw, p, e) || stubHits(near, 0, net, hw, e, q)) continue;
+          if (!soft && (stubHits(routedShapes, 0, net, hw, p, e) || stubHits(routedShapes, 0, net, hw, e, q))) continue;
+          out.set(s, pi);
+          elbow.set(elbowKey(s, pi), e);
+          found = true;
+        }
+      }
+    }
+  };
+
+  /**
+   * Adds to `out` the grid states from which the pad `pi` can be reached on
+   * one of `layers`: the nodes round its centre, or, when a surface-mount pad
+   * has none of those, the ones beyond its ends.
+   */
+  const padStates = (out: Map<number, number>, pi: number, layers: number[], net: number, hw: number, soft: boolean) => {
+    const p = pads[pi];
+    const before = out.size;
+    stubStates(out, pi, p, layers, fixedNear(pi), net, hw, soft);
+    if (out.size === before && layers.includes(0) && p.drill === 0 && p.shape === 'rect' && p.w !== p.h) escapes(out, pi, net, hw, soft);
   };
 
   /**
@@ -558,10 +675,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     const f = soft ? base! : cur;
     const needA = needOf(net, hw);
     const needB = hw + SLACK;
-    for (const pi of groupPads.get(r) || []) {
-      const p = pads[pi];
-      stubStates(out, pi, p, p.drill > 0 ? [0, 1] : [0], fixedNear(pi), net, hw, soft);
-    }
+    for (const pi of groupPads.get(r) || []) padStates(out, pi, pads[pi].drill > 0 ? [0, 1] : [0], net, hw, soft);
     // A point on the group's own track is a junction only while a new run
     // leaving it would still be clear of what was routed since.
     for (const s of groupStates.get(r) || []) {
@@ -588,8 +702,8 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     const mT = hw + rules.edge + SLACK;
     const mV = viaR + rules.edge + SLACK;
     const hard = soft ? base! : cur;
-    const tx = Math.round((target.x - outline.minX) / g);
-    const ty = Math.round((target.y - outline.minY) / g);
+    const tx = Math.round((target.x - x0) / g);
+    const ty = Math.round((target.y - y0) / g);
     const estimate = (i: number) => {
       const ix = i % nx;
       const dx = Math.abs(ix - tx);
@@ -629,7 +743,9 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
         let c = cost + DIRS[d][2] + (dirOf[s] >= 0 && dirOf[s] !== d ? TURN : 0);
         if (seen[t] === search && gCost[t] <= c) continue;
         if (soft || goal[t] !== search) {
-          if (jx * g < mT || W - jx * g < mT || jy * g < mT || H - jy * g < mT) continue;
+          const px = offX + jx * g;
+          const py = offY + jy * g;
+          if (px < mT || W - px < mT || py < mT || H - py < mT) continue;
           if (!clearIn(hard, t, net, needA, needB)) continue;
           if (soft && !clearIn(cur, t, net, needA, needB)) {
             c += ripCost;
@@ -650,7 +766,9 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
           if (soft && !clearIn(cur, t, net, needA, needB)) c += ripCost;
         } else {
           if (noViaFixed[i] || noViaRouted[i]) continue;
-          if (ix * g < mV || W - ix * g < mV || iy * g < mV || H - iy * g < mV) continue;
+          const px = offX + ix * g;
+          const py = offY + iy * g;
+          if (px < mV || W - px < mV || py < mV || H - py < mV) continue;
           if (!clearIn(hard, i, net, viaA, viaB) || !clearIn(hard, N + i, net, viaA, viaB)) continue;
           if (soft && !(clearIn(cur, i, net, viaA, viaB) && clearIn(cur, N + i, net, viaA, viaB))) c += 2 * ripCost;
         }
@@ -741,7 +859,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     const path = pathTo(hit);
     const startPad = starts.get(path[0])!;
     const endPad = ends.get(hit)!;
-    let run: Pt[] = startPad >= 0 ? [{ x: pads[startPad].x, y: pads[startPad].y }] : [];
+    let run: Pt[] = startPad >= 0 ? stubRun(startPad, path[0]).slice(0, -1).map((q) => ({ x: q.x, y: q.y })) : [];
     let runLayer = path[0] >= N ? 1 : 0;
     for (const s of path) {
       const layer = s >= N ? 1 : 0;
@@ -753,7 +871,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
       }
       run.push(pt(s));
     }
-    if (endPad >= 0) run.push({ x: pads[endPad].x, y: pads[endPad].y });
+    if (endPad >= 0) for (const q of stubRun(endPad, hit).slice(0, -1).reverse()) run.push({ x: q.x, y: q.y });
     addTrack(job, runLayer, rule.width, run);
     job.path = path;
     job.state = ROUTED;
@@ -773,18 +891,29 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     const c = opts.connect;
     const width = rules.nets[c.net].width;
     const job: Job = { net: c.net, a: -1, b: -1, len: 0, state: FAILED, reason: 'no-path', tracks: [], vias: [], shapes: [], viaNodes: [], path: [], flood: 0 };
+    // An end at the centre of one of the net's pads is reached as the
+    // autorouter reaches that pad, along its axis when it is a fine-pitch one.
     const [starts, ends] = [c.a, c.b].map((e) => {
       const out = new Map<number, number>();
-      const r = REACH + g;
-      const near = fixedShapes.filter((sh) => e.x >= sh.box[0] - r && e.x <= sh.box[2] + r && e.y >= sh.box[1] - r && e.y <= sh.box[3] + r);
-      stubStates(out, -1, e, e.layers.filter((l) => l === 0 || l === 1), near, c.net, width / 2, false);
+      const layers = e.layers.filter((l) => l === 0 || l === 1);
+      const pi = pads.findIndex((p) => p.net === c.net && Math.abs(p.x - e.x) <= 1e-6 && Math.abs(p.y - e.y) <= 1e-6);
+      if (pi >= 0) {
+        padStates(out, pi, layers, c.net, width / 2, false);
+      } else {
+        const r = REACH + g;
+        const near = fixedShapes.filter((sh) => e.x >= sh.box[0] - r && e.x <= sh.box[2] + r && e.y >= sh.box[1] - r && e.y <= sh.box[3] + r);
+        stubStates(out, -1, e, layers, near, c.net, width / 2, false);
+      }
       return out;
     });
     const hit = starts.size && ends.size ? astar(job, c.b, starts, ends, false) : -1;
     if (hit >= 0) {
-      let run: Pt[] = [{ x: c.a.x, y: c.a.y }];
+      const path = pathTo(hit);
+      // From an end to its node: the stub, by way of the turn beyond a fine-pitch pad when there is one.
+      const lead = (e: RouteEnd, pi: number, s: number): Pt[] => [{ x: e.x, y: e.y }, ...(pi >= 0 ? stubRun(pi, s).slice(1, -1).map((q) => ({ x: q.x, y: q.y })) : [])];
+      let run: Pt[] = lead(c.a, starts.get(path[0])!, path[0]);
       let runLayer = -1;
-      for (const s of pathTo(hit)) {
+      for (const s of path) {
         const layer = s >= N ? 1 : 0;
         if (runLayer >= 0 && layer !== runLayer) {
           addTrack(job, runLayer, width, run);
@@ -794,7 +923,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
         runLayer = layer;
         run.push(pt(s));
       }
-      run.push({ x: c.b.x, y: c.b.y });
+      run.push(...lead(c.b, ends.get(hit)!, hit).reverse());
       addTrack(job, runLayer, width, run);
     }
     return {
@@ -896,9 +1025,12 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
       scan(layer, s, hw);
       if (k > 0 && (path[k - 1] >= N ? 1 : 0) !== layer && viaNet[s % N] !== net) { scan(0, s, viaR); scan(1, s, viaR); }
     }
-    if (startPad >= 0) stubHits(routedShapes, path[0] >= N ? 1 : 0, net, hw, pads[startPad], pt(path[0]), found);
     const last = path[path.length - 1];
-    if (endPad >= 0) stubHits(routedShapes, last >= N ? 1 : 0, net, hw, pads[endPad], pt(last), found);
+    for (const [pad, s] of [[startPad, path[0]], [endPad, last]]) {
+      if (pad < 0) continue;
+      const run = stubRun(pad, s);
+      for (let k = 1; k < run.length; k++) stubHits(routedShapes, s >= N ? 1 : 0, net, hw, run[k - 1], run[k], found);
+    }
     return [...found].sort((p, q) => p - q);
   };
 
