@@ -2,14 +2,17 @@
 // projection (no WebGL). It draws the board model (pcb.ts), the same one the
 // PCB view and the STL/STEP exports use: the outline at its real thickness,
 // the mounting holes, the pads, and each part's body envelope (a box or an
-// upright cylinder) at its footprint's height. Drag orbits, wheel zooms, and
-// the view refits when the tab opens or the revision changes.
+// upright cylinder) at its footprint's height. A part on the bottom hangs
+// below the board, where the board hides it from above: when the board has
+// one, "View from below" turns the board over about its vertical axis, so the
+// bottom face, its pads and its parts are the ones in sight. Drag orbits,
+// wheel zooms, and the view refits when the tab opens or the revision changes.
 // Ships as a lazy chunk to keep the editor bundle under budget.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as RPointerEvent } from 'react';
 import { listComps, refdesMap } from './model';
 import type { Design } from './model';
-import { boardOf } from './pcb';
+import { boardOf, layerOfSide, padLayers } from './pcb';
 
 interface Pt { x: number; y: number }
 
@@ -34,14 +37,17 @@ export default function ThreeView({ design, dirty }: { design: Design; dirty: nu
   const drag = useRef<{ x: number; y: number; yaw: number; pitch: number } | null>(null);
   const [vWidth, setVWidth] = useState(900);
   const [vHeight, setVHeight] = useState(560);
+  const [under, setUnder] = useState(false);       // the board turned over: seen from below
 
   const comps = useMemo(() => listComps(design), [design]);
   const board = useMemo(() => boardOf(design, refdesMap(comps)), [design, comps]);
   const items = useMemo(() => board.parts.map((p) => ({
-    id: p.id, type: p.type, p: { x: p.x, y: p.y }, body: p.body,
+    id: p.id, ref: p.ref, side: p.side, type: p.type, p: { x: p.x, y: p.y }, body: p.body,
     pads: p.pads.map((i) => board.pads[i]), color: familyColor(p.type || p.name),
   })), [board]);
   const bounds = board.outline;
+  const below = items.filter((it) => it.side === 'bottom').length;
+  const fromBelow = under && below > 0;
 
   useEffect(() => {
     const el = hostRef.current;
@@ -66,21 +72,26 @@ export default function ThreeView({ design, dirty }: { design: Design; dirty: nu
   const project = useCallback((wx: number, wy: number, wz: number): [number, number] => {
     // Rotate about the board centre (yaw around Z), then tilt (pitch),
     // then flatten — a true axonometric view, sorted back-to-front.
+    // Seen from below the board is turned over about its vertical axis: left
+    // and right swap, and what was underneath is on top.
     const cx = (bounds.minX + bounds.maxX) / 2;
     const cy = (bounds.minY + bounds.maxY) / 2;
-    const dx = wx - cx;
+    const dx = fromBelow ? cx - wx : wx - cx;
     const dy = wy - cy;
+    const z = fromBelow ? board.thickness - wz : wz;
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const rx = dx * c - dy * s;
     const ry = dx * s + dy * c;
     const cp = Math.cos(pitch);
     const sx = rx * zoom;
-    const sy = ry * zoom * cp - wz * zoom;
+    const sy = ry * zoom * cp - z * zoom;
     return [vWidth / 2 + sx, vHeight / 2 + sy];
-  }, [bounds, yaw, pitch, zoom, vWidth, vHeight]);
+  }, [bounds, board.thickness, fromBelow, yaw, pitch, zoom, vWidth, vHeight]);
 
   const onPointerDown = (e: RPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
+    // The toolbar's button takes its own click: no orbit.
+    if ((e.target as Element).closest('.pcb-tools')) return;
     drag.current = { x: e.clientX, y: e.clientY, yaw, pitch };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
@@ -107,17 +118,21 @@ export default function ThreeView({ design, dirty }: { design: Design; dirty: nu
   const depthKey = useCallback((wx: number, wy: number) => {
     const cx = (bounds.minX + bounds.maxX) / 2;
     const cy = (bounds.minY + bounds.maxY) / 2;
-    const dx = wx - cx, dy = wy - cy;
+    const dx = fromBelow ? cx - wx : wx - cx, dy = wy - cy;
     return dx * Math.sin(yaw) + dy * Math.cos(yaw);
-  }, [bounds, yaw]);
+  }, [bounds, fromBelow, yaw]);
 
   const corners: Pt[] = [
     { x: bounds.minX, y: bounds.minY }, { x: bounds.maxX, y: bounds.minY },
     { x: bounds.maxX, y: bounds.maxY }, { x: bounds.minX, y: bounds.maxY },
   ];
   const H = board.thickness;
-  const topFace = corners.map((p) => project(p.x, p.y, H));
-  const botFace = corners.map((p) => project(p.x, p.y, 0));
+  // The face in sight and the one away from the viewer, as heights in the board's own frame.
+  const near = fromBelow ? 0 : H;
+  const far = fromBelow ? H : 0;
+  const nearSide = fromBelow ? 'bottom' : 'top';
+  const topFace = corners.map((p) => project(p.x, p.y, near));
+  const botFace = corners.map((p) => project(p.x, p.y, far));
   const poly = (pts: Array<[number, number]>) => pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
   // A wall of a prism standing on the board, between heights z0 and z1.
   const facePath = (a: Pt, b: Pt, z1: number, z0 = 0): string => {
@@ -131,6 +146,28 @@ export default function ThreeView({ design, dirty }: { design: Design; dirty: nu
   const parts3d = items
     .map((it) => ({ it, depth: depthKey(it.p.x, it.p.y) }))
     .sort((a, b) => a.depth - b.depth);
+  // One body: its walls back to front, then the cap that faces the viewer.
+  const bodyOf = ({ it }: { it: typeof items[number] }) => {
+    const [z0, z1] = it.side === 'bottom' ? [-it.body.height, 0] : [H, H + it.body.height];
+    const cap = fromBelow ? z0 : z1;
+    const base: Pt[] = it.body.round
+      ? ring(it.p.x, it.p.y, it.body.w / 2, 20)
+      : [
+        { x: it.p.x - it.body.w / 2, y: it.p.y - it.body.h / 2 }, { x: it.p.x + it.body.w / 2, y: it.p.y - it.body.h / 2 },
+        { x: it.p.x + it.body.w / 2, y: it.p.y + it.body.h / 2 }, { x: it.p.x - it.body.w / 2, y: it.p.y + it.body.h / 2 },
+      ];
+    const walls = base
+      .map((a, i) => ({ a, b: base[(i + 1) % base.length], i }))
+      .sort((u, v) => depthKey((u.a.x + u.b.x) / 2, (u.a.y + u.b.y) / 2) - depthKey((v.a.x + v.b.x) / 2, (v.a.y + v.b.y) / 2));
+    return (
+      <g key={it.id} className="p3d-part" data-ref={it.ref} data-side={it.side}>
+        {walls.map(({ a, b, i }) => (
+          <polygon key={i} points={facePath(a, b, z1, z0)} fill={it.color} opacity={i % 2 ? 0.78 : 0.9} />
+        ))}
+        <polygon points={poly(base.map((q) => project(q.x, q.y, cap)))} fill={it.color} stroke="rgba(255,255,255,.35)" strokeWidth="0.4" />
+      </g>
+    );
+  };
 
   return (
     <div
@@ -143,10 +180,14 @@ export default function ThreeView({ design, dirty }: { design: Design; dirty: nu
       role="application"
       aria-label="3D board view — drag to rotate, wheel to zoom"
       data-yaw={yaw.toFixed(3)}
+      data-view={nearSide}
+      data-bottom={below}
     >
       <svg className="pcb-svg" viewBox={`0 0 ${vWidth} ${vHeight}`}>
         {/* board shadow */}
         <polygon className="p3d-shadow" points={poly(botFace)} fill="rgba(0,0,0,.28)" transform="translate(6 10)" />
+        {/* the bodies on the far side hang under the board, which covers them */}
+        {parts3d.filter(({ it }) => it.side !== nearSide).map(bodyOf)}
         {/* board side walls */}
         {corners.map((p, i) => {
           const q = corners[(i + 1) % 4];
@@ -155,35 +196,25 @@ export default function ThreeView({ design, dirty }: { design: Design; dirty: nu
         {/* board top */}
         <polygon className="p3d-top" points={poly(topFace)} fill="#0E3A2F" stroke="#E8E4D8" strokeWidth="0.5" />
         {board.holes.map((h, i) => (
-          <polygon key={`h${i}`} className="p3d-hole" points={poly(ring(h.x, h.y, h.d / 2, 20).map((q) => project(q.x, q.y, H)))} fill="#061A15" />
+          <polygon key={`h${i}`} className="p3d-hole" points={poly(ring(h.x, h.y, h.d / 2, 20).map((q) => project(q.x, q.y, near)))} fill="#061A15" />
         ))}
         {/* pads on the board surface, then each body: walls back to front, then its top */}
-        {items.flatMap((it) => it.pads).map((pad) => {
-          const [px, py] = project(pad.x, pad.y, H);
+        {items.flatMap((it) => it.pads).filter((pad) => padLayers(pad).includes(layerOfSide(nearSide))).map((pad) => {
+          const [px, py] = project(pad.x, pad.y, near);
           return <circle key={`p${pad.index}`} className="p3d-pad" cx={px} cy={py} r={Math.max(0.9, 0.4 * Math.min(pad.w, pad.h) * zoom)} fill="#E8C87A" stroke="#8a6d2f" strokeWidth="0.15" />;
         })}
-        {parts3d.map(({ it }) => {
-          const top = H + it.body.height;
-          const base: Pt[] = it.body.round
-            ? ring(it.p.x, it.p.y, it.body.w / 2, 20)
-            : [
-              { x: it.p.x - it.body.w / 2, y: it.p.y - it.body.h / 2 }, { x: it.p.x + it.body.w / 2, y: it.p.y - it.body.h / 2 },
-              { x: it.p.x + it.body.w / 2, y: it.p.y + it.body.h / 2 }, { x: it.p.x - it.body.w / 2, y: it.p.y + it.body.h / 2 },
-            ];
-          const walls = base
-            .map((a, i) => ({ a, b: base[(i + 1) % base.length], i }))
-            .sort((u, v) => depthKey((u.a.x + u.b.x) / 2, (u.a.y + u.b.y) / 2) - depthKey((v.a.x + v.b.x) / 2, (v.a.y + v.b.y) / 2));
-          return (
-            <g key={it.id} className="p3d-part">
-              {walls.map(({ a, b, i }) => (
-                <polygon key={i} points={facePath(a, b, top, H)} fill={it.color} opacity={i % 2 ? 0.78 : 0.9} />
-              ))}
-              <polygon points={poly(base.map((q) => project(q.x, q.y, top)))} fill={it.color} stroke="rgba(255,255,255,.35)" strokeWidth="0.4" />
-            </g>
-          );
-        })}
-        <text className="pcb-ref" x={vWidth - 14} y={vHeight - 14} textAnchor="end">{`${items.length} parts · drag to orbit · wheel to zoom`}</text>
+        {parts3d.filter(({ it }) => it.side === nearSide).map(bodyOf)}
+        <text className="pcb-ref" x={vWidth - 14} y={vHeight - 14} textAnchor="end">{`${items.length} parts${below ? `, ${below} on the bottom${fromBelow ? ' · seen from below' : ''}` : ''} · drag to orbit · wheel to zoom`}</text>
       </svg>
+      {below > 0 && (
+        <div className="pcb-top">
+          <div className="pcb-tools" role="toolbar" aria-label="3D view tools">
+            <button type="button" className="pcb-tool" data-tool="under" aria-pressed={fromBelow} onClick={() => setUnder(!under)} title="Turn the board over to see the parts on its bottom side">
+              View from below
+            </button>
+          </div>
+        </div>
+      )}
       {comps.length === 0 && <p className="pcb-empty">Nothing to raise yet — place parts on the schematic first.</p>}
     </div>
   );

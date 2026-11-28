@@ -685,6 +685,13 @@
 /* Silkscreen ink is light on the dark board in every theme, so it does not follow --pcb-silk. */
 .pcb-silk { fill: none; stroke: #E8E4D8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 .pcb-silk-dot { fill: #E8E4D8; pointer-events: none; }
+/* A part on the bottom, seen from above: its outline is dashed and its surface-mount pads are hollow and dashed, so it is told from a top part without colour. */
+.pcb-part.is-bottom .pcb-silk-outline { stroke-dasharray: 0.55 0.4; }
+.pcb-part.is-bottom .pcb-silk-dot { fill: none; stroke: #E8E4D8; stroke-width: 0.1; }
+.pcb-part.is-bottom .pcb-body { stroke-dasharray: 0.5 0.35; }
+.pcb-pad.pcb-pad-below { fill: color-mix(in srgb, var(--pcb-bottom-copper, #2F6FB5) 35%, transparent); stroke: var(--pcb-bottom-copper, #2F6FB5); stroke-width: 0.12; stroke-dasharray: 0.3 0.2; }
+.pcb-part.is-selected .pcb-body { stroke: var(--accent); stroke-width: 0.3; opacity: .6; }
+.pcb-part.is-selected .pcb-silk-outline { stroke: var(--accent); }
 .pcb-key { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; background: var(--pcb-top-copper); }
 .pcb-key-bottom { background: var(--pcb-bottom-copper, #2F6FB5); }
 .pcb-status { position: absolute; left: 12px; bottom: 38px; margin: 0; font-size: 11px; color: var(--text-2); background: color-mix(in srgb, var(--surface) 85%, transparent); border: 1px solid var(--border); border-radius: var(--r-pill); padding: 3px 10px; pointer-events: none; }

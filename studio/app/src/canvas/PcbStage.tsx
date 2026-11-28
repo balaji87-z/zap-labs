@@ -27,14 +27,21 @@
 // that is moved or turned and the copper re-shaped to reach it are one step
 // of history, and the status line says what was re-shaped.
 //
+// A part is on the top of the board or on the bottom (design.pcb[id].side).
+// Pressing a part picks it, and so does N from the keyboard; the Flip button
+// and the F key turn the picked part over. A bottom part is drawn as it lies
+// seen from above: mirrored, its outline dashed, its surface-mount pads hollow
+// and dashed, its designator lettered backwards as the bottom silkscreen has
+// it. What was picked, which side it is on and what a flip did are announced.
+//
 // Read-only when the project is opened for viewing.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as RKeyboardEvent, PointerEvent as RPointerEvent } from 'react';
 import { listComps, listNets, refdesMap } from './model';
 import type { Design } from './model';
 import { chainCost, totalPts } from './netart';
-import { boardOf, storedPcb } from './pcb';
-import type { BoardPart } from './pcb';
+import { boardOf, COPPER_LAYERS, padLayers, storedPcb } from './pcb';
+import type { BoardPart, Side } from './pcb';
 import { partSilk } from './silk';
 import { copperFor } from './fabwork';
 import type { CopperResult } from './fabwork';
@@ -61,6 +68,7 @@ const LAYER_NAME = ['top', 'bottom'];
 const EVERY_LAYER = LAYER_NAME.map((_, i) => i);
 /** Where the parts are and what copper is stored: the same text for the same board, whichever object carries it. */
 const layoutKey = (d: Design): string => JSON.stringify([(d as { pcb?: unknown }).pcb, (d as { fab?: unknown }).fab]);
+const MOVE_KEYS = 'N picks the next part (Shift+N the one before), F turns the picked part over to the other side of the board, Escape lets go of it.';
 const ROUTE_KEYS = 'Arrow keys move the cursor (Shift for 2.5 mm), N goes to the next pad, Enter places a point or picks what is under the cursor, V changes layer, Backspace takes the last point back, Escape cancels, T picks the next track, Delete removes a hand-drawn track, L locks the picked net.';
 
 interface Draft { net: number; startPad: number; points: RoutePoint[] }
@@ -84,6 +92,9 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   // The part under the last press. The host captures the pointer, so a
   // double-click's own target is the host, not the pad that was pressed.
   const pressed = useRef<string | null>(null);
+  // The picked part (its id): the one the Flip button and the F key act on.
+  const [selected, setSelected] = useState<string | null>(null);
+  const [partNote, setPartNote] = useState('');
 
   // Route-by-hand mode.
   const [mode, setModeState] = useState<'move' | 'route'>('move');
@@ -179,6 +190,10 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     }
     const hit = target.closest('[data-comp]');
     pressed.current = hit ? hit.getAttribute('data-comp') : null;
+    if (hit) {
+      choose(partById.get(hit.getAttribute('data-comp')!));
+      hostRef.current!.focus({ preventScroll: true });
+    }
     if (hit && !readOnly) {
       const id = hit.getAttribute('data-comp')!;
       const p = partById.get(id)!;
@@ -221,12 +236,16 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   const settled = (): Design => settleCopper(design, board).design;
   const commit = (next: Design) => onChange(settleCopper(next, boardOf(next, refdesMap(listComps(next)))).design);
 
-  // A placement keeps whatever else is stored for the part (its rotation).
-  // The copper attached to the part is re-shaped in the same change.
-  const place = (id: string, next: { x: number; y: number; rot?: number }) => {
+  // A placement keeps whatever else is stored for the part (its rotation, its
+  // side). The copper attached to the part is re-shaped in the same change.
+  // The top side is stored as no side at all.
+  const place = (id: string, next: { x: number; y: number; rot?: number; side?: Side }) => {
     const from = settled();
     const stored = storedPcb(from);
-    const moved = { ...from, pcb: { ...stored, [id]: { ...(stored[id] || {}), ...next } } } as Design;
+    const { side, ...where } = next;
+    const entry: Record<string, unknown> = { ...(stored[id] || {}), ...where };
+    if (side === 'bottom') entry.side = 'bottom'; else if (side === 'top') delete entry.side;
+    const moved = { ...from, pcb: { ...stored, [id]: entry } } as Design;
     const s = settleCopper(moved, boardOf(moved, refdesMap(listComps(moved))));
     setLastMove({ key: layoutKey(s.design), followed: s.followed });
     onChange(s.design);
@@ -256,6 +275,23 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     if (readOnly || mode === 'route') return;
     const p = pressed.current ? partById.get(pressed.current) : undefined;
     if (p) place(p.id, { x: p.x, y: p.y, rot: (p.rot + 90) % 360 });
+  };
+
+  // ── picking a part and turning it over ───────────────────────────────────────
+  const selectedPart = selected ? partById.get(selected) : undefined;
+  const other = (side: Side): Side => (side === 'bottom' ? 'top' : 'bottom');
+  const describe = (p: BoardPart): string => `${p.ref}${p.value ? ` ${p.value}` : ''}, ${p.fp.label}, on the ${p.side} side`;
+  const choose = (p: BoardPart | undefined) => {
+    setSelected(p ? p.id : null);
+    setPartNote(p ? `${describe(p)}.${readOnly ? '' : ` F turns it over to the ${other(p.side)}.`}` : '');
+  };
+  const flip = () => {
+    backToBoard();
+    if (readOnly || mode === 'route') return;
+    const p = selectedPart;
+    if (!p) { setPartNote('Pick a part first: press it, or use N.'); return; }
+    setPartNote(`${p.ref} turned over: it is now on the ${other(p.side)} side.`);
+    place(p.id, { x: p.x, y: p.y, side: other(p.side) });
   };
 
   const settings = fabSettingsOf(design);
@@ -294,11 +330,12 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
 
   const switchLayer = () => {
     const other: 0 | 1 = layer === 0 ? 1 : 0;
+    const sideName = (pi: number) => LAYER_NAME[padLayers(board.pads[pi])[0]];
     if (!draft) { setLayer(other); setNote(`Drawing on the ${LAYER_NAME[other]} layer.`); return; }
     const last = draft.points[draft.points.length - 1];
     if (draft.points.length === 1) {
       // Still on the starting pad: a through-hole pad is on both layers already.
-      if (!(board.pads[draft.startPad].drill > 0)) { setNote(`${padLabel(draft.startPad)} is a surface-mount pad: a via cannot stand in it. Add a point first, then change layer.`); return; }
+      if (!padLayers(board.pads[draft.startPad]).includes(other)) { setNote(`${padLabel(draft.startPad)} is a surface-mount pad on the ${sideName(draft.startPad)} layer: a via cannot stand in it. Add a point first, then change layer.`); return; }
       setDraft({ ...draft, points: [{ ...last, layer: other }] });
       setLayer(other);
       setNote(`Leaving ${padLabel(draft.startPad)} on the ${LAYER_NAME[other]} layer.`);
@@ -322,7 +359,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     if (!routing) { setNote('The board is still being routed.'); return; }
     if (pad.net < 0) { setNote(`${padLabel(pi)} is not on a net.`); return; }
     if (!draft) {
-      const start: 0 | 1 = pad.drill > 0 ? layer : 0;
+      const start = (padLayers(pad).includes(layer) ? layer : padLayers(pad)[0]) as 0 | 1;
       setLayer(start);
       setPicked(null);
       setDraft({ net: pad.net, startPad: pi, points: [{ x: pad.x, y: pad.y, layer: start }] });
@@ -331,7 +368,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     }
     if (pad.net !== draft.net) { setNote(`${padLabel(pi)} is on ${board.nets[pad.net].name}; this track is on ${board.nets[draft.net].name}.`); return; }
     if (pi === draft.startPad) { setNote('That is the pad the track started from.'); return; }
-    if (!(pad.drill > 0) && layer === 1) { setNote(`${padLabel(pi)} is a surface-mount pad on the top layer: change layer (V) before ending on it.`); return; }
+    if (!padLayers(pad).includes(layer)) { setNote(`${padLabel(pi)} is a surface-mount pad on the ${LAYER_NAME[padLayers(pad)[0]]} layer: change layer (V) before ending on it.`); return; }
     const points = [...draft.points, { x: pad.x, y: pad.y, layer }];
     const rules = routing.rules;
     const next = addRoute(settled(), board.nets[draft.net].ids[0], rules.nets[draft.net].width, points, { d: rules.viaDia, drill: rules.viaDrill });
@@ -419,8 +456,22 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   };
 
   const onKeyDown = (e: RKeyboardEvent<HTMLDivElement>) => {
-    if (mode !== 'route' || readOnly || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     if ((e.target as Element).closest('.pcb-tools')) return;          // the toolbar's buttons keep their own keys
+    if (mode !== 'route') {
+      const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (k === 'n') {
+        const list = board.parts;
+        if (!list.length) return;
+        const at = selectedPart ? list.indexOf(selectedPart) : -1;
+        choose(list[at < 0 ? (e.shiftKey ? list.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + list.length) % list.length]);
+      } else if (k === 'f' && !readOnly) flip();
+      else if (k === 'Escape' && selected) choose(undefined);
+      else return;
+      e.preventDefault();
+      return;
+    }
+    if (readOnly) return;
     const at = cursor || { x: snap((bounds.minX + bounds.maxX) / 2), y: snap((bounds.minY + bounds.maxY) / 2) };
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (key.startsWith('Arrow')) {
@@ -515,6 +566,9 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     : draft ? `Route by hand · ${board.nets[draft.net].name} from ${padLabel(draft.startPad)} · ${LAYER_NAME[layer]} layer · ${draft.points.length - 1} point${draft.points.length === 2 ? '' : 's'} · pick a ${board.nets[draft.net].name} pad to finish${rubberFault ? ` · from here the track ${rubberFault}` : ''}`
     : `Route by hand · ${LAYER_NAME[layer]} layer · pick a pad to start, or a track to select it`;
 
+  const below = board.parts.filter((p) => p.side === 'bottom');
+  // Bottom parts first: what is on the top is drawn over them.
+  const drawn = [...below, ...board.parts.filter((p) => p.side !== 'bottom')];
   const here = useMemo(() => layoutKey(design), [design]);
   const followed: Followed = {
     moved: (routing?.followed?.moved || 0) + (lastMove?.key === here ? lastMove.followed.moved : 0),
@@ -537,8 +591,8 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
       role="application"
       aria-label={mode === 'route'
         ? 'PCB view, routing by hand — pick a pad to start a track, add points, pick a pad of the same net to finish'
-        : 'PCB view — drag a part to move it, double-click to turn it, wheel zooms, drag the board to pan'}
-      aria-describedby={mode === 'route' ? 'pcb-route-keys' : undefined}
+        : 'PCB view — drag a part to move it, double-click to turn it, F turns the picked part over to the other side, wheel zooms, drag the board to pan'}
+      aria-describedby={mode === 'route' ? 'pcb-route-keys' : 'pcb-move-keys'}
       data-mode={mode}
       data-layer={LAYER_NAME[layer]}
       data-draft={draft ? draft.points.length : 0}
@@ -549,6 +603,8 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
       data-routed={copper ? `${routing!.routed}/${routing!.connections}` : 'pending'}
       data-check={copper ? (check!.ok ? 'pass' : 'fail') : 'pending'}
       data-pour={!copper || !pours ? 'off' : pours.length ? 'on' : 'none'}
+      data-selected={selectedPart ? selectedPart.ref : undefined}
+      data-bottom={below.length}
     >
       <svg className="pcb-svg">
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
@@ -599,21 +655,31 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
               ))}
             </g>
           )}
-          {board.parts.map((p) => {
+          {drawn.map((p) => {
             const d = shift(p);
             const silk = partSilk(board, p);
+            const strokes = (lines: typeof silk.lines) => lines.map(([x1, y1, x2, y2]) => `M${mm(x1)},${mm(y1)} L${mm(x2)},${mm(y2)}`).join(' ');
+            const onBottom = p.side === 'bottom';
             return (
-              <g key={p.id} className={`pcb-part${p.fp.generic ? ' is-generic' : ''}`} data-ref={p.ref} transform={`translate(${d.x} ${d.y})`}>
+              <g
+                key={p.id}
+                className={`pcb-part${p.fp.generic ? ' is-generic' : ''}${onBottom ? ' is-bottom' : ''}${selected === p.id ? ' is-selected' : ''}`}
+                data-ref={p.ref}
+                data-side={p.side}
+                transform={`translate(${d.x} ${d.y})`}
+              >
                 {p.body.round
                   ? <circle className="pcb-body" data-comp={p.id} cx={p.x} cy={p.y} r={p.body.w / 2} />
                   : <rect className="pcb-body" data-comp={p.id} x={p.x - p.body.w / 2} y={p.y - p.body.h / 2} width={p.body.w} height={p.body.h} />}
-                <path className="pcb-silk" style={{ strokeWidth: silk.width }} d={silk.lines.map(([x1, y1, x2, y2]) => `M${mm(x1)},${mm(y1)} L${mm(x2)},${mm(y2)}`).join(' ')} />
+                <path className="pcb-silk pcb-silk-outline" style={{ strokeWidth: silk.width }} d={strokes(silk.lines.slice(0, silk.outline))} />
+                <path className="pcb-silk pcb-silk-text" style={{ strokeWidth: silk.width }} d={strokes(silk.lines.slice(silk.outline))} />
                 {silk.dots.map((dot, i) => <circle key={`d${i}`} className="pcb-silk-dot" cx={dot.x} cy={dot.y} r={dot.d / 2} />)}
                 {p.pads.map((pi) => {
                   const pad = board.pads[pi];
                   const net = pad.net >= 0 ? board.nets[pad.net].name : 'not connected';
-                  const title = <title>{`${p.ref} · pad ${pad.num}${pad.pin ? ` · ${pad.pin}` : ''} · ${net}`}</title>;
-                  const cls = `pcb-pad ${pad.drill > 0 ? 'pcb-pad-tht' : 'pcb-pad-smd'}`;
+                  const title = <title>{`${p.ref} · pad ${pad.num}${pad.pin ? ` · ${pad.pin}` : ''} · ${net}${onBottom ? ' · bottom side' : ''}`}</title>;
+                  const through = padLayers(pad).length === COPPER_LAYERS.length;
+                  const cls = `pcb-pad ${through ? 'pcb-pad-tht' : 'pcb-pad-smd'}${!through && onBottom ? ' pcb-pad-below' : ''}`;
                   return (
                     <g key={pi}>
                       {pad.shape === 'circle'
@@ -663,6 +729,18 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
             <button type="button" className="pcb-tool" aria-pressed={mode === 'move'} onClick={() => setMode('move')} title="Drag parts to move them, double-click to turn them">
               Move parts
             </button>
+            {mode === 'move' && (
+              <button
+                type="button"
+                className="pcb-tool"
+                data-tool="flip"
+                disabled={readOnly || !selectedPart}
+                onClick={flip}
+                title="Turn the picked part over to the other side of the board (F). Press a part to pick it, or use N"
+              >
+                {selectedPart ? `Flip ${selectedPart.ref} to the ${other(selectedPart.side)}` : 'Flip part'}
+              </button>
+            )}
             <button
               type="button"
               className="pcb-tool"
@@ -716,6 +794,13 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
               Ground pour
             </button>
           </div>
+          {mode === 'move' && selectedPart && (
+            <div className="pcb-mode" data-testid="pcb-picked" aria-hidden="true">
+              <p className="pcb-mode-now mono">{`${selectedPart.ref} · ${selectedPart.fp.id} · ${selectedPart.side} side`}</p>
+              <p className="pcb-mode-note">{partNote}</p>
+              <p className="pcb-mode-keys">{MOVE_KEYS}</p>
+            </div>
+          )}
           {mode === 'route' && (
             <div className="pcb-mode" data-testid="pcb-mode">
               <p className="pcb-mode-now mono">{banner}</p>
@@ -726,7 +811,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
         </div>
       )}
       <p className="pcb-legend mono" aria-hidden="true">
-        <span className="pcb-key pcb-key-top" /> top copper · <span className="pcb-key pcb-key-bottom" /> bottom copper · dashed = not routed · {mode === 'route' ? 'pick a pad to draw a track, drag to pan' : 'drag a part to move it, double-click to turn it'}
+        <span className="pcb-key pcb-key-top" /> top copper · <span className="pcb-key pcb-key-bottom" /> bottom copper · dashed = not routed · {mode === 'route' ? 'pick a pad to draw a track, drag to pan' : below.length > 0 ? 'dashed outline = part on the bottom' : 'drag a part to move it, double-click to turn it'}
       </p>
       {status && <p className="pcb-status mono" role="status" data-testid="pcb-status">{status}{pourStatus}{followStatus}</p>}
       {check && !check.ok && (
@@ -735,7 +820,13 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
           {check.count > 3 && <li>{`and ${check.count - 3} more`}</li>}
         </ul>
       )}
-      <span className="sr-only">{`PCB: ${board.parts.length} parts with footprints, ${board.nets.length} nets`}</span>
+      {mode === 'move' && (
+        <>
+          <p className="sr-only" role="status" aria-live="polite" data-testid="pcb-part-note">{partNote}</p>
+          <p id="pcb-move-keys" className="sr-only">{MOVE_KEYS}</p>
+        </>
+      )}
+      <span className="sr-only">{`PCB: ${board.parts.length} parts with footprints${below.length ? ` (${below.length} on the bottom side: ${below.map((p) => p.ref).join(', ')})` : ''}, ${board.nets.length} nets`}</span>
     </div>
   );
 }
