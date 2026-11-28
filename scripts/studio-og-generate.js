@@ -8,12 +8,12 @@
 // Regenerate after copy changes; studio-p8d-seo-verify.js pins the result.
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('/var/labsstorage/home/Kavinharish/zap-labs/node_modules/playwright');
+const { chromium } = require('playwright');
 
 const SITE = path.join(__dirname, '..', 'studio', 'site');
 const OUT = path.join(SITE, 'img', 'og');
 const TMP = path.join(SITE, 'og-build.html');   // same-origin host for the webfonts
-const BASE = 'http://studio.zaplabs.me:3000';
+const BASE = (process.env.STUDIO_E2E_BASE || 'http://studio.zaplabs.me:3000').replace(/\/+$/, '');
 
 const EYEBROW = {
   '': 'AI-ASSISTED PCB DESIGN',

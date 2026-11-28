@@ -7,10 +7,11 @@
 // Harness boards are prefix-scoped ("P5b ") and ALWAYS deleted in cleanup —
 // the user's own boards are never touched.
 const http = require('http');
-const { chromium } = require('/var/labsstorage/home/Kavinharish/zap-labs/node_modules/playwright');
+const { chromium } = require('playwright');
 
-const BASE = 'http://studio.zaplabs.me:3000';
-const DEMO = { email: 'kavinchris007@gmail.com', password: 'Cyberr@40' };
+const { account, BASE, PORT } = require('./harness-auth');
+
+const DEMO = account();
 const PREFIX = 'P5b Lantern';
 const SEED = 13;   // >12 so the promo card shows in-page
 
@@ -36,7 +37,7 @@ const until = async (fn, ms = 12000, tag = '') => {
 // Node-side request with a real Host header (fetch drops it).
 const apiReq = (cookie, method, path, body) => new Promise((resolve, reject) => {
   const r = http.request({
-    host: '127.0.0.1', port: 3000, method, path,
+    host: '127.0.0.1', port: PORT, method, path,
     headers: { Host: 'studio.zaplabs.me', 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) },
   }, (res) => {
     let b = ''; res.on('data', (c) => { b += c; });
@@ -290,7 +291,7 @@ async function main() {
 
     /* range isolation + 1920 sweep (Node-side: the page CSP forbids cross-host fetch) */
     const rangeHit2 = await new Promise((resolve) => {
-      const r = http.request({ host: '127.0.0.1', port: 3000, method: 'GET', path: '/projects.html', headers: { Host: 'zaplabs.me' } }, (res) => resolve(res.statusCode));
+      const r = http.request({ host: '127.0.0.1', port: PORT, method: 'GET', path: '/projects.html', headers: { Host: 'zaplabs.me' } }, (res) => resolve(res.statusCode));
       r.on('error', () => resolve('ERR')); r.end();
     });
     check('range host /projects.html → 404', rangeHit2 === 404, `status=${rangeHit2}`);

@@ -4,10 +4,11 @@
 // sign-up with an existing email → 409 line, magic link → "Check your email",
 // sign out → back to /login, the range host untouched, zero console errors.
 const http = require('http');
-const { chromium } = require('/var/labsstorage/home/Kavinharish/zap-labs/node_modules/playwright');
+const { chromium } = require('playwright');
 
-const BASE = 'http://studio.zaplabs.me:3000';
-const DEMO = { email: 'kavinchris007@gmail.com', password: 'Cyberr@40' };
+const { account, BASE, PORT } = require('./harness-auth');
+
+const DEMO = account();
 
 const results = [];
 const check = (name, ok, detail = '') => {
@@ -27,7 +28,7 @@ const until = async (fn, ms = 10000) => {
 };
 // Node-side request with a real Host header (fetch drops it).
 const hostGet = (host, path) => new Promise((resolve, reject) => {
-  const r = http.request({ host: '127.0.0.1', port: 3000, method: 'GET', path, headers: { Host: host } }, (res) => {
+  const r = http.request({ host: '127.0.0.1', port: PORT, method: 'GET', path, headers: { Host: host } }, (res) => {
     let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, body: b }));
   });
   r.on('error', reject); r.end();

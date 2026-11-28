@@ -1,19 +1,16 @@
 // Live fragment landing proof (P5a): a magic link that resolves to the Site
 // URL (studio home) with the session in the fragment must self-heal into the
 // app (chrome.js). Real tokens via a server-side password grant. Self-cleaning.
-const fs = require('fs');
-const { chromium } = require('/var/labsstorage/home/Kavinharish/zap-labs/node_modules/playwright');
+const crypto = require('crypto');
+const { chromium } = require('playwright');
+const { setting, BASE } = require('./harness-auth');
 
-const env = {};
-for (const line of fs.readFileSync('/var/labsstorage/home/Kavinharish/zap-labs/.env', 'utf8').split('\n')) {
-  const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
-  if (m) env[m[1]] = m[2].replace(/^["']|["']$/g, '');
-}
-const U = env.STUDIO_SUPABASE_URL;
-const K = env.STUDIO_SUPABASE_SERVICE_KEY;
+const U = setting('STUDIO_SUPABASE_URL');
+const K = setting('STUDIO_SUPABASE_SERVICE_KEY');
 const H = { 'Content-Type': 'application/json', apikey: K, Authorization: 'Bearer ' + K };
 const EMAIL = 'magic-e2e@zaplabs.local';
-const PW = 'MagicProbe_Pass_1!';
+// The probe user lives for one run, so its password is made up each time.
+const PW = crypto.randomBytes(18).toString('base64url') + 'aA1!';
 
 (async () => {
   let user = null;
@@ -25,6 +22,9 @@ const PW = 'MagicProbe_Pass_1!';
       const cu = await fetch(U + '/auth/v1/admin/users', { method: 'POST', headers: H, body: JSON.stringify({ email: EMAIL, password: PW, email_confirm: true }) });
       if (!cu.ok) throw new Error('create failed: ' + (await cu.text()));
       user = await cu.json();
+    } else {
+      // Left over from an interrupted run: give it this run's password.
+      await fetch(U + '/auth/v1/admin/users/' + user.id, { method: 'PUT', headers: H, body: JSON.stringify({ password: PW }) });
     }
     const grant = await fetch(U + '/auth/v1/token?grant_type=password', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: K }, body: JSON.stringify({ email: EMAIL, password: PW }) });
     const g = await grant.json();
@@ -35,7 +35,7 @@ const PW = 'MagicProbe_Pass_1!';
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
     // hit the studio home with the fragment — the exact landing of an
     // allowlist-mismatched (Site URL fallback) magic link
-    await page.goto('http://studio.zaplabs.me:3000/' + frag, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await page.goto(BASE + '/' + frag, { waitUntil: 'domcontentloaded', timeout: 15000 });
     const t0 = Date.now();
     while (Date.now() - t0 < 15000) {
       // Navigation (fragment self-heal → /app) can destroy the context mid-poll.

@@ -11,12 +11,11 @@
 // with its reason. Harness boards are prefix-scoped and always deleted.
 const fs = require('fs');
 const http = require('http');
-const { chromium } = require('/var/labsstorage/home/Kavinharish/zap-labs/node_modules/playwright');
+const { chromium } = require('playwright');
 
-const BASE = 'http://studio.zaplabs.me:3000';
-const STUDIO = 'studio.zaplabs.me';
-const EMAIL = 'kavinchris007@gmail.com';
-const PASSWORD = 'Cyberr@40';
+const { account, BASE, STUDIO, PORT } = require('./harness-auth');
+
+const { email: EMAIL, password: PASSWORD } = account();
 const COOKIE = 'studio_session';
 const PREFIX = `p9a-${Date.now()}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -27,7 +26,7 @@ const ok = (c, label) => { total++; console.log((c ? '  ✓ ' : '  ✗ ') + labe
 const req = (method, p, body, cookie) => new Promise((resolve, reject) => {
   const data = body ? JSON.stringify(body) : null;
   const r = http.request({
-    hostname: '127.0.0.1', port: 3000, path: p, method,
+    hostname: '127.0.0.1', port: PORT, path: p, method,
     headers: { 'Content-Type': 'application/json', Host: STUDIO, ...(cookie ? { Cookie: cookie } : {}), ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}) },
   }, (res) => { let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: b, json: () => { try { return JSON.parse(b); } catch { return null; } } })); });
   r.on('error', reject);

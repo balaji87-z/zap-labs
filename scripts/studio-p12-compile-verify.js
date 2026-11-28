@@ -16,10 +16,10 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
+const { account, STUDIO, PORT } = require('./harness-auth');
+
 const ROOT = path.join(__dirname, '..');
-const STUDIO = 'studio.zaplabs.me';
-const EMAIL = 'kavinchris007@gmail.com';
-const PASSWORD = 'Cyberr@40';
+const { email: EMAIL, password: PASSWORD } = account();
 const COOKIE = 'studio_session';
 const RUN_KEY = `Bearer p12-${Date.now()}`;
 let fail = 0;
@@ -29,7 +29,7 @@ const ok = (c, label) => { total++; console.log((c ? '  ✓ ' : '  ✗ ') + labe
 const req = (method, p, body, cookie, extraHeaders) => new Promise((resolve, reject) => {
   const data = body ? JSON.stringify(body) : null;
   const r = http.request({
-    hostname: '127.0.0.1', port: 3000, path: p, method,
+    hostname: '127.0.0.1', port: PORT, path: p, method,
     headers: {
       'Content-Type': 'application/json', Host: STUDIO,
       ...(extraHeaders || {}),

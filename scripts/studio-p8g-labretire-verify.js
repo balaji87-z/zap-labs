@@ -13,14 +13,13 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const { execSync } = require('child_process');
-const { chromium } = require('/var/labsstorage/home/Kavinharish/zap-labs/node_modules/playwright');
+const { chromium } = require('playwright');
 
-const ROOT = '/var/labsstorage/home/Kavinharish/zap-labs';
-const BASE = 'http://studio.zaplabs.me:3000';
-const STUDIO = 'studio.zaplabs.me';
+const { account, BASE, STUDIO, PORT } = require('./harness-auth');
+
+const ROOT = path.join(__dirname, '..');
 const MAIN = 'zaplabs.me';
-const EMAIL = 'kavinchris007@gmail.com';
-const PASSWORD = 'Cyberr@40';
+const { email: EMAIL, password: PASSWORD } = account();
 const COOKIE = 'studio_session';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fail = 0;
@@ -30,7 +29,7 @@ const ok = (c, label) => { total++; console.log((c ? '  ✓ ' : '  ✗ ') + labe
 const req = (method, p, body, cookie) => new Promise((resolve, reject) => {
   const data = body ? JSON.stringify(body) : null;
   const r = http.request({
-    hostname: '127.0.0.1', port: 3000, path: p, method,
+    hostname: '127.0.0.1', port: PORT, path: p, method,
     headers: { 'Content-Type': 'application/json', Host: STUDIO, ...(cookie ? { Cookie: cookie } : {}), ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}) },
   }, (res) => { let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: b })); });
   r.on('error', reject);
@@ -41,7 +40,7 @@ const req = (method, p, body, cookie) => new Promise((resolve, reject) => {
 // Host-aware GET: Host header decides main vs studio vs bare behaviour.
 const getHost = (p, host) => new Promise((resolve, reject) => {
   const r = http.request({
-    hostname: '127.0.0.1', port: 3000, path: p, method: 'GET',
+    hostname: '127.0.0.1', port: PORT, path: p, method: 'GET',
     headers: { Host: host },
   }, (res) => { let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, text: b })); });
   r.on('error', reject);

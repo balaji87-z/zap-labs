@@ -4,7 +4,7 @@
 // then replay every subsequent successful-shaped edit (oldString→newString)
 // in chronological order. Skips edits whose oldString no longer matches
 // (intermediate failed attempts) with a warning.
-// Usage: node /tmp/opencode/recover-harnesses.cjs
+// Usage: node scripts/recover-harnesses.cjs   (OPENCODE_DB overrides the session DB path)
 const { DatabaseSync } = require('node:sqlite');
 const fs = require('fs');
 
@@ -15,7 +15,7 @@ const FILES = [
   'scripts/studio-p4c-verify.js',
 ];
 
-const db = new DatabaseSync('/home/Kavinharish/.local/share/opencode/opencode.db', { readOnly: true });
+const db = new DatabaseSync(process.env.OPENCODE_DB || require('path').join(require('os').homedir(), '.local', 'share', 'opencode', 'opencode.db'), { readOnly: true });
 
 // Collect file-ops in chronological message order.
 const rows = db.prepare("SELECT id, data FROM session_message WHERE type='assistant' ORDER BY id").all();

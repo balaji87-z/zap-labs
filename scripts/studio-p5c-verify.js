@@ -6,10 +6,11 @@
 // sweeps, range isolation, zero errors. Prefix-scoped seeds ("P5c ") always
 // deleted; user boards untouched.
 const http = require('http');
-const { chromium } = require('/var/labsstorage/home/Kavinharish/zap-labs/node_modules/playwright');
+const { chromium } = require('playwright');
 
-const BASE = 'http://studio.zaplabs.me:3000';
-const DEMO = { email: 'kavinchris007@gmail.com', password: 'Cyberr@40' };
+const { account, BASE, PORT } = require('./harness-auth');
+
+const DEMO = account();
 const PREFIX = 'P5c ';
 
 const results = [];
@@ -30,7 +31,7 @@ const until = async (fn, ms = 12000) => {
 };
 
 const apiReq = (cookie, method, path, body, host = 'studio.zaplabs.me') => new Promise((resolve, reject) => {
-  const r = http.request({ host: '127.0.0.1', port: 3000, method, path, headers: { Host: host, 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) } },
+  const r = http.request({ host: '127.0.0.1', port: PORT, method, path, headers: { Host: host, 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) } },
     (res) => { let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, body: b, setCookie: res.headers['set-cookie'] || [] })); });
   r.on('error', reject);
   r.setTimeout(20000, () => r.destroy(new Error('apiReq timeout: ' + path)));

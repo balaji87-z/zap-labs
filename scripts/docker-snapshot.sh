@@ -8,9 +8,10 @@
 #   scripts/docker-snapshot.sh restore   # load every tarball in SNAP_DIR
 #   scripts/docker-snapshot.sh list      # show what's in the snapshot dir
 set -u
-cd /var/labsstorage/home/Kavinharish/zap-labs || exit 1
+cd "$(dirname "$0")/.." || exit 1
 
-SNAP_DIR="${SNAP_DIR:-/var/labsstorage/home/Kavinharish/docker-snapshots}"
+# Beside the checkout unless SNAP_DIR says otherwise.
+SNAP_DIR="${SNAP_DIR:-$(cd .. && pwd)/docker-snapshots}"
 CMD="${1:-list}"
 
 case "$CMD" in

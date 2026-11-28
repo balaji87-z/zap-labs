@@ -3,19 +3,16 @@
 // and land signed-in on the dashboard. Real tokens minted via a server-side
 // password grant (the exact payload Supabase's magic links carry in the
 // fragment after /auth/v1/verify). Self-cleaning (probe user created + deleted).
-const fs = require('fs');
-const { chromium } = require('/var/labsstorage/home/Kavinharish/zap-labs/node_modules/playwright');
+const crypto = require('crypto');
+const { chromium } = require('playwright');
+const { setting, BASE } = require('./harness-auth');
 
-const env = {};
-for (const line of fs.readFileSync('/var/labsstorage/home/Kavinharish/zap-labs/.env', 'utf8').split('\n')) {
-  const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
-  if (m) env[m[1]] = m[2].replace(/^["']|["']$/g, '');
-}
-const U = env.STUDIO_SUPABASE_URL;
-const K = env.STUDIO_SUPABASE_SERVICE_KEY;
+const U = setting('STUDIO_SUPABASE_URL');
+const K = setting('STUDIO_SUPABASE_SERVICE_KEY');
 const H = { 'Content-Type': 'application/json', apikey: K, Authorization: 'Bearer ' + K };
 const EMAIL = 'magic-e2e@zaplabs.local';
-const PW = 'MagicProbe_Pass_1!';
+// The probe user lives for one run, so its password is made up each time.
+const PW = crypto.randomBytes(18).toString('base64url') + 'aA1!';
 
 (async () => {
   let user = null;
@@ -27,6 +24,8 @@ const PW = 'MagicProbe_Pass_1!';
     else {
       const list = await fetch(U + '/auth/v1/admin/users?per_page=100', { headers: H }).then((r) => r.json());
       user = (list.users || []).find((u) => u.email === EMAIL);
+      // Left over from an interrupted run: give it this run's password.
+      if (user) await fetch(U + '/auth/v1/admin/users/' + user.id, { method: 'PUT', headers: H, body: JSON.stringify({ password: PW }) });
     }
     if (!user) throw new Error('probe user create/find failed');
 
@@ -66,7 +65,7 @@ const PW = 'MagicProbe_Pass_1!';
       await page.close();
     }
 
-    await landAndProve('http://studio.zaplabs.me:3000/api/studio/auth/callback' + frag, '/callback#access_token (shim)');
+    await landAndProve(BASE + '/api/studio/auth/callback' + frag, '/callback#access_token (shim)');
 
     await browser.close();
   } finally {
