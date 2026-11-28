@@ -18,6 +18,7 @@ services:
     environment:
       ZAPLABS_DOMAIN: ${ZAPLABS_DOMAIN:?set ZAPLABS_DOMAIN in deploy/.env}
       ZAPLABS_UPSTREAM: ${ZAPLABS_UPSTREAM:-host.docker.internal:3000}
+      STUDIO_HOST: ${STUDIO_HOST:-studio.zaplabs.me}   # the one host whose policy allows the probe relay (Caddyfile)
     extra_hosts:
       - "host.docker.internal:host-gateway"   # reach the platform running on the host
     volumes:

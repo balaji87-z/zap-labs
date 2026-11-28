@@ -15,6 +15,16 @@
 		flush_interval -1
 	}
 
+	# The Studio's probe relay (studio/probe/relay.js) is a WebSocket on the user's own machine.
+	# The policy below REPLACES the one the platform sends (measured with Caddy 2.11: one header
+	# reaches the browser, this one), so the studio host's one extra source has to be allowed
+	# here too, and only for that host: every other host gets an empty string. STUDIO_HOST is
+	# the platform's own setting (server/studio.js) and must be the same value here.
+	map {host} {studio_relay} {
+		{$STUDIO_HOST:studio.zaplabs.me} " ws://127.0.0.1:8787"
+		default ""
+	}
+
 	header {
 		# HSTS: force HTTPS for a year. No `preload` directive — only add that once you're
 		# certain every subdomain is HTTPS-only and you've submitted to the preload list.
@@ -30,7 +40,7 @@
 		# origins can load code (only the CDNs we actually use), forbids framing us cross-origin,
 		# pins base-uri/form-action, and kills plugins (object-src none). Keep the allow-lists in
 		# sync with the <script>/<link> tags in the HTML and the Supabase project in js config.
-		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://unpkg.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' blob: https://*.supabase.co wss://*.supabase.co; worker-src 'self' blob:; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://unpkg.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'{studio_relay} blob: https://*.supabase.co wss://*.supabase.co; worker-src 'self' blob:; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'"
 		Permissions-Policy "geolocation=(), microphone=(), camera=()"
 		# Don't advertise the server software.
 		-Server
