@@ -71,7 +71,8 @@ refused by the same rows, in the same words.
 
 Both hold the same solids: the 1.6 mm board with its four mounting holes, and
 one body per part standing on the top face, as a box or an upright cylinder of
-the package's nominal size.
+the package's nominal size. A dev-board pattern is only its header rows and
+has no body.
 
 - STL is binary, with round faces cut into 48 flat sides.
 - STEP is AP214 with exact planes, cylinders and circles, one
@@ -205,7 +206,9 @@ The PCB tab, the 3D tab and every export read one model
   rails of the same name become one net.
 - **A supply** becomes a two-pin header so the board can be powered. With one
   wired pin, its second pad goes to the ground net.
-- **A part with no pin on any net** has unknown pins and is left off the board.
+- **A part with no real pattern and no pin on any net** has unknown pins and
+  is left off the board. A part with a real pattern is placed whether or not
+  it is wired.
 
 The pre-export checklist says each of these for the board in hand: which parts
 are labels, which have a generic header, which were left off.
@@ -483,17 +486,12 @@ What the router does with them:
 - SOIC at 1.27 mm pitch routes on the 0.25 mm grid. With each pad led to a
   header pin 8 to 16 mm away, SOIC-8, -14, -16 and the three-lead SOT-23 got
   every pad out at all four quarter turns (192 of 192 boards).
-- SOT-23-5 and SOT-23-6 do not always. The router reaches a pad from the four
-  grid points around its centre, and it never rips up a track: a neighbour's
-  track laid first can take all four points of a middle pad (pad 2 or 5), and
-  that connection is then reported as unrouted. In the same test 60 of 96
-  boards routed completely; the other 36 (SOT-23-5 at 270°, SOT-23-6 at 90°
-  and 270°) left one or two middle pads unrouted. Turning the part a quarter
-  usually fixes it. Nothing wrong is ever drawn: the clearance check passed on
-  all 288 boards.
-- A whole bus between two large parts can be left partly unrouted for the
-  usual reason (no rip-up): for example 24 of 28 connections between a DIP-28
-  and a wide DIP-28 placed side by side.
+- SOT-23-5 and SOT-23-6 (0.35 mm between pads) route too: all 96 boards of
+  the same test, at all four quarter turns. The clearance check passed on all
+  288 boards.
+- A whole bus between two large parts placed side by side can still be left
+  partly unrouted on a crowded board: rip-up is bounded. What is left is
+  reported and blocks the Gerbers; see [The autorouter](#the-autorouter).
 
 Not verified:
 
@@ -961,7 +959,8 @@ rip-up costs about 30 % more time than one pass.
 - Dragging or re-shaping a track, tracks that end on another track, a
   clearance check while drawing, pours other than ground on the bottom layer,
   4- and 6-layer routing.
-- Footprints beyond the table: SOIC, QFN, SOT-23, connectors, module outlines.
+- Footprints beyond the tables: QFN, QFP, SOT-223, wide SOIC, connectors, and
+  dev boards other than the three named.
 - Text on the silkscreen other than designators; designators print capitals,
   digits and `- + _` only.
 

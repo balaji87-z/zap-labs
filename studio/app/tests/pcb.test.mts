@@ -718,16 +718,13 @@ test('surface-mount packages escape to a header on the 0.25 mm grid, at any quar
       assert.deepEqual(f.check.violations, [], `${footprint} at ${rot}°`);
     }
   }
-  // SOT-23-5 and -6 (0.35 mm between pads): the router reaches a pad from the
-  // four grid points around its centre, and with no rip-up a neighbour's track
-  // laid first can take all four of a middle pad's. That connection is then
-  // reported as unrouted; it is never forced, and the copper that is drawn is clean.
+  // SOT-23-5 and -6 have 0.35 mm between pads: a middle pad is reachable only
+  // when each net keeps its own clearance near its own pads.
   for (const [footprint, pins] of [['SOT-23-5', 5], ['SOT-23-6', 6]] as Array<[string, number]>) {
     for (const rot of [0, 90, 180, 270]) {
       const f = escape(footprint, rot);
       assert.deepEqual(f.check.violations, [], `${footprint} at ${rot}°`);
-      assert.equal(f.routing.routed + f.routing.unrouted.length, pins);
-      assert.ok(f.routing.routed >= pins - 2, `${footprint} at ${rot}°: ${f.routing.routed} of ${pins}`);
+      assert.equal(f.routing.routed, pins, `${footprint} at ${rot}°: ${f.routing.routed} of ${pins}`);
     }
   }
 });
