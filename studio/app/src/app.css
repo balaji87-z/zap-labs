@@ -689,12 +689,36 @@
 .pcb-key-bottom { background: var(--pcb-bottom-copper, #2F6FB5); }
 .pcb-status { position: absolute; left: 12px; bottom: 38px; margin: 0; font-size: 11px; color: var(--text-2); background: color-mix(in srgb, var(--surface) 85%, transparent); border: 1px solid var(--border); border-radius: var(--r-pill); padding: 3px 10px; pointer-events: none; }
 .pcb-pour { fill: var(--pcb-bottom-copper, #2F6FB5); stroke: none; opacity: .38; pointer-events: none; }
-.pcb-tools { position: absolute; left: 12px; top: 10px; display: flex; gap: 6px; align-items: center; }
+.pcb-top { position: absolute; left: 12px; top: 10px; right: 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; pointer-events: none; }
+.pcb-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; max-width: max(250px, calc(100% - 330px)); pointer-events: auto; }
 .pcb-tool { font: inherit; font-size: 12px; color: var(--text-2); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-pill); padding: 4px 12px; cursor: pointer; }
 .pcb-tool:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); }
 .pcb-tool:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pcb-tool[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); border-color: var(--accent); color: var(--text); font-weight: 600; }
 .pcb-tool:disabled { opacity: .5; cursor: default; }
+.pcb-stage:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pcb-stage[data-mode="route"], .pcb-stage[data-mode="route"] .pcb-pad, .pcb-stage[data-mode="route"] .pcb-body { cursor: crosshair; }
+.pcb-stage[data-mode="route"] .pcb-copper[data-track] { cursor: pointer; }
+.pcb-stage[data-mode="route"].is-panning { cursor: grabbing; }
+.pcb-manual-mark { fill: none; stroke: #F6F1E4; stroke-width: 0.07; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 0.5 0.35; pointer-events: none; opacity: .9; }
+.pcb-via.pcb-manual { stroke: #F6F1E4; stroke-width: 0.07; }
+.pcb-copper.is-picked { stroke: var(--accent); opacity: 1; }
+.pcb-copper.pcb-orphan { stroke: var(--error); stroke-dasharray: 0.6 0.4; opacity: .9; }
+.pcb-copper.pcb-draft { opacity: .75; pointer-events: none; }
+.pcb-draft-via { opacity: .75; pointer-events: none; }
+.pcb-rubber { stroke: var(--pcb-top-copper); stroke-width: 0.12; stroke-dasharray: 0.5 0.4; pointer-events: none; }
+.pcb-rubber.pcb-l-bottom { stroke: var(--pcb-bottom-copper, #2F6FB5); }
+.pcb-cursor { pointer-events: none; }
+.pcb-cursor line { stroke: #F6F1E4; stroke-width: 0.1; }
+.pcb-cursor circle { fill: none; stroke: var(--accent); stroke-width: 0.12; }
+.pcb-fault { fill: none; stroke: var(--error); stroke-width: 0.25; pointer-events: none; }
+.pcb-mode { max-width: min(560px, 100%); margin: 0; padding: 6px 12px 7px; font-size: 12px; color: var(--text-2); background: var(--surface); border: 1px solid var(--accent); border-radius: var(--r-overlay); pointer-events: none; }
+.pcb-mode p { margin: 0; }
+.pcb-mode-now { font-size: 11px; color: var(--text); font-weight: 600; }
+.pcb-mode-note { min-height: 1.3em; margin-top: 2px; }
+.pcb-mode-keys { margin-top: 3px; font-size: 11px; color: var(--text-3); }
+.pcb-faults { position: absolute; right: 12px; top: 48px; max-width: min(420px, 42%); margin: 0; padding: 6px 12px 6px 26px; font-size: 11px; color: var(--text); background: var(--surface); border: 1px solid var(--error); border-radius: var(--r-overlay); pointer-events: none; }
+.pcb-faults li + li { margin-top: 2px; }
 
 /* Tool pill — left edge, spec §9.3: active = soft accent bg + 2px accent bar. */
 .tool-palette {
