@@ -205,9 +205,9 @@ Propose → verify → apply → fix → verify. The agent is still the scripted
 
 ## P21: Browser harnesses offline — DONE 2026-11-28
 
-**Status:** `npm run studio:e2e` builds the app and runs every offline harness: 31 harnesses, 961 checks, about 6 minutes on an M-series Mac. The `studio-e2e` CI job runs it; it has not run on GitHub's Linux runner yet.
+**Status:** `npm run studio:e2e` builds the app and runs every offline harness: 31 harnesses, 961 checks, about 6 minutes on an M-series Mac. The `studio-e2e` CI job runs it and passes on GitHub's Linux runner.
 
 - [x] 27 harnesses that needed the author's live server now run over `scripts/studio-offline-harness.js` (the built app over a stand-in API) or `scripts/studio-site-harness.js` (the public site from the real server, started locally with no database). A harness that proves a server route was not ported onto the stand-in: p5a/p5b/p5c, p8g, p12-compile, p9a-history-live, magic and home-frag stay live-only. `scripts/README.md` lists both groups.
 - [x] No account, password or machine path is left under `scripts/`. The live harnesses read `STUDIO_E2E_EMAIL` / `STUDIO_E2E_PASSWORD` and say so when they are unset; they were edited by reading and not run.
 - [ ] `server/studio-migrate.js` still defaults `DEMO_PASSWORD` to the old harness password, and the password is in git history: rotate it.
-- [ ] With no database, `/api/studio/public/projects` answers 500 "Failed to parse URL" instead of an empty list.
+- [x] With no database, `/api/studio/public/projects` answers an empty list and `/api/studio/public/projects/:id` answers 404. A database that is set and fails still answers `ok: false`.
