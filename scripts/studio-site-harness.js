@@ -32,10 +32,13 @@ async function serve() {
   const port = await freePort();
   // Empty values win over a local .env (the server's loader only fills what is
   // unset), so the server is never pointed at a real database or mail service.
+  // DOCKER_HOST names a port nothing listens on: the lab manager finds no
+  // Docker and leaves this machine's containers alone.
   const env = {
     ...process.env, PORT: String(port), STUDIO_HOST: HOST,
     SUPABASE_URL: '', SUPABASE_SERVICE_KEY: '', STUDIO_SUPABASE_URL: '', STUDIO_SUPABASE_SERVICE_KEY: '',
     RESEND_API_KEY: '', TURNSTILE_SECRET: '', TURNSTILE_SITEKEY: '', ALLOW_DEV_LAUNCH: '', PUBLIC_EXPOSE: '',
+    DOCKER_HOST: 'tcp://127.0.0.1:1',
   };
   const child = spawn(process.execPath, [path.join(ROOT, 'server', 'index.js')], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';

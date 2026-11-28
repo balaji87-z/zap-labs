@@ -11,7 +11,8 @@
     "smoke": "bash labs/smoke-test.sh",
     "studio:install": "npm --prefix studio/app install",
     "studio:dev": "npm --prefix studio/app run dev",
-    "studio:build": "npm --prefix studio/app run build"
+    "studio:build": "npm --prefix studio/app run build",
+    "studio:e2e": "npm run studio:build && node scripts/studio-e2e.js"
   },
   "keywords": [],
   "author": "",
