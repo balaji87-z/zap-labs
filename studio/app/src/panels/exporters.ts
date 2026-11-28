@@ -101,6 +101,11 @@ export function fabChecklist(fab: Fab): ExportCheck[] {
   } else {
     out.push({ key: 'routing', level: 'ok', text: `${routing.routed} of ${plural(routing.connections, 'connection')} routed on 2 layers (${plural(routing.tracks.length, 'track')}, ${plural(routing.vias.length, 'via')})` });
   }
+  if (routing.pours) {
+    out.push(routing.pours.length
+      ? { key: 'pour', level: 'ok', text: `Ground pour on the bottom layer, joined to ${board.nets[routing.pours[0].net].name}: ${mm(routing.pours[0].area)} mm², ${plural(routing.pours[0].relieved, 'through-hole pad')} on thermal spokes` }
+      : { key: 'pour', level: 'warn', text: `Ground pour asked for, not made: ${routing.pourNote || 'no reason given'}` });
+  }
   out.push(check.ok
     ? {
       key: 'clearance', level: 'ok',

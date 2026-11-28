@@ -5,7 +5,10 @@
 // Gerber: RS-274X with X2 file attributes, millimetres, absolute coordinates,
 // format 4.6 (six decimals written as integers). Pads are flashed with circle
 // and rectangle apertures; tracks, silkscreen and the outline are drawn with
-// round pens. Only standard apertures, linear moves and one polarity are used.
+// round pens. A copper pour is drawn as regions (G36/G37), one closed
+// rectangle each, carrying the X2 attributes that say what they are
+// (.AperFunction Conductor) and whose (.N, the net). Only standard apertures,
+// linear moves and one polarity are used.
 // Drills: Excellon, millimetres with explicit decimal points, one file for
 // plated holes (through-hole pads and vias) and one for the non-plated
 // mounting holes.
@@ -50,6 +53,15 @@ class Plot {
     this.body.push(`${this.at(pts[0].x, pts[0].y)}D02*`);
     for (let i = 1; i < pts.length; i++) this.body.push(`${this.at(pts[i].x, pts[i].y)}D01*`);
   }
+  /** Filled rectangles of one net: each its own region, so no contour touches or crosses another. */
+  regions(net: string, rects: Array<{ x0: number; y0: number; x1: number; y1: number }>) {
+    if (!rects.length) return;
+    this.body.push('%TA.AperFunction,Conductor*%', `%TO.N,${net.replace(/[*%,\\\s]/g, '_')}*%`);
+    for (const r of rects) {
+      this.body.push('G36*', `${this.at(r.x0, r.y0)}D02*`, `${this.at(r.x1, r.y0)}D01*`, `${this.at(r.x1, r.y1)}D01*`, `${this.at(r.x0, r.y1)}D01*`, `${this.at(r.x0, r.y0)}D01*`, 'G37*');
+    }
+    this.body.push('%TD*%');
+  }
   text(title: string, attributes: string[]): string {
     return [
       `G04 ${title}*`,
@@ -71,6 +83,7 @@ class Plot {
 /** Copper for one layer: 0 = top, 1 = bottom. */
 export function copperGerber(board: Board, routing: Routing, layer: 0 | 1): string {
   const g = new Plot(board);
+  for (const pour of routing.pours || []) if (pour.layer === layer) g.regions(board.nets[pour.net].name, pour.rects);
   for (const t of routing.tracks) if (t.layer === layer) g.line(t.width, t.pts);
   for (const p of board.pads) {
     if (layer === 1 && !(p.drill > 0)) continue;
@@ -168,6 +181,14 @@ export const GERBER_NAMES = {
 
 const mm = (v: number): string => String(Math.round(v * 1000) / 1000);
 
+function pourLines(board: Board, routing: Routing): string[] {
+  if (!routing.pours) return [];
+  if (!routing.pours.length) return [`  Ground pour: asked for, not made: ${routing.pourNote || 'no reason given'}.`];
+  return routing.pours.map((p) => `  Ground pour: ${p.layer === 0 ? 'top' : 'bottom'} layer, joined to ${board.nets[p.net].name}, ${mm(p.area)} mm2 in ${p.rects.length} rectangles, no strip under ${mm(p.minWidth)} mm. `
+    + `${p.relieved} through-hole pad${p.relieved === 1 ? '' : 's'} on thermal spokes (${mm(p.thermalGap)} mm gap, ${mm(p.spoke)} mm spokes); vias and tracks joined solid.`
+    + `${p.islands ? ` ${p.islands} area${p.islands === 1 ? '' : 's'} that reached no ${board.nets[p.net].name} copper ${p.islands === 1 ? 'was' : 'were'} left out.` : ''}`);
+}
+
 /** What the package is, for whoever opens the zip. Every number comes from the board. */
 export function fabReadme(board: Board, routing: Routing, check: CheckReport, projectName: string): string {
   const size = boardSize(board);
@@ -194,6 +215,7 @@ export function fabReadme(board: Board, routing: Routing, check: CheckReport, pr
     `  ${routing.routed} of ${routing.connections} connections routed, ${routing.tracks.length} tracks, ${routing.vias.length} vias.`,
     `  Track widths: ${widths.length ? widths.join(', ') : 'none'} mm. Via: ${mm(routing.rules.viaDia)} mm pad, ${mm(routing.rules.viaDrill)} mm hole.`,
     `  Copper keeps ${mm(routing.rules.edge)} mm from the board edge and ${mm(routing.rules.hole)} mm from the mounting holes.`,
+    ...pourLines(board, routing),
     check.ok
       ? `  Clearance check passed: ${check.features} copper shapes; smallest gap between nets ${check.minGap === null ? `over ${mm(check.window)}` : mm(check.minGap)} mm (rule ${mm(check.minGapRule)} mm).`
       : `  Clearance check FAILED: ${check.count} problem${check.count === 1 ? '' : 's'}.`,
@@ -204,7 +226,10 @@ export function fabReadme(board: Board, routing: Routing, check: CheckReport, pr
       'Generic footprints',
       '  These parts have a plain single-row pin header instead of their real footprint.',
       '  The part itself will not fit these holes; wire it to the header or fit a socket.',
-      ...generic.map((p) => `  ${p.ref} ${p.name ? `(${p.name}) ` : ''}${p.fp.label}: pins ${p.pads.map((i) => `${board.pads[i].num}=${board.pads[i].pin || 'unused'}`).join(', ')}`),
+      ...generic.flatMap((p) => [
+        `  ${p.ref} ${p.name ? `(${p.name}) ` : ''}${p.fp.label}: pins ${p.pads.map((i) => `${board.pads[i].num}=${board.pads[i].pin || 'unused'}`).join(', ')}`,
+        ...(p.reason ? [`    why: ${p.reason}`] : []),
+      ]),
       '',
     );
   }

@@ -5,8 +5,10 @@
 // they are dragged (design.pcb, so schematic edits never move the board);
 // a double-click turns a part a quarter turn. Copper is the autorouter's:
 // routed per layer, with any connection it could not make left as a dashed
-// line and counted in the status. Read-only when the project is opened for
-// viewing.
+// line and counted in the status. The toolbar's "Ground pour" switch is stored
+// in the design (design.fab.pour) and fills the free bottom layer with ground
+// copper, drawn as the rectangles the Gerbers carry. Read-only when the
+// project is opened for viewing.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as RPointerEvent } from 'react';
 import { listComps, listNets, refdesMap } from './model';
@@ -17,6 +19,7 @@ import type { BoardPart } from './pcb';
 import { partSilk } from './silk';
 import { copperFor } from './fabwork';
 import type { CopperResult } from './fabwork';
+import { fabSettingsOf } from './pcbpour';
 
 interface View { x: number; y: number; k: number }
 type Pt = { x: number; y: number };
@@ -117,6 +120,8 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   const onPointerDown = (e: RPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     const target = e.target as Element;
+    // The toolbar's buttons take their own clicks: no pan, no part.
+    if (target.closest('.pcb-tools')) { pressed.current = null; return; }
     const hit = target.closest('[data-comp]');
     pressed.current = hit ? hit.getAttribute('data-comp') : null;
     if (hit && !readOnly) {
@@ -175,6 +180,13 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     if (p) place(p.id, { x: p.x, y: p.y, rot: (p.rot + 90) % 360 });
   };
 
+  const settings = fabSettingsOf(design);
+  const togglePour = () => {
+    const fab = { ...((design as { fab?: Record<string, unknown> }).fab || {}) };
+    if (settings.pour) delete fab.pour; else fab.pour = true;
+    onChange({ ...design, fab } as Design);
+  };
+
   const shift = (p: BoardPart): Pt => (dragPos && dragPos.id === p.id ? { x: dragPos.x - p.x, y: dragPos.y - p.y } : { x: 0, y: 0 });
   const path = (points: Pt[]) => points.map((q, i) => `${i ? 'L' : 'M'}${mm(q.x)},${mm(q.y)}`).join(' ');
 
@@ -184,6 +196,10 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     : !copper ? 'routing…'
     : !routing!.connections ? 'no connections to route'
     : `${routing!.routed} of ${routing!.connections} connection${routing!.connections === 1 ? '' : 's'} routed · clearance check ${check!.ok ? 'passed' : `failed (${check!.count})`}`;
+  const pours = routing?.pours;
+  const pourStatus = !pours ? ''
+    : pours.length ? ` · ground pour ${mm(Math.round(pours[0].area))} mm² on ${board.nets[pours[0].net].name}`
+    : ` · no ground pour: ${routing!.pourNote}`;
 
   return (
     <div
@@ -198,6 +214,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
       aria-label="PCB view — drag a part to move it, double-click to turn it, wheel zooms, drag the board to pan"
       data-routed={copper ? `${routing!.routed}/${routing!.connections}` : 'pending'}
       data-check={copper ? (check!.ok ? 'pass' : 'fail') : 'pending'}
+      data-pour={!copper || !pours ? 'off' : pours.length ? 'on' : 'none'}
     >
       <svg className="pcb-svg">
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
@@ -211,6 +228,15 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
           ))}
           {routing && (
             <g className="pcb-routed">
+              {(pours || []).map((pour, i) => (
+                <path
+                  key={`pour${i}`}
+                  className={`pcb-pour ${pour.layer === 0 ? 'pcb-l-top' : 'pcb-l-bottom'}`}
+                  data-net={board.nets[pour.net].name}
+                  data-rects={pour.rects.length}
+                  d={pour.rects.map((r) => `M${mm(r.x0)},${mm(r.y0)}H${mm(r.x1)}V${mm(r.y1)}H${mm(r.x0)}Z`).join('')}
+                />
+              ))}
               {[1, 0].map((layer) => routing.tracks.filter((t) => t.layer === layer).map((t, i) => (
                 <path
                   key={`${layer}-${i}`}
@@ -268,10 +294,24 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
       {comps.length > 0 && board.parts.length === 0 && (
         <p className="pcb-empty">Nothing here has a footprint yet — ground and rail labels are not parts.</p>
       )}
+      {board.parts.length > 0 && (
+        <div className="pcb-tools" role="toolbar" aria-label="PCB tools">
+          <button
+            type="button"
+            className="pcb-tool"
+            aria-pressed={settings.pour}
+            disabled={readOnly}
+            onClick={togglePour}
+            title="Fill the free bottom layer with copper joined to the ground net"
+          >
+            Ground pour
+          </button>
+        </div>
+      )}
       <p className="pcb-legend mono" aria-hidden="true">
         <span className="pcb-key pcb-key-top" /> top copper · <span className="pcb-key pcb-key-bottom" /> bottom copper · dashed = not routed · drag a part to move it, double-click to turn it
       </p>
-      {status && <p className="pcb-status mono" role="status" data-testid="pcb-status">{status}</p>}
+      {status && <p className="pcb-status mono" role="status" data-testid="pcb-status">{status}{pourStatus}</p>}
       <span className="sr-only">{`PCB: ${board.parts.length} parts with footprints, ${board.nets.length} nets`}</span>
     </div>
   );
