@@ -26,17 +26,25 @@
 //                  SOIC-16_3.9x9.9mm_P1.27mm
 //   SOT-23         Package_TO_SOT_SMD SOT-23, SOT-23-5, SOT-23-6
 //   TO-220, TO-92  Package_TO_SOT_THT TO-220-3_Vertical, TO-92_Inline_Wide
+//   TQFP, LQFP     Package_QFP, the files named in FINE_ROWS
+//   QFN            Package_DFN_QFN, the files named in FINE_ROWS
+//   TSSOP, SSOP,   Package_SO, the files named in FINE_ROWS
+//   MSOP
 //   DHT11, DHT22   Sensor Aosong_DHT11_5.5x12.0_P2.54mm, ASAIR_AM2302_P2.54mm_Vertical
 //   buzzer         Buzzer_Beeper Buzzer_12x9.5RM7.6
 //   Arduino        Module Arduino_UNO_R3 (mirrored, see below), Arduino_Nano
 //   ESP32-DevKitC  Espressif's own library, github.com/espressif/kicad-libraries,
 //                  Espressif.pretty/ESP32-DevKitC (pin positions only)
+//   DOIT DEVKIT V1 two independent footprints on GitHub (see DOIT_DEVKIT_V1_PINS)
+//   OLED modules   Display Adafruit_SSD1306, ER_OLEDM0.91_1x-I2C
+//   BMP280 board   Adafruit's board file (see ADAFRUIT_BMP280_PINS)
 //
-// Pads are rectangles and circles only, because the copper check and the
-// Gerber apertures are exact for those two shapes. A KiCad rounded rectangle
-// becomes the rectangle of the same extents (its flat edges, which are what
-// face the next pad, do not move). A KiCad oval becomes the circle of its
-// smaller extent, which lies inside the oval.
+// Pads are rectangles and circles, because the copper check and the Gerber
+// apertures are exact for those. A rectangle may have rounded corners (`r`):
+// the fine-pitch packages keep the library's, the older patterns do not. For
+// those a KiCad rounded rectangle is the rectangle of the same extents (its
+// flat edges, which are what face the next pad, do not move). A KiCad oval
+// becomes the circle of its smaller extent, which lies inside the oval.
 //
 // scripts/studio-p19-footprints-verify.mjs downloads those library files and
 // compares every pad of the IC, module, sensor and buzzer patterns with the
@@ -56,6 +64,7 @@ export interface PadDef {
   h: number;
   shape: PadShape;
   drill: number;        // plated hole diameter; 0 = surface-mount, top copper only
+  r?: number;           // corner radius of a rect pad; absent = square corners
 }
 
 /** The part body as the 3D exports draw it: a box, or an upright cylinder of diameter w. */
@@ -75,6 +84,8 @@ export interface FootprintDef {
    * and what another part can overlap.
    */
   rows?: Array<{ x: number; y: number; w: number; h: number }>;
+  /** The number of the exposed pad under a QFN's body, when the package has one. */
+  exposed?: string;
 }
 
 export type ChipSize = '0402' | '0603' | '0805' | '1206';
@@ -292,6 +303,148 @@ export const TO92 = (): FootprintDef => ({
   generic: false,
 });
 
+// ── Fine-pitch SMD packages (P23) ───────────────────────────────────────────
+// TQFP and LQFP (KiCad Package_QFP), QFN with one exposed pad (Package_DFN_QFN),
+// TSSOP, SSOP and MSOP (Package_SO). Each row is one library file: its name,
+// then the distance of a pad's centre from the package centre, the pad's
+// length (across the body edge) and its width (along it). Pin count, body,
+// pitch and exposed pad are read from the name, which is the library's.
+//
+// The pads keep the library's rounded corners (a quarter of the pad's width;
+// the trailing 0 marks the few files with square ones). With square corners
+// the last pad of one side of a QFN and the first of the next would be
+// 0.177 mm apart where the library's are 0.229 mm.
+type FineRow = [name: string, centre: number, length: number, width: number, square?: 0];
+const FINE_ROWS: FineRow[] = [
+  ['LQFP-100_14x14mm_P0.5mm', 7.675, 1.6, 0.3], ['LQFP-32_5x5mm_P0.5mm', 3.175, 1.5, 0.3], ['LQFP-32_7x7mm_P0.8mm', 4.175, 1.5, 0.5],
+  ['LQFP-44_10x10mm_P0.8mm', 5.6625, 1.475, 0.55], ['LQFP-48_7x7mm_P0.5mm', 4.1625, 1.475, 0.3], ['LQFP-64_10x10mm_P0.5mm', 5.675, 1.55, 0.3],
+  ['LQFP-64_14x14mm_P0.8mm', 7.675, 1.5, 0.55], ['TQFP-100_12x12mm_P0.4mm', 6.6625, 1.475, 0.2], ['TQFP-100_14x14mm_P0.5mm', 7.6625, 1.475, 0.3],
+  ['TQFP-32_5x5mm_P0.5mm', 3.1625, 1.475, 0.3], ['TQFP-32_7x7mm_P0.8mm', 4.1625, 1.475, 0.55], ['TQFP-44_10x10mm_P0.8mm', 5.6625, 1.475, 0.55],
+  ['TQFP-48_7x7mm_P0.5mm', 4.1625, 1.475, 0.3], ['TQFP-64_10x10mm_P0.5mm', 5.6625, 1.475, 0.3], ['TQFP-64_14x14mm_P0.8mm', 7.6625, 1.475, 0.55],
+  ['QFN-16-1EP_3x3mm_P0.5mm_EP1.45x1.45mm', 1.4375, 0.875, 0.25], ['QFN-16-1EP_3x3mm_P0.5mm_EP1.675x1.675mm', 1.45625, 0.8375, 0.25],
+  ['QFN-16-1EP_3x3mm_P0.5mm_EP1.75x1.75mm', 1.4625, 0.775, 0.25], ['QFN-16-1EP_3x3mm_P0.5mm_EP1.7x1.7mm', 1.4625, 0.825, 0.25],
+  ['QFN-16-1EP_3x3mm_P0.5mm_EP1.9x1.9mm', 1.5125, 0.675, 0.25], ['QFN-16-1EP_4x4mm_P0.5mm_EP2.45x2.45mm', 1.95, 0.8, 0.25],
+  ['QFN-16-1EP_4x4mm_P0.65mm_EP2.15x2.15mm', 1.8375, 1.075, 0.3], ['QFN-16-1EP_4x4mm_P0.65mm_EP2.1x2.1mm', 1.95, 0.85, 0.3],
+  ['QFN-16-1EP_4x4mm_P0.65mm_EP2.5x2.5mm', 1.9375, 0.825, 0.3], ['QFN-16-1EP_4x4mm_P0.65mm_EP2.7x2.7mm', 1.9625, 0.825, 0.3],
+  ['QFN-16-1EP_5x5mm_P0.8mm_EP2.7x2.7mm', 2.325, 1.05, 0.35], ['QFN-20-1EP_3.5x3.5mm_P0.5mm_EP2x2mm', 1.6875, 0.875, 0.25],
+  ['QFN-20-1EP_3x3mm_P0.4mm_EP1.65x1.65mm', 1.45, 0.85, 0.2], ['QFN-20-1EP_4x4mm_P0.5mm_EP2.5x2.5mm', 1.9375, 0.825, 0.25],
+  ['QFN-20-1EP_4x4mm_P0.5mm_EP2.6x2.6mm', 1.925, 0.85, 0.25], ['QFN-20-1EP_4x4mm_P0.5mm_EP2.7x2.7mm', 1.95, 0.8, 0.25],
+  ['QFN-20-1EP_5x5mm_P0.65mm_EP3.35x3.35mm', 2.45, 0.8, 0.3], ['QFN-24-1EP_4x4mm_P0.5mm_EP2.15x2.15mm', 1.9375, 0.875, 0.25],
+  ['QFN-24-1EP_4x4mm_P0.5mm_EP2.5x2.5mm', 1.95, 0.8, 0.25], ['QFN-24-1EP_4x4mm_P0.5mm_EP2.65x2.65mm', 1.95, 0.85, 0.3],
+  ['QFN-24-1EP_4x4mm_P0.5mm_EP2.6x2.6mm', 1.9375, 0.825, 0.25], ['QFN-24-1EP_4x4mm_P0.5mm_EP2.75x2.75mm', 1.975, 0.8, 0.25],
+  ['QFN-24-1EP_4x4mm_P0.5mm_EP2.7x2.6mm', 1.975, 0.8, 0.25], ['QFN-24-1EP_4x4mm_P0.5mm_EP2.7x2.7mm', 1.9625, 0.825, 0.25],
+  ['QFN-24-1EP_4x4mm_P0.5mm_EP2.8x2.8mm', 1.9875, 0.775, 0.25], ['QFN-24-1EP_5x5mm_P0.65mm_EP3.4x3.4mm', 2.45, 0.85, 0.25],
+  ['QFN-24-1EP_5x5mm_P0.65mm_EP3.6x3.6mm', 2.4375, 0.825, 0.25], ['QFN-28-1EP_4x4mm_P0.4mm_EP2.3x2.3mm', 1.9375, 0.825, 0.2],
+  ['QFN-28-1EP_5x5mm_P0.5mm_EP2.7x2.7mm', 2.3125, 1.075, 0.25], ['QFN-28-1EP_5x5mm_P0.5mm_EP3.1x3.1mm', 2.375, 0.95, 0.25],
+  ['QFN-28-1EP_5x5mm_P0.5mm_EP3.25x3.25mm', 2.4, 0.9, 0.25], ['QFN-28-1EP_5x5mm_P0.5mm_EP3.35x3.35mm', 2.45, 0.8, 0.25],
+  ['QFN-28-1EP_5x5mm_P0.5mm_EP3.75x3.75mm', 2.4625, 0.775, 0.25], ['QFN-28-1EP_6x6mm_P0.65mm_EP4.25x4.25mm', 2.8375, 1.025, 0.3],
+  ['QFN-28-1EP_6x6mm_P0.65mm_EP4.8x4.8mm', 2.9875, 0.775, 0.3], ['QFN-32-1EP_4x4mm_P0.4mm_EP2.9x2.9mm', 2, 0.7, 0.2],
+  ['QFN-32-1EP_5x5mm_P0.5mm_EP3.1x3.1mm', 2.4375, 0.875, 0.25], ['QFN-32-1EP_5x5mm_P0.5mm_EP3.3x3.3mm', 2.4375, 0.875, 0.25],
+  ['QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm', 2.4375, 0.875, 0.25], ['QFN-32-1EP_5x5mm_P0.5mm_EP3.65x3.65mm', 2.475, 0.75, 0.25],
+  ['QFN-32-1EP_5x5mm_P0.5mm_EP3.6x3.6mm', 2.45, 0.8, 0.25], ['QFN-32-1EP_5x5mm_P0.5mm_EP3.7x3.7mm', 2.45, 0.8, 0.25],
+  ['QFN-32-1EP_7x7mm_P0.65mm_EP4.65x4.65mm', 3.3375, 1.025, 0.35], ['QFN-32-1EP_7x7mm_P0.65mm_EP4.7x4.7mm', 3.325, 1.1, 0.3],
+  ['QFN-32-1EP_7x7mm_P0.65mm_EP5.4x5.4mm', 3.45, 0.85, 0.25], ['QFN-40-1EP_5x5mm_P0.4mm_EP3.8x3.8mm', 2.4875, 0.775, 0.2],
+  ['QFN-40-1EP_6x6mm_P0.5mm_EP4.6x4.6mm', 2.9375, 0.825, 0.25], ['QFN-44-1EP_7x7mm_P0.5mm_EP5.15x5.15mm', 3.4375, 0.875, 0.25],
+  ['QFN-44-1EP_7x7mm_P0.5mm_EP5.2x5.2mm', 3.3375, 1.075, 0.25], ['QFN-44-1EP_8x8mm_P0.65mm_EP6.45x6.45mm', 3.9375, 0.825, 0.35],
+  ['QFN-44-1EP_9x9mm_P0.65mm_EP7.5x7.5mm', 4.3, 0.6, 0.33, 0], ['QFN-48-1EP_6x6mm_P0.4mm_EP4.2x4.2mm', 2.95, 0.85, 0.2],
+  ['QFN-48-1EP_6x6mm_P0.4mm_EP4.3x4.3mm', 2.95, 0.8, 0.2], ['QFN-48-1EP_6x6mm_P0.4mm_EP4.4x4.4mm', 2.925, 0.85, 0.2],
+  ['QFN-48-1EP_6x6mm_P0.4mm_EP4.66x4.66mm', 2.94, 0.82, 0.2], ['QFN-48-1EP_6x6mm_P0.4mm_EP4.6x4.6mm', 2.95, 0.8, 0.2],
+  ['QFN-48-1EP_7x7mm_P0.5mm_EP3.5x3.5mm', 3.45, 0.8, 0.25], ['QFN-48-1EP_7x7mm_P0.5mm_EP5.15x5.15mm', 3.4375, 0.875, 0.25],
+  ['QFN-48-1EP_7x7mm_P0.5mm_EP5.1x5.1mm', 3.45, 0.8, 0.25], ['QFN-48-1EP_7x7mm_P0.5mm_EP5.3x5.3mm', 3.45, 0.8, 0.25],
+  ['QFN-48-1EP_7x7mm_P0.5mm_EP5.45x5.45mm', 3.45, 0.85, 0.25], ['QFN-48-1EP_7x7mm_P0.5mm_EP5.6x5.6mm', 3.4375, 0.875, 0.25],
+  ['QFN-48-1EP_7x7mm_P0.5mm_EP5.7x5.7mm', 3.45, 0.8, 0.25], ['QFN-48-1EP_8x8mm_P0.5mm_EP6.2x6.2mm', 3.875, 0.95, 0.25],
+  ['QFN-56-1EP_7x7mm_P0.4mm_EP3.2x3.2mm', 3.4375, 0.875, 0.2], ['QFN-56-1EP_7x7mm_P0.4mm_EP4x4mm', 3.45, 0.8, 0.2],
+  ['QFN-56-1EP_7x7mm_P0.4mm_EP5.6x5.6mm', 3.4375, 0.875, 0.2], ['QFN-56-1EP_8x8mm_P0.5mm_EP4.3x4.3mm', 3.9375, 0.875, 0.25],
+  ['QFN-56-1EP_8x8mm_P0.5mm_EP4.5x5.2mm', 3.9375, 0.875, 0.25], ['QFN-56-1EP_8x8mm_P0.5mm_EP5.6x5.6mm', 3.9375, 0.875, 0.25],
+  ['QFN-56-1EP_8x8mm_P0.5mm_EP5.9x5.9mm', 3.9375, 0.875, 0.25], ['QFN-56-1EP_8x8mm_P0.5mm_EP6.1x6.1mm', 3.9375, 0.875, 0.25],
+  ['MSOP-8_3x3mm_P0.65mm', 2.1125, 1.625, 0.4], ['SSOP-16_3.9x4.9mm_P0.635mm', 2.625, 1.65, 0.4], ['SSOP-16_4.4x5.2mm_P0.65mm', 2.9, 1, 0.4, 0],
+  ['SSOP-20_3.9x8.7mm_P0.635mm', 2.6, 1.2, 0.4, 0], ['SSOP-20_4.4x6.5mm_P0.65mm', 2.875, 1.55, 0.4], ['SSOP-20_5.3x7.2mm_P0.65mm', 3.5, 1.9, 0.4],
+  ['SSOP-24_3.9x8.7mm_P0.635mm', 2.6, 1.2, 0.4, 0], ['SSOP-24_5.3x8.2mm_P0.65mm', 3.5, 1.9, 0.4], ['SSOP-28_3.9x9.9mm_P0.635mm', 2.6, 1.2, 0.4, 0],
+  ['SSOP-28_5.3x10.2mm_P0.65mm', 3.5, 1.9, 0.4], ['TSSOP-14_4.4x5mm_P0.65mm', 2.875, 1.55, 0.4], ['TSSOP-16_4.4x5mm_P0.65mm', 2.8625, 1.475, 0.4],
+  ['TSSOP-20_4.4x5mm_P0.5mm', 2.8625, 1.475, 0.3], ['TSSOP-20_4.4x6.5mm_P0.65mm', 2.8625, 1.475, 0.4],
+  ['TSSOP-24_4.4x6.5mm_P0.5mm', 2.8625, 1.475, 0.3], ['TSSOP-24_4.4x7.8mm_P0.65mm', 2.8625, 1.475, 0.4],
+  ['TSSOP-24_6.1x7.8mm_P0.65mm', 3.7125, 1.475, 0.4], ['TSSOP-28_4.4x7.8mm_P0.5mm', 2.8625, 1.475, 0.3],
+  ['TSSOP-28_4.4x9.7mm_P0.65mm', 2.8625, 1.475, 0.4], ['TSSOP-28_6.1x7.8mm_P0.5mm', 3.7125, 1.475, 0.3],
+  ['TSSOP-28_6.1x9.7mm_P0.65mm', 3.7125, 1.475, 0.4], ['TSSOP-28_8x9.7mm_P0.65mm', 4.6625, 1.475, 0.4], ['TSSOP-8_3x3mm_P0.65mm', 2.15, 1.1, 0.4, 0],
+  ['TSSOP-8_4.4x3mm_P0.65mm', 2.8625, 1.475, 0.4],
+];
+
+// Library files of the same families and pin counts that are left out, and why.
+const FINE_CLOSE = [
+  'LQFP-64_7x7mm_P0.4mm', 'TQFP-64_7x7mm_P0.4mm', 'QFN-28-1EP_4x4mm_P0.4mm_EP2.4x2.4mm', 'QFN-40-1EP_5x5mm_P0.4mm_EP3.6x3.6mm',
+  'MSOP-10_3x3mm_P0.5mm', 'SSOP-16_5.3x6.2mm_P0.65mm', 'TSSOP-14_4.4x3.6mm_P0.4mm', 'TSSOP-16_4.4x3.6mm_P0.4mm',
+  'TSSOP-20_4.4x5mm_P0.4mm', 'TSSOP-24_4.4x5mm_P0.4mm',
+];
+const FINE_ODD = [
+  'QFN-16-1EP_1.8x2.6mm_P0.4mm_EP0.7x1.5mm', 'QFN-16-1EP_4x4mm_P0.65mm_EP2.7x2.7mm_PullBack', 'QFN-20-1EP_3x3mm_P0.45mm_EP1.6x1.6mm',
+  'QFN-20-1EP_3x4mm_P0.5mm_EP1.65x2.65mm', 'QFN-20-1EP_4x5mm_P0.5mm_EP2.65x3.65mm', 'QFN-24-1EP_3x3mm_P0.4mm_EP1.75x1.6mm',
+  'QFN-24-1EP_3x4mm_P0.4mm_EP1.65x2.65mm', 'QFN-24-1EP_4x5mm_P0.5mm_EP2.65x3.65mm', 'QFN-24-1EP_5x5mm_P0.65mm_EP3.25x3.25mm',
+  'QFN-24-1EP_5x5mm_P0.65mm_EP3.2x3.2mm', 'QFN-28-1EP_3x6mm_P0.5mm_EP1.7x4.75mm', 'QFN-28-1EP_4x4mm_P0.45mm_EP2.4x2.4mm',
+  'QFN-28-1EP_4x4mm_P0.45mm_EP2.6x2.6mm', 'QFN-28-1EP_4x5mm_P0.5mm_EP2.65x3.65mm', 'QFN-28-1EP_5x6mm_P0.5mm_EP3.65x4.65mm',
+  'QFN-28_4x4mm_P0.5mm', 'QFN-32-1EP_4x4mm_P0.4mm_EP2.65x2.65mm', 'QFN-48-1EP_5x5mm_P0.35mm_EP3.7x3.7mm',
+];
+export const FINE_LEFT_OUT: Array<{ name: string; why: string }> = [
+  ...FINE_CLOSE.map((name) => ({ name, why: 'its pads are 0.15 mm apart, under the 0.2 mm the Studio keeps between copper' })),
+  ...FINE_ODD.map((name) => ({ name, why: 'it is not a ring of identical pads round a square body with one exposed pad, which is all the Studio draws' })),
+];
+
+export type FineFamily = 'TQFP' | 'LQFP' | 'QFN' | 'TSSOP' | 'SSOP' | 'MSOP';
+export interface FinePackage {
+  name: string; family: FineFamily; pins: number;
+  bodyW: number; bodyL: number; pitch: number;
+  ep: [number, number] | null;
+  centre: number; length: number; width: number; radius: number;
+}
+
+const FINE_NAME = /^(TQFP|LQFP|QFN|TSSOP|SSOP|MSOP)-(\d+)(?:-1EP)?_([\d.]+)x([\d.]+)mm_P([\d.]+)mm(?:_EP([\d.]+)x([\d.]+)mm)?/;
+const fineParts = (name: string) => {
+  const m = FINE_NAME.exec(name)!;
+  return { family: m[1] as FineFamily, pins: Number(m[2]), bodyW: Number(m[3]), bodyL: Number(m[4]), pitch: Number(m[5]), ep: m[6] ? [Number(m[6]), Number(m[7])] as [number, number] : null };
+};
+export const FINE_PACKAGES: FinePackage[] = FINE_ROWS.map(([name, centre, length, width, square]) => ({
+  name, ...fineParts(name), centre, length, width, radius: square === 0 ? 0 : Math.min(length, width) / 4,
+}));
+
+// Seated heights are each family's usual maximum; they are not in the
+// footprint files and only shape the 3D envelopes.
+const FINE_HEIGHT: Record<FineFamily, number> = { TQFP: 1.2, LQFP: 1.6, QFN: 0.9, TSSOP: 1.2, SSOP: 2.0, MSOP: 1.1 };
+const QUAD = (family: FineFamily): boolean => family === 'TQFP' || family === 'LQFP' || family === 'QFN';
+// Sums of pitches carry binary noise; a nanometre grid removes it.
+const nm = (v: number): number => Math.round(v * 1e6) / 1e6 + 0;
+const times = (a: number, b: number): string => `${a} × ${b}`;
+
+/**
+ * One fine-pitch package by its library name. Pads are numbered
+ * counter-clockwise from the top of the left side, as the library numbers
+ * them; the exposed pad of a QFN is the pad after the last pin.
+ */
+export function fineFootprint(name: string): FootprintDef | null {
+  const k = FINE_PACKAGES.find((p) => p.name === name);
+  if (!k) return null;
+  const quad = QUAD(k.family);
+  const per = k.pins / (quad ? 4 : 2);
+  const first = -((per - 1) * k.pitch) / 2;
+  const along = (i: number): number => nm(first + i * k.pitch);
+  const r = k.radius ? { r: k.radius } : {};
+  const side = (num: number, x: number, y: number): PadDef => ({ num: String(num), x, y, w: k.length, h: k.width, shape: 'rect', drill: 0, ...r });
+  const end = (num: number, x: number, y: number): PadDef => ({ num: String(num), x, y, w: k.width, h: k.length, shape: 'rect', drill: 0, ...r });
+  const pads: PadDef[] = [];
+  for (let i = 0; i < per; i++) pads.push(side(i + 1, -k.centre, along(i)));
+  if (quad) for (let i = 0; i < per; i++) pads.push(end(per + i + 1, along(i), k.centre));
+  for (let i = 0; i < per; i++) pads.push(side((quad ? 2 : 1) * per + i + 1, k.centre, along(per - 1 - i)));
+  if (quad) for (let i = 0; i < per; i++) pads.push(end(3 * per + i + 1, along(per - 1 - i), -k.centre));
+  if (k.ep) pads.push({ num: String(k.pins + 1), x: 0, y: 0, w: k.ep[0], h: k.ep[1], shape: 'rect', drill: 0 });
+  return {
+    id: k.name,
+    label: `${k.family}-${k.pins}, ${times(k.bodyW, k.bodyL)} mm body, ${k.pitch} mm pitch${k.ep ? `, exposed pad ${times(k.ep[0], k.ep[1])} mm (pad ${k.pins + 1})` : ''}`,
+    mount: 'smd',
+    pads,
+    body: { w: k.bodyW, h: k.bodyL, height: FINE_HEIGHT[k.family], round: false },
+    generic: false,
+    ...(k.ep ? { exposed: String(k.pins + 1) } : {}),
+  };
+}
+
 // ── Sensors and sounders ────────────────────────────────────────────────────
 // Bodies are the library's fabrication outline. Heights are the usual outline
 // figures for these parts; they are not in the footprint files and only shape
@@ -388,6 +541,49 @@ export const DEVKITC_V4_PINS: Pinout = {
   36: gpio(22), 37: gpio(23), 38: ['GND', 'GND3'],
 };
 
+// DOIT ESP32 DEVKIT V1, the 30-pin board. DOIT publishes no footprint and the
+// board is in neither KiCad's nor Espressif's library, so this pinout rests on
+// two footprints drawn independently of each other, with their symbols:
+// github.com/tyme2tb/doit-esp32-devkit-v1 (esp32_devkit_v1_doit) and
+// github.com/syauqibilfaqih/ESP32-DevKit-V1-DOIT (ESP32_30pin, from the KiCad
+// forum). They agree on every hole and on the name at every hole, and the
+// names are the ones printed along the two edges of the board in the
+// photograph in the first of those repositories. Pad numbers run
+// counter-clockwise from EN, as the first footprint numbers them. The board
+// prints D and the GPIO number (D4 is GPIO4); VP, VN, TX0, RX0, TX2 and RX2
+// are printed without one.
+const dgpio = (n: number, ...more: string[]): string[] => [...gpio(n), `D${n}`, ...more];
+export const DOIT_DEVKIT_V1_PINS: Pinout = {
+  1: ['EN'], 2: gpio(36, 'VP', 'SENSOR_VP'), 3: gpio(39, 'VN', 'SENSOR_VN'),
+  4: dgpio(34), 5: dgpio(35), 6: dgpio(32), 7: dgpio(33), 8: dgpio(25), 9: dgpio(26), 10: dgpio(27), 11: dgpio(14), 12: dgpio(12), 13: dgpio(13),
+  14: ['GND'], 15: ['VIN'], 16: ['3V3', '3.3V'], 17: ['GND', 'GND2'],
+  18: dgpio(15), 19: dgpio(2), 20: dgpio(4), 21: gpio(16, 'RX2'), 22: gpio(17, 'TX2'), 23: dgpio(5), 24: dgpio(18), 25: dgpio(19), 26: dgpio(21),
+  27: gpio(3, 'RX0', 'RX'), 28: gpio(1, 'TX0', 'TX'), 29: dgpio(22), 30: dgpio(23),
+};
+
+// Adafruit BMP280 breakout (product 2651, and its STEMMA QT successor, which
+// keeps the header). Names: the silkscreen and the nets of Adafruit's own
+// board file, github.com/adafruit/Adafruit-BMP280-Breakout-PCB
+// (“Adafruit BMP280.brd”), whose nets call SCK also SCL, SDI also SDA and
+// SDO also ADR. VCC is not a name of this board: it has VIN and 3Vo.
+export const ADAFRUIT_BMP280_PINS: Pinout = {
+  1: ['VIN'], 2: ['3VO', '3V3', '3.3V'], 3: ['GND'], 4: ['SCK', 'SCL'], 5: ['SDO', 'ADR'], 6: ['SDI', 'SDA'], 7: ['CS'],
+};
+
+// Adafruit 1.3 inch 128×64 SSD1306 OLED (product 938, the board KiCad's
+// Display:Adafruit_SSD1306 is drawn for). Names: the silkscreen (Data, Clk,
+// SA0 and DC, Rst, CS, 3v3, Vin, Gnd) and the nets of Adafruit's own board
+// file, github.com/adafruit/Adafruit-1.3inch-128x64-Mono-OLED-PCB
+// (“Adafruit_1.3_128x64_OLED_Original.brd”).
+export const ADAFRUIT_SSD1306_PINS: Pinout = {
+  1: ['DATA', 'SDA', 'MOSI'], 2: ['CLK', 'SCL', 'SCK', 'SCLK'], 3: ['DC', 'SA0'], 4: ['RST', 'RESET'], 5: ['CS'],
+  6: ['3V3', '3.3V'], 7: ['VIN'], 8: ['GND'],
+};
+
+// EastRising ER-OLEDM0.91-1x-I2C, a 0.91 inch 128×32 SSD1306 module with a
+// four-pin header. Names: KiCad symbol Display_Graphic:ER_OLEDM0.91_1x-I2C.
+export const ER_OLEDM091_PINS: Pinout = { 1: ['GND'], 2: ['VCC'], 3: ['SCL'], 4: ['SDA'] };
+
 interface Row { first: number; count: number; x: number; y: number; dx: number; dy: number }
 
 /** A module pattern from its header rows; the origin moves to the centre of the pads. */
@@ -452,6 +648,43 @@ export const ESP32_DEVKITC_V4 = (): FootprintDef => moduleFootprint(
     { first: 20, count: 19, x: 25.4, y: 45.72, dx: 0, dy: -2.54 },
   ]);
 
+// DOIT ESP32 DEVKIT V1 with 30 pins: two rows of 15, 25.4 mm apart, the board
+// plugged in from above. Pad 1 (EN) is at the top left, at the antenna end;
+// the USB socket is at the bottom. Positions are those of the two footprints
+// named at DOIT_DEVKIT_V1_PINS. Their pads are 1.524 mm with a 0.76 or 0.8 mm
+// drill, too small for header pins; the pads here are the pin-header
+// pattern's, as for the DevKitC.
+export const DOIT_DEVKIT_V1_30 = (): FootprintDef => moduleFootprint(
+  'ESP32-DEVKIT-V1-30', 'DOIT ESP32 DEVKIT V1 (30 pins), 2×15 pins, rows 25.4 mm apart, 1.0 mm drill', 1.7, 1.0, [
+    { first: 1, count: 15, x: 0, y: 0, dx: 0, dy: 2.54 },
+    { first: 16, count: 15, x: 25.4, y: 35.56, dx: 0, dy: -2.54 },
+  ]);
+
+// Breakout boards on one row of header pins. The pattern is the row; the
+// board that stands on it is not modelled. Seen from above with the board's
+// printed side up, pad 1 is at the left.
+//
+// Adafruit BMP280: seven pins along the bottom edge of the board, so the
+// board lies above the row. Positions: Adafruit's board file; its pads are
+// 1.778 mm with a 1.0 mm drill.
+export const ADAFRUIT_BMP280 = (): FootprintDef => moduleFootprint(
+  'Adafruit_BMP280', 'Adafruit BMP280 breakout, 1×7 pins at 2.54 mm, 1.0 mm drill', 1.7, 1.0, [
+    { first: 1, count: 7, x: 0, y: 0, dx: 2.54, dy: 0 },
+  ]);
+// Adafruit 1.3 inch OLED: eight pins along the top edge of the board, seen
+// from the display side, so the board lies below the row. The library file's
+// four mounting holes are not part of the pattern.
+export const ADAFRUIT_SSD1306 = (): FootprintDef => moduleFootprint(
+  'Adafruit_SSD1306', 'Adafruit 1.3 inch SSD1306 OLED, 1×8 pins at 2.54 mm, 1.0 mm drill', 1.7, 1.0, [
+    { first: 1, count: 8, x: 0, y: 0, dx: 2.54, dy: 0 },
+  ]);
+// EastRising 0.91 inch OLED module: four pins at one end of a 12 × 38 mm
+// board, which lies below the row.
+export const ER_OLEDM091 = (): FootprintDef => moduleFootprint(
+  'ER_OLEDM0.91_1x-I2C', 'EastRising ER-OLEDM0.91-1x-I2C OLED module, 1×4 pins at 2.54 mm, 1.0 mm drill', 1.7, 1.0, [
+    { first: 1, count: 4, x: 0, y: 0, dx: 2.54, dy: 0 },
+  ]);
+
 // A pin may also be wired by its number on the part: “2” or “Pin2”.
 const numbered = (n: number, ...names: string[]): string[] => [...names, String(n), `PIN${n}`];
 
@@ -473,6 +706,10 @@ export const MODULES: ModuleDef[] = [
   { board: 'Arduino Uno R3', fp: ARDUINO_UNO_R3_SHIELD, pins: UNO_R3_PINS, hint: 'use D0 to D13, A0 to A5, 5V, 3V3, VIN, GND, AREF, IOREF, RESET, SDA or SCL' },
   { board: 'Arduino Nano', fp: ARDUINO_NANO, pins: NANO_PINS, hint: 'use D0 to D13, A0 to A7, 5V, 3V3, VIN, GND, AREF or RESET' },
   { board: 'ESP32-DevKitC V4', fp: ESP32_DEVKITC_V4, pins: DEVKITC_V4_PINS, hint: 'use GPIO numbers (GPIO4), 3V3, 5V, GND, EN, VP, VN, TX, RX, CMD or CLK' },
+  { board: 'DOIT ESP32 DEVKIT V1 (30 pins)', fp: DOIT_DEVKIT_V1_30, pins: DOIT_DEVKIT_V1_PINS, hint: 'use the names printed on the board (D4, D34, VP, VN, TX0, RX0, TX2, RX2, EN, VIN, 3V3, GND) or GPIO numbers (GPIO4)' },
+  { board: 'Adafruit BMP280 breakout', fp: ADAFRUIT_BMP280, pins: ADAFRUIT_BMP280_PINS, hint: 'use VIN, 3Vo, GND, SCK, SDO, SDI and CS (SCL is SCK, SDA is SDI)' },
+  { board: 'Adafruit 1.3 inch SSD1306 OLED', fp: ADAFRUIT_SSD1306, pins: ADAFRUIT_SSD1306_PINS, hint: 'use Data, Clk, DC, Rst, CS, 3v3, Vin and GND (SDA is Data, SCL is Clk)' },
+  { board: 'EastRising ER-OLEDM0.91-1x-I2C module', fp: ER_OLEDM091, pins: ER_OLEDM091_PINS, hint: 'use GND, VCC, SCL and SDA' },
 ];
 
 export const NAMED_PARTS: ModuleDef[] = [
@@ -576,12 +813,91 @@ const SOT23_RE = new RegExp(`^sot${SEP}23(?:${SEP}([356]))?$`);
 const TO220_RE = new RegExp(`^to${SEP}220(?:${SEP}3)?(?:${SEP}vertical)?$`);
 const TO92_RE = new RegExp(`^to${SEP}92(?:${SEP}3)?(?:${SEP}inline)?(?:${SEP}wide)?$`);
 
+const FINE_RE = new RegExp(`^(tqfp|lqfp|qfn|tssop|ssop|msop)${SEP}(\\d+)(${SEP}1ep)?((?:[-_ ]+[a-z0-9.]+)*)$`);
+const NUM = '(\\d+(?:\\.\\d+)?)';
+const BODY_TOKEN = new RegExp(`^${NUM}x${NUM}(?:mm)?$`);
+const EP_TOKEN = new RegExp(`^ep${NUM}(?:x${NUM})?(?:mm)?$`);
+const PITCH_TOKEN = new RegExp(`^p${NUM}(?:mm)?$|^${NUM}mm$`);
+const orList = (items: string[]): string => (items.length > 1 ? `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}` : items[0] || '');
+const andList = (items: string[]): string => (items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}` : items[0] || '');
+
+interface PackageHit { fp: FootprintDef | null; name: string; why?: string }
+
+/**
+ * A fine-pitch package by the library's name, or by a shorter one (“LQFP48”,
+ * “TQFP-32 7x7”, “QFN-32 5x5 EP3.1”) when that leaves exactly one file of the
+ * library. A name that fits several is not resolved: `why` lists them.
+ */
+function fineNamed(t: string): PackageHit | null {
+  const exact = FINE_PACKAGES.find((p) => p.name.toLowerCase() === t);
+  if (exact) return { fp: fineFootprint(exact.name), name: exact.name };
+  const gone = FINE_LEFT_OUT.find((p) => p.name.toLowerCase() === t);
+  if (gone) return { fp: null, name: gone.name, why: `the Studio does not offer ${gone.name}: ${gone.why}` };
+  const m = FINE_RE.exec(t.replace(/×/g, 'x'));
+  if (!m) return null;
+  const family = m[1].toUpperCase() as FineFamily;
+  const pins = Number(m[2]);
+  const short = `${family}-${pins}`;
+  if (m[3] && family !== 'QFN') return { fp: null, name: short, why: `the Studio has no ${family} pattern with an exposed pad` };
+  let body: [number, number] | null = null;
+  let pitch: number | null = null;
+  let ep: [number, number] | null = null;
+  for (const token of m[4].split(/[-_ ]+/).filter(Boolean)) {
+    const b = BODY_TOKEN.exec(token);
+    const e = EP_TOKEN.exec(token);
+    const p = PITCH_TOKEN.exec(token);
+    if (b) body = [Number(b[1]), Number(b[2])];
+    else if (e) ep = [Number(e[1]), Number(e[2] ?? e[1])];
+    else if (p) pitch = Number(p[1] ?? p[2]);
+    else return null;
+  }
+  const same = (a: number, b: number): boolean => Math.abs(a - b) < 1e-9;
+  type Size = Pick<FinePackage, 'family' | 'pins' | 'bodyW' | 'bodyL' | 'pitch' | 'ep'>;
+  const fits = (k: Size): boolean => (!body || (same(k.bodyW, body[0]) && same(k.bodyL, body[1])))
+    && (pitch === null || same(k.pitch, pitch))
+    && (!ep || (!!k.ep && same(k.ep[0], ep[0]) && same(k.ep[1], ep[1])));
+  const all = FINE_PACKAGES.filter((k) => k.family === family && k.pins === pins);
+  const left = FINE_LEFT_OUT.map((o) => ({ ...o, ...fineParts(o.name) })).filter((k) => k.family === family && k.pins === pins);
+  if (!all.length && !left.length) {
+    const counts = [...new Set(FINE_PACKAGES.filter((k) => k.family === family).map((k) => k.pins))].sort((a, b) => a - b);
+    return { fp: null, name: short, why: `the Studio has no ${short} pattern: its ${family} patterns have ${andList(counts.map(String))} pins` };
+  }
+  const match = all.filter(fits);
+  // A left-out variant of a file the Studio has (…_PullBack) is not a second meaning of that file's name.
+  const miss = left.filter((k) => fits(k) && !all.some((o) => k.name.startsWith(o.name)));
+  if (match.length === 1 && !miss.length) return { fp: fineFootprint(match[0].name), name: match[0].name };
+  const also = miss.length ? `. The library also has ${andList(miss.map((k) => k.name))}, which the Studio does not offer: ${miss[0].why}` : '';
+  if (!match.length) {
+    return {
+      fp: null, name: short,
+      why: miss.length
+        ? `the Studio does not offer ${andList(miss.map((k) => k.name))}: ${miss[0].why}`
+        : `the Studio has no ${short} of that size. It has ${andList(all.map((k) => k.name))}`,
+    };
+  }
+  const sizes = [...new Set(match.map((k) => `${times(k.bodyW, k.bodyL)} mm at ${k.pitch} mm pitch`))];
+  if (match.length > 6 && !body) {
+    return {
+      fp: null, name: short,
+      why: `${short} is made ${andList(sizes)}, with exposed pads of several sizes. Set Footprint to the library name the part's data sheet leads to, such as ${match[0].name}; `
+        + `“${short} ${match[0].bodyW}x${match[0].bodyL}” lists the ones the Studio has for that body`,
+    };
+  }
+  return {
+    fp: null, name: short,
+    why: `“${short}” fits more than one package and the Studio does not choose between them. Set Footprint to ${orList(match.map((k) => k.name))}, ${match.length > 1 ? 'whichever' : 'if that is what'} the part's data sheet shows${also}`,
+  };
+}
+
 /**
  * The IC package a Footprint field names. `fp` is null when the field names a
- * package of a family the Studio has, in a size it does not have.
+ * package of a family the Studio has, in a size it does not have or without
+ * saying which of several it means; `why` then says so.
  */
-export function packageNamed(text: string): { fp: FootprintDef | null; name: string } | null {
+export function packageNamed(text: string): PackageHit | null {
   const t = text.trim().toLowerCase();
+  const fine = fineNamed(t);
+  if (fine) return fine;
   let m = DIP_RE.exec(t);
   if (m) {
     const pins = Number(m[1]);
@@ -607,6 +923,11 @@ const MODULE_NAMES: Array<[RegExp, ModuleDef]> = [
   [/^(aosong)?dht11(55x120p254mm)?$/, NAMED_PARTS[0]],
   [/^(aosong|asair)?(dht22|am2302|dht22am2302)(p254mm)?(vertical)?$/, NAMED_PARTS[1]],
   [/^buzzer12x95(rm|p)76(mm)?$/, NAMED_PARTS[2]],
+  // The pin count has to be said: “DOIT ESP32 DEVKIT V1” is also sold with 36 pins.
+  [/^(doit)?esp32devkitv1(doit)?30(pin|pins)?$/, MODULES[3]],
+  [/^adafruitbmp280(breakout)?$/, MODULES[4]],
+  [/^adafruitssd1306(nomountingholes)?$/, MODULES[5]],
+  [/^eroledm0911xi2c$/, MODULES[6]],
 ];
 // A part number that is the maker's own name for one part names it as exactly
 // as the Footprint field can: A000066 is Arduino's number for the Uno R3, and
@@ -629,20 +950,26 @@ export function moduleNamed(text: string, partNumber = ''): ModuleDef | null {
 // is empty, and keeps the stand-in header; the reason says what the user has
 // to find out. `pins` is the header's pin order, pad 1 first.
 //
-// ESP32-DEVKIT-V1 is the DOIT board. It is not in KiCad's Module library or
-// in Espressif's library, where the Studio's board patterns come from.
+// ESP32-DEVKIT-V1 is DOIT's name for its board. It is not in KiCad's Module
+// library or in Espressif's library. Boards are sold under the name with 30
+// pins and with 36 (a footprint of the 36-pin one:
+// github.com/davidkleymann/doit-esp32-devkit-kicad), and the catalog row says
+// DIP-38, so the part number picks nothing; the 30-pin pattern has to be
+// asked for by name (ESP32-DEVKIT-V1-30).
 //
 // SSD1306 0.96 inch OLED modules: the four-pin header is sold as GND, VCC,
 // SCL, SDA and as VCC, GND, SCL, SDA (a parts shop's wiring guide says so and
 // to go by the markings: hobidevre.com/en/blog, “Using a 0.96-inch OLED
-// Display with Arduino”).
+// Display with Arduino”). No maker's drawing of these unbranded modules was
+// found, so there is no pattern for them; the two OLED boards the Studio has
+// are other boards.
 //
 // BMP280: the part itself is a 2.0 × 2.5 mm LGA-8 whose pins are VDD, VDDIO,
 // SCK, SDI, SDO, CSB and two GND (KiCad symbol Sensor_Pressure:BMP280, from
 // Bosch's data sheet), not the six names the catalog gives, which are a
 // breakout board's. Breakouts differ: Adafruit's has seven pins, Vin, 3Vo,
 // GND, SCK, SDO, SDI, CS (learn.adafruit.com, “Adafruit BMP280 … Breakout”,
-// Pinouts).
+// Pinouts), and that one board has a pattern, by name.
 //
 // 12 mm buzzers: KiCad's Buzzer_Beeper library has Buzzer_12x9.5RM7.6 with
 // the pins 7.6 mm apart and Buzzer_TDK_PS1240P02BT_D12.2mm_H6.5mm with them
@@ -652,16 +979,16 @@ const UNDECIDED: Array<{ partNumber: RegExp; name: RegExp; reason: (pins: string
   {
     partNumber: /^esp32devkitv1$/, name: /esp32/i,
     reason: (_pins, listed) => (listed
-      ? 'the Studio has no land pattern for the ESP32-DEVKIT-V1: it is not in the KiCad or Espressif footprint libraries, and ESP32 dev boards differ by vendor in pin count and pin order. If the board is Espressif’s ESP32-DevKitC V4 (2×19 pins), set Footprint to ESP32-DevKitC-V4'
-      : 'the Studio has no land pattern for this part: ESP32 dev boards differ by vendor. If it is Espressif’s ESP32-DevKitC V4, set Footprint to ESP32-DevKitC-V4'),
+      ? 'the Studio does not pick a land pattern for “ESP32-DEVKIT-V1”: it is not in the KiCad or Espressif footprint libraries, and boards are sold under that name with 30 and with 36 pins. Count the pins: for the 30-pin DOIT board (2×15 pins, rows 25.4 mm apart) set Footprint to ESP32-DEVKIT-V1-30; for Espressif’s ESP32-DevKitC V4 (2×19 pins) set it to ESP32-DevKitC-V4'
+      : 'the Studio has no land pattern for this part until Footprint names the board: ESP32 dev boards differ by vendor in pin count and pin order. ESP32-DEVKIT-V1-30 is the 30-pin DOIT board, ESP32-DevKitC-V4 is Espressif’s 38-pin board'),
   },
   {
     partNumber: /^ssd1306$/, name: /ssd1306|oled/i,
-    reason: (pins) => `SSD1306 OLED modules are sold with GND first and with VCC first, and this part names no one board. ${ORDER(pins)}`,
+    reason: (pins) => `SSD1306 OLED modules are sold with GND first and with VCC first, and this part names no one board. The Studio has two: Adafruit_SSD1306 (Adafruit’s 1.3 inch board, 8 pins) and ER_OLEDM0.91_1x-I2C (EastRising’s 0.91 inch module: GND, VCC, SCL, SDA); set Footprint to one of them only if that is the board. ${ORDER(pins)}`,
   },
   {
     partNumber: /^bmp280$/, name: /bmp280/i,
-    reason: (pins) => `BMP280 breakout boards differ by maker in pin count and order, and this part names no one board. ${ORDER(pins)}`,
+    reason: (pins) => `BMP280 breakout boards differ by maker in pin count and order, and this part names no one board. The Studio has one: Adafruit_BMP280 (Adafruit’s breakout, 7 pins: VIN, 3Vo, GND, SCK, SDO, SDI, CS); set Footprint to it only if that is the board, and name the pins as the board does. ${ORDER(pins)}`,
   },
   {
     partNumber: /^bz12mm$/, name: /buzzer/i,
@@ -703,6 +1030,8 @@ function namedPinMap(netPins: string[], fp: FootprintDef, module: ModuleDef): Ma
 }
 
 const PIN_NUMBER = /^(?:pin[ _-]?)?0*(\d+)$/i;
+// The exposed pad is part of the package, not of one chip's pinout, so it has a name here.
+const EXPOSED_PAD = /^(?:ep|epad|(?:exposed|thermal)[ _-]?pad)$/i;
 
 /** Pins named by number onto the pads of that number, or the reason that cannot be done. */
 function numberedPinMap(netPins: string[], fp: FootprintDef, name: string): Map<string, number> | string {
@@ -713,8 +1042,9 @@ function numberedPinMap(netPins: string[], fp: FootprintDef, name: string): Map<
   const named: string[] = [];
   for (const pin of netPins) {
     const m = PIN_NUMBER.exec(pin.trim());
-    if (!m) { named.push(pin); continue; }
-    const idx = fp.pads.findIndex((pad) => pad.num === String(Number(m[1])));
+    const num = m ? String(Number(m[1])) : fp.exposed && EXPOSED_PAD.test(pin.trim()) ? fp.exposed : '';
+    if (!num) { named.push(pin); continue; }
+    const idx = fp.pads.findIndex((pad) => pad.num === num);
     if (idx < 0) return `pin “${pin}” is not one of the ${count} pads of ${name}`;
     const other = owner.get(idx);
     if (other !== undefined) return `pins “${other}” and “${pin}” are the same pad of ${name}`;
@@ -722,7 +1052,7 @@ function numberedPinMap(netPins: string[], fp: FootprintDef, name: string): Map<
     out.set(pin, idx);
   }
   if (named.length) {
-    return `${named.length === 1 ? 'pin' : 'pins'} ${listPins(named)} ${named.length === 1 ? 'has a name' : 'have names'}, not a pad number, and the Studio has no pinout for this part: name the pins 1 to ${count} to use ${name}`;
+    return `${named.length === 1 ? 'pin' : 'pins'} ${listPins(named)} ${named.length === 1 ? 'has a name' : 'have names'}, not a pad number, and the Studio has no pinout for this part: name the pins 1 to ${fp.exposed ? `${count - 1}, and the exposed pad ${count} or EP,` : count} to use ${name}`;
   }
   return out;
 }
@@ -815,7 +1145,7 @@ export function footprintFor(c: CComp, netPins: string[]): FootprintChoice {
   const listed = UNDECIDED.find((u) => u.partNumber.test(squash(partNumber)));
   if (listed && !(pkg && pkg.fp)) return stand(listed.reason(pins, true));
   if (pkg) {
-    if (!pkg.fp) return stand(`the Studio has no ${pkg.name} pattern (it has ${PACKAGE_SIZES})`);
+    if (!pkg.fp) return stand(pkg.why || `the Studio has no ${pkg.name} pattern (it has ${PACKAGE_SIZES})`);
     const map = numberedPinMap(netPins, pkg.fp, pkg.name);
     return typeof map === 'string' ? stand(map) : { fp: pkg.fp, pinPad: map, reason: '', skip: '' };
   }
@@ -837,4 +1167,4 @@ export function footprintFor(c: CComp, netPins: string[]): FootprintChoice {
   return header(pins, 'the Studio has no land pattern for this part');
 }
 
-const PACKAGE_SIZES = `DIP-${DIP_NARROW.join('/')}, DIP-${DIP_WIDE.join('/')} at 600 mil, SOIC-${SOIC_PINS.join('/')}, SOT-23, SOT-23-5, SOT-23-6`;
+const PACKAGE_SIZES = `DIP-${DIP_NARROW.join('/')}, DIP-${DIP_WIDE.join('/')} at 600 mil, SOIC-${SOIC_PINS.join('/')}, SOT-23, SOT-23-5, SOT-23-6, and TQFP, LQFP, QFN, TSSOP, SSOP and MSOP packages by their library names`;
