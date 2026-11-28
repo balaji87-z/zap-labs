@@ -15,7 +15,7 @@ import { crc32, zipStore, zipText } from '../src/canvas/zip.ts';
 import { FACETS, meshOf, meshVolume, solidsOf, stlOf, volumeOf } from '../src/canvas/solid.ts';
 import type { Solid, Tri } from '../src/canvas/solid.ts';
 import { stepOf } from '../src/canvas/step.ts';
-import { blink, mixed, poured } from './fab-fixtures.mts';
+import { blink, byHand, mixed, poured } from './fab-fixtures.mts';
 
 const fab = (d: Design) => fabOf(d, refdesMap(listComps(d)));
 const near = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
@@ -99,6 +99,24 @@ test('the README says what was poured, or why nothing was', () => {
   // A part on a generic header: the README gives the reason the board model has for it.
   const uno = f.board.parts.find((x) => x.name === 'Arduino Uno')!;
   assert.ok(uno.reason.length > 10 && readme.includes(`    why: ${uno.reason}`));
+});
+
+test('hand-drawn copper is in the Gerbers and the drill file like any other, and the README counts it', () => {
+  const f = fab(byHand());
+  const segments = (layer: number) => f.routing.tracks.filter((t) => t.layer === layer).reduce((n, t) => n + t.pts.length - 1, 0);
+  const top = copperGerber(f.board, f.routing, 0);
+  const bottom = copperGerber(f.board, f.routing, 1);
+  assert.equal(count(top, /D01\*/g), segments(0));
+  assert.equal(count(bottom, /D01\*/g), segments(1));
+  assert.equal(segments(1), 2);                                   // the two bottom strokes are the hand-drawn ones
+  // The drawn via: a flash on both layers and a plated hole.
+  const via = `X${Math.round((16.75 - f.board.outline.minX) * 1e6)}Y${Math.round((f.board.outline.maxY - 4) * 1e6)}D03*`;
+  assert.ok(top.includes(via) && bottom.includes(via));
+  assert.ok(holesOf(f.board, f.routing, true).some((h) => h.use === 'ViaDrill' && h.x === 16.75 && h.y === 4 && h.d === 0.4));
+  const readme = fabReadme(f.board, f.routing, f.check, 'By hand');
+  assert.ok(readme.includes('3 of 3 connections routed, 4 tracks (2 drawn by hand or locked), 1 vias.'));
+  assert.ok(readme.includes('The copper was placed by an autorouter, apart from the tracks drawn by hand or locked.'));
+  assert.ok(fabReadme(fab(blink()).board, fab(blink()).routing, fab(blink()).check, 'x').includes('The copper was placed by an autorouter. Look'));
 });
 
 test('Gerber coordinates: micrometre integers from the lower-left corner, y up', () => {

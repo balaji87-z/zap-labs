@@ -1,4 +1,4 @@
-// Router, ground pour and copper check unit tests (P18; rip-up and pour P20). The router's
+// Router, ground pour, hand-drawn copper and copper check unit tests (P18; P20). The router's
 // claim is small: every connection is either real copper that keeps the rules,
 // or it is reported as not routed. These tests hold it to that on several
 // boards with the check that does not use the router's grid, and then hold
@@ -16,7 +16,9 @@ import { routeBoard, routeRulesOf, spanningTree } from '../src/canvas/pcbroute.t
 import type { Routing } from '../src/canvas/pcbroute.ts';
 import { checkBoard, gapBetween } from '../src/canvas/pcbcheck.ts';
 import { pourOf, groundNetOf, fabSettingsOf, THERMAL_GAP } from '../src/canvas/pcbpour.ts';
-import { blink, boxed, caged, crossed, mixed, overlapped, poured } from './fab-fixtures.mts';
+import { addRoute, deleteStored, deleteTrack, lockNet, manualCopperOf, storedCopper, unlockNet } from '../src/canvas/pcbmanual.ts';
+import { fabBlocked, fabChecklist } from '../src/panels/exporters.ts';
+import { blink, boxed, byHand, caged, crossed, mixed, overlapped, poured } from './fab-fixtures.mts';
 
 const fab = (d: Design, opts?: Parameters<typeof fabOf>[2]) => fabOf(d, refdesMap(listComps(d)), opts);
 const near = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
@@ -509,6 +511,175 @@ test('check: pour copper that is too close, off the board, on a hole, or floatin
   // A pour that names no net, and a rectangle with no area.
   assert.match(texts(withPour([onPad], { net: 99 })), /pour: a pour names a net or a layer the board does not have/);
   assert.match(texts(withPour([onPad, [1, 1, 1, 2]])), /pour: the GND pour has a piece with no area/);
+});
+
+// ── hand-drawn and locked copper ──────────────────────────────────────────────
+
+const padOf = (f: ReturnType<typeof fab>, ref: string, num: string) => f.board.pads.find((p) => f.board.parts[p.part].ref === ref && p.num === num)!;
+const VIA = { d: 0.8, drill: 0.4 };
+
+test('by hand: a drawn connection is stored as tracks and vias, and deleting one piece deletes the connection', () => {
+  const plain = fab(blink());
+  const a = padOf(plain, 'R1', '1');
+  const b = padOf(plain, 'U1', '3');
+  // Off the pad on top, down through a via, back on the bottom layer.
+  const d = addRoute(blink(), 'sig', 0.25, [
+    { x: a.x, y: a.y, layer: 0 }, { x: 16.75, y: 4, layer: 0 }, { x: 16.75, y: 4, layer: 1 }, { x: 19.25, y: 4, layer: 1 }, { x: b.x, y: b.y, layer: 1 },
+  ], VIA);
+  const stored = storedCopper(d);
+  assert.deepEqual(stored.tracks.map((t) => [t.id, t.net, t.layer, t.pts.length, t.route]), [['t1', 'sig', 0, 2, 'r1'], ['t2', 'sig', 1, 3, 'r1']]);
+  assert.deepEqual(stored.vias, [{ id: 'v1', net: 'sig', x: 16.75, y: 4, d: 0.8, drill: 0.4, route: 'r1' }]);
+  assert.deepEqual(blink().fab, undefined);                       // the design it came from is untouched
+  // A second connection gets ids of its own.
+  const two = addRoute(d, 'led', 0.25, [{ x: 0, y: 0, layer: 0 }, { x: 1, y: 0, layer: 0 }], VIA);
+  assert.deepEqual(storedCopper(two).tracks.map((t) => [t.id, t.route]), [['t1', 'r1'], ['t2', 'r1'], ['t3', 'r2']]);
+  // Deleting either track of the first takes its other track and its via with it, and leaves the second.
+  assert.deepEqual(storedCopper(deleteTrack(two, 't2')).tracks.map((t) => t.id), ['t3']);
+  assert.deepEqual(storedCopper(deleteTrack(two, 't2')).vias, []);
+  assert.equal(deleteTrack(two, 'nope'), two);
+  assert.deepEqual((deleteTrack(d, 't1') as { fab?: unknown }).fab, {});
+  // Whatever is malformed in the design is not copper.
+  const junk = { fab: { pour: true, tracks: [null, { id: 't', net: 'sig', layer: 2, width: 0.25, pts: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }, { id: 't', net: 'sig', layer: 0, width: 0.25, pts: [{ x: 0, y: 0 }] },
+    { id: 't', net: 'sig', layer: 0, width: -1, pts: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }, { id: 'ok', net: 'sig', layer: 1, width: 0.3, pts: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }], vias: [{ id: 'v', net: 'sig', x: 0, y: 0, d: 0.4, drill: 0.4 }, 'x'] } } as unknown as Design;
+  assert.deepEqual(storedCopper(junk), { tracks: [{ id: 'ok', net: 'sig', layer: 1, width: 0.3, pts: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }], vias: [] });
+  assert.deepEqual(storedCopper(undefined), { tracks: [], vias: [] });
+});
+
+test('by hand: the router keeps the drawn copper, does not route that connection again, and routes the rest around it', () => {
+  const plain = fab(blink());
+  const f = fab(byHand());
+  const sig = f.board.nets.findIndex((n) => n.name === 'D13');
+  // The stored copper comes first, as stored, marked as the user's.
+  assert.deepEqual(f.routing.tracks.slice(0, 2).map((t) => [t.manual, t.id, t.net, t.layer]), [[true, 't1', sig, 0], [true, 't2', sig, 1]]);
+  assert.deepEqual(f.routing.tracks[1].pts, byHand().fab.tracks[1].pts);
+  assert.deepEqual(f.routing.vias, [{ net: sig, x: 16.75, y: 4, d: 0.8, drill: 0.4, manual: true, id: 'v1' }]);
+  // D13 is made by hand: the autorouter adds nothing to it and still counts it as made.
+  assert.equal(f.routing.tracks.filter((t) => t.net === sig && !t.manual).length, 0);
+  assert.deepEqual([f.routing.routed, f.routing.connections, f.routing.unrouted.length], [3, 3, 0]);
+  assert.equal(plain.routing.tracks.filter((t) => t.net === sig).length, 1);
+  assert.deepEqual(f.check.violations, []);
+  assert.deepEqual(fab(byHand()).routing, f.routing);
+  // The other nets keep their clearance from it like from any copper.
+  assert.ok(f.check.minGap! >= 0.2 - 1e-6);
+});
+
+test('by hand: a track laid in another net\'s way makes the autorouter go round, and the check still passes', () => {
+  const plain = fab(crossed());
+  // A wall on the top layer between the two headers, hung off pad 1 of the upper one (net N1).
+  const a = padOf(plain, plain.board.parts[0].ref, '1');
+  const d = addRoute(crossed(), 'n0', 0.25, [{ x: a.x, y: a.y, layer: 0 }, { x: a.x, y: a.y + 5.5, layer: 0 }, { x: a.x + 20, y: a.y + 5.5, layer: 0 }], VIA);
+  const f = fab(d);
+  assert.equal(f.routing.tracks[0].manual, true);
+  assert.equal(f.routing.unrouted.length, 0);
+  assert.deepEqual(f.check.violations, []);
+  // The top layer between the headers is shut: what crossed it on top now does not.
+  const wallY = a.y + 5.5;
+  const crossesOnTop = (r: Routing) => r.tracks.filter((t) => !t.manual && t.layer === 0 && t.pts.some((p) => p.y < wallY - 0.5) && t.pts.some((p) => p.y > wallY + 0.5) && t.pts.every((p) => p.x <= a.x + 20.4)).length;
+  assert.ok(crossesOnTop(plain.routing) > 0);
+  assert.equal(crossesOnTop(f.routing), 0);
+});
+
+test('by hand: a drawn track that breaks a rule is reported by name and refuses the Gerbers, like any other fault', () => {
+  const plain = fab(blink());
+  const a = padOf(plain, 'R1', '1');
+  const other = padOf(plain, 'R1', '2');                         // the next pad over, on another net
+  const d = addRoute(blink(), 'sig', 0.25, [{ x: a.x, y: a.y, layer: 0 }, { x: other.x + 2, y: other.y, layer: 0 }], VIA);
+  const f = fab(d);
+  assert.equal(f.check.ok, false);
+  const hit = f.check.violations.find((v) => /hand-drawn/.test(v.text))!;
+  assert.match(hit.text, /^(D13 hand-drawn track touches R1 pad 2|R1 pad 2 touches D13 hand-drawn track) on the top layer/);
+  assert.ok(hit.at && Number.isFinite(hit.at.x));
+  // The checklist row that carries it is the one an autorouted fault would be in, and it stops the Gerbers only.
+  const rows = fabChecklist(f);
+  const row = rows.find((r) => r.key === 'clearance')!;
+  assert.deepEqual([row.level, row.blocks], ['fail', ['gerber']]);
+  assert.match(row.text, /^Clearance check failed \(\d+ problems?\): .*hand-drawn track/);
+  assert.ok(fabBlocked(rows, 'gerber'));
+  assert.equal(fabBlocked(rows, 'stl'), null);
+  // Too close without touching: the distance is given.
+  const near2 = fab(addRoute(blink(), 'sig', 0.25, [{ x: a.x, y: a.y, layer: 0 }, { x: a.x, y: a.y + 1.2, layer: 0 }, { x: other.x, y: other.y + other.h / 2 + 0.1 + 0.125, layer: 0 }], VIA));
+  assert.match(near2.check.violations.map((v) => v.text).join(' | '), /D13 hand-drawn track is 0\.1 mm from R1 pad 2 on the top layer; the rule is 0\.2 mm|R1 pad 2 is 0\.1 mm from D13 hand-drawn track on the top layer; the rule is 0\.2 mm/);
+  // Off the board, and thinner than the minimum.
+  const o = plain.board.outline;
+  const off = fab(addRoute(blink(), 'sig', 0.1, [{ x: a.x, y: a.y, layer: 0 }, { x: a.x, y: o.maxY - 0.2, layer: 0 }], VIA));
+  const texts = off.check.violations.map((v) => `${v.kind}: ${v.text}`).join(' | ');
+  assert.match(texts, /edge: D13 hand-drawn track is 0\.15 mm from the board edge/);
+  assert.match(texts, /width: a D13 track is 0\.1 mm wide; the minimum is 0\.2 mm/);
+});
+
+test('by hand: copper that reaches no pad, or whose net is gone, is a fault until it is deleted', () => {
+  const adrift = addRoute(blink(), 'sig', 0.25, [{ x: 10, y: 6, layer: 1 }, { x: 14, y: 6, layer: 1 }], VIA);
+  const f = fab(adrift);
+  assert.deepEqual(f.check.violations.map((v) => [v.kind, v.text.replace(/ \(near.*/, '')]), [['manual', 'a D13 hand-drawn track reaches no pad of its net: it would float']]);
+  // It joins nothing, so the connection is still the autorouter's to make.
+  assert.equal(f.routing.tracks.filter((t) => !t.manual && f.board.nets[t.net].name === 'D13').length, 1);
+  assert.equal(fab(deleteTrack(adrift, 't1')).check.ok, true);
+
+  const gone = { ...byHand(), nets: byHand().nets!.filter((n) => n.id !== 'sig') } as Design;
+  const g = fab(gone);
+  assert.deepEqual(g.routing.orphans, ['t1', 't2', 'v1']);
+  assert.equal(g.routing.tracks.some((t) => t.manual), false);    // not on any net: not in the copper, not in the Gerbers
+  assert.deepEqual(g.check.violations.map((v) => v.text), ['3 hand-drawn pieces of copper belong to a net the board no longer has: delete them on the PCB tab']);
+  assert.match(fabBlocked(fabChecklist(g), 'gerber')!, /belong to a net the board no longer has/);
+  const b = boardOf(gone, refdesMap(listComps(gone)));
+  assert.deepEqual(manualCopperOf(gone, b).orphans, ['t1', 't2', 'v1']);
+  const cleaned = fab(deleteStored(gone, g.routing.orphans!));
+  assert.equal(cleaned.routing.orphans, undefined);
+  assert.equal(cleaned.check.ok, true);
+});
+
+test('lock: a net keeps the copper the autorouter gave it; a locked track can be deleted and its connection routed again', () => {
+  const plain = fab(mixed());
+  const gnd = plain.board.nets.findIndex((n) => n.name === 'GND');
+  const before = plain.routing.tracks.filter((t) => t.net === gnd);
+  const locked = lockNet(mixed(), plain.board, plain.routing, gnd);
+  const stored = storedCopper(locked);
+  assert.equal(stored.tracks.length, before.length);
+  assert.ok(stored.tracks.every((t) => t.net === 'gnd' && t.route === undefined));
+  assert.equal(stored.vias.length, plain.routing.vias.filter((v) => v.net === gnd).length);
+  const f = fab(locked);
+  // The same copper, now the user's; the autorouter adds nothing to the net and the board is as it was.
+  assert.deepEqual(f.routing.tracks.filter((t) => t.net === gnd).map((t) => [t.manual, t.layer, t.pts]), before.map((t) => [true, t.layer, t.pts]));
+  assert.equal(f.routing.tracks.length, plain.routing.tracks.length);
+  assert.deepEqual([f.routing.routed, f.routing.unrouted.length], [plain.routing.routed, 0]);
+  assert.deepEqual(f.check.violations, []);
+  // Locking twice stores nothing twice.
+  assert.equal(storedCopper(lockNet(locked, f.board, f.routing, gnd)).tracks.length, before.length);
+
+  // Delete one locked track: the rest stays where it is and the autorouter makes the missing connection.
+  const cut = fab(deleteTrack(locked, stored.tracks[0].id));
+  assert.equal(cut.routing.tracks.filter((t) => t.net === gnd && t.manual).length, before.length - 1);
+  assert.ok(cut.routing.tracks.filter((t) => t.net === gnd && !t.manual).length >= 1);
+  assert.equal(cut.routing.unrouted.length, 0);
+  assert.deepEqual(cut.check.violations, []);
+  // Unlock: nothing stored for the net, and the board routes as it did.
+  const freed = unlockNet(locked, f.board, gnd);
+  assert.deepEqual(storedCopper(freed), { tracks: [], vias: [] });
+  assert.deepEqual(fab(freed).routing, plain.routing);
+});
+
+test('lock: every net of every test board locked is the same board, and rip-up never takes fixed copper up', () => {
+  for (const make of [blink, mixed, crossed, boxed]) {
+    const plain = fab(make());
+    let d = make();
+    plain.board.nets.forEach((_, i) => { d = lockNet(d, plain.board, plain.routing, i); });
+    const f = fab(d);
+    assert.equal(f.routing.tracks.filter((t) => !t.manual).length, 0);
+    assert.equal(f.routing.tracks.length, plain.routing.tracks.length);
+    assert.equal(f.routing.vias.length, plain.routing.vias.length);
+    assert.deepEqual([f.routing.routed, f.routing.unrouted.length], [plain.routing.routed, 0]);
+    assert.equal(f.check.ok, true);
+  }
+  // boxed after one pass leaves N3 open; lock what that pass routed and rip-up has nothing it may move.
+  const once = fab(boxed(), { ripup: 0 });
+  let d = boxed();
+  once.board.nets.forEach((n, i) => { if (n.name !== 'N3') d = lockNet(d, once.board, once.routing, i); });
+  const f = fab(d);
+  assert.deepEqual(f.routing.unrouted.map((u) => f.board.nets[u.net].name), ['N3']);
+  const laid = (list: Routing['tracks']) => list.map((t) => JSON.stringify([t.net, t.layer, t.pts])).sort();
+  assert.deepEqual(laid(f.routing.tracks.filter((t) => t.manual)), laid(once.routing.tracks));
+  assert.equal(f.routing.tracks.filter((t) => !t.manual).length, 0);
+  assert.equal(f.check.ok, true);
 });
 
 // ── many boards ─────────────────────────────────────────────────────────────

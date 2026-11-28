@@ -285,8 +285,23 @@ export const boxed = (): Design => ({
 /** A board with the ground pour switched on. */
 export const poured = (make: () => Design) => (): Design => ({ ...make(), fab: { pour: true } } as Design);
 
+/**
+ * blink with D13 drawn by hand: off R1's pad on the top layer, a via, and back
+ * to the header on the bottom layer. The autorouter routes the other two nets.
+ */
+export const byHand = (): Design => ({
+  ...blink(),
+  fab: {
+    tracks: [
+      { id: 't1', net: 'sig', layer: 0, width: 0.25, pts: [{ x: 16.77, y: 1.52 }, { x: 16.75, y: 4 }], route: 'r1' },
+      { id: 't2', net: 'sig', layer: 1, width: 0.25, pts: [{ x: 16.75, y: 4 }, { x: 19.25, y: 4 }, { x: 6.6, y: 1.52 }], route: 'r1' },
+    ],
+    vias: [{ id: 'v1', net: 'sig', x: 16.75, y: 4, d: 0.8, drill: 0.4, route: 'r1' }],
+  },
+} as Design);
+
 export const P20_FIXTURES: Record<string, () => Design> = {
-  boxed,
+  boxed, byHand,
   blinkPour: poured(blink), mixedPour: poured(mixed), soicTimerPour: poured(soicTimer),
   dipTimerPour: poured(dipTimer), unoShieldPour: poured(unoShield), carrierPour: poured(carrier),
 };

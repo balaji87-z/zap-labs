@@ -22,6 +22,12 @@
 //   rectangles the model poured; the checklist and the README say what was
 //   poured, the bottom copper Gerber carries it as regions, and a board with
 //   no ground net says why nothing was poured.
+// Part 6 — routing by hand (P20): the mode is shown; a connection is drawn
+//   with the mouse (pad, point, layer change with its via, pad), stored in the
+//   design, kept by the router and still there after a reload; with the
+//   keyboard alone a track is picked and deleted, the deletion undone, a net
+//   locked, and a track drawn across another net's pad, which the PCB tab
+//   shows as a fault and the Gerber download refuses until it is deleted.
 //
 // The boards are the shared fixtures (studio/app/tests/fab-fixtures.mts). The
 // files' contents are read back by independent tools in
@@ -377,10 +383,175 @@ async function pouredBoard(M) {
   }
 }
 
+async function byHandBoard(M) {
+  console.log('\n▸ Part 6 — routing by hand');
+  const design = M.fixtures.blink();
+  const plain = M.fabOf(design);
+  const padIndex = (ref, num) => plain.board.pads.find((p) => plain.board.parts[p.part].ref === ref && p.num === num).index;
+  const pad = (page, ref, num) => page.locator(`.pcb-pad[data-pad="${padIndex(ref, num)}"]`);
+  const attr = (page, name) => stage(page).getAttribute(name);
+  const note = (page) => page.locator('[data-testid=pcb-note]').innerText();
+  const tool = (page, text) => page.locator('.pcb-tool', { hasText: text });
+  const routed = async (page) => { await until(async () => /^\d+\/\d+$/.test(await routedAttr(page))); };
+  // Board millimetres to a point on the page, through the view the stage is showing.
+  const at = async (page, x, y) => {
+    const t = await page.locator('.pcb-svg > g').getAttribute('transform');
+    const [, tx, ty, k] = /translate\(([-\d.]+) ([-\d.]+)\) scale\(([-\d.]+)\)/.exec(t).map(Number);
+    const box = await stage(page).boundingBox();
+    return { x: box.x + tx + x * k, y: box.y + ty + y * k };
+  };
+  const h = await open({ design });
+  const { page } = h;
+  try {
+    await openPcb(page);
+    ok(await attr(page, 'data-mode') === 'move' && await tool(page, 'Move parts').getAttribute('aria-pressed') === 'true' && await page.locator('[data-testid=pcb-mode]').count() === 0,
+      'the PCB tab opens in "Move parts", and says so on its toolbar');
+    await tool(page, 'Route by hand').click();
+    ok(await attr(page, 'data-mode') === 'route' && await tool(page, 'Route by hand').getAttribute('aria-pressed') === 'true' && await tool(page, 'Move parts').getAttribute('aria-pressed') === 'false'
+      && /^Route by hand · top layer · pick a pad to start/.test(await page.locator('.pcb-mode-now').innerText()),
+    `"Route by hand" is a mode with a visible banner (${await page.locator('.pcb-mode-now').innerText()})`);
+    ok(await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('pcb-stage')) && await stage(page).getAttribute('tabindex') === '0'
+      && /Arrow keys move the cursor/.test(await page.locator('#pcb-route-keys').innerText()) && await stage(page).getAttribute('aria-describedby') === 'pcb-route-keys'
+      && (await stage(page).evaluate((el) => getComputedStyle(el).cursor)) === 'crosshair',
+    'the board takes the keyboard, its keys are written out and described to assistive technology, and the pointer is a crosshair');
+
+    // ── with the mouse: pad, point, layer change, pad ────────────────────────────
+    await pad(page, 'R1', '1').click();
+    ok(await attr(page, 'data-draft') === '1' && /^D13 from R1 pad 1 on the top layer/.test(await note(page)), `a click on a pad starts a track on its net (${await note(page)})`);
+    await pad(page, 'U1', '2').click();
+    ok(await attr(page, 'data-draft') === '1' && await note(page) === 'U1 pad 2 is on GND; this track is on D13.', `a pad of another net is refused, with the reason (${await note(page)})`);
+    const p1 = await at(page, 16.75, 4);
+    await page.mouse.click(p1.x, p1.y);
+    ok(await attr(page, 'data-draft') === '2' && await page.locator('.pcb-draft').count() === 1, 'a click on the board adds a point; the track so far is drawn');
+    await tool(page, 'Layer: top').click();
+    ok(await attr(page, 'data-layer') === 'bottom' && await page.locator('.pcb-draft-via').count() === 1 && /^Via at /.test(await note(page)) && await tool(page, 'Layer: bottom').count() === 1,
+      `changing layer drops a via where the track stands (${await note(page)})`);
+    const p2 = await at(page, 19.25, 4);
+    await page.mouse.click(p2.x, p2.y);
+    await pad(page, 'U1', '3').click();
+    ok(await until(async () => h.saves.length === 1), 'ending on a pad of the same net saves the design');
+    const stored = h.saves[0].fab;
+    const model = M.fixtures.byHand().fab;
+    const near = (a, b) => Math.abs(a - b) < 1e-6;
+    ok(stored && stored.tracks.length === 2 && stored.vias.length === 1 && stored.tracks.every((t, i) => t.net === 'sig' && t.layer === model.tracks[i].layer && t.width === 0.25 && t.route === 'r1'
+      && t.pts.length === model.tracks[i].pts.length && t.pts.every((q, k) => near(q.x, model.tracks[i].pts[k].x) && near(q.y, model.tracks[i].pts[k].y)))
+      && near(stored.vias[0].x, 16.75) && near(stored.vias[0].y, 4) && stored.vias[0].d === 0.8 && stored.vias[0].drill === 0.4,
+    'design.fab holds what was drawn: a top track, a via, a bottom track, in board millimetres, on the net');
+    await routed(page);
+    const want = M.fabOf(h.saves[0]);
+    ok(await attr(page, 'data-fixed') === '2' && await page.locator('.pcb-copper.pcb-manual').count() === 2 && await page.locator('.pcb-via.pcb-manual').count() === 1
+      && await routedAttr(page) === '3/3' && await attr(page, 'data-check') === 'pass',
+    `the board is routed again around it: 3 of 3, clearance check passed, the drawn copper marked as such (${await status(page)})`);
+    ok(want.routing.tracks.filter((t) => !t.manual && want.board.nets[t.net].name === 'D13').length === 0 && await page.locator('.pcb-copper').count() === want.routing.tracks.length
+      && / · 2 tracks drawn by hand or locked$/.test(await status(page)),
+    'the autorouter added nothing to the net drawn by hand, and the status counts the drawn tracks');
+    ok(await attr(page, 'data-mode') === 'route' && await page.locator('.pcb-pour').count() === 0, 'the mode is still "Route by hand" after the edit');
+
+    // ── it is in the design: a reload shows the same copper ────────────────────────
+    await page.reload();
+    await openPcb(page);
+    await routed(page);
+    ok(await attr(page, 'data-fixed') === '2' && await page.locator('.pcb-copper.pcb-manual').count() === 2 && await attr(page, 'data-mode') === 'move', 'after a reload the drawn tracks are still on the board');
+    await openExport(page);
+    ok(/^3 of 3 connections routed/.test(await checkText(page, 'routing')) && /^Clearance check passed/.test(await checkText(page, 'clearance')) && await button(page, 'gerber').isEnabled(), 'and the checklist passes them: the Gerbers are offered');
+    const zip = await download(page, 'gerber');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zaplabs-p20-'));
+    fs.writeFileSync(path.join(dir, zip.name), zip.bytes);
+    const entry = (name) => spawnSync('unzip', ['-p', path.join(dir, zip.name), name], { encoding: 'utf8' }).stdout;
+    ok(entry('offline-harness-board-B_Cu.gbl') === M.gerber.copperGerber(want.board, want.routing, 1) && count(entry('offline-harness-board-B_Cu.gbl'), /D01\*/g) === 2
+      && /4 tracks \(2 drawn by hand or locked\), 1 vias/.test(entry('README.txt')), 'the bottom copper Gerber carries the two hand-drawn strokes, and the README counts them');
+    fs.rmSync(dir, { recursive: true, force: true });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dialog[aria-label="Export"]', { state: 'detached', timeout: 5000 }).catch(() => {});
+
+    // ── with the keyboard alone ────────────────────────────────────────────────────
+    await tool(page, 'Route by hand').focus();
+    await page.keyboard.press('Enter');
+    ok(await attr(page, 'data-mode') === 'route' && await page.evaluate(() => document.activeElement.classList.contains('pcb-stage')), 'Enter on the focused button enters the mode and hands the keyboard to the board');
+    await page.keyboard.press('t');
+    ok(await page.locator('.pcb-copper.is-picked').count() === 1 && await page.locator('.pcb-copper.is-picked').getAttribute('data-manual') === 't1' && await tool(page, 'Delete track').count() === 1,
+      `T picks a track; a hand-drawn one offers "Delete track" (${await note(page)})`);
+    await page.keyboard.press('Delete');
+    ok(await until(async () => h.saves.length === 2) && !h.saves[1].fab.tracks && !h.saves[1].fab.vias, 'Delete removes it with the rest of its connection: both tracks and the via are gone from the design');
+    await routed(page);
+    ok(await attr(page, 'data-fixed') === '0' && await routedAttr(page) === '3/3', 'and the connection goes back to the autorouter');
+    await page.keyboard.press('Control+z');
+    ok(await until(async () => await attr(page, 'data-fixed') === '2'), 'undo brings the drawn connection back');
+    await page.keyboard.press('Control+Shift+z');
+    ok(await until(async () => await attr(page, 'data-fixed') === '0'), 'and redo takes it away again');
+    await routed(page);
+
+    // Lock a routed net: T to one of its tracks, L.
+    await stage(page).focus();
+    await page.keyboard.press('t');
+    const lockName = await page.locator('.pcb-copper.is-picked').getAttribute('data-net');
+    ok(await tool(page, `Lock ${lockName}`).count() === 1 && /a routed track/.test(await note(page)), `a routed track offers "Lock ${lockName}"`);
+    const savesBefore = h.saves.length;
+    await page.keyboard.press('l');
+    ok(await until(async () => h.saves.length === savesBefore + 1), 'L stores the net\'s copper in the design');
+    const lockedDesign = h.saves[h.saves.length - 1];
+    const lockedNet = plain.board.nets.findIndex((n) => n.name === lockName);
+    const was = M.fabOf(h.saves[savesBefore - 1]).routing.tracks.filter((t) => t.net === lockedNet);
+    ok(lockedDesign.fab.tracks.length === was.length && JSON.stringify(lockedDesign.fab.tracks.map((t) => t.pts)) === JSON.stringify(was.map((t) => t.pts)), `as the autorouter had it: ${was.length} track${was.length === 1 ? '' : 's'}, point for point`);
+    await routed(page);
+    ok(await attr(page, 'data-fixed') === String(was.length) && await routedAttr(page) === '3/3' && await attr(page, 'data-check') === 'pass', 'the board is the same board, with that net now fixed');
+
+    // A track drawn across another net's pad: N to a pad, Enter, arrows, Enter, N, Enter.
+    await page.keyboard.press('n');
+    await page.keyboard.press('n');
+    ok(/^U1 pad 3, D13\.$/.test(await note(page)), `N walks the cursor from pad to pad and says which it is on (${await note(page)})`);
+    await page.keyboard.press('Enter');
+    for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+ArrowRight');
+    const cur = await page.locator('.pcb-cursor').evaluate((el) => [Number(el.getAttribute('data-x')), Number(el.getAttribute('data-y'))]);
+    ok(cur[0] === 21.5 && cur[1] === 1.5, `the arrow keys move the cursor on the 0.25 mm grid (${cur.join(', ')} mm)`);
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('n');
+    ok(/^R1 pad 1, D13\.$/.test(await note(page)) && await attr(page, 'data-draft') === '2', 'while drawing, N goes to the pads of the net being drawn');
+    const n0 = h.saves.length;
+    await page.keyboard.press('Enter');
+    ok(await until(async () => h.saves.length === n0 + 1), 'Enter on that pad ends the track and saves it');
+    await routed(page);
+    const bad = M.fabOf(h.saves[h.saves.length - 1]);
+    const fault = bad.check.violations.find((v) => /hand-drawn/.test(v.text));
+    ok(fault && /D13 hand-drawn track touches R1 pad 2|R1 pad 2 touches D13 hand-drawn track/.test(fault.text) && await attr(page, 'data-check') === 'fail',
+      `the copper check fails on it by name (${fault && fault.text})`);
+    const listed = await page.locator('[data-testid=pcb-faults]').innerText();
+    ok(listed.includes(bad.check.violations[0].text) && await page.locator('.pcb-fault').count() >= 1, 'the PCB tab lists the fault and rings the place');
+    await openExport(page);
+    const row = await checkText(page, 'clearance');
+    ok(/^Clearance check failed \(\d+ problems?\): /.test(row) && row.includes(bad.check.violations[0].text) && await check(page, 'clearance').evaluate((el) => el.classList.contains('fail'))
+      && await button(page, 'gerber').isDisabled() && (await page.locator('[data-format=gerber] .exp-refused').innerText()).startsWith('Not available for this board: '),
+    `the checklist fails the clearance row with it and the Gerber download is refused (${row})`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dialog[aria-label="Export"]', { state: 'detached', timeout: 5000 }).catch(() => {});
+    // Pick it and delete it: the board is sound again.
+    await stage(page).focus();
+    const drawnId = h.saves[h.saves.length - 1].fab.tracks.find((t) => t.route).id;
+    let guard = 0;
+    do { await page.keyboard.press('t'); guard += 1; } while (guard < 12 && await page.locator('.pcb-copper.is-picked').getAttribute('data-manual') !== drawnId);
+    const n1 = h.saves.length;
+    await tool(page, 'Delete track').click();
+    ok(await until(async () => h.saves.length === n1 + 1) && await until(async () => await attr(page, 'data-check') === 'pass') && await page.locator('[data-testid=pcb-faults]').count() === 0,
+      'deleting the track clears the fault');
+    ok(await page.evaluate(() => document.activeElement.classList.contains('pcb-stage')), 'and the keyboard is back on the board after the toolbar button');
+    // Escape: out of a track, then out of the mode.
+    await page.keyboard.press('n');
+    await page.keyboard.press('Enter');
+    const drafting = await attr(page, 'data-draft');
+    await page.keyboard.press('Escape');
+    const cancelled = await attr(page, 'data-draft');
+    await page.keyboard.press('Escape');
+    ok(drafting === '1' && cancelled === '0' && await attr(page, 'data-mode') === 'move' && await page.locator('[data-testid=pcb-mode]').count() === 0, 'Escape drops the track being drawn, then leaves the mode');
+    ok(h.errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${[...h.errors, ...h.unhandled].join(' | ') || 'clean'})`);
+  } finally {
+    await h.close();
+  }
+}
+
 // Run every part, or only the ones named: node scripts/studio-p18-fab-export-verify.js 2 3
 (async () => {
   const M = await model();
-  const all = [routedBoard, unroutedBoard, tooClose, rippedBoard, pouredBoard];
+  const all = [routedBoard, unroutedBoard, tooClose, rippedBoard, pouredBoard, byHandBoard];
   const pick = process.argv.slice(2).map(Number);
   for (const [i, part] of all.entries()) if (!pick.length || pick.includes(i + 1)) await part(M);
   process.exit(done('P18 fabrication export') ? 0 : 1);
