@@ -67,7 +67,9 @@ export const TEMPLATES: Template[] = [
     tags: ['arduino'],
     design: {
       components: [
-        { id: 'comp-uno', type: 'arduino-uno', name: 'Arduino Uno', x: 220, y: 220, rotation: 0 },
+        // The Footprint names the board, so the PCB gets the Uno's four shield
+        // headers and not a stand-in pin header.
+        { id: 'comp-uno', type: 'arduino-uno', name: 'Arduino Uno', footprint: 'Arduino_UNO_R3_Shield', x: 220, y: 220, rotation: 0 },
       ],
       nets: [],
     },
