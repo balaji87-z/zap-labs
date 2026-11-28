@@ -708,6 +708,8 @@
 .pcb-draft-via { opacity: .75; pointer-events: none; }
 .pcb-rubber { stroke: var(--pcb-top-copper); stroke-width: 0.12; stroke-dasharray: 0.5 0.4; pointer-events: none; }
 .pcb-rubber.pcb-l-bottom { stroke: var(--pcb-bottom-copper, #2F6FB5); }
+.pcb-rubber.is-fault { stroke: var(--error); stroke-width: 0.2; stroke-dasharray: 0.3 0.3; }
+.pcb-draft-fault { fill: none; stroke: var(--error); stroke-linecap: round; opacity: .85; pointer-events: none; }
 .pcb-cursor { pointer-events: none; }
 .pcb-cursor line { stroke: #F6F1E4; stroke-width: 0.1; }
 .pcb-cursor circle { fill: none; stroke: var(--accent); stroke-width: 0.12; }

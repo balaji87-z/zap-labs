@@ -17,7 +17,15 @@
 // treat it like a moved part; the router then routes the rest around it and
 // the copper check measures it. A track can be selected and deleted; an
 // autorouted net can be locked, which stores its copper as it stands.
-// Dragging still pans; parts do not move in this mode.
+// Dragging still pans; parts do not move in this mode. While a track is being
+// drawn, the piece under the cursor and the pieces already placed are measured
+// against the pads, the stored copper, the edge and the holes, and one that
+// would fail the check is drawn red and named.
+//
+// Stored copper follows the pads it ends on (pcbmanual.ts). Every edit made
+// here is committed on top of the copper as the board shows it, so a part
+// that is moved or turned and the copper re-shaped to reach it are one step
+// of history, and the status line says what was re-shaped.
 //
 // Read-only when the project is opened for viewing.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -31,8 +39,8 @@ import { partSilk } from './silk';
 import { copperFor } from './fabwork';
 import type { CopperResult } from './fabwork';
 import { fabSettingsOf } from './pcbpour';
-import { addRoute, deleteStored, deleteTrack, lockNet, storedCopper, unlockNet } from './pcbmanual';
-import type { RoutePoint } from './pcbmanual';
+import { addRoute, deleteStored, deleteTrack, drawnFault, followText, lockNet, settleCopper, storedCopper, unlockNet } from './pcbmanual';
+import type { Followed, RoutePoint } from './pcbmanual';
 
 interface View { x: number; y: number; k: number }
 type Pt = { x: number; y: number };
@@ -50,6 +58,9 @@ function markLayout(mode: string, pts: number, cost: number, ms: number) {
 const SNAP = 0.25;                                   // hand-drawn points sit on this grid, mm
 const snap = (v: number): number => Math.round(v / SNAP) * SNAP;
 const LAYER_NAME = ['top', 'bottom'];
+const EVERY_LAYER = LAYER_NAME.map((_, i) => i);
+/** Where the parts are and what copper is stored: the same text for the same board, whichever object carries it. */
+const layoutKey = (d: Design): string => JSON.stringify([(d as { pcb?: unknown }).pcb, (d as { fab?: unknown }).fab]);
 const ROUTE_KEYS = 'Arrow keys move the cursor (Shift for 2.5 mm), N goes to the next pad, Enter places a point or picks what is under the cursor, V changes layer, Backspace takes the last point back, Escape cancels, T picks the next track, Delete removes a hand-drawn track, L locks the picked net.';
 
 interface Draft { net: number; startPad: number; points: RoutePoint[] }
@@ -82,6 +93,8 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [picked, setPicked] = useState<number | null>(null);      // index into routing.tracks
   const [note, setNote] = useState('');
+  // What the last move here did to the stored copper, and the board it left.
+  const [lastMove, setLastMove] = useState<{ key: string; followed: Followed } | null>(null);
   const click = useRef<{ x: number; y: number; el: Element; moved: boolean } | null>(null);
 
   const comps = useMemo(() => listComps(design), [design]);
@@ -204,10 +217,23 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     }
   };
 
+  // The design with its copper stored as the board shows it: what every edit here starts from.
+  const settled = (): Design => settleCopper(design, board).design;
+  const commit = (next: Design): Followed => {
+    const s = settleCopper(next, boardOf(next, refdesMap(listComps(next))));
+    onChange(s.design);
+    return s.followed;
+  };
+
   // A placement keeps whatever else is stored for the part (its rotation).
+  // The copper attached to the part is re-shaped in the same change.
   const place = (id: string, next: { x: number; y: number; rot?: number }) => {
-    const stored = storedPcb(design);
-    onChange({ ...design, pcb: { ...stored, [id]: { ...(stored[id] || {}), ...next } } } as Design);
+    const from = settled();
+    const stored = storedPcb(from);
+    const moved = { ...from, pcb: { ...stored, [id]: { ...(stored[id] || {}), ...next } } } as Design;
+    const s = settleCopper(moved, boardOf(moved, refdesMap(listComps(moved))));
+    setLastMove({ key: layoutKey(s.design), followed: s.followed });
+    onChange(s.design);
   };
 
   const endGesture = (e?: RPointerEvent<HTMLDivElement>) => {
@@ -238,14 +264,23 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
 
   const settings = fabSettingsOf(design);
   const togglePour = () => {
-    const fab = { ...((design as { fab?: Record<string, unknown> }).fab || {}) };
+    const from = settled();
+    const fab = { ...((from as { fab?: Record<string, unknown> }).fab || {}) };
     if (settings.pour) delete fab.pour; else fab.pour = true;
-    onChange({ ...design, fab } as Design);
+    commit({ ...from, fab } as Design);
   };
 
   // ── route by hand ────────────────────────────────────────────────────────────
   const routing = copper?.routing;
   const check = copper?.check;
+  const draftWidth = draft && routing ? routing.rules.nets[draft.net].width : 0.25;
+  // What a piece drawn now is measured against: the copper that stays when it is stored.
+  const fixedCopper = useMemo(
+    () => ({ tracks: (routing?.tracks || []).filter((t) => t.manual), vias: (routing?.vias || []).filter((v) => v.manual) }),
+    [routing],
+  );
+  const faultOf = (net: number, a: Pt, b: Pt, layers: number[], width: number): string =>
+    (routing && width > 0 ? drawnFault(board, routing.rules, fixedCopper, { net, layers, a, b, width }) : '');
   const padLabel = (pi: number) => `${board.parts[board.pads[pi].part].ref} pad ${board.pads[pi].num}`;
   const setMode = (next: 'move' | 'route') => {
     modeRef.current = next;
@@ -282,7 +317,8 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     }
     setDraft({ ...draft, points: [...draft.points, { x: last.x, y: last.y, layer: other }] });
     setLayer(other);
-    setNote(`Via at ${mm(last.x - bounds.minX)}, ${mm(bounds.maxY - last.y)} mm; now on the ${LAYER_NAME[other]} layer.`);
+    const bad = faultOf(draft.net, last, last, EVERY_LAYER, routing?.rules.viaDia || 0);
+    setNote(`Via at ${mm(last.x - bounds.minX)}, ${mm(bounds.maxY - last.y)} mm; now on the ${LAYER_NAME[other]} layer.${bad ? ` The via ${bad}.` : ''}`);
   };
 
   const actOnPad = (pi: number) => {
@@ -302,11 +338,11 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     if (!(pad.drill > 0) && layer === 1) { setNote(`${padLabel(pi)} is a surface-mount pad on the top layer: change layer (V) before ending on it.`); return; }
     const points = [...draft.points, { x: pad.x, y: pad.y, layer }];
     const rules = routing.rules;
-    const next = addRoute(design, board.nets[draft.net].ids[0], rules.nets[draft.net].width, points, { d: rules.viaDia, drill: rules.viaDrill });
+    const next = addRoute(settled(), board.nets[draft.net].ids[0], rules.nets[draft.net].width, points, { d: rules.viaDia, drill: rules.viaDrill });
     const vias = points.filter((p, i) => i > 0 && points[i - 1].layer !== p.layer).length;
     setDraft(null);
     setNote(`${board.nets[draft.net].name}: ${padLabel(draft.startPad)} to ${padLabel(pi)} drawn by hand${vias ? ` with ${vias} via${vias === 1 ? '' : 's'}` : ''}. The rest is routed around it.`);
-    onChange(next);
+    commit(next);
   };
 
   const trackNear = (w: Pt): number => {
@@ -339,7 +375,8 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
       const last = draft.points[draft.points.length - 1];
       if (last.x === w.x && last.y === w.y) return;
       setDraft({ ...draft, points: [...draft.points, { x: w.x, y: w.y, layer }] });
-      setNote(`Point ${draft.points.length} at ${mm(w.x - bounds.minX)}, ${mm(bounds.maxY - w.y)} mm on the ${LAYER_NAME[layer]} layer.`);
+      const bad = faultOf(draft.net, last, w, [layer], draftWidth);
+      setNote(`Point ${draft.points.length} at ${mm(w.x - bounds.minX)}, ${mm(bounds.maxY - w.y)} mm on the ${LAYER_NAME[layer]} layer.${bad ? ` The track to it ${bad}.` : ''}`);
       return;
     }
     if (trackIndex >= 0 && routing?.tracks[trackIndex]) { pick(trackIndex); return; }
@@ -354,7 +391,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     backToBoard();
     if (!pickedTrack?.manual || !pickedTrack.id) { setNote('Pick a hand-drawn or locked track first.'); return; }
     setNote(`${board.nets[pickedTrack.net].name} track deleted; the connection goes back to the autorouter.`);
-    onChange(deleteTrack(design, pickedTrack.id));
+    commit(deleteTrack(settled(), pickedTrack.id));
   };
   const lockPicked = () => {
     backToBoard();
@@ -362,13 +399,13 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     const name = board.nets[pickedTrack.net].name;
     if (!routing.tracks.some((t) => t.net === pickedTrack.net && !t.manual)) { setNote(`${name} has no routed copper left to lock.`); return; }
     setNote(`${name} locked: its copper stays as it is.`);
-    onChange(lockNet(design, board, routing, pickedTrack.net));
+    commit(lockNet(settled(), board, routing, pickedTrack.net));
   };
   const unlockPicked = () => {
     backToBoard();
     if (!pickedTrack) return;
     setNote(`${board.nets[pickedTrack.net].name} unlocked: its copper goes back to the autorouter.`);
-    onChange(unlockNet(design, board, pickedTrack.net));
+    commit(unlockNet(settled(), board, pickedTrack.net));
   };
   const orphans = routing?.orphans || [];
   const stored = useMemo(() => storedCopper(design), [design]);
@@ -449,9 +486,6 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     : pours.length ? ` · ground pour ${mm(Math.round(pours[0].area))} mm² on ${board.nets[pours[0].net].name}`
     : ` · no ground pour: ${routing!.pourNote}`)
     + (fixedCount ? ` · ${fixedCount} track${fixedCount === 1 ? '' : 's'} drawn by hand or locked` : '');
-  const banner = mode !== 'route' ? ''
-    : draft ? `Route by hand · ${board.nets[draft.net].name} from ${padLabel(draft.startPad)} · ${LAYER_NAME[layer]} layer · ${draft.points.length - 1} point${draft.points.length === 2 ? '' : 's'} · pick a ${board.nets[draft.net].name} pad to finish`
-    : `Route by hand · ${LAYER_NAME[layer]} layer · pick a pad to start, or a track to select it`;
   const draftRuns: Array<{ layer: number; pts: Pt[] }> = [];
   if (draft) {
     draft.points.forEach((p, i) => {
@@ -461,7 +495,37 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     });
   }
   const draftVias = draft ? draft.points.filter((p, i) => i > 0 && draft.points[i - 1].layer !== p.layer) : [];
-  const draftWidth = draft && routing ? routing.rules.nets[draft.net].width : 0.25;
+  // The pieces placed so far that would fail the check, and the one under the cursor.
+  const draftFaults: Array<{ a: Pt; b: Pt; width: number }> = [];
+  let rubberFault = '';
+  if (draft) {
+    const viaD = routing?.rules.viaDia || 0;
+    draft.points.forEach((p, i) => {
+      const prev = draft.points[i - 1];
+      if (!prev) return;
+      const via = prev.layer !== p.layer;
+      if (faultOf(draft.net, prev, p, via ? EVERY_LAYER : [p.layer], via ? viaD : draftWidth)) draftFaults.push({ a: prev, b: p, width: via ? viaD : draftWidth });
+    });
+    const last = draft.points[draft.points.length - 1];
+    if (cursor && (cursor.x !== last.x || cursor.y !== last.y)) rubberFault = faultOf(draft.net, last, cursor, [layer], draftWidth);
+  }
+  const saidFault = useRef('');
+  useEffect(() => {
+    if (rubberFault && !saidFault.current) setNote(`From here the track ${rubberFault}.`);
+    saidFault.current = rubberFault;
+  }, [rubberFault]);
+
+  const banner = mode !== 'route' ? ''
+    : draft ? `Route by hand · ${board.nets[draft.net].name} from ${padLabel(draft.startPad)} · ${LAYER_NAME[layer]} layer · ${draft.points.length - 1} point${draft.points.length === 2 ? '' : 's'} · pick a ${board.nets[draft.net].name} pad to finish${rubberFault ? ` · from here the track ${rubberFault}` : ''}`
+    : `Route by hand · ${LAYER_NAME[layer]} layer · pick a pad to start, or a track to select it`;
+
+  const here = useMemo(() => layoutKey(design), [design]);
+  const followed: Followed = {
+    moved: (routing?.followed?.moved || 0) + (lastMove?.key === here ? lastMove.followed.moved : 0),
+    rerouted: (routing?.followed?.rerouted || 0) + (lastMove?.key === here ? lastMove.followed.rerouted : 0),
+    stretched: routing?.followed?.stretched || 0,
+  };
+  const followStatus = routing && followText(followed) ? ` · ${followText(followed)}` : '';
 
   return (
     <div
@@ -483,6 +547,9 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
       data-layer={LAYER_NAME[layer]}
       data-draft={draft ? draft.points.length : 0}
       data-fixed={fixedCount}
+      data-followed={copper ? `${followed.rerouted}/${followed.moved}/${followed.stretched}` : 'pending'}
+      data-draft-fault={rubberFault || undefined}
+      data-draft-faults={draftFaults.length}
       data-routed={copper ? `${routing!.routed}/${routing!.connections}` : 'pending'}
       data-check={copper ? (check!.ok ? 'pass' : 'fail') : 'pending'}
       data-pour={!copper || !pours ? 'off' : pours.length ? 'on' : 'none'}
@@ -570,9 +637,10 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
                 <path key={`d${i}`} className={`pcb-copper pcb-draft ${run.layer === 0 ? 'pcb-l-top' : 'pcb-l-bottom'}`} style={{ strokeWidth: draftWidth }} d={path(run.pts)} />
               ))}
               {draftVias.map((p, i) => <circle key={`dv${i}`} className="pcb-via pcb-draft-via" cx={p.x} cy={p.y} r={(routing?.rules.viaDia || 0.8) / 2} />)}
+              {draftFaults.map((f, i) => <line key={`df${i}`} className="pcb-draft-fault" style={{ strokeWidth: f.width }} x1={f.a.x} y1={f.a.y} x2={f.b.x} y2={f.b.y} />)}
               {draft && cursor && (
                 <line
-                  className={`pcb-rubber ${layer === 0 ? 'pcb-l-top' : 'pcb-l-bottom'}`}
+                  className={`pcb-rubber ${layer === 0 ? 'pcb-l-top' : 'pcb-l-bottom'}${rubberFault ? ' is-fault' : ''}`}
                   x1={draft.points[draft.points.length - 1].x} y1={draft.points[draft.points.length - 1].y} x2={cursor.x} y2={cursor.y}
                 />
               )}
@@ -637,7 +705,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
               </>
             )}
             {orphans.length > 0 && !readOnly && (
-              <button type="button" className="pcb-tool" data-tool="orphans" onClick={() => onChange(deleteStored(design, orphans))} title="Hand-drawn copper whose net is no longer on the board">
+              <button type="button" className="pcb-tool" data-tool="orphans" onClick={() => commit(deleteStored(settled(), orphans))} title="Hand-drawn copper whose net is no longer on the board">
                 {`Delete ${orphans.length} stray track${orphans.length === 1 ? '' : 's'}`}
               </button>
             )}
@@ -664,7 +732,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
       <p className="pcb-legend mono" aria-hidden="true">
         <span className="pcb-key pcb-key-top" /> top copper · <span className="pcb-key pcb-key-bottom" /> bottom copper · dashed = not routed · {mode === 'route' ? 'pick a pad to draw a track, drag to pan' : 'drag a part to move it, double-click to turn it'}
       </p>
-      {status && <p className="pcb-status mono" role="status" data-testid="pcb-status">{status}{pourStatus}</p>}
+      {status && <p className="pcb-status mono" role="status" data-testid="pcb-status">{status}{pourStatus}{followStatus}</p>}
       {check && !check.ok && (
         <ul className="pcb-faults" data-testid="pcb-faults" aria-label="Problems the copper check found">
           {check.violations.slice(0, 3).map((v, i) => <li key={i}>{v.text}</li>)}
