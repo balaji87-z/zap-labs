@@ -4,21 +4,24 @@
 // stored placements are centres, and the outline and holes follow the
 // placement. P19 adds the IC packages and the module header layouts: a pin
 // reaches a pad only by its number or by a sourced pinout, and boards that
-// use the new patterns route with a passing copper check.
+// use the new patterns route with a passing copper check. Every row of the
+// part catalog is accounted for: the pattern it gets, or why it has none.
 // Run: node --test studio/app/tests/pcb.test.mts
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import type { CComp, Design } from '../src/canvas/model.ts';
 import { listComps, refdesMap } from '../src/canvas/model.ts';
 import {
-  ARDUINO_NANO, ARDUINO_UNO_R3_SHIELD, DEVKITC_V4_PINS, ESP32_DEVKITC_V4, NANO_PINS, TO220, TO92, UNO_R3_PINS,
+  AM2302, ARDUINO_NANO, ARDUINO_UNO_R3_SHIELD, BUZZER_12MM, DEVKITC_V4_PINS, DHT11, ESP32_DEVKITC_V4, NANO_PINS, TO220, TO92, UNO_R3_PINS,
   chipFootprint, dipFootprint, footprintFor, moduleNamed, packageNamed, pinHeader, soicFootprint, sot23Footprint,
 } from '../src/canvas/footprints.ts';
 import { autoPlace, boardOf, boardSize, connectionCount, courtyardOf, exportX, exportY, partAreas, rotate } from '../src/canvas/pcb.ts';
 import { fabOf } from '../src/canvas/fab.ts';
 import { partSilk } from '../src/canvas/silk.ts';
 import { solidsOf } from '../src/canvas/solid.ts';
-import { blink, caged, carrier, dipTimer, mixed, overlapped, soicTimer, unoShield } from './fab-fixtures.mts';
+import { TEMPLATES, cloneSeed, templateById } from '../src/templates.ts';
+import { blink, caged, carrier, catalogKit, dipTimer, mixed, overlapped, soicTimer, unoShield } from './fab-fixtures.mts';
 
 const comp = (over: Partial<CComp>): CComp => ({ id: 'x', type: 'resistor', name: 'Resistor', x: 0, y: 0, ...over });
 const board = (d: Design) => boardOf(d, refdesMap(listComps(d)));
@@ -485,6 +488,186 @@ test('a module prints one outline per header row and has no body to export', () 
   assert.equal(solidsOf(board(soicTimer())).length, 9);
 });
 
+// ── P19: sensors, the buzzer and the part catalog ───────────────────────────
+
+test('DHT11, DHT22 and the 12 mm buzzer carry the library numbers', () => {
+  const row = (fp: ReturnType<typeof DHT11>) => fp.pads.map((p) => [p.num, p.x, p.y, p.w, p.shape, p.drill]);
+  assert.deepEqual(row(DHT11()), [['1', -3.81, 0, 1.5, 'rect', 0.8], ['2', -1.27, 0, 1.5, 'circle', 0.8], ['3', 1.27, 0, 1.5, 'circle', 0.8], ['4', 3.81, 0, 1.5, 'circle', 0.8]]);
+  assert.deepEqual(DHT11().body, { w: 12.0, h: 5.5, height: 15.5, round: false });
+  // The DHT22's body is not centred over its pins: the row is 1.4 mm behind the body's centre.
+  assert.deepEqual(row(AM2302()), [['1', -3.81, -1.4, 1.5, 'rect', 0.8], ['2', -1.27, -1.4, 1.5, 'circle', 0.8], ['3', 1.27, -1.4, 1.5, 'circle', 0.8], ['4', 3.81, -1.4, 1.5, 'circle', 0.8]]);
+  assert.deepEqual(AM2302().body, { w: 15.4, h: 7.8, height: 25.1, round: false });
+  assert.deepEqual(row(BUZZER_12MM()), [['1', -3.8, 0, 2.0, 'rect', 1.0], ['2', 3.8, 0, 2.0, 'circle', 1.0]]);
+  assert.deepEqual(BUZZER_12MM().body, { w: 12.0, h: 12.0, height: 9.5, round: true });
+  for (const fp of [DHT11(), AM2302(), BUZZER_12MM()]) assert.deepEqual([fp.mount, fp.generic, fp.rows], ['tht', false, undefined]);
+});
+
+test('a DHT sensor or the buzzer is named by Footprint or the maker part number; its pins land by name', () => {
+  for (const text of ['Aosong_DHT11_5.5x12.0_P2.54mm', 'DHT11', 'dht-11']) assert.equal(moduleNamed(text)?.board, 'DHT11', text);
+  for (const text of ['ASAIR_AM2302_P2.54mm_Vertical', 'DHT22', 'AM2302', 'DHT22/AM2302']) assert.equal(moduleNamed(text)?.board, 'DHT22', text);
+  for (const text of ['Buzzer_12x9.5RM7.6', 'buzzer 12x9.5 RM7.6']) assert.equal(moduleNamed(text)?.board, '12 mm buzzer', text);
+  for (const text of ['DHT', 'DHT21', 'DHT11 module', 'KY-015', 'Buzzer', 'BZ-12MM', 'Buzzer_15x7.5RM7.6', 'TO-92']) assert.equal(moduleNamed(text), null, text);
+  // The catalog's rows say “TO-92”; the part number is what names the sensor.
+  assert.equal(moduleNamed('TO-92', 'DHT11')?.board, 'DHT11');
+  assert.equal(moduleNamed('TO-92', 'DHT22/AM2302')?.board, 'DHT22');
+  assert.equal(moduleNamed('', 'BZ-12MM'), null);
+
+  const padOf = (choice: ReturnType<typeof footprintFor>, pin: string) => choice.fp!.pads[choice.pinPad.get(pin)!].num;
+  const dht = (pins: string[], over: Partial<CComp> = {}) => footprintFor(comp({ type: 'generic', name: 'DHT22', footprint: 'TO-92', partNumber: 'DHT22/AM2302', ...over }), pins);
+  const named = dht(['VCC', 'DATA', 'GND']);
+  assert.equal(named.fp!.id, 'ASAIR_AM2302_P2.54mm_Vertical');
+  assert.deepEqual(['VCC', 'DATA', 'GND'].map((p) => padOf(named, p)), ['1', '2', '4']);
+  assert.equal(named.pinPad.size, 3, 'pad 3 is given to no pin');
+  const sheet = dht(['VDD', 'SDA', 'NC', 'gnd']);
+  assert.deepEqual(['VDD', 'SDA', 'NC', 'gnd'].map((p) => padOf(sheet, p)), ['1', '2', '3', '4']);
+  const byNumber = dht(['1', 'Pin2', '4']);
+  assert.deepEqual(['1', 'Pin2', '4'].map((p) => padOf(byNumber, p)), ['1', '2', '4']);
+  // A name the data sheet does not have, two names for one pin, or no name: the header, with the reason.
+  const out = dht(['VCC', 'OUT', 'GND']);
+  assert.equal(out.fp!.id, 'PinHeader_1x05_P2.54mm');
+  assert.equal(out.reason, 'pin “OUT” is not a pin of the DHT22: use VCC, DATA, NC and GND, or the pin numbers 1 to 4');
+  assert.equal(dht(['VCC', 'VDD']).reason, 'pins “VCC” and “VDD” are the same pin of the DHT22');
+  assert.match(dht(['VCC', '~3']).reason, /names no pin, so its pad on the DHT22 is unknown/);
+  // The name alone picks nothing, as for the boards.
+  const bare = footprintFor(comp({ type: 'dht22', name: 'DHT22' }), ['VCC', 'DATA', 'GND']);
+  assert.equal(bare.fp!.id, 'PinHeader_1x04_P2.54mm');
+  assert.match(bare.reason, /until Footprint names it: DHT22 is the bare four-pin sensor/);
+
+  // The buzzer: + is pad 1. The Studio's own symbol calls the pins Positive and Negative.
+  const buzzer = (pins: string[]) => footprintFor(comp({ type: 'generic', name: 'Buzzer', footprint: 'Buzzer_12x9.5RM7.6' }), pins);
+  assert.deepEqual(['Positive', 'Negative'].map((p) => padOf(buzzer(['Negative', 'Positive']), p)), ['1', '2']);
+  assert.deepEqual(['+', '-'].map((p) => padOf(buzzer(['+', '-']), p)), ['1', '2']);
+  assert.deepEqual(['+', '−'].map((p) => padOf(buzzer(['−', '+']), p)), ['1', '2']);
+  assert.equal(buzzer(['A', 'B']).fp!.generic, true, 'a polarised part is never placed by wiring order');
+  assert.match(buzzer(['A', 'B']).reason, /pins “A”, “B” are not pins of the 12 mm buzzer: use Positive and Negative, or \+ and −/);
+});
+
+// The type the Library panel gives a catalog part it drops (guessType in
+// panels/LibraryPanel.tsx), for the names the catalog has.
+const libraryType = (name: string): string => (/resistor/i.test(name) ? 'resistor' : /capacitor/i.test(name) ? 'capacitor'
+  : /\bled/i.test(name) ? 'led' : /esp|arduino/i.test(name) ? 'module' : 'generic');
+
+/** The seeded part catalog: every row's name, part number, pin names and Footprint text. */
+function catalogRows(): Array<{ name: string; partNumber: string; pins: string[]; footprint: string }> {
+  const sql = fs.readFileSync(new URL('../../../server/hardware-schema.sql', import.meta.url), 'utf8');
+  const seed = sql.slice(sql.indexOf('insert into public.hardware_component_catalog'), sql.indexOf('Seed: demo project'));
+  const row = /\('[0-9a-f-]{36}', '([^']*)', '[^']*', '([^']*)', '[^']*',\s*'(\[.*?\])'::jsonb,\s*'[^']*', '([^']*)'/g;
+  return [...seed.matchAll(row)].map((m) => ({ name: m[1], partNumber: m[2], pins: (JSON.parse(m[3]) as Array<{ name: string }>).map((p) => p.name), footprint: m[4] }));
+}
+
+test('every part of the catalog, dropped as the Library drops it: its real pattern, or the reason it has none', () => {
+  // Catalog name → the pattern, and for a stand-in header what its reason has to say.
+  const expected: Record<string, [string, RegExp?]> = {
+    'ESP32 Dev Board': ['PinHeader_1x12_P2.54mm', /no land pattern for the ESP32-DEVKIT-V1: it is not in the KiCad or Espressif footprint libraries.*set Footprint to ESP32-DevKitC-V4/],
+    'Arduino Uno': ['Arduino_UNO_R3_Shield'],
+    DHT11: ['Aosong_DHT11_5.5x12.0_P2.54mm'],
+    DHT22: ['ASAIR_AM2302_P2.54mm_Vertical'],
+    BMP280: ['PinHeader_1x06_P2.54mm', /breakout boards differ by maker.*the pins in the Studio's order \(VCC, GND, SCL, SDA, CSB, SDO\), not the module's: check it against the module before soldering/],
+    '0.96" I2C OLED': ['PinHeader_1x04_P2.54mm', /sold with GND first and with VCC first.*the pins in the Studio's order \(GND, VCC, SCL, SDA\), not the module's: check it against the module before soldering/],
+    LED: ['LED_D5.0mm'],
+    Resistor: ['R_Axial_DIN0207_P10.16mm'],
+    Capacitor: ['CP_Radial_D10.0mm_P5.00mm'],
+    'Push Button': ['SW_PUSH_6mm'],
+    Buzzer: ['PinHeader_1x02_P2.54mm', /pins 7\.6 mm or 5\.0 mm apart, and “BZ-12MM” does not say which.*set Footprint to Buzzer_12x9\.5RM7\.6/],
+    Potentiometer: ['PinHeader_1x03_P2.54mm', /“POT-6MM” is not in the Studio's library, which has two potentiometers: a 3296W trimmer \(leave Footprint empty\) and a 16 mm panel potentiometer \(set Footprint to Panel\)/],
+    '5V Supply': ['PinHeader_1x02_P2.54mm'],
+    '3.3V Supply': ['PinHeader_1x02_P2.54mm'],
+    GND: [''],
+  };
+  const rows = catalogRows();
+  assert.equal(rows.length, 15);
+  assert.deepEqual(rows.map((r) => r.name).sort(), Object.keys(expected).sort());
+  for (const r of rows) {
+    const choice = footprintFor(comp({ type: libraryType(r.name), name: r.name, footprint: r.footprint, partNumber: r.partNumber }), r.pins);
+    const [id, reason] = expected[r.name];
+    assert.equal(choice.fp ? choice.fp.id : '', id, r.name);
+    if (!choice.fp) { assert.equal(choice.skip, 'label', r.name); continue; }
+    assert.equal(choice.fp.generic, !!reason, r.name);
+    if (reason) assert.match(choice.reason, reason, r.name);
+    else assert.equal(choice.reason, '', r.name);
+    // Every pin the catalog gives the part has a pad of its own.
+    assert.equal(new Set(r.pins.map((p) => choice.pinPad.get(p))).size, r.pins.length, r.name);
+    assert.ok(r.pins.every((p) => choice.pinPad.get(p) !== undefined), r.name);
+  }
+  // The pins that carry a meaning are on the pad that means it.
+  const pad = (name: string, pin: string) => {
+    const r = rows.find((x) => x.name === name)!;
+    const choice = footprintFor(comp({ type: libraryType(r.name), name: r.name, footprint: r.footprint, partNumber: r.partNumber }), r.pins);
+    return choice.fp!.pads[choice.pinPad.get(pin)!].num;
+  };
+  assert.deepEqual(['VCC', 'DATA', 'NC', 'GND'].map((p) => pad('DHT11', p)), ['1', '2', '3', '4']);
+  assert.deepEqual(['VCC', 'DATA', 'NC', 'GND'].map((p) => pad('DHT22', p)), ['1', '2', '3', '4']);
+  assert.deepEqual([pad('LED', 'Cathode'), pad('LED', 'Anode')], ['1', '2']);
+  assert.deepEqual([pad('Capacitor', 'Positive'), pad('Capacitor', 'Negative')], ['1', '2']);
+  assert.deepEqual(['Pin1', 'Pin2', 'Pin3', 'Pin4'].map((p) => pad('Push Button', p)), ['1', '2', '3', '4']);
+  assert.deepEqual([pad('Arduino Uno', 'D0'), pad('Arduino Uno', 'D13'), pad('Arduino Uno', 'A0'), pad('Arduino Uno', 'A5')], ['15', '28', '9', '14']);
+  // A Footprint set by hand to something the Studio has wins over the catalog's part number.
+  assert.equal(footprintFor(comp({ type: 'generic', name: 'Buzzer', footprint: 'Buzzer_12x9.5RM7.6', partNumber: 'BZ-12MM' }), ['Positive', 'Negative']).fp!.id, 'Buzzer_12x9.5RM7.6');
+  assert.equal(footprintFor(comp({ type: 'module', name: 'ESP32 Dev Board', footprint: 'ESP32-DevKitC-V4', partNumber: 'ESP32-DEVKIT-V1' }), ['GPIO4', 'GND']).fp!.id, 'ESP32-DevKitC-V4');
+  assert.equal(footprintFor(comp({ type: 'generic', name: 'BMP280', footprint: 'SOIC-8', partNumber: 'BMP280' }), ['1', '8']).fp!.id, 'SOIC-8_3.9x4.9mm_P1.27mm');
+});
+
+test('the LED and tactile switch are found by the catalog\'s names for them and by the library\'s', () => {
+  const led = (footprint: string) => footprintFor(comp({ type: 'led', name: 'LED', footprint }), ['Anode', 'Cathode']).fp!.id;
+  for (const text of ['LED-5MM', 'LED_D5.0mm', 'led 5mm', 'THT', '']) assert.equal(led(text), 'LED_D5.0mm', text);
+  for (const text of ['LED-3MM', 'LED_D3.0mm', 'THT 3mm']) assert.equal(led(text), 'LED_D3.0mm', text);
+  assert.equal(led('LED-10MM'), 'PinHeader_1x02_P2.54mm');
+  const button = (footprint: string) => footprintFor(comp({ type: 'button', name: 'Button', footprint }), ['Pin1', 'Pin2']).fp!.id;
+  for (const text of ['BTN-6MM', 'SW_PUSH_6mm', 'button 6mm', '6x6', 'THT', '']) assert.equal(button(text), 'SW_PUSH_6mm', text);
+  for (const text of ['BTN-12MM', 'SW_PUSH_12mm']) assert.equal(button(text), 'PinHeader_1x04_P2.54mm', text);
+});
+
+test('a catalog DHT22 on a board: pad 3 has a hole and no net, and the body is drawn where the library has it', () => {
+  const b = board(catalogKit());
+  const t1 = b.parts.find((p) => p.fp.id === 'ASAIR_AM2302_P2.54mm_Vertical')!;
+  assert.deepEqual(t1.pads.map((i) => b.nets[b.pads[i].net]?.name), ['5V', 'DHT22', undefined, 'GND']);
+  assert.ok(t1.pads.every((i) => b.pads[i].drill === 0.8));
+  // The pin row is 1.4 mm from the centre of the body's box.
+  near((t1.box.minY + t1.box.maxY) / 2 - b.pads[t1.pads[0]].y, 1.4);
+  assert.deepEqual(partAreas(t1), [t1.box]);
+  assert.equal(b.parts.filter((p) => p.fp.generic).length, 0);
+  assert.deepEqual(b.overlaps, []);
+});
+
+test('the Arduino shield template: the Uno\'s four shield headers, and a circuit added to it routes with a passing check', () => {
+  const t = templateById('tpl-uno-shield')!;
+  assert.equal(t.design.components[0].footprint, 'Arduino_UNO_R3_Shield');
+  const empty = fab(cloneSeed(t) as Design);
+  assert.deepEqual(empty.board.parts.map((p) => [p.fp.id, p.fp.generic, p.pads.length]), [['Arduino_UNO_R3_Shield', false, 32]]);
+  assert.equal(empty.board.pads.length, 32);
+  assert.deepEqual([empty.routing.connections, empty.routing.unrouted.length, empty.check.ok], [0, 0, true]);
+  assert.deepEqual(empty.check.violations, []);
+
+  // What a user adds first: an LED on D13 through a resistor, and a button on D2.
+  const d = cloneSeed(t) as Design;
+  d.components!.push(
+    { id: 'r1', type: 'resistor', name: 'Resistor', value: '220', footprint: 'THT', x: 420, y: 160 },
+    { id: 'd1', type: 'led', name: 'LED', value: 'red', footprint: 'THT', x: 540, y: 160 },
+    { id: 's1', type: 'button', name: 'Button', x: 420, y: 280 },
+    { id: 'g1', type: 'generic', name: 'GND', x: 540, y: 380 },
+  );
+  d.nets = [
+    { id: 'n1', name: 'D13', connections: [{ componentId: 'comp-uno', pinId: 'D13' }, { componentId: 'r1', pinId: 'Pin1' }] },
+    { id: 'n2', name: 'LEDA', connections: [{ componentId: 'r1', pinId: 'Pin2' }, { componentId: 'd1', pinId: 'Anode' }] },
+    { id: 'n3', name: 'BTN', connections: [{ componentId: 'comp-uno', pinId: 'D2' }, { componentId: 's1', pinId: 'Pin1' }] },
+    { id: 'n4', name: 'GND', connections: [{ componentId: 'g1', pinId: 'GND' }, { componentId: 'comp-uno', pinId: 'GND' }, { componentId: 'd1', pinId: 'Cathode' }, { componentId: 's1', pinId: 'Pin2' }] },
+  ];
+  const f = fab(d);
+  assert.equal(f.board.parts.find((p) => p.name === 'Arduino Uno')!.fp.id, 'Arduino_UNO_R3_Shield');
+  assert.deepEqual(f.board.parts.filter((p) => p.fp.generic), []);
+  assert.equal(f.routing.connections, 5);
+  assert.deepEqual(f.routing.unrouted, []);
+  assert.deepEqual(f.check.violations, []);
+  assert.equal(f.check.ok, true);
+
+  // Every template's board builds, routes what it has and passes the check.
+  for (const tpl of TEMPLATES) {
+    const built = fab(cloneSeed(tpl) as Design);
+    assert.equal(built.routing.routed, built.routing.connections, tpl.id);
+    assert.equal(built.check.ok, true, tpl.id);
+  }
+});
+
 // ── P19: the router and the copper check on the new patterns ─────────────────
 
 for (const [name, make, patterns] of [
@@ -492,6 +675,7 @@ for (const [name, make, patterns] of [
   ['dipTimer', dipTimer, ['DIP-8_W7.62mm', 'SOT-23', 'TO-220-3_Vertical', 'TO-92_Inline_Wide']],
   ['unoShield', unoShield, ['Arduino_UNO_R3_Shield']],
   ['carrier', carrier, ['Arduino_Nano', 'ESP32-DevKitC-V4']],
+  ['catalogKit', catalogKit, ['Arduino_UNO_R3_Shield', 'ASAIR_AM2302_P2.54mm_Vertical', 'Aosong_DHT11_5.5x12.0_P2.54mm', 'LED_D5.0mm', 'SW_PUSH_6mm', 'Buzzer_12x9.5RM7.6']],
 ] as Array<[string, () => Design, string[]]>) {
   test(`${name}: ${patterns.join(', ')} route completely and the independent check passes`, () => {
     const f = fab(make());

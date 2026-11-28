@@ -223,4 +223,34 @@ export const carrier = (): Design => ({
   wires: [], texts: [],
 });
 
-export const P19_FIXTURES: Record<string, () => Design> = { soicTimer, dipTimer, unoShield, carrier };
+/**
+ * Parts as the Library drops them from the catalog, each with the catalog's
+ * own Footprint text and part number, round an Uno. The buzzer's Footprint is
+ * the one thing set by hand: the catalog's “BZ-12MM” does not give a pin spacing.
+ */
+export const catalogKit = (): Design => ({
+  components: [
+    { id: 'u1', type: 'module', name: 'Arduino Uno', footprint: 'DIP-28', partNumber: 'A000066', x: 120, y: 200 },
+    { id: 't1', type: 'generic', name: 'DHT22', footprint: 'TO-92', partNumber: 'DHT22/AM2302', x: 360, y: 60 },
+    { id: 't2', type: 'generic', name: 'DHT11', footprint: 'TO-92', partNumber: 'DHT11', x: 480, y: 60 },
+    { id: 'r1', type: 'resistor', name: 'Resistor', footprint: 'AXIAL-0.4', partNumber: 'R-1/4W', x: 360, y: 160 },
+    { id: 'd1', type: 'led', name: 'LED', value: 'red', footprint: 'LED-5MM', partNumber: 'LED-5MM', x: 480, y: 160 },
+    { id: 's1', type: 'generic', name: 'Push Button', footprint: 'BTN-6MM', partNumber: 'BTN-6MM', x: 360, y: 260 },
+    { id: 'c1', type: 'capacitor', name: 'Capacitor', value: '100µF', footprint: 'RADIAL-5MM', partNumber: 'C-100UF', x: 480, y: 260 },
+    { id: 'b1', type: 'generic', name: 'Buzzer', footprint: 'Buzzer_12x9.5RM7.6', partNumber: 'BZ-12MM', x: 360, y: 360 },
+    { id: 'g1', type: 'generic', name: 'GND', footprint: 'RAIL', partNumber: 'GND-RAIL', x: 560, y: 380 },
+  ],
+  nets: [
+    net('vcc', '5V', [['u1', '5V'], ['t1', 'VCC'], ['t2', 'VCC'], ['c1', 'Positive']]),
+    net('gnd', 'GND', [['g1', 'GND'], ['u1', 'GND'], ['t1', 'GND'], ['t2', 'GND'], ['c1', 'Negative'], ['d1', 'Cathode'], ['s1', 'Pin2'], ['b1', 'Negative']]),
+    net('rh1', 'DHT22', [['u1', 'D4'], ['t1', 'DATA']]),
+    net('rh2', 'DHT11', [['u1', 'D5'], ['t2', 'DATA']]),
+    net('sig', 'D13', [['u1', 'D13'], ['r1', 'Pin1']]),
+    net('led', 'LEDA', [['r1', 'Pin2'], ['d1', 'Anode']]),
+    net('btn', 'BTN', [['u1', 'D2'], ['s1', 'Pin1']]),
+    net('buz', 'BUZ', [['u1', 'D9'], ['b1', 'Positive']]),
+  ],
+  wires: [], texts: [],
+});
+
+export const P19_FIXTURES: Record<string, () => Design> = { soicTimer, dipTimer, unoShield, carrier, catalogKit };
