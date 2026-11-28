@@ -7,6 +7,7 @@
 // digits, a few marks) because a Gerber has no text: letters must be drawn.
 
 import type { Board, BoardPart } from './pcb.ts';
+import { partAreas } from './pcb.ts';
 
 export const SILK_WIDTH = 0.15;      // pen width, mm
 export const TEXT_HEIGHT = 1.0;
@@ -87,13 +88,22 @@ export interface Silk {
   width: number;
 }
 
-/** One part's print: its courtyard outline, the pin-1 dot beside pad 1, the designator above. */
+/**
+ * One part's print: its courtyard outline (each header row of a module
+ * pattern), the pin-1 dot beside pad 1, the designator above.
+ */
 export function partSilk(board: Board, part: BoardPart): Silk {
   const b = part.box;
-  const lines: Seg[] = [[b.minX, b.minY, b.maxX, b.minY], [b.maxX, b.minY, b.maxX, b.maxY], [b.maxX, b.maxY, b.minX, b.maxY], [b.minX, b.maxY, b.minX, b.minY]];
+  const areas = partAreas(part);
+  const lines: Seg[] = areas.flatMap((a): Seg[] => [[a.minX, a.minY, a.maxX, a.minY], [a.maxX, a.minY, a.maxX, a.maxY], [a.maxX, a.maxY, a.minX, a.maxY], [a.minX, a.maxY, a.minX, a.minY]]);
   const dots: Silk['dots'] = [];
   const pad1 = board.pads[part.pads[0]];
-  if (pad1) dots.push({ x: pad1.x > part.x + 1e-6 ? b.maxX + DOT_GAP : b.minX - DOT_GAP, y: pad1.y, d: PIN1_DOT });
+  if (pad1) {
+    // Beside the outline pad 1 is in, on the side pad 1 is nearer to.
+    const a = areas.find((r) => pad1.x >= r.minX && pad1.x <= r.maxX && pad1.y >= r.minY && pad1.y <= r.maxY) || b;
+    const mid = areas.length > 1 ? (a.minX + a.maxX) / 2 : part.x;
+    dots.push({ x: pad1.x > mid + 1e-6 ? a.maxX + DOT_GAP : a.minX - DOT_GAP, y: pad1.y, d: PIN1_DOT });
+  }
   lines.push(...textStrokes(part.ref, part.x, b.minY - TEXT_GAP));
   return { lines, dots, width: SILK_WIDTH };
 }

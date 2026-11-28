@@ -28,6 +28,8 @@ export function solidsOf(board: Board): Solid[] {
     holes: board.holes.map((h) => ({ x: exportX(board, h.x), y: exportY(board, h.y), r: h.d / 2 })),
   }];
   for (const p of board.parts) {
+    // A module pattern is rows of holes: nothing of it stands on the board.
+    if (!(p.body.w > 0 && p.body.h > 0 && p.body.height > 0)) continue;
     const x = exportX(board, p.x);
     const y = exportY(board, p.y);
     if (p.body.round) out.push({ kind: 'cylinder', name: p.ref, x, y, r: p.body.w / 2, z0: t, z1: t + p.body.height });

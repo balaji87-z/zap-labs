@@ -120,6 +120,21 @@ export function courtyardOf(fp: FootprintDef): { w: number; h: number } {
   return { w: 2 * (hx + COURTYARD), h: 2 * (hy + COURTYARD) };
 }
 
+/**
+ * The board a part occupies: its courtyard, or for a module pattern one box
+ * per header row (the board between the rows is free for other parts).
+ */
+export function partAreas(part: Pick<BoardPart, 'fp' | 'x' | 'y' | 'rot' | 'box'>): Box[] {
+  if (!part.fp.rows) return [part.box];
+  const turned = quarter(part.rot) % 180 !== 0;
+  return part.fp.rows.map((r) => {
+    const o = rotate(r.x, r.y, part.rot);
+    const hw = (turned ? r.h : r.w) / 2 + COURTYARD;
+    const hh = (turned ? r.w : r.h) / 2 + COURTYARD;
+    return { minX: part.x + o.x - hw, minY: part.y + o.y - hh, maxX: part.x + o.x + hw, maxY: part.y + o.y + hh };
+  });
+}
+
 /** Row placement for parts with no stored position (centres, mm): rows share a centre line. */
 export function autoPlace(sizes: Array<{ id: string; w: number; h: number }>, startY: number): Map<string, Pt> {
   const out = new Map<string, Pt>();
@@ -261,7 +276,7 @@ export function boardOf(design: Design | undefined, refs: Map<string, string>): 
       const net = key !== undefined && wired.has(key) ? wired.get(key)! : -1;
       const pad: BoardPad = {
         index: pads.length, part: parts.length, num: pd.num,
-        pin: key && !key.startsWith('~') ? key : '',
+        pin: key && !/^~\d+$/.test(key) ? key : '',
         x: p.x + o.x, y: p.y + o.y,
         w: turned ? pd.h : pd.w, h: turned ? pd.w : pd.h,
         shape: pd.shape, drill: pd.drill, net,
@@ -299,11 +314,11 @@ export function boardOf(design: Design | undefined, refs: Map<string, string>): 
   ].map(([x, y]) => ({ x, y, d: MOUNT_HOLE_D }));
 
   const overlaps: Array<[string, string]> = [];
+  const areas = parts.map(partAreas);
+  const cross = (p: Box, q: Box) => p.minX < q.maxX && q.minX < p.maxX && p.minY < q.maxY && q.minY < p.maxY;
   for (let i = 0; i < parts.length; i++) {
     for (let j = i + 1; j < parts.length; j++) {
-      const p = parts[i].box;
-      const q = parts[j].box;
-      if (p.minX < q.maxX && q.minX < p.maxX && p.minY < q.maxY && q.minY < p.maxY) overlaps.push([parts[i].ref, parts[j].ref]);
+      if (areas[i].some((p) => areas[j].some((q) => cross(p, q)))) overlaps.push([parts[i].ref, parts[j].ref]);
     }
   }
 
