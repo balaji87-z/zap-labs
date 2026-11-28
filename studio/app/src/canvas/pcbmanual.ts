@@ -15,7 +15,8 @@
 // Stored copper is attached to the pads it ends on. `ends` names, for the
 // first and the last point of a track, the pad that end is on: { part, pad }
 // is the part's id and the pad's number on its footprint (`nth` picks among
-// pads that share a number), null an end on no pad. A track stored without
+// pads that share a number, `side: 'bottom'` says the part was on the bottom
+// when the end was attached), null an end on no pad. A track stored without
 // `ends` is read as attached wherever an end sits on the centre of a pad of
 // its net.
 //
@@ -24,7 +25,9 @@
 // footprint changed, or an auto-placed part shifted. That is done a connection
 // at a time (the pieces of one `route`, or a track that has none):
 //   - both ends on one part that moved or turned as a whole, or on two parts
-//     shifted alike: the connection moves with them, vias and all;
+//     shifted alike: the connection moves with them, vias and all. A part
+//     that was flipped to the other side takes it along as its mirror image,
+//     each track on the layer opposite the one it was on;
 //   - otherwise it is laid again between its two ends by the router's search
 //     (RouteOptions.connect in pcbroute.ts), round the pads, the holes and the
 //     other stored copper, at its own width: first on the layers it used,
@@ -40,14 +43,14 @@
 // derived, and is whole again if its part goes back.
 
 import type { Design } from './model';
-import { rotate } from './pcb.ts';
+import { COPPER_LAYERS, padLayers, rotate } from './pcb.ts';
 import type { Board, BoardPad, Pt } from './pcb.ts';
 import { routeBoard, routeRulesOf } from './pcbroute.ts';
 import type { RouteEnd, RouteRules, Routing, Track, Via } from './pcbroute.ts';
 import { gapBetween } from './pcbcheck.ts';
 
 /** A pad named so that it survives the part moving: the part's id and the pad's number on the footprint. */
-export interface PadRef { part: string; pad: string; nth?: number }
+export interface PadRef { part: string; pad: string; nth?: number; side?: 'bottom' }
 export type TrackEnds = [PadRef | null, PadRef | null];
 
 export interface StoredTrack { id: string; net: string; layer: 0 | 1; width: number; pts: Pt[]; route?: string; ends?: TrackEnds }
@@ -60,7 +63,7 @@ const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinit
 const padRef = (v: unknown): PadRef | null => {
   const r = v as Partial<PadRef> | null;
   if (!r || typeof r.part !== 'string' || typeof r.pad !== 'string') return null;
-  return { part: r.part, pad: r.pad, ...(Number.isInteger(r.nth) && (r.nth as number) > 0 ? { nth: r.nth } : {}) };
+  return { part: r.part, pad: r.pad, ...(Number.isInteger(r.nth) && (r.nth as number) > 0 ? { nth: r.nth } : {}), ...(r.side === 'bottom' ? { side: 'bottom' } : {}) };
 };
 
 /** What the design stores, with anything malformed dropped. */
@@ -98,14 +101,13 @@ function freshIds(copper: StoredCopper): (prefix: string) => string {
 
 // ── copper that follows its pads ──────────────────────────────────────────────
 
-const COPPER_LAYERS = [0, 1];
 const TOUCH = 1e-6;                 // mm: an end this near a pad's centre is on it
 const FOLLOW_STEPS = 200_000;       // search steps one connection may use to reach a moved pad
 const same = (a: Pt, b: Pt): boolean => Math.abs(a.x - b.x) <= TOUCH && Math.abs(a.y - b.y) <= TOUCH;
 const micron = (v: number): number => Math.round(v * 1e6) / 1e6 + 0;
 
-/** The copper layers a pad is on. */
-export const padLayers = (pad: BoardPad): number[] => (pad.drill > 0 ? COPPER_LAYERS : [0]);
+/** The layer a piece of copper is on once the part that carries it is turned over. */
+const opposite = (layer: number): number => COPPER_LAYERS[COPPER_LAYERS.length - 1 - COPPER_LAYERS.indexOf(layer)];
 
 /** How many stored connections were re-shaped to reach a pad that had moved, by what was done to them. */
 export interface Followed { moved: number; rerouted: number; stretched: number }
@@ -117,14 +119,19 @@ export interface ManualCopper {
   followed: Followed;
 }
 
-/** The shift, with a quarter turn when `turns` allows one, that carries e0 to p0 and e1 to p1, if there is one. */
-function rigid(e0: Pt, e1: Pt, p0: Pt, p1: Pt, turns: boolean): ((q: Pt) => Pt) | null {
+/**
+ * The shift, with a quarter turn when `turns` allows one, that carries e0 to
+ * p0 and e1 to p1, if there is one. `mirrored` looks for the move of a part
+ * turned over instead: left and right swapped, then the shift and the turn.
+ */
+function rigid(e0: Pt, e1: Pt, p0: Pt, p1: Pt, turns: boolean, mirrored = false): ((q: Pt) => Pt) | null {
   if (same(e0, e1)) return null;
+  const m = mirrored ? -1 : 1;
   for (const rot of turns ? [0, 90, 180, 270] : [0]) {
-    const d = rotate(e1.x - e0.x, e1.y - e0.y, rot);
+    const d = rotate(m * (e1.x - e0.x), e1.y - e0.y, rot);
     if (!same({ x: p0.x + d.x, y: p0.y + d.y }, p1)) continue;
     return (q) => {
-      const o = rotate(q.x - e0.x, q.y - e0.y, rot);
+      const o = rotate(m * (q.x - e0.x), q.y - e0.y, rot);
       return { x: micron(p0.x + o.x), y: micron(p0.y + o.y) };
     };
   }
@@ -141,8 +148,11 @@ function follow(design: Design | undefined, board: Board, given?: RouteRules): F
   const partOf = new Map(board.parts.map((p) => [p.id, p]));
   const refOf = (pad: BoardPad): PadRef => {
     const nth = board.parts[pad.part].pads.filter((i) => board.pads[i].num === pad.num).indexOf(pad.index);
-    return { part: board.parts[pad.part].id, pad: pad.num, ...(nth > 0 ? { nth } : {}) };
+    return { part: board.parts[pad.part].id, pad: pad.num, ...(nth > 0 ? { nth } : {}), ...(pad.side === 'bottom' ? { side: 'bottom' as const } : {}) };
   };
+  /** The attachment as it reads today: the side is the one the part is on now. */
+  const current = (ref: PadRef | null, pad: BoardPad | undefined): PadRef | null => (!ref || !pad ? ref
+    : { part: ref.part, pad: ref.pad, ...(ref.nth ? { nth: ref.nth } : {}), ...(pad.side === 'bottom' ? { side: 'bottom' as const } : {}) });
   const padOf = (ref: PadRef | null, net: number): BoardPad | undefined => {
     const part = ref ? partOf.get(ref.part) : undefined;
     const i = part?.pads.filter((k) => board.pads[k].num === ref!.pad)[ref!.nth || 0];
@@ -166,6 +176,9 @@ function follow(design: Design | undefined, board: Board, given?: RouteRules): F
     const pad = pads[i][k];
     return !!pad && !(same(tip(T[i], k), pad) && padLayers(pad).includes(T[i].layer));
   };
+  const now = (i: number): TrackEnds => [current(ends[i][0], pads[i][0]), current(ends[i][1], pads[i][1])];
+  /** The part this end is on was turned over since the end was attached. */
+  const turnedOver = (i: number, k: number): boolean => !!pads[i][k] && (ends[i][k]?.side === 'bottom') !== (pads[i][k]!.side === 'bottom');
 
   // What each stored piece becomes: `kept` is what settleCopper stores, `shown` what is on the board.
   const kept: StoredTrack[][] = T.map((t, i) => [nets[i] === undefined ? t : { id: t.id, net: t.net, layer: t.layer, width: t.width, pts: t.pts, ...(t.route ? { route: t.route } : {}), ends: ends[i] }]);
@@ -181,6 +194,8 @@ function follow(design: Design | undefined, board: Board, given?: RouteRules): F
     groups.get(key)!.push(i);
   });
   const waiting = new Set([...groups].filter(([, g]) => g.some((i) => off(i, 0) || off(i, 1))).map(([key]) => key));
+  // Copper that is where it should be is attached to its pads as they are now.
+  for (const [key, g] of groups) if (!waiting.has(key)) for (const i of g) kept[i] = shown[i] = [{ ...kept[i][0], ends: now(i) }];
   const keyOfVia = (v: StoredVia) => (v.route ? `r${v.route}` : '');
   const followed: Followed = { moved: 0, rerouted: 0, stretched: 0 };
   const fresh = waiting.size ? freshIds(stored) : null;
@@ -212,16 +227,21 @@ function follow(design: Design | undefined, board: Board, given?: RouteRules): F
     const p0 = pads[first][0];
     const p1 = pads[last][1];
 
-    // Both ends on one part carry the connection through its move and its turn;
-    // ends on two parts carry it only when both were shifted alike.
-    const whole = chain && p0 && p1 && padLayers(p0).includes(T[first].layer) && padLayers(p1).includes(T[last].layer)
-      ? rigid(tip(T[first], 0), tip(T[last], 1), p0, p1, p0.part === p1.part) : null;
+    // Both ends on one part carry the connection through its move and its turn,
+    // and through its being turned over, which swaps left and right and puts
+    // each track on the opposite layer; ends on two parts carry it only when
+    // both were shifted alike and neither was turned over.
+    const over = turnedOver(first, 0) || turnedOver(last, 1);
+    const onePart = !!p0 && !!p1 && p0.part === p1.part;
+    const layerOf = (i: number): number => (over ? opposite(T[i].layer) : T[i].layer);
+    const whole = chain && p0 && p1 && (!over || onePart) && padLayers(p0).includes(layerOf(first)) && padLayers(p1).includes(layerOf(last))
+      ? rigid(tip(T[first], 0), tip(T[last], 1), p0, p1, onePart, over) : null;
     if (whole) {
       g.forEach((i) => {
         const pts = T[i].pts.map(whole);
         if (i === first) pts[0] = { x: p0!.x, y: p0!.y };
         if (i === last) pts[pts.length - 1] = { x: p1!.x, y: p1!.y };
-        kept[i] = shown[i] = [{ ...kept[i][0], pts }];
+        kept[i] = shown[i] = [{ ...kept[i][0], layer: layerOf(i) as StoredTrack['layer'], pts, ends: now(i) }];
       });
       for (const i of own) vias[i] = [{ ...stored.vias[i], ...whole(stored.vias[i]) }];
       followed.moved += 1;
@@ -259,7 +279,7 @@ function follow(design: Design | undefined, board: Board, given?: RouteRules): F
       const laid = found.tracks.map((t, k): StoredTrack => ({
         id: k < g.length ? T[g[k]].id : id('t'), net: T[first].net, layer: t.layer, width: t.width, pts: t.pts.map((p) => ({ x: p.x, y: p.y })),
         ...(tie ? { route: tie } : {}),
-        ends: [k === 0 ? ends[first][0] : null, k === found!.tracks.length - 1 ? ends[last][1] : null],
+        ends: [k === 0 ? now(first)[0] : null, k === found!.tracks.length - 1 ? now(last)[1] : null],
       }));
       const drilled = found.vias.map((v, k): StoredVia => ({ id: k < own.length ? stored.vias[own[k]].id : id('v'), net: T[first].net, x: v.x, y: v.y, d: v.d, drill: v.drill, ...(tie ? { route: tie } : {}) }));
       g.forEach((i) => { kept[i] = shown[i] = []; });

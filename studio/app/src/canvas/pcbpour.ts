@@ -8,10 +8,12 @@
 // from the outline and the hole distance from the mounting holes, each
 // measured exactly from the cell's square to the shape.
 //
-// Through-hole ground pads get thermal reliefs: the pour stops 0.5 mm short of
-// the pad except for four spokes 0.5 mm wide (wider when the minimum track
-// width is), so the pad can be brought up to temperature with an iron. Ground vias and ground tracks are not soldered and
-// are joined solid.
+// Ground pads on the pour's layer get thermal reliefs, through-hole pads and
+// the surface-mount pads of bottom parts alike: the pour stops 0.5 mm short
+// of the pad except for four spokes 0.5 mm wide (wider when the minimum track
+// width is), so the pad can be brought up to temperature with an iron, and
+// the two ends of a small chip part heat alike. Ground vias and ground tracks
+// are not soldered and are joined solid.
 //
 // No strip of pour is narrower than the minimum track width (or 0.25 mm), and
 // two areas that meet over less than that count as separate. Any area left
@@ -21,6 +23,7 @@
 // were made.
 
 import type { Design } from './model';
+import { layerOfSide, padLayers } from './pcb.ts';
 import type { Board, BoardPad } from './pcb.ts';
 import type { Pour, PourRect, Routing } from './pcbroute.ts';
 
@@ -95,7 +98,7 @@ export function pourOf(board: Board, routing: Routing): PourResult {
     const named = board.nets.filter((n) => GROUND_NAME.test(n.name)).length;
     return { pour: null, note: named > 1 ? 'more than one net is named as ground: nothing was poured' : 'the board has no ground net: nothing was poured' };
   }
-  const layer = 1;
+  const layer = layerOfSide('bottom');
   const p = POUR_GRID;
   const o = board.outline;
   const nx = Math.floor((o.maxX - o.minX) / p + 1e-9);
@@ -108,7 +111,7 @@ export function pourOf(board: Board, routing: Routing): PourResult {
   const ground: Copper[] = [];
   const put = (n: number, box: Rect, gap: Gap, clearance: number, pad?: BoardPad) => (n === net ? ground : others).push({ net: n, box, gap, clearance, pad });
   for (const pad of board.pads) {
-    if (!(pad.drill > 0)) continue;
+    if (!padLayers(pad).includes(layer)) continue;
     put(pad.net, [pad.x - pad.w / 2, pad.y - pad.h / 2, pad.x + pad.w / 2, pad.y + pad.h / 2], padGap(pad),
       pad.net >= 0 ? rules.nets[pad.net].clearance : rules.clearance, pad);
   }
@@ -148,10 +151,11 @@ export function pourOf(board: Board, routing: Routing): PourResult {
   }
   const minWidth = Math.max(rules.minTrace, p);
   const k = Math.ceil(minWidth / p - 1e-9);
-  // Thermal reliefs: around a through-hole ground pad only the rows and
-  // columns of cells through its centre stay, as wide as a spoke.
+  // Thermal reliefs: around a ground pad only the rows and columns of cells
+  // through its centre stay, as wide as a spoke.
   const spokeCells = Math.max(Math.round(THERMAL_SPOKE / p), k);
   let relieved = 0;
+  let relievedSmd = 0;
   for (const s of ground) {
     if (!s.pad) continue;
     const ci = Math.round((s.pad.x - o.minX) / p);
@@ -163,6 +167,7 @@ export function pourOf(board: Board, routing: Routing): PourResult {
       if (!spoke && fill[j * nx + i] && s.gap(c) < THERMAL_GAP) { fill[j * nx + i] = 0; cut += 1; }
     });
     if (cut) relieved += 1;
+    if (cut && !(s.pad.drill > 0)) relievedSmd += 1;
   }
 
   // ── nothing narrower than the minimum width ───────────────────────────────────
@@ -241,7 +246,7 @@ export function pourOf(board: Board, routing: Routing): PourResult {
     return { pour: null, note: `${board.nets[net].name} has no pad, via or track on the bottom layer for a pour to join: nothing was poured` };
   }
   return {
-    pour: { net, layer, rects, minWidth: k * p, area, islands: islands.size, relieved, thermalGap: THERMAL_GAP, spoke: spokeCells * p },
+    pour: { net, layer: layer as Pour['layer'], rects, minWidth: k * p, area, islands: islands.size, relieved, relievedSmd, thermalGap: THERMAL_GAP, spoke: spokeCells * p },
     note: '',
   };
 }

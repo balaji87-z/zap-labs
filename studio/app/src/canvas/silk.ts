@@ -3,10 +3,14 @@
 // draws these and the Gerber legend file plots these, so the print on the
 // board is the print on the screen.
 //
+// Each part prints on its own side. Everything here is in the board's one
+// frame, seen from above, so a bottom part's designator is lettered mirrored
+// left to right: it reads the right way round once the board is turned over.
+//
 // The designator is lettered in a small built-in stroke font (capitals,
 // digits, a few marks) because a Gerber has no text: letters must be drawn.
 
-import type { Board, BoardPart } from './pcb.ts';
+import type { Board, BoardPart, Side } from './pcb.ts';
 import { partAreas } from './pcb.ts';
 
 export const SILK_WIDTH = 0.15;      // pen width, mm
@@ -63,8 +67,12 @@ const ADVANCE = 6;     // 4 wide plus 2 of space
 
 export type Seg = [number, number, number, number];
 
-/** Text as strokes, centred on cx, baseline at y (board coordinates, y down). */
-export function textStrokes(text: string, cx: number, baseline: number, height = TEXT_HEIGHT): Seg[] {
+/**
+ * Text as strokes, centred on cx, baseline at y (board coordinates, y down).
+ * `mirrored` letters it right to left with each glyph reversed, which is how
+ * print on the bottom of the board looks from above.
+ */
+export function textStrokes(text: string, cx: number, baseline: number, height = TEXT_HEIGHT, mirrored = false): Seg[] {
   const u = height / CELL;
   const chars = [...text.toUpperCase()];
   const width = (chars.length * ADVANCE - 2) * u;
@@ -76,6 +84,7 @@ export function textStrokes(text: string, cx: number, baseline: number, height =
       for (let k = 1; k < pts.length; k++) out.push([pts[k - 1][0], pts[k - 1][1], pts[k][0], pts[k][1]]);
     }
   });
+  if (mirrored) return out.map(([x1, y1, x2, y2]): Seg => [2 * cx - x1, y1, 2 * cx - x2, y2]);
   return out;
 }
 
@@ -89,10 +98,11 @@ export interface Silk {
 }
 
 /**
- * One part's print: its courtyard outline (each header row of a module
- * pattern), the pin-1 dot beside pad 1, the designator above.
+ * One part's print, on the side the part is on: its courtyard outline (each
+ * header row of a module pattern), the pin-1 dot beside pad 1, the designator
+ * above, mirrored for a bottom part.
  */
-export function partSilk(board: Board, part: BoardPart): Silk {
+export function partSilk(board: Board, part: BoardPart): Silk & { outline: number } {
   const b = part.box;
   const areas = partAreas(part);
   const lines: Seg[] = areas.flatMap((a): Seg[] => [[a.minX, a.minY, a.maxX, a.minY], [a.maxX, a.minY, a.maxX, a.maxY], [a.maxX, a.maxY, a.minX, a.maxY], [a.minX, a.maxY, a.minX, a.minY]]);
@@ -104,11 +114,13 @@ export function partSilk(board: Board, part: BoardPart): Silk {
     const mid = areas.length > 1 ? (a.minX + a.maxX) / 2 : part.x;
     dots.push({ x: pad1.x > mid + 1e-6 ? a.maxX + DOT_GAP : a.minX - DOT_GAP, y: pad1.y, d: PIN1_DOT });
   }
-  lines.push(...textStrokes(part.ref, part.x, b.minY - TEXT_GAP));
-  return { lines, dots, width: SILK_WIDTH };
+  const outline = lines.length;      // the strokes before this are the outline, the rest the designator
+  lines.push(...textStrokes(part.ref, part.x, b.minY - TEXT_GAP, TEXT_HEIGHT, part.side === 'bottom'));
+  return { lines, dots, width: SILK_WIDTH, outline };
 }
 
-export function silkOf(board: Board): Silk {
-  const each = board.parts.map((part) => partSilk(board, part));
+/** The print of one side of the board. */
+export function silkOf(board: Board, side: Side = 'top'): Silk {
+  const each = board.parts.filter((part) => (part.side === 'bottom') === (side === 'bottom')).map((part) => partSilk(board, part));
   return { lines: each.flatMap((s) => s.lines), dots: each.flatMap((s) => s.dots), width: SILK_WIDTH };
 }

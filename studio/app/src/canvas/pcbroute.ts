@@ -50,6 +50,7 @@
 // without this grid.
 
 import type { Design } from './model';
+import { padLayers } from './pcb.ts';
 import type { Board, BoardPad, Pt } from './pcb.ts';
 import { minClearanceMm, minDrillMm, minTraceMm, parseSelector, rulesOf, selMatches, widthChain } from './rules.ts';
 import type { RuleRow } from './rules.ts';
@@ -84,7 +85,8 @@ export interface Pour {
   minWidth: number;         // no strip of it is narrower
   area: number;             // mm²
   islands: number;          // areas that reached no copper of the net and were removed
-  relieved: number;         // through-hole pads of the net joined by thermal spokes
+  relieved: number;         // pads of the net joined by thermal spokes
+  relievedSmd: number;      // how many of those are surface-mount pads (of parts on the pour's side)
   thermalGap: number;
   spoke: number;
 }
@@ -198,10 +200,10 @@ export interface RouteOptions {
 }
 
 /** Where a given connection ends: a point (a pad's centre, or a place on other copper of the net) and the layers it may be reached on. */
-export interface RouteEnd { x: number; y: number; layers: number[] }
+export interface RouteEnd { x: number; y: number; layers: readonly number[] }
 
 /** One connection between two given ends, at the net's width; `layers` are the ones its path may use (absent: all). */
-export interface Connect { net: number; a: RouteEnd; b: RouteEnd; layers?: number[] }
+export interface Connect { net: number; a: RouteEnd; b: RouteEnd; layers?: readonly number[] }
 
 const MAX_NODES = 1_200_000;      // per layer; also keeps layer*N + node under 2^22 for the heap key
 const SLACK = 0.005;              // mm kept beyond every rule, against rounding
@@ -392,8 +394,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
   for (const p of pads) {
     const box: Rect = [p.x - p.w / 2, p.y - p.h / 2, p.x + p.w / 2, p.y + p.h / 2];
     const dist = padDist(p);
-    fixedShapes.push({ id: idOf(p), layer: 0, box, dist, alive: true });
-    if (p.drill > 0) fixedShapes.push({ id: idOf(p), layer: 1, box, dist, alive: true });
+    for (const layer of padLayers(p)) fixedShapes.push({ id: idOf(p), layer, box, dist, alive: true });
     // No via in or against a pad, whoever's it is: solder wicks into one, and
     // its hole must not meet the pad's.
     eachNear(box, dist, viaR + 0.2, (i) => { noViaFixed[i] = 1; });
@@ -477,7 +478,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
       };
       ts.forEach((t, ti) => {
         for (const q of t.pts) {
-          net.pads.forEach((pi, k) => { if ((t.layer === 0 || pads[pi].drill > 0) && padDist(pads[pi])(q.x, q.y) <= TOUCH) join(P + ti, k); });
+          net.pads.forEach((pi, k) => { if (padLayers(pads[pi]).includes(t.layer) && padDist(pads[pi])(q.x, q.y) <= TOUCH) join(P + ti, k); });
           vs.forEach((v, vi) => { if (Math.hypot(q.x - v.x, q.y - v.y) <= v.d / 2 + TOUCH) join(P + ti, P + ts.length + vi); });
           ts.forEach((u, ui) => { if (ui !== ti && u.layer === t.layer && onTrack(u, q.x, q.y)) join(P + ti, P + ui); });
         }
@@ -587,7 +588,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
   };
 
   /** Adds to `out`, under `tag` (a pad, or -1), the grid states round the point `p` from which a stub to it is clear on one of `layers`. */
-  const stubStates = (out: Map<number, number>, tag: number, p: Pt, layers: number[], near: Shape[], net: number, hw: number, soft: boolean) => {
+  const stubStates = (out: Map<number, number>, tag: number, p: Pt, layers: readonly number[], near: Shape[], net: number, hw: number, soft: boolean) => {
     const f = soft ? base! : cur;
     const needA = needOf(net, hw);
     const needB = hw + SLACK;
@@ -611,8 +612,8 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
   };
 
   const nearAxis = new Map<number, Shape[]>();
-  /** Adds to `out` the first node beyond each end of the surface-mount pad `pi` that a run along its axis and a step across can reach. */
-  const escapes = (out: Map<number, number>, pi: number, net: number, hw: number, soft: boolean) => {
+  /** Adds to `out` the first node on `layer` beyond each end of the surface-mount pad `pi` that a run along its axis and a step across can reach. */
+  const escapes = (out: Map<number, number>, pi: number, layer: number, net: number, hw: number, soft: boolean) => {
     const f = soft ? base! : cur;
     const needA = needOf(net, hw);
     const needB = hw + SLACK;
@@ -641,12 +642,12 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
           const ix = along ? first + dir * k : row;
           const iy = along ? row : first + dir * k;
           if (ix < 0 || iy < 0 || ix >= nx || iy >= ny || !inside(ix, iy, hw)) break;
-          const s = iy * nx + ix;
+          const s = layer * N + iy * nx + ix;
           if (out.has(s) || !clearIn(f, s, net, needA, needB)) continue;
           const q = { x: X(ix), y: Y(iy) };
           const e = along ? { x: q.x, y: p.y } : { x: p.x, y: q.y };
-          if (stubHits(near, 0, net, hw, p, e) || stubHits(near, 0, net, hw, e, q)) continue;
-          if (!soft && (stubHits(routedShapes, 0, net, hw, p, e) || stubHits(routedShapes, 0, net, hw, e, q))) continue;
+          if (stubHits(near, layer, net, hw, p, e) || stubHits(near, layer, net, hw, e, q)) continue;
+          if (!soft && (stubHits(routedShapes, layer, net, hw, p, e) || stubHits(routedShapes, layer, net, hw, e, q))) continue;
           out.set(s, pi);
           elbow.set(elbowKey(s, pi), e);
           found = true;
@@ -660,11 +661,13 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
    * one of `layers`: the nodes round its centre, or, when a surface-mount pad
    * has none of those, the ones beyond its ends.
    */
-  const padStates = (out: Map<number, number>, pi: number, layers: number[], net: number, hw: number, soft: boolean) => {
+  const padStates = (out: Map<number, number>, pi: number, layers: readonly number[], net: number, hw: number, soft: boolean) => {
     const p = pads[pi];
     const before = out.size;
     stubStates(out, pi, p, layers, fixedNear(pi), net, hw, soft);
-    if (out.size === before && layers.includes(0) && p.drill === 0 && p.shape === 'rect' && p.w !== p.h) escapes(out, pi, net, hw, soft);
+    if (out.size === before && p.drill === 0 && p.shape === 'rect' && p.w !== p.h) {
+      for (const layer of padLayers(p)) if (layers.includes(layer)) escapes(out, pi, layer, net, hw, soft);
+    }
   };
 
   /**
@@ -676,7 +679,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     const f = soft ? base! : cur;
     const needA = needOf(net, hw);
     const needB = hw + SLACK;
-    for (const pi of groupPads.get(r) || []) padStates(out, pi, pads[pi].drill > 0 ? [0, 1] : [0], net, hw, soft);
+    for (const pi of groupPads.get(r) || []) padStates(out, pi, padLayers(pads[pi]), net, hw, soft);
     // A point on the group's own track is a junction only while a new run
     // leaving it would still be clear of what was routed since.
     for (const s of groupStates.get(r) || []) {

@@ -5,11 +5,24 @@
 // Millimetres throughout; x to the right, y DOWN (the PCB view's axes). The
 // exports flip y and move the origin to the outline's lower-left corner.
 //
-// Placement: design.pcb[partId] = { x, y, rot? } is the part's centre. A part
-// with no stored position is auto-placed on rows below the stored ones, the
-// same way for every consumer. `rot` is degrees counter-clockwise seen from
+// Placement: design.pcb[partId] = { x, y, rot?, side? } is the part's centre.
+// A part with no stored position is auto-placed on rows below the stored ones,
+// the same way for every consumer. `rot` is degrees counter-clockwise seen from
 // above, in steps of 90; absent means 0. The schematic's own rotation is a
 // drawing choice and is not applied to the board.
+//
+// Sides: `side: 'bottom'` puts the part on the bottom of the board; anything
+// else is the top. The model stays in the one frame, the board seen from
+// above. A bottom part is its footprint mirrored left to right (footprint x
+// becomes -x) and then turned by `rot`, still counter-clockwise as seen from
+// above, through the board. So at rot 0 pad 1 of a bottom part is at the
+// right in this frame, and at the left for someone who turns the board over
+// about its vertical axis and looks at the part. Every exporter converts from
+// this one definition.
+//
+// Copper layers are numbered from the top: COPPER_LAYERS lists them, the first
+// is the top and the last the bottom. padLayers() is the one place that says
+// which of them a pad is on.
 //
 // Net labels are not parts. A ground symbol or a named rail (5V, VCC) gets no
 // footprint; the nets that touch ground symbols become one net, and so do the
@@ -24,6 +37,7 @@ import { footprintFor } from './footprints.ts';
 import type { BodyDef, FootprintDef, PadShape } from './footprints.ts';
 
 export interface Pt { x: number; y: number }
+export type Side = 'top' | 'bottom';
 export interface Box { minX: number; minY: number; maxX: number; maxY: number }
 
 export interface BoardPad {
@@ -37,7 +51,8 @@ export interface BoardPad {
   h: number;
   shape: PadShape;
   r?: number;              // corner radius of a rect pad; absent = square corners
-  drill: number;           // 0 = surface-mount (top copper only)
+  drill: number;           // plated hole through the board; 0 = surface-mount, on its part's side only
+  side: Side;              // the side its part is mounted on
   net: number;             // index into board.nets, -1 = not connected
 }
 
@@ -53,6 +68,7 @@ export interface BoardPart {
   x: number;
   y: number;
   rot: number;
+  side: Side;
   auto: boolean;           // placed by the Studio, not by the user
   reason: string;          // why a generic header stands in, when one does
   box: Box;                // courtyard on the board
@@ -97,7 +113,22 @@ export const COPPER_THICKNESS = 0.035;
 export const COPPER_WEIGHT_OZ = 1;
 export const COURTYARD = 0.25;
 
-type Stored = Record<string, { x?: number; y?: number; rot?: number } | undefined>;
+/** The copper layers, numbered from the top: the first is the top layer, the last the bottom. */
+export const COPPER_LAYERS: readonly number[] = [0, 1];
+const OUTER: Record<Side, readonly number[]> = { top: [COPPER_LAYERS[0]], bottom: [COPPER_LAYERS[COPPER_LAYERS.length - 1]] };
+
+/** The outer copper layer of a side of the board. */
+export const layerOfSide = (side: Side | undefined): number => OUTER[side === 'bottom' ? 'bottom' : 'top'][0];
+
+/**
+ * The copper layers a pad is on: every layer for a drilled pad, the outer
+ * layer of its part's side for a surface-mount one. A pad with no side stated
+ * is on the top.
+ */
+export const padLayers = (pad: Pick<BoardPad, 'drill'> & { side?: Side }): readonly number[] =>
+  (pad.drill > 0 ? COPPER_LAYERS : OUTER[pad.side === 'bottom' ? 'bottom' : 'top']);
+
+type Stored = Record<string, { x?: number; y?: number; rot?: number; side?: unknown } | undefined>;
 
 export const storedPcb = (design: Design | undefined): Stored =>
   ((design as { pcb?: Stored } | undefined)?.pcb) || {};
@@ -106,6 +137,12 @@ export const quarter = (deg: unknown): number => {
   const n = Math.round((Number(deg) || 0) / 90);
   return (((n % 4) + 4) % 4) * 90;
 };
+
+export const sideOf = (side: unknown): Side => (side === 'bottom' ? 'bottom' : 'top');
+
+/** Footprint-local point → board offset for a part on this side turned by `rot`: a bottom part is mirrored left to right first. */
+export const placed = (x: number, y: number, rot: number, side: Side | undefined): Pt =>
+  (side === 'bottom' ? rotate(-x + 0, y, rot) : rotate(x, y, rot));
 
 /** Footprint-local point → board offset for a rotation in quarter turns. */
 export function rotate(x: number, y: number, rot: number): Pt {
@@ -133,15 +170,25 @@ export function courtyardOf(fp: FootprintDef): { w: number; h: number } {
  * The board a part occupies: its courtyard, or for a module pattern one box
  * per header row (the board between the rows is free for other parts).
  */
-export function partAreas(part: Pick<BoardPart, 'fp' | 'x' | 'y' | 'rot' | 'box'>): Box[] {
+export function partAreas(part: Pick<BoardPart, 'fp' | 'x' | 'y' | 'rot' | 'box'> & { side?: Side }): Box[] {
   if (!part.fp.rows) return [part.box];
   const turned = quarter(part.rot) % 180 !== 0;
   return part.fp.rows.map((r) => {
-    const o = rotate(r.x, r.y, part.rot);
+    const o = placed(r.x, r.y, part.rot, part.side);
     const hw = (turned ? r.h : r.w) / 2 + COURTYARD;
     const hh = (turned ? r.w : r.h) / 2 + COURTYARD;
     return { minX: part.x + o.x - hw, minY: part.y + o.y - hh, maxX: part.x + o.x + hw, maxY: part.y + o.y + hh };
   });
+}
+
+/**
+ * What of a part goes through the board: each drilled pad with the courtyard
+ * margin round it. Its leads come out on the other side, so nothing mounted
+ * there may sit on them.
+ */
+export function throughAreas(board: Pick<Board, 'pads'>, part: Pick<BoardPart, 'pads'>): Box[] {
+  return part.pads.map((i) => board.pads[i]).filter((p) => p.drill > 0)
+    .map((p) => ({ minX: p.x - p.w / 2 - COURTYARD, minY: p.y - p.h / 2 - COURTYARD, maxX: p.x + p.w / 2 + COURTYARD, maxY: p.y + p.h / 2 + COURTYARD }));
 }
 
 /** Row placement for parts with no stored position (centres, mm): rows share a centre line. */
@@ -244,6 +291,7 @@ export function boardOf(design: Design | undefined, refs: Map<string, string>): 
   // ── placement ────────────────────────────────────────────────────────────────
   const stored = storedPcb(design);
   const at = new Map<string, { x: number; y: number; rot: number; auto: boolean }>();
+  const sideAt = (id: string): Side => sideOf(stored[id]?.side);
   const fresh: Array<{ id: string; w: number; h: number }> = [];
   let maxY = -Infinity;
   for (const { c, fp } of chosen) {
@@ -272,7 +320,7 @@ export function boardOf(design: Design | undefined, refs: Map<string, string>): 
     const part: BoardPart = {
       id: c.id, ref: refOf(c), name: c.name || '', value: c.value || '', type: c.type || '',
       partNumber: String(c.partNumber || '').trim(), manufacturer: String(c.manufacturer || '').trim(),
-      fp, x: p.x, y: p.y, rot: p.rot, auto: p.auto, reason,
+      fp, x: p.x, y: p.y, rot: p.rot, side: sideAt(c.id), auto: p.auto, reason,
       box: { minX: p.x - w / 2, minY: p.y - h / 2, maxX: p.x + w / 2, maxY: p.y + h / 2 },
       body: { ...fp.body, w: turned ? fp.body.h : fp.body.w, h: turned ? fp.body.w : fp.body.h },
       pads: [],
@@ -281,7 +329,7 @@ export function boardOf(design: Design | undefined, refs: Map<string, string>): 
     for (const [pin, idx] of pinPad) pinOfPad.set(idx, pin);
     const wired = pinsOf.get(c.id) || new Map<string, number>();
     fp.pads.forEach((pd, i) => {
-      const o = rotate(pd.x, pd.y, p.rot);
+      const o = placed(pd.x, pd.y, p.rot, part.side);
       const key = pinOfPad.get(i);
       const net = key !== undefined && wired.has(key) ? wired.get(key)! : -1;
       const pad: BoardPad = {
@@ -289,7 +337,7 @@ export function boardOf(design: Design | undefined, refs: Map<string, string>): 
         pin: key && !/^~\d+$/.test(key) ? key : '',
         x: p.x + o.x, y: p.y + o.y,
         w: turned ? pd.h : pd.w, h: turned ? pd.w : pd.h,
-        shape: pd.shape, drill: pd.drill, net,
+        shape: pd.shape, drill: pd.drill, side: part.side, net,
         ...(pd.r ? { r: pd.r } : {}),
       };
       part.pads.push(pad.index);
@@ -324,12 +372,21 @@ export function boardOf(design: Design | undefined, refs: Map<string, string>): 
     [outline.maxX - MOUNT_HOLE_INSET, outline.maxY - MOUNT_HOLE_INSET],
   ].map(([x, y]) => ({ x, y, d: MOUNT_HOLE_D }));
 
+  // Two parts on one side overlap where their areas cross. Two parts on
+  // opposite sides may share board, except where one goes through it: a
+  // drilled pad of either may not lie in the other's area.
   const overlaps: Array<[string, string]> = [];
   const areas = parts.map(partAreas);
+  const twoSided = new Set(parts.map((part) => part.side)).size > 1;
+  const through = parts.map((part) => (twoSided ? throughAreas({ pads }, part) : []));
   const cross = (p: Box, q: Box) => p.minX < q.maxX && q.minX < p.maxX && p.minY < q.maxY && q.minY < p.maxY;
+  const meet = (a: Box[], b: Box[]) => a.some((p) => b.some((q) => cross(p, q)));
   for (let i = 0; i < parts.length; i++) {
     for (let j = i + 1; j < parts.length; j++) {
-      if (areas[i].some((p) => areas[j].some((q) => cross(p, q)))) overlaps.push([parts[i].ref, parts[j].ref]);
+      const clash = parts[i].side === parts[j].side
+        ? meet(areas[i], areas[j])
+        : meet(through[i], areas[j]) || meet(through[j], areas[i]);
+      if (clash) overlaps.push([parts[i].ref, parts[j].ref]);
     }
   }
 

@@ -24,6 +24,7 @@
 //     like the router's, is named as hand-drawn where it is at fault, must
 //     reach a pad of its net, and must belong to a net the board still has.
 
+import { COPPER_LAYERS, padLayers } from './pcb.ts';
 import type { Board } from './pcb.ts';
 import type { Routing } from './pcbroute.ts';
 
@@ -56,8 +57,7 @@ type Shape =
 interface Feature {
   shape: Shape;
   owner: number;             // net index, or a unique negative id for copper on no net
-  top: boolean;
-  bottom: boolean;
+  layers: number;            // the copper layers it is on, one bit each
   clearance: number;
   label: string;
   pad: number;               // pad index, -1 for tracks and vias
@@ -128,12 +128,14 @@ const boxOf = (s: Shape): [number, number, number, number] => {
 
 const mm = (v: number): string => String(Math.round(v * 1000) / 1000);
 const LAYER = ['top', 'bottom'];
+const bits = (layers: readonly number[]): number => layers.reduce((m, l) => m | (1 << l), 0);
+const EVERY_LAYER = bits(COPPER_LAYERS);
 
 export function checkBoard(board: Board, routing: Routing): CheckReport {
   const rules = routing.rules;
   const feats: Feature[] = [];
-  const add = (shape: Shape, owner: number, top: boolean, bottom: boolean, clearance: number, label: string, pad: number, pour = false, manual = false) => {
-    feats.push({ shape, owner, top, bottom, clearance, label, pad, pour, manual, box: boxOf(shape) });
+  const add = (shape: Shape, owner: number, layers: number, clearance: number, label: string, pad: number, pour = false, manual = false) => {
+    feats.push({ shape, owner, layers, clearance, label, pad, pour, manual, box: boxOf(shape) });
   };
 
   for (const p of board.pads) {
@@ -141,19 +143,19 @@ export function checkBoard(board: Board, routing: Routing): CheckReport {
     const shape: Shape = p.shape === 'circle'
       ? { t: 'c', x: p.x, y: p.y, r: p.w / 2 }
       : { t: 'r', x0: p.x - p.w / 2, y0: p.y - p.h / 2, x1: p.x + p.w / 2, y1: p.y + p.h / 2, ...(p.r ? { k: p.r } : {}) };
-    add(shape, p.net >= 0 ? p.net : -1 - p.index, true, p.drill > 0,
+    add(shape, p.net >= 0 ? p.net : -1 - p.index, bits(padLayers(p)),
       p.net >= 0 ? rules.nets[p.net].clearance : rules.clearance, `${part.ref} pad ${p.num}`, p.index);
   }
   for (const t of routing.tracks) {
     for (let k = 1; k < t.pts.length; k++) {
       const a = t.pts[k - 1];
       const b = t.pts[k];
-      add({ t: 's', ax: a.x, ay: a.y, bx: b.x, by: b.y, r: t.width / 2 }, t.net, t.layer === 0, t.layer === 1,
+      add({ t: 's', ax: a.x, ay: a.y, bx: b.x, by: b.y, r: t.width / 2 }, t.net, 1 << t.layer,
         rules.nets[t.net].clearance, `${board.nets[t.net].name} ${t.manual ? 'hand-drawn track' : 'track'}`, -1, false, !!t.manual);
     }
   }
   for (const v of routing.vias) {
-    add({ t: 'c', x: v.x, y: v.y, r: v.d / 2 }, v.net, true, true, rules.nets[v.net].clearance, `${board.nets[v.net].name} ${v.manual ? 'hand-drawn via' : 'via'}`, -1, false, !!v.manual);
+    add({ t: 'c', x: v.x, y: v.y, r: v.d / 2 }, v.net, EVERY_LAYER, rules.nets[v.net].clearance, `${board.nets[v.net].name} ${v.manual ? 'hand-drawn via' : 'via'}`, -1, false, !!v.manual);
   }
 
   const violations: Violation[] = [];
@@ -164,10 +166,10 @@ export function checkBoard(board: Board, routing: Routing): CheckReport {
   };
   for (const pour of routing.pours || []) {
     const net = board.nets[pour.net];
-    if (!net || (pour.layer !== 0 && pour.layer !== 1)) { report('pour', 'a pour names a net or a layer the board does not have'); continue; }
+    if (!net || !COPPER_LAYERS.includes(pour.layer)) { report('pour', 'a pour names a net or a layer the board does not have'); continue; }
     for (const r of pour.rects) {
       if (!(r.x1 > r.x0 && r.y1 > r.y0)) { report('pour', `the ${net.name} pour has a piece with no area`); continue; }
-      add({ t: 'r', x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1 }, pour.net, pour.layer === 0, pour.layer === 1,
+      add({ t: 'r', x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1 }, pour.net, 1 << pour.layer,
         rules.nets[pour.net].clearance, `${net.name} pour`, -1, true);
     }
   }
@@ -206,7 +208,7 @@ export function checkBoard(board: Board, routing: Routing): CheckReport {
     for (let oj = oi + 1; oj < order.length; oj++) {
       const b = feats[order[oj]];
       if (b.box[0] > a.box[2] + window) break;
-      if (!((a.top && b.top) || (a.bottom && b.bottom))) continue;
+      if (!(a.layers & b.layers)) continue;
       if (b.box[1] > a.box[3] + window || a.box[1] > b.box[3] + window) continue;
       if (a.owner === b.owner && (a.pour || b.pour)) {
         if (joined(a, b)) link[find(order[oi])] = find(order[oj]);
@@ -222,7 +224,7 @@ export function checkBoard(board: Board, routing: Routing): CheckReport {
       const need = Math.max(a.clearance, b.clearance);
       if (minGap === null || gap < minGap) { minGap = gap; minGapRule = need; }
       if (gap < need - EPS) {
-        const layer = a.top && b.top ? LAYER[0] : LAYER[1];
+        const layer = LAYER[COPPER_LAYERS.find((l) => a.layers & b.layers & (1 << l))!];
         // A pour rectangle can span the board: say where the other shape is.
         const place = a.pour && !b.pour ? b : a;
         const at = where(place);
