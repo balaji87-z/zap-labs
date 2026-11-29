@@ -589,7 +589,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   const holeCount = (n: number): string => (n ? `${n} mounting hole${n === 1 ? '' : 's'}` : 'no mounting hole');
   const handles = useMemo(() => handlesOf(outlineSet, holesNow), [outlineSet, holesNow]);
   const handleNow: Handle | undefined = handle ? handles.find((h) => h.id === handle) : undefined;
-  const place2 = (x: number, y: number): string => `${mm(x - bounds.minX)}, ${mm(bounds.maxY - y)} mm`;
+  const whereMm = (x: number, y: number): string => `${mm(x - bounds.minX)}, ${mm(bounds.maxY - y)} mm`;
 
   /**
    * Stores an outline and, when given, a list of holes (null removes the
@@ -649,14 +649,14 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   const pickHandle = (id: string | null) => {
     setHandle(id);
     const h = id ? handles.find((q) => q.id === id) : undefined;
-    setBoardNote(h ? `Picked ${h.label}, at ${place2(h.x, h.y)}. The arrow keys move it${h.kind === 'vertex' ? '; A adds a corner after it, Delete removes it' : h.kind === 'hole' ? '; Delete removes it' : ''}.` : 'Nothing picked.');
+    setBoardNote(h ? `Picked ${h.label}, at ${whereMm(h.x, h.y)}. The arrow keys move it${h.kind === 'vertex' ? '; A adds a corner after it, Delete removes it' : h.kind === 'hole' ? '; Delete removes it' : ''}.` : 'Nothing picked.');
   };
   /** Stores what moving a handle gave. A hole that is moved makes the holes a list of the user's own. */
   const storeMove = (id: string, next: { outline: StoredOutline | null; holes: StoredHole[] }) => {
     const before = handles.find((q) => q.id === id);
     if (JSON.stringify(next) === JSON.stringify({ outline: outlineSet, holes: holesNow })) { setBoardNote(`${before ? before.label[0].toUpperCase() + before.label.slice(1) : 'It'} is where it was.`); return; }
     const h = handlesOf(next.outline, next.holes).find((q) => q.id === id);
-    const at = h ? ` ${h.label[0].toUpperCase()}${h.label.slice(1)} at ${place2(h.x, h.y)}.` : '';
+    const at = h ? ` ${h.label[0].toUpperCase()}${h.label.slice(1)} at ${whereMm(h.x, h.y)}.` : '';
     if (id[0] === 'h') storeBoard(outlineSet, next.holes, `Hole moved.${at}`);
     else storeBoard(next.outline, id === 'move' && holesListed ? next.holes : undefined, `Outline: ${outlineSize(next.outline)}.${at}`);
   };
@@ -668,7 +668,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   const addHole = () => {
     backToBoard();
     const hole = newHole(bounds, holesNow);
-    if (storeBoard(outlineSet, [...holesNow, hole], `Hole ${holesNow.length + 1} added, ${mm(hole.d)} mm across, at ${place2(hole.x, hole.y)}. It is picked; the arrow keys move it.`)) setHandle(`h${holesNow.length}`);
+    if (storeBoard(outlineSet, [...holesNow, hole], `Hole ${holesNow.length + 1} added, ${mm(hole.d)} mm across, at ${whereMm(hole.x, hole.y)}. It is picked; the arrow keys move it.`)) setHandle(`h${holesNow.length}`);
   };
   const removePickedHandle = () => {
     backToBoard();

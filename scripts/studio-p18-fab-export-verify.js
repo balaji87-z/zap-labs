@@ -557,8 +557,8 @@ async function byHandBoard(M) {
     const lockedNet = plain.board.nets.findIndex((n) => n.name === lockName);
     const was = M.fabOf(h.saves[savesBefore - 1]).routing.tracks.filter((t) => t.net === lockedNet);
     ok(lockedDesign.fab.tracks.length === was.length && JSON.stringify(lockedDesign.fab.tracks.map((t) => t.pts)) === JSON.stringify(was.map((t) => t.pts)), `as the autorouter had it: ${was.length} track${was.length === 1 ? '' : 's'}, point for point`);
-    await routed(page);
-    ok(await attr(page, 'data-fixed') === String(was.length) && await routedAttr(page) === '3/3' && await attr(page, 'data-check') === 'pass', 'the board is the same board, with that net now fixed');
+    // Until the saved design is back on the page it still shows the board before the lock, routed: wait for the locked one.
+    ok(await until(async () => await attr(page, 'data-fixed') === String(was.length) && await routedAttr(page) === '3/3' && await attr(page, 'data-check') === 'pass'), 'the board is the same board, with that net now fixed');
 
     // A track drawn across another net's pad: N to a pad, Enter, arrows, Enter, N, Enter.
     await page.keyboard.press('n');
@@ -570,7 +570,8 @@ async function byHandBoard(M) {
     ok(cur[0] === 21.5 && cur[1] === 1.5, `the arrow keys move the cursor on the 0.25 mm grid (${cur.join(', ')} mm)`);
     await page.keyboard.press('Enter');
     await page.keyboard.press('n');
-    ok(/^R1 pad 1, D13\.$/.test(await note(page)) && await attr(page, 'data-draft') === '2', 'while drawing, N goes to the pads of the net being drawn');
+    // The point placed by Enter and the note for N land a render apart: read them once both are there.
+    ok(await until(async () => /^R1 pad 1, D13\.$/.test(await note(page)) && await attr(page, 'data-draft') === '2', 5000), 'while drawing, N goes to the pads of the net being drawn');
     const n0 = h.saves.length;
     await page.keyboard.press('Enter');
     ok(await until(async () => h.saves.length === n0 + 1), 'Enter on that pad ends the track and saves it');
