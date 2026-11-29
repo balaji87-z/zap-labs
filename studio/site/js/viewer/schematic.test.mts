@@ -37,6 +37,179 @@ test('symbolFor falls back to the name when the type says nothing', () => {
   assert.equal(symbolFor({ type: 'generic', name: 'generic' }), 'generic');
 });
 
+test('symbolFor: a diode and an inductor draw as themselves, by type or by name (P28 A-01)', () => {
+  const diodes = [
+    { type: 'diode' },
+    { type: 'Diode', name: 'D1' },
+    { type: 'zener' },
+    { type: 'schottky' },
+    { type: 'zener-diode' },
+    { type: '1n4148' },
+    { symbol: 'diode', type: 'generic' },
+    { type: 'generic', name: 'Diode' },
+    { type: 'generic', name: 'Zener 5.1 V' },
+    { type: 'generic', name: 'Schottky' },
+    { type: 'generic', name: '1N4148' },
+    { type: 'generic', name: '1N4007' },
+    { type: 'generic', name: '1N5819 Schottky' },
+    { type: 'generic', name: '1N4733A' },
+    { name: 'Rectifier diode' },
+    // "switching" must not make it a button
+    { type: 'generic', name: '1N4148 switching diode' },
+  ];
+  for (const c of diodes) assert.equal(symbolFor(c), 'diode', JSON.stringify(c));
+
+  const inductors = [
+    { type: 'inductor' },
+    { type: 'Inductor', name: 'L1' },
+    { type: 'coil' },
+    { type: 'inductance' },
+    { type: 'power-inductor' },
+    { symbol: 'inductor', type: 'generic' },
+    { type: 'generic', name: 'Inductor' },
+    { type: 'generic', name: 'Coil' },
+    // "radial" must not make it a dial
+    { type: 'generic', name: 'Radial inductor 100µH' },
+  ];
+  for (const c of inductors) assert.equal(symbolFor(c), 'inductor', JSON.stringify(c));
+
+  // A number that only looks like a 1N part, and a coil that is part of something else.
+  assert.equal(symbolFor({ type: 'generic', name: 'IN4148' }), 'generic');
+  assert.equal(symbolFor({ type: 'generic', name: '1N41' }), 'generic');
+  assert.equal(symbolFor({ type: 'generic', name: 'Relay coil driver' }), 'generic');
+  // The type decides before the name does.
+  assert.equal(symbolFor({ type: 'resistor', name: 'Diode bias' }), 'resistor');
+  assert.equal(symbolFor({ type: 'diode', name: 'Coil clamp' }), 'diode');
+});
+
+test('symbolFor: an LED is never drawn as a plain diode', () => {
+  const leds = [
+    { type: 'led' },
+    { type: 'LED', name: 'D1' },
+    { type: 'led-red' },
+    { type: 'led', name: 'Diode' },
+    { type: 'led', name: 'Light-emitting diode' },
+    { type: 'rgb-led' },
+    { symbol: 'led', type: 'diode' },
+    { type: 'generic', name: 'LED' },
+    { type: 'generic', name: 'LED 5 mm red' },
+    { type: 'generic', name: 'LED diode' },
+    { type: 'generic', name: 'RGB LED' },
+    { name: 'led' },
+  ];
+  for (const c of leds) assert.equal(symbolFor(c), 'led', JSON.stringify(c));
+  // Names the 'led' rule does not take stay the box they were: they do not
+  // fall through to the diode.
+  for (const name of ['Red LED', 'IR LED diode', 'Light-emitting diode', 'Light emitting diode', 'Diode (LED)', 'Two LEDs, diode-ORed']) {
+    assert.equal(symbolFor({ type: 'generic', name }), 'generic', name);
+  }
+  // The LED's own symbol and pins are as they were.
+  assert.deepEqual(SYMBOLS.led.pins, {
+    Anode: { x: -26, y: 0, side: 'left', id: 'A', pos: 'top' },
+    Cathode: { x: 26, y: 0, side: 'right', id: 'K', pos: 'top' },
+  });
+  assert.equal(SYMBOLS.led.paths.length, 4, 'triangle, bar, leads and the two rays');
+});
+
+test('diode and inductor symbols: resistor-sized, every pin placed at a lead end', () => {
+  for (const id of ['diode', 'inductor']) {
+    const def = SYMBOLS[id];
+    assert.equal(def.w, SYMBOLS.resistor.w, `${id} width`);
+    assert.equal(def.h, SYMBOLS.resistor.h, `${id} height`);
+    assert.ok(def.w <= PART_W && def.h <= PART_H, `${id} fits the part box`);
+    assert.ok(def.paths.length > 0 && def.paths.every((p) => typeof p.d === 'string' && p.d.startsWith('M')), `${id} paths`);
+  }
+  assert.deepEqual(Object.keys(SYMBOLS.diode.pins), ['A', 'K']);
+  assert.deepEqual(Object.keys(SYMBOLS.inductor.pins), ['1', '2']);
+
+  const placed = (id: string) => {
+    const def = SYMBOLS[id];
+    const names = Object.keys(def.pins);
+    const map = pinLayout(id, names);
+    assert.deepEqual(Object.keys(map).sort(), [...names].sort(), `${id}: the symbol's pins and no others`);
+    for (const n of names) {
+      const p = map[n];
+      assert.ok(p && Number.isFinite(p.x) && Number.isFinite(p.y), `${id}.${n} has a position`);
+      assert.equal(Math.abs(p.x), def.w / 2, `${id}.${n} is at the end of its lead`);
+      assert.equal(p.y, 0, `${id}.${n} is on the axis`);
+      assert.equal(p.side, p.x < 0 ? 'left' : 'right', `${id}.${n} leaves outwards`);
+      const w = pinWorld({ type: id, x: 200, y: 100, rotation: 0 }, n, names);
+      assert.deepEqual(w, { x: 200 + p.x, y: 100, side: p.side }, `${id}.${n} on the sheet`);
+    }
+    return map;
+  };
+
+  // Diode: anode left, cathode right, labelled like the LED; the bar is at the cathode.
+  const d = placed('diode');
+  assert.deepEqual(d.A, { x: -38, y: 0, side: 'left', id: 'A', pos: 'top' });
+  assert.deepEqual(d.K, { x: 38, y: 0, side: 'right', id: 'K', pos: 'top' });
+  assert.deepEqual(SYMBOLS.diode.paths.map((p) => !!p.fill), [false, true, false], 'leads, filled triangle, bar');
+  assert.equal(SYMBOLS.diode.paths[0].d, 'M-38,0 H-8 M8,0 H38', 'the leads reach both pins');
+  assert.equal(SYMBOLS.diode.paths[1].d, 'M-8,-9 L8,0 L-8,9 Z', 'the triangle points at the cathode');
+  assert.equal(SYMBOLS.diode.paths[2].d, 'M8,-9 V9', 'the bar is on the cathode side');
+  assert.equal(SYMBOLS.diode.paths.length, SYMBOLS.led.paths.length - 1, 'an LED without its rays');
+
+  // Inductor: one stroke from pin to pin with four humps, legs unlabelled like a resistor's.
+  const l = placed('inductor');
+  assert.deepEqual(l['1'], { x: -38, y: 0, side: 'left', pos: 'bottom' });
+  assert.deepEqual(l['2'], { x: 38, y: 0, side: 'right', pos: 'bottom' });
+  assert.equal(SYMBOLS.inductor.paths.length, 1);
+  const coil = SYMBOLS.inductor.paths[0].d;
+  assert.match(coil, /^M-38,0 H-28 a.* H38$/, 'the winding lands on both pins');
+  const humps = [...coil.matchAll(/a([\d.]+),([\d.]+) 0 0 1 ([\d.]+),0/g)];
+  assert.equal(humps.length, 4, 'four humps');
+  for (const h of humps) {
+    assert.equal(Number(h[3]), 2 * Number(h[1]), 'each hump is a half circle');
+    assert.ok(Number(h[2]) <= SYMBOLS.inductor.h / 2, 'a hump stays inside the symbol');
+  }
+  assert.equal(-28 + humps.reduce((s, h) => s + Number(h[3]), 0), 28, 'the humps end where the second lead starts');
+
+  // A turned part: the anode of a diode turned a quarter is at the top.
+  const up = pinWorld({ type: 'diode', x: 0, y: 0, rotation: 90 }, 'A');
+  assert.ok(Math.abs(up.x) < 1e-6 && Math.abs(up.y + 38) < 1e-6 && up.side === 'top', JSON.stringify(up));
+});
+
+test('a diode or inductor wired under its older pin names keeps its ends', () => {
+  const d = SYMBOLS.diode.pins;
+  // Anode/Cathode as an LED has them, Pin1/Pin2 and 1/2 as a two-pin part has them, any case.
+  for (const [anode, cathode] of [['Anode', 'Cathode'], ['anode', 'cathode'], ['Pin1', 'Pin2'], ['1', '2'], ['a', 'k'], ['A', 'K']]) {
+    const map = pinLayout('diode', [anode, cathode]);
+    assert.deepEqual(map[anode], d.A, `${anode} is the anode`);
+    assert.deepEqual(map[cathode], d.K, `${cathode} is the cathode`);
+    assert.deepEqual(Object.keys(map).sort(), [anode, cathode].sort(), `${anode}/${cathode}: two pins, each drawn once`);
+  }
+  // One end wired: the other is still drawn, under the symbol's own name.
+  assert.deepEqual(pinLayout('diode', ['Anode']), { K: d.K, Anode: d.A });
+  // Both names of one pin on nets: both answer, at the same place.
+  const both = pinLayout('diode', ['A', 'Anode', 'K']);
+  assert.deepEqual([both.A, both.Anode, both.K], [d.A, d.A, d.K]);
+  // A pin asked for by the symbol's name on a part wired by the older ones.
+  assert.deepEqual(pinWorld({ type: 'diode', x: 0, y: 0 }, 'K', ['Anode', 'Cathode']), { x: 38, y: 0, side: 'right' });
+  // The same board the fabrication fixtures use: a diode between VCC and FILT.
+  const diode = { type: 'diode', name: 'Diode', value: '1N4007', x: 520, y: 220 };
+  assert.deepEqual(pinWorld(diode, 'Anode', ['Anode', 'Cathode']), { x: 482, y: 220, side: 'left' });
+  assert.deepEqual(pinWorld(diode, 'Cathode', ['Anode', 'Cathode']), { x: 558, y: 220, side: 'right' });
+
+  const l = SYMBOLS.inductor.pins;
+  for (const [one, two] of [['Pin1', 'Pin2'], ['pin1', 'pin2'], ['1', '2']]) {
+    const map = pinLayout('inductor', [one, two]);
+    assert.deepEqual(map[one], l['1'], `${one} is pin 1`);
+    assert.deepEqual(map[two], l['2'], `${two} is pin 2`);
+    assert.deepEqual(Object.keys(map).sort(), [one, two].sort(), `${one}/${two}: two pins, each drawn once`);
+  }
+  const coil = { type: 'inductor', name: 'Inductor', value: '10µH', x: 300, y: 380 };
+  assert.deepEqual(pinWorld(coil, 'Pin1', ['Pin1', 'Pin2']), { x: 262, y: 380, side: 'left' });
+  assert.deepEqual(pinWorld(coil, 'Pin2', ['Pin1', 'Pin2']), { x: 338, y: 380, side: 'right' });
+
+  // A name that is no pin of the part is still placed, away from the leads.
+  const odd = pinLayout('diode', ['A', 'K', 'Shield']);
+  assert.ok(odd.Shield && odd.Shield.y !== 0, JSON.stringify(odd.Shield));
+  // Other symbols read names as they did: a resistor by number, an LED by its own names only.
+  assert.deepEqual(pinLayout('resistor', ['1']).Pin1, SYMBOLS.resistor.pins.Pin1);
+  assert.deepEqual(pinLayout('resistor', ['1'])['1'], SYMBOLS.resistor.pins.Pin1);
+  assert.notDeepEqual(pinLayout('led', ['A']).A, SYMBOLS.led.pins.Anode);
+});
+
 test('known pins come from the symbol def; unknown pins auto-place deterministically', () => {
   const led = pinLayout('led', ['Anode', 'Cathode']);
   assert.deepEqual(led.Anode, { x: -26, y: 0, side: 'left', id: 'A', pos: 'top' });

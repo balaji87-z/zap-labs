@@ -20,7 +20,8 @@ const SIDE_VEC = { left: [-1, 0], right: [1, 0], top: [0, -1], bottom: [0, 1] };
             id  — the short label drawn beside the pin (A/K, +/−, VCC…);
                   omitted where a name would only add noise (a resistor's legs)
             pos — which way the label sits off the pin (defaults to side)
-            pol — polarised pin: draw the polarity tick inside the body */
+            pol — polarised pin: draw the polarity tick inside the body
+   names: other names a design may use for a pin (lower case) → the pin. */
 export const SYMBOLS = {
   resistor: {
     w: 76, h: 20,
@@ -57,6 +58,33 @@ export const SYMBOLS = {
       Anode: { x: -26, y: 0, side: 'left', id: 'A', pos: 'top' },
       Cathode: { x: 26, y: 0, side: 'right', id: 'K', pos: 'top' },
     },
+  },
+  diode: {
+    w: 76, h: 20,
+    paths: [
+      { d: 'M-38,0 H-8 M8,0 H38' },
+      { d: 'M-8,-9 L8,0 L-8,9 Z', fill: true },
+      { d: 'M8,-9 V9' },
+    ],
+    pins: {
+      A: { x: -38, y: 0, side: 'left', id: 'A', pos: 'top' },
+      K: { x: 38, y: 0, side: 'right', id: 'K', pos: 'top' },
+    },
+    // The names the solver and the footprints read as anode and cathode: a
+    // diode wired Anode/Cathode like an LED, or Pin1/Pin2, keeps its ends.
+    names: { a: 'A', anode: 'A', pin1: 'A', k: 'K', cathode: 'K', pin2: 'K' },
+  },
+  inductor: {
+    w: 76, h: 20,
+    // Four humps, the winding seen from the side.
+    paths: [
+      { d: 'M-38,0 H-28 a7,7 0 0 1 14,0 a7,7 0 0 1 14,0 a7,7 0 0 1 14,0 a7,7 0 0 1 14,0 H38' },
+    ],
+    pins: {
+      1: { x: -38, y: 0, side: 'left', pos: 'bottom' },
+      2: { x: 38, y: 0, side: 'right', pos: 'bottom' },
+    },
+    names: { pin1: '1', pin2: '2' },
   },
   power: {
     w: 36, h: 44,
@@ -186,6 +214,11 @@ const SYMBOL_ALIASES = [
   [/^led|rgb/, 'led'],
   [/resistor|^res-|-res$/, 'resistor'],
   [/capacitor|^cap-|-cap$/, 'capacitor'],
+  // Ahead of 'button' (a 1N4148 is a "switching diode") and of 'dial' (a
+  // "radial inductor"). An LED is a diode by name only: one that the 'led'
+  // rule above did not take is never drawn as a plain diode.
+  [/^(?!.*(\bleds?\b|light[- ]?emitting)).*(diode|zener|schottky|\b1n\d{4})/, 'diode'],
+  [/inductor|^(inductance|coil)$/, 'inductor'],
   [/button|switch|tact/, 'button'],
   [/buzzer|speaker|beeper|piezo/, 'speaker'],
   [/potentiometer|trimmer|dial/, 'dial'],
@@ -217,6 +250,16 @@ const POWER_RE = /^(vcc|vdd|vin|3v3|3\.3v|5v|bat|vbatt|gnd|vss|ground)$/i;
 
 const pinCache = new Map(); // symbolId + '|' + sorted names → pins map
 
+/** Which of the symbol's own pins a net's name means: the name itself, a
+    bare number as PinN, or one of the def's other names for the pin. */
+function knownPin(def, name) {
+  const numbered = name.replace(/^\d+$/, 'Pin$&');
+  if (def.pins[name]) return name;
+  if (def.pins[numbered]) return numbered;
+  const other = def.names && (def.names[name.toLowerCase()] || def.names[numbered.toLowerCase()]);
+  return other && def.pins[other] ? other : undefined;
+}
+
 export function pinLayout(symbolId, pinNames) {
   const def = SYMBOLS[symbolId] || SYMBOLS.generic;
   const names = [...new Set((pinNames || []).filter(Boolean).map(String))].sort();
@@ -228,9 +271,12 @@ export function pinLayout(symbolId, pinNames) {
   for (const [n, p] of Object.entries(def.pins)) out[n] = { ...p };
   const auto = [];
   for (const n of names) {
-    const known = def.pins[n] || def.pins[n.replace(/^\d+$/, 'Pin$&')];
-    if (known) out[n] = { ...known };
-    else auto.push(n);
+    const known = knownPin(def, n);
+    if (known === undefined) { auto.push(n); continue; }
+    out[n] = { ...def.pins[known] };
+    // A pin wired under another of its names is one pin: it is drawn once,
+    // under the name the net uses.
+    if (def.names && known !== n && !names.includes(known)) delete out[known];
   }
   if (auto.length) {
     if (def.pinLayout === 'cpu') {

@@ -13,6 +13,7 @@ export interface SymDef {
   w: number; h: number;
   paths: SymPath[];
   pins: Record<string, SymPin>;
+  names?: Record<string, string>;   // other names for a pin (lower case) → the pin
   pinLayout?: 'cpu';
 }
 export interface Pt { x: number; y: number }
