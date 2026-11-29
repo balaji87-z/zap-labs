@@ -16,12 +16,14 @@ looking at it first; see [Before you order](#before-you-order).
 | --- | --- | --- |
 | Gerber + drill (zip) | offered | Six RS-274X layers (seven when a part is on the bottom), two Excellon drill files, a README |
 | Pick & place (CSV) | offered | One row per part with a footprint, with its side |
-| STL | offered | The board and part bodies, above and below it, as closed meshes |
+| STL | offered | The board in its outline and part bodies, above and below it, as closed meshes |
 | STEP | offered | The same solids as exact B-rep (AP214) |
 | IPC-2581 (XML) | offered | One revision C file: the Gerbers' copper, holes, mask and silkscreen, with parts, packages, nets and a BOM that carries the design's part numbers |
 
 Every file uses one frame: **millimetres, origin at the lower-left corner of
-the board outline seen from the top, X to the right, Y up.** Bottom-side files
+the board outline seen from the top, X to the right, Y up.** For a board that
+is not a rectangle that corner is the lower-left corner of the box round the
+outline, which need not be on the board. Bottom-side files
 are drawn as seen from the top (not mirrored), parts on the bottom included:
 see [Parts on the bottom side](#parts-on-the-bottom-side).
 
@@ -37,15 +39,19 @@ see [Parts on the bottom side](#parts-on-the-bottom-side).
 | `<project>-B_Mask.gbs` | Bottom soldermask openings: through-hole pads and the pads of surface-mount parts on the bottom |
 | `<project>-F_Silkscreen.gto` | Top silkscreen: outlines, pin-1 dots and designators of the parts on the top |
 | `<project>-B_Silkscreen.gbo` | Bottom silkscreen: the same for the parts on the bottom. **Only in the package when a part is on the bottom** |
-| `<project>-Edge_Cuts.gm1` | Board outline, a 0.1 mm line centred on the edge |
+| `<project>-Edge_Cuts.gm1` | Board outline, a 0.1 mm line centred on the edge: one closed loop, straight edges as strokes and round ones as true arcs |
 | `<project>-PTH.drl` | Plated holes: through-hole pads and vias |
-| `<project>-NPTH.drl` | Non-plated holes: the four 3.2 mm mounting holes |
-| `README.txt` | Board size, counts, track widths, the routing and check result, generic headers, and what the board is specified as: 1.6 mm, 2 layers, 1 oz copper |
+| `<project>-NPTH.drl` | Non-plated holes: the mounting holes, four of 3.2 mm unless the design lists its own. With no mounting hole the file is still there, and holds none |
+| `README.txt` | Board size (the box round the outline, and the shape when one was set), counts, track widths, the routing and check result, generic headers, and what the board is specified as: 1.6 mm, 2 layers, 1 oz copper |
 
 Gerber details: RS-274X with X2 file attributes (`TF.FileFunction`,
 `TF.FilePolarity`, `TF.SameCoordinates`), format 4.6, absolute coordinates,
-standard circle and rectangle apertures only, straight strokes only, no arcs,
-no aperture macros. A pad with rounded corners (the fine-pitch packages have
+standard circle and rectangle apertures only, no aperture macros. Every stroke
+is straight but for the outline of a board with a round edge or rounded
+corners: its arcs are true arcs (`G02` clockwise, `G03` counter-clockwise, in
+`G75` mode, the centre given from the arc's start by `I` and `J`), not runs
+of short lines. A rectangle with square corners, set or automatic, is drawn
+with four strokes and the file holds no `G75`. A pad with rounded corners (the fine-pitch packages have
 them) is flashed as the two rectangles and four circles that together are
 exactly its shape: six flashes on the copper layer and six on the mask, not
 one. A ground pour is the only thing drawn as regions
@@ -87,15 +93,24 @@ refused by the same rows, in the same words.
 
 ### STL and STEP
 
-Both hold the same solids: the 1.6 mm board with its four mounting holes, and
-one body per part, as a box or an upright cylinder of the package's nominal
+Both hold the same solids: the 1.6 mm board in its outline with its mounting
+holes, and one body per part, as a box or an upright cylinder of the package's nominal
 size. A part on the top stands on the top face (z from 1.6 mm up); a part on
 the bottom hangs from the bottom face (z from 0 down to minus its height). A
 dev-board pattern is only its header rows and has no body.
 
-- STL is binary, with round faces cut into 48 flat sides.
+- STL is binary, with round faces cut into flat sides: a hole or a round body
+  into 48, and each arc of a shaped outline into an even number of sides, at
+  least 48 to a full turn and enough that **no side lies more than 0.01 mm
+  inside its arc** (112 for a 48 mm circle, 12 for a 3 mm corner). Where an
+  arc bulges into the board the flat sides lie that much outside it instead.
 - STEP is AP214 with exact planes, cylinders and circles, one
-  `MANIFOLD_SOLID_BREP` per solid, named `board` and by designator.
+  `MANIFOLD_SOLID_BREP` per solid, named `board` and by designator. An arc of
+  the outline is a true arc there: one cylindrical face between two arcs of
+  circle. Nothing in the STEP file is faceted.
+- A mounting hole needs 0.25 mm of board between it and the edge or the next
+  hole. While one has less, neither file is built and the checklist says
+  which rule is broken; the copper check reports the hole.
 
 Bodies are envelopes for checking fit, not vendor models. Pads, copper, pad
 holes, vias and leads are not modelled. If parts overlap on the PCB their
@@ -116,7 +131,7 @@ the Gerber package, and describes the same copper shape for shape.
 | `Avl` | The part number and manufacturer of each BOM item that has a part number in the design. Left out when no part has one |
 | Layers | `F_Cu` and `B_Cu` (conductor), `Core` (dielectric), `F_Mask` and `B_Mask` (soldermask), `F_Silkscreen`, `B_Silkscreen` when a part is on the bottom, `Drill` (spanning `F_Cu` to `B_Cu`) |
 | `Stackup` | 0.035 mm of copper (1 oz) on each side of a 1.53 mm core: 1.6 mm overall |
-| `Step` `board` | The outline as the step's `Profile`, which is where the standard puts it (there is no separate outline layer); a `PadStackDef` per kind of pad and via; a `Package` per footprint with its pins; a `Component` per part; a `LogicalNet` per net; the features of each layer |
+| `Step` `board` | The outline as the step's `Profile`, which is where the standard puts it (there is no separate outline layer): one polygon, counter-clockwise, a straight edge as a `PolyStepSegment` and an arc as the standard's `PolyStepCurve` with its centre and direction; a `PadStackDef` per kind of pad and via; a `Package` per footprint with its pins; a `Component` per part; a `LogicalNet` per net; the features of each layer |
 
 What is on each layer:
 
@@ -128,7 +143,7 @@ What is on each layer:
   layers. A ground pour as filled rectangles on the ground net, one per
   rectangle of the model, exactly the regions of the bottom copper Gerber.
 - **Drill.** Through-hole pads as `PLATED` holes and vias as `VIA` holes, each
-  with its net and the padstack it belongs to; the four mounting holes as
+  with its net and the padstack it belongs to; the mounting holes as
   `NONPLATED`.
 - **Soldermask.** One opening per pad on each outer layer the pad is on,
   0.05 mm larger a side. Vias have none.
@@ -227,8 +242,12 @@ The PCB tab, the 3D tab and every export read one model
   counter-clockwise, stored beside x and y). The schematic's own rotation is not
   applied to the board. A part is on the top unless it is turned over; see
   [Parts on the bottom side](#parts-on-the-bottom-side).
-- **Outline.** A rectangle 6 mm beyond the outermost courtyard, with a 3.2 mm
-  mounting hole 3.5 mm in from each corner. The outline cannot be edited.
+- **Outline.** Unless one is set: a rectangle 6 mm beyond the outermost
+  courtyard, with a 3.2 mm mounting hole 3.5 mm in from each corner, which
+  grows and shrinks with the parts. It can be set instead to a rectangle of
+  a chosen size, a circle or a polygon, with rounded corners if wanted, and
+  the holes can be placed by hand; see
+  [The outline and the mounting holes](#the-outline-and-the-mounting-holes).
 - **Designators** are the ones used everywhere else in the Studio (R1, C1, D1,
   U1, V1).
 - **Net labels are not parts.** A ground symbol or a named rail (5V, VCC) gets
@@ -242,7 +261,168 @@ The PCB tab, the 3D tab and every export read one model
 
 The pre-export checklist says each of these for the board in hand: which parts
 are labels, which have a generic header, which were left off, which are on the
-bottom.
+bottom, and, when the outline was set, what it is and which parts it leaves
+over its edge.
+
+### The outline and the mounting holes
+
+The board's edge and its mounting holes are the user's to set. Both are stored
+in the design, in board millimetres (x to the right, y down, the frame of
+`design.pcb`):
+
+```
+design.fab.outline = { "kind": "rect", "x": .., "y": .., "w": .., "h": .., "r": .. }   top-left corner, size, corner radius (optional)
+                   | { "kind": "circle", "cx": .., "cy": .., "d": .. }
+                   | { "kind": "polygon", "pts": [{ "x": .., "y": .. }, …], "r": .. }  corners in order, either way round; radius optional
+design.fab.holes   = [{ "x": .., "y": .., "d": .. }, …]                               non-plated mounting holes
+```
+
+**No stored outline is the automatic rectangle, exactly as before**: the same
+box, the same four holes, and every file of every board that stores none is
+byte for byte what it was (pinned by SHA-256 for 36 test boards).
+
+- **Rectangle**: 2 to 500 mm each way; a corner radius from 0 to half the
+  shorter side.
+- **Circle**: 2 to 500 mm across.
+- **Polygon**: 3 to 64 corners joined by straight sides of at least 0.5 mm,
+  in a box of 2 to 500 mm each way, enclosing at least 1 mm². It must be
+  simple: no two sides may cross or touch, and it may not fold back on
+  itself. A corner radius rounds **every** corner with an arc tangent to both
+  sides. A corner that points out is rounded off; a corner that points into
+  the board (the inside corner of an L) is filled in by an arc that bulges
+  into the board. The radius must fit: the two arcs at the ends of a side may
+  not need more than the side's length, and the corner an arc cuts off may
+  hold nothing else of the outline.
+- **An outline that breaks one of these rules is refused, with the reason,
+  and is never altered to fit.** On the PCB tab the change is not stored and
+  the reason is announced ("Not stored: the outline crosses itself: the side
+  from corner 5 to corner 1 meets the side from corner 2 to corner 3"). If a
+  design already holds such an outline (edited by hand, or made by another
+  version), the board is derived with the automatic rectangle, the PCB tab
+  and the checklist say "The stored outline is not used" with the reason, and
+  **every fabrication download is refused** until the outline is set again or
+  Automatic is chosen. Anything under the key that is not one of the three
+  shapes with numbers is refused the same way.
+- **Internal cut-outs and slots are not offered**: the outline is one loop.
+
+**One description, read by everything.** The board model carries the true
+edge as `board.shape`: one closed loop of straight edges and circular arcs,
+clockwise as drawn (`studio/app/src/canvas/outline.ts`). Beside it
+`board.outline` is the box round that loop, which is the frame of every
+export. A circle is two half circles; a rounded rectangle four edges and four
+quarter circles.
+
+| Reader | What it does with the edge |
+| --- | --- |
+| Router | Tracks, vias and the grid nodes it uses stay 0.5 mm inside the true edge; see [The autorouter](#the-autorouter) |
+| Ground pour | Clipped to the true edge less 0.5 mm, on its 0.25 mm raster |
+| Copper check | Measures every pad, track, via and pour rectangle against each line and each arc, with its own code; see [The clearance check](#the-clearance-check) |
+| A piece being drawn by hand | Measured with the check's code, in the check's words |
+| Gerber, IPC-2581, STL, STEP | The loop itself: strokes and arcs, segments and curve steps, flat sides within 0.01 mm, planes and cylinders |
+| PCB tab, 3D tab | Drawn as the loop; the 3D tab as the prism the STL holds |
+
+**Mounting holes.** `design.fab.holes` is the whole list when the design has
+one, used as it stands: an empty list is a board with no mounting hole. A
+hole is 0.5 to 20 mm across, at most 64 of them; an entry that is not three
+numbers in that range is dropped. With no list:
+
+- the automatic rectangle keeps its four corner holes;
+- a set rectangle gets four 3.2 mm holes at its corners, 3.5 mm in, and
+  where the corners are rounded by more than 3.5 mm, pulled in along the
+  diagonal until each is as far from its corner's arc as it would be from a
+  straight edge (3.94 mm in from both edges for 5 mm corners). A rectangle
+  under 11.2 mm either way has no room for four and gets none;
+- a circle or a polygon gets none: no place is the obvious one.
+
+Holes stay non-plated (`NPTH.drl`, `NONPLATED` in IPC-2581). Moving, adding,
+resizing or deleting one on the PCB tab turns the holes into a list of the
+user's own; from then on they stay where they are when the outline is
+resized, and move with it only when the whole outline is moved.
+
+**A set outline does not grow with the parts, and nothing is mended
+silently.**
+
+- **Parts stay where they are.** The first time an outline is set on the PCB
+  tab, the place of every part that had none stored is stored, so nothing
+  moves.
+- **A part added later, with no stored place, is put on the board where there
+  is room**: the first spot, row by row from the top left on the 0.5 mm grid,
+  where its courtyard is 1 mm inside the edge, 1 mm from every hole and 4 mm
+  from every other courtyard (2 mm, then 1 mm, where 4 does not fit). **Where
+  there is no room it is put in a row below the board and named**: "C3 found
+  no room on the board and was put beside it".
+- **A part that reaches the edge or lies beyond it is named** on the PCB tab
+  and in the checklist: "D2 lies across the board edge", "U1 is outside the
+  board". It is measured on pads and body; a courtyard's 0.25 mm margin may
+  hang over. The part is not moved and the outline is not grown. By itself
+  this is a warning: a connector may hang over an edge on purpose.
+- **Copper outside the keep-in fails the copper check**, by name and
+  distance, and the check refuses the Gerbers and IPC-2581 as it does for any
+  other fault: "D2 pad 2 lies outside the board edge; copper must stay 0.5 mm
+  inside". A pad there is not routed to; its connection is reported open.
+  The same holds for stored copper, and for a pour, which is clipped and so
+  never there.
+- **A mounting hole nearer than 0.25 mm to the edge, across it or off the
+  board fails the check too**, as does one that close to another hole, and
+  the STL and STEP files are refused until it is moved.
+
+**On the PCB tab.** "Board" on the toolbar is a mode, like "Route by hand":
+its button shows pressed, parts do not move in it, and its panel sits clear
+of the board (the view is fitted between the toolbar and the panel, and
+again only if the board grows out of sight).
+
+- **Shape:** four buttons, Automatic, Rectangle, Circle, Polygon; the one in
+  use shows pressed. A new shape starts from the box the board had: the box
+  itself, the circle through its corners (so everything stays inside), or
+  its four corners.
+- **Size as numbers:** width, height and corner radius for a rectangle, the
+  diameter for a circle, the corner radius for a polygon, and the diameter
+  of the picked hole, each a text field in millimetres stored on Enter or on
+  leaving the field. A width keeps the left edge, a height the top edge.
+- **Handles:** the middle of the outline (moves all of it, and the user's
+  holes with it), the four corners and four edges of a rectangle, the rim of
+  a circle, each corner of a polygon, each hole. A handle is dragged with
+  the mouse and comes to rest on the 0.5 mm grid; while it is dragged the
+  outline it would give is drawn dashed, red with the reason when it could
+  not be stored.
+- **Corners of a polygon:** a press on the mark in the middle of a side adds
+  a corner there; the picked corner is removed with Delete (three stay).
+- **Holes:** "Add hole" (or H) puts a 3.2 mm hole in the middle of the board
+  and picks it; it is moved like any handle, resized in its field, removed
+  with Delete.
+- **By keyboard:** every button and field is reached with Tab. On the board,
+  N and Shift+N pick the next and the previous handle, the arrow keys move
+  the picked one 0.5 mm (2.5 mm with Shift; an edge only along its own axis;
+  the rim out with Right or Up and in with Left or Down), A adds a corner
+  after the picked corner, H adds a hole, Delete removes the picked corner
+  or hole, Escape lets go of the handle and then leaves the mode.
+- **Announced:** each pick and each change is said in a live region
+  ("Picked the right edge, at 50, 12 mm", "Outline: rectangle 56 by 28 mm,
+  corners rounded to 4 mm", "Hole 5 removed: 4 mounting holes left"), a
+  refusal with its reason, and the summary for a screen reader states the
+  outline, the holes and any part over the edge.
+- **One step of history a change.** Each stored change is one save through
+  the path every PCB-tab edit takes, with the stored copper settled in the
+  same change. One arrow key press is one step.
+- **Automatic** asks first: it says that the outline and the holes that were
+  set will be removed and the parts stay where they are, and does it on
+  "Remove the outline and holes I set". One undo brings them back.
+
+Limits to know:
+
+- An inside corner of a polygon is exported sharp unless a corner radius is
+  set. A router bit cannot cut a sharp inside corner; a fabricator leaves a
+  radius there of about the bit's own, commonly near 1 mm. Nothing here
+  checks a radius against a bit.
+- The corner radius is one for the whole outline. A neck of board too thin
+  to mill, or to survive, is not looked for: the polygon only has to be
+  simple.
+- A set outline places new parts row by row from the top left; it does not
+  pack, turn or use the bottom side to make room.
+- The handles and the typed sizes are on a 0.5 mm grid and to 0.001 mm; a
+  polygon's corners cannot be typed as numbers.
+- Parts cannot be dragged in Board mode, and the outline cannot be dragged
+  in the other modes.
 
 ### Parts on the bottom side
 
@@ -907,7 +1087,8 @@ back to a pad that has moved.
 - Two layers, a 0.25 mm grid, tracks in eight directions, vias 0.8 mm pad /
   0.4 mm hole (larger if the fab's minimum drill is larger).
 - **The grid is lined up with fine-pitch pads.** It starts at the corner of
-  the outline, moved by less than one step each way so that its lines run
+  the outline (of the box round it, when it is not a rectangle), moved by
+  less than one step each way so that its lines run
   down the middle of the board's surface-mount pads narrower than 0.5 mm
   (where pads disagree, the offset most of them share). A board with no such
   pad keeps the corner itself and routes exactly as it did before P23.
@@ -930,6 +1111,19 @@ back to a pad that has moved.
   the minimums set in Design rules.
 - Copper keeps 0.5 mm from the board edge and 0.3 mm from the mounting holes.
   No via is placed in or against a pad.
+- **The edge is the true one.** On a rectangle, automatic or set, that is
+  four limits, as it always was. On any other outline the distance of every
+  grid node inside the true edge is measured once, to its lines and its
+  arcs, and a node outside the outline is never used. A track may stand on
+  a node that is its half width and the 0.5 mm inside, **plus a margin for
+  the step to the next node**: where the edge turns into the board (the
+  inside corner of an L, or the arc that rounds one) the middle of a step
+  can be nearer the edge than both its ends, by at most what half a grid
+  diagonal adds, so the node must be clear by that much more (0.024 mm for a
+  0.25 mm track on the 0.25 mm grid). A via needs its radius and the 0.5 mm.
+  The short run from a pad to its first node, and the run out along a
+  fine-pitch pad's axis, are measured whole against the edge. The router
+  uses `outline.ts` for these distances; the copper check does not.
 - Each net's pads are joined shortest connection first. The same design always
   routes the same way: nothing in it is random or timed.
 - Each net keeps its own clearance. A net with a wider clearance rule pushes
@@ -1140,6 +1334,14 @@ copper joined to the ground net (`studio/app/src/canvas/pcbpour.ts`). It is
   0.5 mm from the board edge and 0.3 mm from the mounting holes, so its outline
   is stepped and it stands up to one raster cell further back than the rule
   asks.
+- **It is clipped to the true edge.** On an outline that is not a plain
+  rectangle a raster cell is copper only when all four of its corners are
+  0.52 mm inside the edge: 0.505 mm as on a rectangle, and what half a
+  cell's side adds, because beside a corner that points into the board the
+  middle of a cell's side can be nearer the edge than its corners. Along a
+  round edge the pour is therefore stepped, like round a pad, and is never
+  nearer the edge than the rule: on each shaped test board its nearest point
+  is between 0.5 and 0.8 mm from the edge.
 - **Through-hole ground pads get thermal reliefs**: the pour stops 0.5 mm
   short of the pad except for four spokes 0.5 mm wide (fewer where another net
   is in the way). These boards are soldered by hand, and a pad sitting solid in
@@ -1176,8 +1378,23 @@ router's grid. It reports, by pad name and distance:
   measured on the layers it is on, so a surface-mount pad of a bottom part
   meets bottom copper only, and two surface-mount parts back to back are not
   a short,
-- copper closer than 0.5 mm to the edge or 0.3 mm to a mounting hole,
-- two drilled holes less than 0.25 mm apart,
+- copper closer than 0.5 mm to the edge or 0.3 mm to a mounting hole. **The
+  edge is the loop of lines and arcs the model carries, and each piece of
+  copper is measured against each of them as what it is**: a circle to a
+  line or an arc, a stroke to a line (segment to segment) or to an arc (where
+  the stroke's line cuts the arc's circle, where it comes nearest the centre,
+  and the four ends), a rectangle by its four sides, less its corner radius.
+  Whether the copper is on the board at all is decided by going round the
+  loop and adding up the angles it turns through, seen from the copper. This
+  is the check's own code. It uses neither the router's grid nor the
+  measuring functions the router, the pour and the placement share
+  (`outline.ts`); the unit tests hold the two against each other and both
+  against distances worked out by hand. Copper nearer than the rule is
+  reported with its distance, copper the edge cuts as "crosses the board
+  edge", copper beyond it as "lies outside the board edge",
+- two drilled holes less than 0.25 mm apart, and a mounting hole with less
+  than 0.25 mm of board between it and the edge, across the edge or off the
+  board,
 - a net whose pads are not actually joined by touching copper where the router
   says they are,
 - a track or hole under the fab minimum,
@@ -1277,6 +1494,61 @@ a DIP-8 and a QFN-32 with their pin 1, a polarised LED. Result on
 two-sided boards are about these seven; the other rows keep the numbers of
 the boards they were measured on.
 
+P26 added six boards whose outline and holes were set (`P26_FIXTURES`), each
+with parts on both sides and the ground pour on: `shapedRect` (`twoSidedPour`
+on a set rectangle of 76.5 × 38 mm, tighter than the automatic one, with
+three holes of 2.2, 3.2 and 4.3 mm where the list puts them), `shapedRound`
+(`smdBelow` on 50 × 26 mm with 5 mm corners and no list of holes: four
+corner holes pulled in past the arcs), `shapedCircle` (`smdBelow` on a 48 mm
+circle with two holes), `shapedEll` (`twoSidedPour` on an L, a 77 × 38 mm
+rectangle with 18 × 11.5 mm cut out of one corner, an empty list of holes,
+and one net drawn by hand so that it passes 0.505 mm under the edge beside
+the inside corner), `shapedEllRound` (the same L and the same track with
+every corner rounded to 3 mm, so the inside corner is an arc that bulges into
+the board, and two holes) and `overEdge` (a rectangle too narrow for the
+parts: D2 lies across its right edge; refused). The script gained two checks
+for every board (the last two rows of the table below) and takes `--only
+name,name` to run some of them. Result on 28 November 2026 for all forty:
+**70 of 70 zip checks and 1,528 of 1,528 reader checks passed** (270 of them
+on the six new boards). What the readers established on the five shaped
+boards that export, from the files alone:
+
+| Board | Outline file | Area and box (model) | Copper inside the edge (rule 0.5 mm) | Holes | Board volume: STEP, and STL |
+| --- | --- | --- | --- | --- | --- |
+| `shapedRect` | 4 strokes, a closed rectangle | 2,907.000 mm² in 76.5 × 38 (2,907.000) | 0.750 mm | 3, least 0.850 mm of board round one | 4,609.0147 mm³; 4,609.135 |
+| `shapedRound` | one loop, 4 strokes and 4 arcs | 1,278.540 mm² in 50 × 26 (1,278.540) | 0.528 mm | 4, 1.900 mm | 1,994.1919 mm³; 1,994.075 |
+| `shapedCircle` | one loop, 2 arcs | 1,809.557 mm² in 48 × 48 (1,809.557) | 0.521 mm | 2, 5.200 mm | 2,876.3417 mm³; 2,874.877 |
+| `shapedEll` | one loop, 6 strokes | 2,719.000 mm² in 77 × 38 (2,719.000) | 0.505 mm (the hand-drawn track) | none, and an empty drill file | 4,350.4000 mm³; 4,350.400 |
+| `shapedEllRound` | one loop, 6 strokes and 6 arcs | 2,711.274 mm² in 77 × 38 (2,711.274) | 0.505 mm | 2, 10.400 mm | 4,319.0888 mm³; 4,319.014 |
+
+- **One closed loop.** The strokes and arcs of `Edge_Cuts.gm1` are chained
+  end to end; every object is used once and the chain returns to its start.
+  gerbonara reads each arc with its own centre and direction, and cuts it
+  into chords within 0.00001 mm for shapely.
+- **Area and box** are that polygon's, held to the model's area within
+  0.01 mm² and to the box within 0.001 mm.
+- **Copper inside the edge** is the least distance from any pad, track, via
+  or pour rectangle, on either layer, to that polygon's boundary, with every
+  piece inside it. On the boards with an automatic outline the same
+  measurement replaces the box it used to be taken from, and gives the same
+  numbers.
+- **Volume.** OpenCASCADE's volume of the STEP board is the Gerber polygon's
+  area, less the holes of `NPTH.drl`, times 1.6 mm, to 2 parts in 100,000.
+  trimesh's volume of the STL board is within 0.2 % of it (flat sides).
+  OpenCASCADE finds every solid valid and counts the cylindrical faces: 8 on
+  `shapedRound` (4 arcs, 4 holes), 4 on `shapedCircle`, 10 on
+  `shapedEllRound`, which has both kinds of arc.
+- Every net of each board is one piece of copper, none carries two, the pour
+  is one area with no thin strip; smallest gap between nets 0.206 to
+  0.224 mm.
+- **pygerber** reads all seven layers of each. On an outline with arcs its
+  extent runs half a pen (0.05 mm) past gerbonara's: it puts the whole pen
+  round an arc where it puts half round a stroke. The check allows exactly
+  that, on that layer only.
+- **An empty non-plated drill file** (`shapedEll`) is read by gerbonara as a
+  drill file with no hole. Whether a fabricator's upload minds one was not
+  tried; KiCad writes the same.
+
 | Tool | What it checked | Result |
 | --- | --- | --- |
 | `unzip -t`, `unzip -Z1` | The zip opens, every CRC holds; nine entries, or ten with the bottom silkscreen when a part is on the bottom and only then | 18 packages, no errors; the seven two-sided packages have ten entries each |
@@ -1291,6 +1563,8 @@ the boards they were measured on.
 | numpy-stl 4.1.4 | A second STL reader: triangle count, closed, same volume | agreed |
 | trimesh and OpenCASCADE, on the seven boards with parts below | Each body's extent in z: the bodies of bottom parts lie wholly below the board (nothing above z = 0), the others wholly above it, and the lowest point of the file is the tallest bottom part's height | `thtBelow`: 4 bodies below, down to z = −19 mm (the TO-220), 5 above; `twoSidedPour`: 6 below, 8 above |
 | OpenCASCADE 8.0 (cadquery-ocp) | The STEP file loads; one valid closed solid per body; each solid's volume against the exact formula | worst relative error 1.2 × 10⁻¹⁴; `mixed` board 5,446.4302 mm³ |
+| gerbonara and shapely, on the outline of every board | The outline file is one closed loop (four strokes for a rectangle; strokes and arcs otherwise, as many of each as the model has); on a set outline its area and box are the model's; every mounting hole is inside it with 0.25 mm of board round it; copper is measured to it | all 35 exported boards; the five shaped ones in the table above |
+| trimesh and OpenCASCADE against the Gerbers, on every exported board | The board's volume in the STL and in the STEP file against the area inside the Gerber outline, less the holes of the non-plated drill file, times the thickness: three files that must describe one board | STEP within 2 × 10⁻⁵ on all 35 (`blink` 969.3230 mm³ both ways); STL within 0.2 % |
 
 The faceted STL board is 0.003 % larger than the exact one (5,446.577 against
 5,446.430 mm³ for `mixed`) because a 48-sided hole is slightly smaller than a
@@ -1334,6 +1608,46 @@ the pad's centre would pass a neighbouring pad at under 0.15 mm; and a piece
 drawn 0.205 mm from the rounded corner of a QFN-32 pad is clear, where a
 square corner would be 0.179 mm from it.
 
+For outlines and holes (`outline.test.mts`, `outlineedit.test.mts`,
+`pcboutline.test.mts`, `faboutline.test.mts`): each kind of outline read
+back as stored, and each way an outline can fail to be a board refused with
+its own reason (too small, too large, a radius that does not fit, a bow tie,
+a corner touching a side, a fold, a short side, a slot too narrow for its
+rounding); the loop of each shape closed, clockwise, with its exact area and
+box; inside, outside and the distance to the edge against a brute-force
+reading of the loop cut into thousands of points, at 1,500 random points a
+shape, and at the places a ray test trips over (corners, the level of a
+corner, the middle of a circle); a segment and a rectangle measured whole;
+the flat sides within 0.01 mm. The model: no outline is the automatic
+rectangle; a set rectangle of the automatic size with the places stored is
+the same board track for track; default holes and the pull-in; a refused
+outline falls back and says why; a part across and a part outside named, to
+0.01 mm either side of touching; parts with no place put on a rectangle, a
+rounded rectangle, a circle and an L clear of edge, holes and each other,
+and beside the board when there is no room. **The check against the true
+edge**: a circle, a stroke and a rectangle of copper against lines, a convex
+arc and an arc that bulges into the board, each to a distance worked out by
+hand; 2,000 random pieces of copper a shape on which the check's code and
+`outline.ts` agree to 10⁻⁹ mm; on each shape a track laid exactly at the
+rule (clear), 0.05 mm nearer (reported with 0.45 mm), on the edge and beyond
+it, with the piece being drawn told the same words; a mounting hole at
+0.25 mm (clear), 0.2 mm, across the edge and off the board. The router and
+the pour: every track, via and pour rectangle of the five boards at least
+0.5 mm inside the true edge as `outline.ts` measures it, the pour's nearest
+point within 0.3 mm of the rule, the hand-drawn track kept as drawn and
+failing by name when drawn 0.01 mm nearer; a rectangle given as a polygon
+routed as completely as the same rectangle. The files, each read by a small
+reader written in the test: the Gerber outline's strokes and arcs with
+centres, directions and area; the drill files and the README; the IPC-2581
+profile against the Gerber's edge by edge and against the schema; the STL
+slab closed (every edge used once each way), at its faceted volume, within
+0.01 mm of the arcs; a hand-made quarter disc with a hole and a square with
+a bite out of it; the STEP shell edge by edge with its cylinder and circle
+counts and Euler's number; the checklist rows. And that **each of the 36
+boards that store no outline exports, by SHA-256, what it exported before**:
+the 29 all-top boards as pinned before P25, the seven two-sided ones as the
+code before this step produced them (`fab-digests-two-sided.json`).
+
 The independent readers were also turned on bad files once by hand, to see
 that they notice: a pour region laid across another net's pad (reported as a
 short), one 0.1 mm from it (reported as a 0.1 mm gap against the 0.2 mm rule)
@@ -1374,7 +1688,8 @@ pad of another net, a spoke reaching the exposed pad, none reaching the three
 fine-pitch ground pins, and the count of 3 pads on spokes, 2 of them
 surface-mount, in the model and in the README.
 
-The browser harness (237 checks; 54 of them are P25's, on parts turned over,
+The browser harness (305 checks; 68 of them are P26's, on the Board control,
+described in the next paragraph; 54 are P25's, on parts turned over,
 described at the end of this paragraph; 22 are P23's, on `megaQfn` and the
 two `rp2040` boards: rounded pads on the PCB tab, the exposed pad on ground,
 six flashes a rounded pad in the downloaded Gerber, `RectRound` in the
@@ -1418,6 +1733,37 @@ pins mirrored point for point on the bottom layer. On the 3D tab it finds the
 bottom body drawn under the board, switches "View from below" on from the
 keyboard, and finds the bottom pads and that body in sight.
 
+For the outline and the holes (part 10) it opens a board whose parts have no
+stored place, enters Board mode and chooses Rectangle: one saved design holds
+the rectangle the board had and the place of every part, and no part, hole
+or track has moved. It types a width, a height and a corner radius and finds
+each stored, drawn (four arcs in the outline's path) and announced, the
+corner holes pulled in past the arcs, and a radius that does not fit refused
+with the reason and the field put back. It drags a corner with the mouse
+(the draft is drawn dashed with its size while nothing is saved, the drop is
+one save on the 0.5 mm grid, one undo takes it back and redo brings it
+again), then with the keyboard alone lets go, walks to the right edge with
+N, moves it with the arrow keys and is told that an edge moves along its own
+axis only. It adds a hole with H, moves it, types its diameter, is refused a
+40 mm one, deletes it, and drags another hole with the mouse. It downloads
+the rounded board's Gerbers (the exporter's bytes; `G75` and four `G02` arcs
+in the outline; the README's size line with the shape; the dragged hole in
+the drill file), IPC-2581 (four curve steps), STL and STEP (cylindrical
+faces). It chooses Circle, types and drags the diameter, moves the whole
+outline with its holes, finds the round board on the 3D tab as a 124-sided
+prism, then types a diameter too small for the parts: no part moves, the PCB
+tab and the checklist name the part outside, the copper files and the 3D
+files are refused, and one undo brings the larger circle back. It chooses
+Polygon, adds a corner by a press on a side and by A, drags it into a notch,
+removes one with Delete, drags a corner across the far side (the draft turns
+red, the banner says the outline would cross itself, and the drop is refused
+with the reason and nothing saved) and rounds the corners, finding the arc
+in the notch turned the other way. Automatic asks first, "Keep them" keeps
+everything, and confirming from the keyboard removes outline and holes in
+one save that one undo takes back. A second board whose stored outline
+crosses itself opens on the automatic rectangle with the reason on the PCB
+tab and every fabrication download refused, until Rectangle replaces it.
+
 ### IPC-2581, read back
 
 ```
@@ -1452,6 +1798,33 @@ as an outline, a region, and the pour is regions too: on the bottom layer of
 `qfnBelow` the readers take the 147 rectangles as the pour and the 32 other
 regions as the QFN's pads, and pygerber's tokenizer finds the pour's regions
 marked `Conductor` with the net and the others marked as pads.
+
+With the six boards whose outline was set (P26), on 28 November 2026:
+**1,965 of 1,965 checks passed** (757 on the files, 1,208 on pcbc's
+Gerbers). 35 boards were exported and four refused, `overEdge` among them
+with the Gerbers' reason. What was found about the outline:
+
+- **pcbc reads the curved profile.** It takes each `PolyStepCurve` with its
+  centre and direction and writes it into its own outline Gerber as a true
+  arc (`G03`: it keeps the counter-clockwise loop). It neither flattens the
+  curves nor rejects them. gerbonara and shapely then read pcbc's outline
+  exactly as they read the Studio's: one closed loop with the model's count
+  of strokes and arcs (4 and 4, 0 and 2, 6 and 0, 6 and 6), the model's area
+  within 0.01 mm² and its box, every piece of copper inside it by the same
+  0.505 to 0.750 mm, every hole with board round it.
+- `pcbc ipc2581 info` reports the box round the outline as the board's size
+  (48 × 48 mm for the circle). It reports no area and no shape.
+- **pcbc writes no non-plated drill file for a board with no mounting hole**
+  (`shapedEll`); the Studio's own package keeps an empty one. The script
+  expects each.
+- pygerber's extents run half a pen past gerbonara's on pcbc's arcs too.
+- **pcbc's design-rule check does not see copper beyond the edge.** Built
+  although the Studio refuses it, `overEdge` passes the `standard` kit with
+  no finding: its board-edge rule measures how far the edge is from copper,
+  and D2's second pad, wholly outside the board and 1.3 mm from the edge,
+  is far enough. The Studio's check and the shapely reading both judge which
+  side of the edge copper is on. The script prints this and does not count
+  it.
 
 | Tool | What it checked | Result |
 | --- | --- | --- |
@@ -1496,9 +1869,10 @@ files are pcbc's:
   in the job file it writes.
 
 **Faults put in on purpose.** The file of `mixedPour`, of `turned`, of
-`sourced` and of `smdBelow` is broken in twelve ways and read again; every one
-of the 33 broken files was noticed. Eleven of the faults leave the file valid
-against the schema,
+`sourced` and of `smdBelow` is broken in thirteen ways, and that of
+`shapedRound` in the two that concern the outline, and read again; every one
+of the 39 broken files was noticed. Thirteen of the fourteen kinds of fault
+leave the file valid against the schema,
 so only a reader that understands the board can see them:
 
 | Fault | Noticed by |
@@ -1515,6 +1889,8 @@ so only a reader that understands the board can see them:
 | a net names a part the BOM does not have | the schema (key reference) |
 | two BOM items trade part numbers | `bom`: part number by designator |
 | a part number loses its manufacturer | `bom`: manufacturer by designator |
+| the right-hand edge of the board is moved 12 mm in, over the copper | `info` board size; the outline is no longer the model's rectangle; copper is 4.4 to 5.2 mm outside the edge. On `shapedRound`, where an arc then no longer ends on its circle, pcbc refuses to read the file |
+| an arc of the outline is turned the other way round (`shapedRound`) | the outline is no longer the model's loop (5 arcs for 4) and encloses 1,200.000 mm² for 1,278.540; a hole and copper lie outside it |
 
 **What pcbc's design-rule check says** (`pcbc ipc2581 dfm check`, design kits
 `standard` and `jlc`, the latter built from JLCPCB's published limits). This is
@@ -1545,6 +1921,11 @@ fabricator's checker these boards have been put through, and it is not one.
   way: 0 errors, 0 warnings, nothing unevaluated. With them, 30 of the 30
   exported boards pass. pcbc has no rule about what is on the other side of
   the board from a part, and none was asked of it.
+- **The boards with a set outline.** The five that export pass both kits the
+  same way; with them, 35 of the 35 exported boards pass. Its board-edge
+  rule (0.371 mm in the `standard` kit) ran on each against the curved
+  profile. That rule does not tell copper outside the edge from copper
+  inside it; see above.
 
 The unit tests (`studio/app/tests/ipc2581.test.mts`) read the document with a
 small XML reader of their own and compare it with the board model and with
@@ -1607,10 +1988,77 @@ that were blocked at a surface-mount pad with no usable node round its
 centre, which now leave along the pad's axis. The mean time a board
 was 6.7 ms.
 
+**On shaped boards** (P26, 28 November 2026, the same machine). The 3,000
+boards of the random run were routed again with every part's place stored
+and an outline set round the same parts, eight ways. The first row is the
+run itself, unchanged by this step: 1,086 of 34,685 unrouted, as before it.
+
+| Outline round the same parts | Unrouted of 34,685 | Against the rectangle of its size | Mean time a board, slowest |
+| --- | --- | --- | --- |
+| The automatic rectangle | 1,086 (3.131 %) | | 8.1 ms, 162 ms |
+| The same rectangle given as a polygon, so that it is measured edge by edge | 1,086 | 0 | 12.1 ms, 162 ms |
+| The same rectangle with 6 mm corners (its four holes pulled in) | 1,086 | 0 | 18.5 ms, 185 ms |
+| The same rectangle with 4 mm cut off each corner, eight sides | 1,086 | 0 | 15.0 ms, 166 ms |
+| The smallest circle that holds the parts with 1.5 mm to spare, no holes | 1,081 (3.117 %) | 5 fewer | 14.7 ms, 203 ms |
+| A set rectangle 2 mm from the parts instead of 6, no holes | 1,086 | 0 against the automatic one | 7.8 ms, 110 ms |
+| That rectangle given as a polygon | 1,086 | 0 | 10.7 ms, 116 ms |
+| That rectangle with corners of up to 3 mm | 1,086 | 0 | 15.3 ms, 125 ms |
+
+- **The shapes cost no connection in this run**: 0 of 34,685, on the roomy
+  edge and on the tight one. The check found no fault in any track or via
+  and no copper nearer the edge than the rule on any of the 21,000 boards
+  with a set outline, and every board placed automatically passed it whole.
+- That is less than it sounds. 1,083 of the 1,086 are pads lying on another
+  net's pad, which no edge changes, and these outlines are set round parts
+  placed for a rectangle: none has a part beside a round edge or in the
+  corner of an L. What the run shows is that measuring the edge line by line
+  and arc by arc, with the half-step margin, loses nothing against the four
+  limits of a rectangle; it does not show what a board designed to its
+  outline costs.
+- The circle leaves five fewer open. It has no mounting holes and more
+  board than the rectangle; which of the two accounts for the five was not
+  examined.
+- **A shaped edge costs time**: 1.4 to 2.3 times the rectangle's mean,
+  because every grid node is measured against every line and arc of the
+  edge and the check measures every piece of copper against them. The
+  slowest board took 203 ms.
+
 ### Not verified
 
 - No board has been made from these files, and no fabricator's own checker
   (for example a JLCPCB or OSH Park upload) has been run on them.
+- **Nobody has had a shaped board made.** No rounded, round or L-shaped
+  outline from the Studio has been milled, and no fabricator's upload or CAM
+  has read an `Edge_Cuts.gm1` with `G02`/`G03` arcs from it. The arcs were
+  read by gerbonara and pygerber, and pcbc's own arcs by the same two.
+- How a fabricator treats the sharp inside corner of a polygon (it cannot be
+  milled sharp), an outline line 0.1 mm wide centred on the edge, or an empty
+  non-plated drill file was not asked of one.
+- The curved `Profile` in IPC-2581 was read by `pcbc` only. That a
+  `PolyStepCurve` with `clockwise="false"` in a file whose y runs up is a
+  counter-clockwise arc as seen is pcbc's reading and matches the schema's
+  attribute names; the standard's text was not read.
+- The STEP board with cylindrical faces under its arcs was read by
+  OpenCASCADE only: valid, of the exact volume. No mechanical CAD program
+  has opened one, and nobody has looked at one.
+- The 0.01 mm of the STL's flat sides is geometry measured in the tests. No
+  slicer or printer has had the file.
+- The Board control was driven by a script in Chromium, with mouse and
+  keyboard. No person set an outline with it, no screen reader was run on it
+  (the announcements were read from the live region's text), and no touch
+  screen was tried. The handles are 9 pixels across; whether that is enough
+  for a finger was not tried.
+- Placing parts that have no stored place on a set outline is covered by
+  unit tests (14 parts on four shapes), not by the browser harness, which
+  only sets outlines on boards whose parts are already placed.
+- The router on shaped boards was measured on outlines set round parts that
+  were already placed for a rectangle (see
+  [What rip-up and exact clearances changed](#what-rip-up-and-exact-clearances-changed)).
+  Boards laid out to use a round or L-shaped edge, with parts along it, were
+  routed only as the five test boards.
+- Stored copper is not moved when the outline is: a hand-drawn track left
+  outside a smaller outline stays there and fails the check. That is covered
+  by the unit tests for a track near the edge, not by the browser harness.
 - **Nobody has ordered, or assembled, a board with parts on both sides.** That
   a bottom part is mirrored the right way round rests on three things: the
   definition, the unit tests against it, and `pcbc` placing each package by
@@ -1716,7 +2164,21 @@ was 6.7 ms.
   back to back.
 - A height check between a part and what is on the other side of the board,
   and any judgement of whether a two-sided board can be assembled.
-- Board shapes other than the rectangle, cut-outs, slots, panels.
+- **Internal cut-outs and slots**, plated or not, castellated edges, and
+  anything else that makes the board's edge more than one loop. Mounting
+  holes are round and non-plated; there is no plated mounting hole, no
+  oblong one, and no keep-out round a hole beyond the 0.3 mm copper keeps.
+- Outlines other than a rectangle, a circle and a polygon of straight sides,
+  each with one corner radius or none: no ellipse, no free arc or curve, no
+  radius per corner, no chamfer by a distance, no import of an outline from
+  DXF or another tool. Corners of a polygon cannot be typed as numbers.
+- A check that the board can be milled: the least radius of an inside
+  corner, the least width of a neck of board, the least distance from a hole
+  to the edge beyond the 0.25 mm the check asks.
+- Panels, tabs, mouse bites, V-scoring, fiducials, tooling holes, a
+  fabrication drawing with dimensions.
+- Making room: on a set outline the Studio never moves a placed part, never
+  grows the outline, and places a new part only on free board on the top.
 - Dragging or re-shaping a track by hand, tracks that end on another track,
   keeping the drawn shape of a connection whose part moved (it is laid again),
   pours other than ground on the bottom layer (a board whose ground pads are
@@ -1735,13 +2197,19 @@ was 6.7 ms.
    the board; none is a default.
 2. If a part has a generic header, decide how the real part will reach it.
 3. Open the Gerbers in a viewer (for example the fabricator's own preview) and
-   look at both copper layers, the drill hits and the outline. If parts are on
+   look at both copper layers, the drill hits and the outline. If the outline
+   was set, check that the viewer draws it as one closed shape with its arcs
+   (not as a rectangle, and not open), that every part and hole is inside
+   it, and tell the fabricator what radius an inside corner may be left
+   with. If parts are on
    the bottom, look at one whose pads tell left from right (an IC with its
    pin 1, a SOT-23) on the bottom copper, and check against the part's
    datasheet, seen from below, that pin 1 is where it should be; and tell the
    assembler how the rotations in the pick & place file are meant (see
    [Pick & place](#pick--place)).
-4. Compare the board size in `README.txt` with what you expect. Order the
+4. Compare the board size in `README.txt` with what you expect: for a board
+   that is not a rectangle it is the box round the outline, and the line
+   names the shape. Order the
    board as it is specified there and in the IPC-2581 file: 1.6 mm, 2 layers,
    1 oz copper. The Gerber layers themselves do not say those three, so they
    have to be chosen on the order form. Material, finish and colours are yours to choose
