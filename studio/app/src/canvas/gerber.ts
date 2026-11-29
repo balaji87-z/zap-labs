@@ -31,7 +31,7 @@
 
 import type { Board, Side } from './pcb.ts';
 import { BOTTOM_LAYER, boardSize, copperLayer, exportX, exportY, FOUR_LAYER_BUILD, FOUR_LAYER_CORE_PUBLISHED, layerName, padLayers, specText, stackupOf, TOP_LAYER } from './pcb.ts';
-import { groundNetOf } from './pcbpour.ts';
+import { groundNetOf, notMade } from './pcbpour.ts';
 import type { Routing } from './pcbroute.ts';
 import type { CheckReport } from './pcbcheck.ts';
 import { silkOf } from './silk.ts';
@@ -243,7 +243,7 @@ const mm4 = (v: number): string => String(Math.round(v * 10000) / 10000);
 
 function pourLines(board: Board, routing: Routing): string[] {
   if (!routing.pours) return [];
-  if (!routing.pours.length) return [`  Ground pour: asked for, not made: ${routing.pourNote || 'no reason given'}.`];
+  if (!routing.pours.length) return [`  ${notMade(routing.pourNote)}: asked for, not made: ${routing.pourNote || 'no reason given'}.`];
   const ground = groundNetOf(board);
   return [...routing.pours.map((p) => `  ${p.net === ground ? 'Ground pour' : `${board.nets[p.net].name} plane`}: ${layerName(p.layer, board.layers)} layer, joined to ${board.nets[p.net].name}, ${mm(p.area)} mm2 in ${p.rects.length} rectangles, no strip under ${mm(p.minWidth)} mm. `
     + `${p.relievedSmd ? `${p.relieved} pad${p.relieved === 1 ? '' : 's'} (${p.relievedSmd} of them surface-mount)` : `${p.relieved} through-hole pad${p.relieved === 1 ? '' : 's'}`} on thermal spokes (${mm(p.thermalGap)} mm gap, ${mm(p.spoke)} mm spokes); vias and tracks joined solid.`

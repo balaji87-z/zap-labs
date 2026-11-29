@@ -60,6 +60,9 @@ export function fabSettingsOf(design: Design | undefined): FabSettings {
   return { pour: !!fab && (p === true || !!listed?.length), pourLayers: listed?.length ? listed : null, plane };
 }
 
+/** What was asked for and not made at all, to begin a sentence about it: the ground pour, unless the reason speaks of a supply plane alone. */
+export const notMade = (note: string | undefined): string => (/supply plane/.test(note || '') && !/ground pour/.test(note || '') ? 'Supply plane' : 'Ground pour');
+
 /** The layer a ground pour goes on when the design names none: the bottom of a two-layer board, the inner layer under the top of a four-layer one. */
 export const defaultPourLayer = (layers: readonly number[]): number => (layers.length === 4 ? layers[1] : BOTTOM_LAYER);
 

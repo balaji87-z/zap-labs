@@ -930,6 +930,10 @@ test('pick and place, STL and STEP do not depend on the layer count; the checkli
   // A two-layer board's rows are worded as they were.
   assert.match(fabChecklist(fab(poured(mixed)())).find((c) => c.key === 'pour')!.text, /^Ground pour on the bottom layer, joined to GND: /);
   assert.match(fabChecklist(fab(mixed())).find((c) => c.key === 'routing')!.text, /^25 of 25 connections routed on 2 layers \(\d+ tracks, \d+ vias\)$/);
+  // A plane asked for on a two-layer board, with no pour: said as what it is.
+  const lone = fab(withFab(mixed(), { plane: { net: mixed().nets!.find((n) => n.name === 'VCC')!.id } }));
+  assert.deepEqual(fabChecklist(lone).find((c) => c.key === 'pour'), { key: 'pour', level: 'warn', text: 'Supply plane asked for, not made: a supply plane is asked for and the board has two layers: no plane was made' });
+  assert.deepEqual(lone.routing.tracks, fab(mixed()).routing.tracks);
   // What was asked for on an inner layer of a two-layer board is said, as a warning.
   const asked = fabChecklist(fab(withFab(mixed(), { pour: { layers: [2, 1] } })));
   assert.deepEqual(asked.find((c) => c.key === 'pour-note'), { key: 'pour-note', level: 'warn', text: 'Asked for and not made: the ground pour is asked for on an inner layer and the board has two layers: that part of it was not made' });

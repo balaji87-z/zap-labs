@@ -2128,7 +2128,7 @@ pad of another net, a spoke reaching the exposed pad, none reaching the three
 fine-pitch ground pins, and the count of 3 pads on spokes, 2 of them
 surface-mount, in the model and in the README.
 
-The browser harness (356 checks; 51 of them are P27's, on four layers,
+The browser harness (357 checks; 52 of them are P27's, on four layers,
 described in the last paragraph; 68 are P26's, on the Board control,
 described in the next paragraph; 54 are P25's, on parts turned over,
 described at the end of this paragraph; 22 are P23's, on `megaQfn` and the
@@ -2235,7 +2235,8 @@ as stray copper, the check, the panel and the toolbar say so, the copper
 files are refused, and Four layers makes it copper again. On a second board
 it chooses VCC as the supply plane and finds it made on inner 2, hatched in
 its own way, named in the status and the checklist and in the downloaded
-Gerbers, and taken away again by "none".
+Gerbers, the planes making 11 of the 25 connections with fewer tracks drawn
+and nothing dashed, and the plane taken away again by "none".
 
 ### IPC-2581, read back
 

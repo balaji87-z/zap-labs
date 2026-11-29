@@ -183,7 +183,7 @@ Propose → verify → apply → fix → verify. The agent is still the scripted
 
 ## P18–P22: Fabrication export — DONE 2026-11-28, no board fabricated yet
 
-**Status:** PASSED, with P23's, P24's, P25's, P26's and P27's boards (2026-11-28): `scripts/studio-p18-fab-export-verify.js` (356/356, real browser, offline), `scripts/studio-p18-fab-verify.mjs` (1,840/1,840 by independent readers, 80/80 on the Studio side), `scripts/studio-p19-footprints-verify.mjs` (5,747/5,747 against the published files; not run again for P27, which touches no footprint) and `scripts/studio-p22-ipc2581-verify.mjs` (2,370/2,370). Tests: `tests/pcb.test.mts`, `pcb-p23.test.mts`, `pcbroute.test.mts`, `pcbfollow.test.mts`, `pcbsides.test.mts`, `outline.test.mts`, `outlineedit.test.mts`, `pcboutline.test.mts`, `faboutline.test.mts`, `pcblayers.test.mts`, `fabfiles.test.mts`, `exporters.test.mts`, `ipc2581.test.mts`. How it works, what was checked and by what, and every limit: `studio/FABRICATION.md`.
+**Status:** PASSED, with P23's, P24's, P25's, P26's and P27's boards (2026-11-28): `scripts/studio-p18-fab-export-verify.js` (357/357, real browser, offline), `scripts/studio-p18-fab-verify.mjs` (1,840/1,840 by independent readers, 80/80 on the Studio side), `scripts/studio-p19-footprints-verify.mjs` (5,747/5,747 against the published files; not run again for P27, which touches no footprint) and `scripts/studio-p22-ipc2581-verify.mjs` (2,370/2,370). Tests: `tests/pcb.test.mts`, `pcb-p23.test.mts`, `pcbroute.test.mts`, `pcbfollow.test.mts`, `pcbsides.test.mts`, `outline.test.mts`, `outlineedit.test.mts`, `pcboutline.test.mts`, `faboutline.test.mts`, `pcblayers.test.mts`, `fabfiles.test.mts`, `exporters.test.mts`, `ipc2581.test.mts`. How it works, what was checked and by what, and every limit: `studio/FABRICATION.md`.
 
 **No board has been made from these files and no fabricator's own checker has read them.** The nearest thing: Diode's `pcbc` design-rule check, `standard` and `jlc` kits, passes all 40 exported fixture boards with no errors or warnings.
 
@@ -217,7 +217,7 @@ Propose → verify → apply → fix → verify. The agent is still the scripted
 
 ## P21: Browser harnesses offline — DONE 2026-11-28
 
-**Status:** `npm run studio:e2e` builds the app and runs every offline harness: 32 harnesses, 1102 checks, about 6 minutes on an M-series Mac. The `studio-e2e` CI job runs it and passes on GitHub's Linux runner.
+**Status:** `npm run studio:e2e` builds the app and runs every offline harness: 32 harnesses, 1,222 checks, about 7 minutes on an M-series Mac. The `studio-e2e` CI job runs it and passes on GitHub's Linux runner.
 
 - [x] 27 harnesses that needed the author's live server now run over `scripts/studio-offline-harness.js` (the built app over a stand-in API) or `scripts/studio-site-harness.js` (the public site from the real server, started locally with no database). A harness that proves a server route was not ported onto the stand-in: p5a/p5b/p5c, p8g, p12-compile, p9a-history-live, magic and home-frag stay live-only. `scripts/README.md` lists both groups.
 - [x] No account, password or machine path is left under `scripts/`. The live harnesses read `STUDIO_E2E_EMAIL` / `STUDIO_E2E_PASSWORD` and say so when they are unset; they were edited by reading and not run.

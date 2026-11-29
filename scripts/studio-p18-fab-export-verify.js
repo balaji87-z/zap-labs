@@ -69,7 +69,8 @@
 //   and hide and show a layer by mouse and by keyboard without saving
 //   anything; the ground pour goes to the inner layer under the top, can be
 //   put on other layers too, and a supply net gets a plane on the other inner
-//   layer; a connection is drawn by hand from a pad on the top, through a via,
+//   layer, and the planes make connections that then have no track; a
+//   connection is drawn by hand from a pad on the top, through a via,
 //   on an inner layer picked by its button, and the layer is also picked with
 //   V, Shift+V and the number keys, each step announced; the board draws that
 //   copper as the model has it; the downloads are the exporters' bytes, with
@@ -1673,10 +1674,15 @@ async function fourLayers(M) {
     const made = M.fabOf(g.saves[0] || planes);
     ok(await shows(g.page, g.saves[0]) && made.routing.pours.length === 2 && made.routing.pours[1].layer === 3 && made.board.nets[made.routing.pours[1].net].name === 'VCC' && made.check.ok
       && await g.page.locator('[data-testid=pcb-plane-layer]').innerText() === 'on inner 2' && (await g.page.locator('.pcb-pour[data-layer="inner 2"]').getAttribute('style') || '').includes('pcb-hatch-inner2')
-      && new RegExp(` · ground pour ${Math.round(made.routing.pours[0].area)} mm² on the inner 1 layer · VCC plane ${Math.round(made.routing.pours[1].area)} mm² on the inner 2 layer$`).test(await status(g.page)),
+      && new RegExp(` · ground pour ${Math.round(made.routing.pours[0].area)} mm² on the inner 1 layer · VCC plane ${Math.round(made.routing.pours[1].area)} mm² on the inner 2 layer · ${made.routing.byPlane} connections made by a plane$`).test(await status(g.page)),
     `the VCC plane is made on inner 2, the layer the ground pour leaves free, hatched its own way, and the status names both (${await status(g.page)})`);
+    const bare = M.fabOf({ ...M.fixtures.mixed(), fab: { layers: 4 } });
+    ok(made.routing.byPlane === 11 && await attr(g.page, 'data-by-plane') === '11' && made.routing.tracks.length < bare.routing.tracks.length
+      && await g.page.locator('.pcb-routed .pcb-copper[data-track]').count() === made.routing.tracks.length && await g.page.locator('.pcb-rat').count() === 0,
+    `the planes make 11 of the 25 connections with no track: the board draws ${made.routing.tracks.length} tracks where the same board without planes has ${bare.routing.tracks.length}, and nothing is dashed`);
     await openExport(g.page);
     ok(await checkText(g.page, 'pour-2') === M.exporters.fabChecklist(made).find((c) => c.key === 'pour-2').text && /^VCC plane on the inner 2 layer, joined to VCC: /.test(await checkText(g.page, 'pour-2'))
+      && /; 11 of the connections are made by a plane, through a pad's own hole or a via, with no track$/.test(await checkText(g.page, 'routing'))
       && (await download(g.page, 'gerber')).bytes.equals(Buffer.from(M.exporters.gerberZip(made, 'Offline harness board'))), 'the checklist names the plane, and the Gerber package is the exporter\'s bytes for it');
     await g.page.keyboard.press('Escape');
     await until(async () => await g.page.locator('.dialog[aria-label="Export"]').count() === 0);

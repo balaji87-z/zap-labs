@@ -11,7 +11,7 @@ import { bomGroups, missingGroups } from '../canvas/bom.ts';
 import type { Fab } from '../canvas/fab.ts';
 import type { Board, BoardPart } from '../canvas/pcb.ts';
 import { BOARD_THICKNESS, copperLayer, COPPER_WEIGHT_OZ, exportX, exportY, FOUR_LAYER_BUILD, INNER_COPPER_WEIGHT_OZ, layerName } from '../canvas/pcb.ts';
-import { groundNetOf } from '../canvas/pcbpour.ts';
+import { groundNetOf, notMade } from '../canvas/pcbpour.ts';
 import { bottomParts, gerberFiles, holesNote } from '../canvas/gerber.ts';
 import { zipText } from '../canvas/zip.ts';
 import { holesAdrift, solidsOf, stlOf } from '../canvas/solid.ts';
@@ -185,7 +185,7 @@ export function fabChecklist(fab: Fab): ExportCheck[] {
         text: `${pour.net === ground ? 'Ground pour' : `${name} plane`} on the ${layerName(pour.layer, board.layers)} layer, joined to ${name}: ${mm(pour.area)} mm², ${pour.relievedSmd ? `${plural(pour.relieved, 'pad')} (${pour.relievedSmd} of them surface-mount)` : plural(pour.relieved, 'through-hole pad')} on thermal spokes`,
       });
     });
-    if (!routing.pours.length) out.push({ key: 'pour', level: 'warn', text: `Ground pour asked for, not made: ${routing.pourNote || 'no reason given'}` });
+    if (!routing.pours.length) out.push({ key: 'pour', level: 'warn', text: `${notMade(routing.pourNote)} asked for, not made: ${routing.pourNote || 'no reason given'}` });
     else if (routing.pourNote) out.push({ key: 'pour-note', level: 'warn', text: `Asked for and not made: ${routing.pourNote}` });
   }
   out.push(check.ok

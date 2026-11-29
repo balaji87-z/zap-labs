@@ -72,7 +72,7 @@ import type { Handle } from './outlineedit';
 import { partSilk } from './silk';
 import { copperFor } from './fabwork';
 import type { CopperResult } from './fabwork';
-import { defaultPourLayer, fabSettingsOf, groundNetOf } from './pcbpour';
+import { defaultPourLayer, fabSettingsOf, groundNetOf, notMade } from './pcbpour';
 import { addRoute, deleteStored, deleteTrack, drawnFault, followText, lockNet, settleCopper, storedCopper, unlockNet } from './pcbmanual';
 import type { Followed, RoutePoint } from './pcbmanual';
 
@@ -897,7 +897,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     : !routing!.connections ? 'no connections to route'
     : `${routing!.routed} of ${routing!.connections} connection${routing!.connections === 1 ? '' : 's'} routed · clearance check ${check!.ok ? 'passed' : `failed (${check!.count})`}`;
   const pourStatus = (!pours ? ''
-    : !pours.length ? ` · no ground pour: ${routing!.pourNote}`
+    : !pours.length ? ` · no ${notMade(routing!.pourNote).toLowerCase()}: ${routing!.pourNote}`
     : !four ? ` · ground pour ${mm(Math.round(pours[0].area))} mm² on ${board.nets[pours[0].net].name}`
     : pours.map((p) => ` · ${p.net === groundNet ? 'ground pour' : `${board.nets[p.net].name} plane`} ${mm(Math.round(p.area))} mm² on the ${nameOf(p.layer)} layer`).join('') + (routing!.pourNote ? ` · not made: ${routing!.pourNote}` : ''))
     + (routing?.byPlane ? ` · ${routing.byPlane} connection${routing.byPlane === 1 ? '' : 's'} made by a plane` : '')
