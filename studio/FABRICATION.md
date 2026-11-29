@@ -2625,6 +2625,50 @@ code before it did: the random run was repeated on both and leaves 1,086 of
 
 - No board has been made from these files, and no fabricator's own checker
   (for example a JLCPCB or OSH Park upload) has been run on them.
+- **Nobody has had a four-layer board made from these files**, or any board,
+  and no fabricator's own checker has read a four-layer package or a
+  four-layer IPC-2581 file from the Studio. In particular nobody at a
+  fabricator has seen the inner files' names, the layer numbering or the
+  README's stack-up, and no order form was filled in from them.
+- **The stack-up was read off a web page once**, on 28 November 2026. It was
+  not confirmed with JLCPCB, the page may change, and the core is written
+  0.0138 mm thicker than published so that the sheets add up to 1.6 mm. No
+  other fabricator's four-layer build was looked at. Nothing was computed
+  from the stack-up, so nothing about impedance was verified, or claimed.
+- **That a plane makes a connection rests on three pieces of software
+  agreeing**, on the test boards: the copper check, the netlist the Python
+  readers extract from the Gerbers, and a bitmap of the copper in a unit
+  test. All three count a pad as joined to its plane by four 0.5 mm spokes.
+  Whether such a joint carries the current a ground or a supply pin needs
+  was not considered: the Studio knows no currents. No plane was looked at
+  in a Gerber viewer, where several hundred abutting rectangles may show
+  hairlines, and no board with a plane was made.
+- A plane cut in two by other nets' holes, a spoke cut by another net's
+  via, and a via of the routed poured net cutting the other plane are each
+  handled by reading the finished copper again; they are covered by the
+  rule and by twelve random boards in the unit tests, not by a test board
+  built to produce each case, and the independent readers saw no board
+  where one happened.
+- The inner layers' line patterns and hatchings were read from the computed
+  styles by a script in Chromium, in one theme. No person judged
+  whether dashes, dots and the two hatchings are easy to tell apart on a
+  crowded board, with a colour-vision deficiency or in the night theme, and
+  the top and the bottom are still told apart by colour alone. No screen
+  reader was run; the announcements were read from the live regions' text.
+- Routing by hand on an inner layer, hiding layers, the layer count and the
+  plane controls were driven by a script, with mouse and keyboard, on small
+  boards. No person used them and no touch screen was tried. A dashed or
+  dotted track is hit only on its dashes by the mouse; T picks tracks from
+  the keyboard.
+- Time and memory for large four-layer boards were measured in Node on one
+  machine, not in a browser's worker, and not on a phone or a slow machine.
+  A board near the largest the fine grid covers needs several hundred
+  megabytes while it is routed; whether a browser grants a worker that much
+  everywhere was not tried.
+- The four-layer boards' IPC-2581 files were read by `pcbc` and libxml2
+  only, like every other. That `pcbc` reports an inner copper weight of
+  0.5 oz is its rounding of 0.0152 mm; that its `jlc` kit applies the right
+  limits to inner layers was not examined beyond its passing.
 - **Nobody has had a shaped board made.** No rounded, round or L-shaped
   outline from the Studio has been milled, and no fabricator's upload or CAM
   has read an `Edge_Cuts.gm1` with `G02`/`G03` arcs from it. The arcs were
@@ -2751,8 +2795,20 @@ code before it did: the random run was repeated on both and leaves 1,086 of
 
 - In the IPC-2581 file: materials, finish, colours, tolerances, alternate
   part numbers, part heights. See [IPC-2581](#ipc-2581).
-- Any board other than 1.6 mm, two layers, 1 oz copper. The three are fixed;
-  no setting changes them.
+- Any board other than 1.6 mm with two copper layers of 1 oz, or four with
+  1 oz outside and 0.5 oz inside. Six layers and more, other thicknesses and
+  other copper weights are not offered, and no setting changes the
+  stack-up.
+- **Blind vias, buried vias and microvias.** Every via and every
+  through-hole pad goes through the whole board and has a land on every
+  layer; unused inner lands are not removed.
+- Controlled impedance, differential pairs, length matching, and anything
+  else computed from the stack-up.
+- More than one supply plane, a plane on the top layer, split planes, a
+  plane on a two-layer board, and a via dropped beside a surface-mount pad
+  into a plane: such a pad is joined by a track.
+- A router that plans the fan-out of a dense package: a hundred pins round
+  one header still leave one pad on four layers.
 - Solder paste layers for either side (the fine-pitch packages need them for
   a stencil), a fabrication drawing, a drill map,
   glue dots or anything else an assembly line wants beyond the pick & place
@@ -2779,9 +2835,10 @@ code before it did: the random run was repeated on both and leaves 1,086 of
   grows the outline, and places a new part only on free board on the top.
 - Dragging or re-shaping a track by hand, tracks that end on another track,
   keeping the drawn shape of a connection whose part moved (it is laid again),
-  pours other than ground on the bottom layer (a board whose ground pads are
-  all surface-mount on the top has nothing on the bottom for the pour to
-  join, unless a track or a via of the net is there), 4- and 6-layer routing.
+  on a two-layer board pours other than ground on the bottom layer (a board
+  whose ground pads are all surface-mount on the top has nothing on the
+  bottom for the pour to join, unless a track or a via of the net is there),
+  6-layer routing.
 - Footprints beyond the tables: QFN-64 and larger, DFN, BGA, gull-wing
   packages with an exposed pad, anything at 0.4 mm pitch with pads 0.15 mm
   apart, SOT-223, wide SOIC, connectors, and boards other than the seven
@@ -2795,7 +2852,11 @@ code before it did: the random run was repeated on both and leaves 1,086 of
    the board; none is a default.
 2. If a part has a generic header, decide how the real part will reach it.
 3. Open the Gerbers in a viewer (for example the fabricator's own preview) and
-   look at both copper layers, the drill hits and the outline. If the outline
+   look at both copper layers, the drill hits and the outline. On a
+   four-layer board look at all four copper layers, and check that the
+   viewer has them in the order top, `In1_Cu`, `In2_Cu`, bottom (the file
+   function of each says L1 to L4); if a plane makes connections, look at
+   it too: every through-hole pad of its net should sit in it on spokes. If the outline
    was set, check that the viewer draws it as one closed shape with its arcs
    (not as a rectangle, and not open), that every part and hole is inside
    it, and tell the fabricator what radius an inside corner may be left
@@ -2809,6 +2870,10 @@ code before it did: the random run was repeated on both and leaves 1,086 of
    that is not a rectangle it is the box round the outline, and the line
    names the shape. Order the
    board as it is specified there and in the IPC-2581 file: 1.6 mm, 2 layers,
-   1 oz copper. The Gerber layers themselves do not say those three, so they
-   have to be chosen on the order form. Material, finish and colours are yours to choose
+   1 oz copper; or 1.6 mm, 4 layers, 1 oz outer and 0.5 oz inner copper. The
+   Gerber layers themselves do not say those, so they
+   have to be chosen on the order form. **For four layers, ask the
+   fabricator for their stack-up and take theirs**: the one in the README
+   is a nominal starting point, and the layer order (which file is which
+   inner layer) has to be stated on the order if the form asks for it. Material, finish and colours are yours to choose
    with the fabricator; no file sets them.
