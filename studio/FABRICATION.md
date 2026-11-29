@@ -14,18 +14,19 @@ looking at it first; see [Before you order](#before-you-order).
 
 | Export | State | Holds |
 | --- | --- | --- |
-| Gerber + drill (zip) | offered | Six RS-274X layers (seven when a part is on the bottom), two Excellon drill files, a README |
+| Gerber + drill (zip) | offered | Six RS-274X layers (seven when a part is on the bottom; two more, the inner copper layers, on a four-layer board), two Excellon drill files, a README |
 | Pick & place (CSV) | offered | One row per part with a footprint, with its side |
 | STL | offered | The board in its outline and part bodies, above and below it, as closed meshes |
 | STEP | offered | The same solids as exact B-rep (AP214) |
-| IPC-2581 (XML) | offered | One revision C file: the Gerbers' copper, holes, mask and silkscreen, with parts, packages, nets and a BOM that carries the design's part numbers |
+| IPC-2581 (XML) | offered | One revision C file: the Gerbers' copper, holes, mask and silkscreen, with parts, packages, nets, a BOM that carries the design's part numbers, and the stack-up of a two-layer or a four-layer board |
 
 Every file uses one frame: **millimetres, origin at the lower-left corner of
 the board outline seen from the top, X to the right, Y up.** For a board that
 is not a rectangle that corner is the lower-left corner of the box round the
 outline, which need not be on the board. Bottom-side files
 are drawn as seen from the top (not mirrored), parts on the bottom included:
-see [Parts on the bottom side](#parts-on-the-bottom-side).
+see [Parts on the bottom side](#parts-on-the-bottom-side). A board has two
+copper layers or four; see [Copper layers](#copper-layers).
 
 ### Gerber + drill package
 
@@ -34,7 +35,9 @@ see [Parts on the bottom side](#parts-on-the-bottom-side).
 | File | Layer |
 | --- | --- |
 | `<project>-F_Cu.gtl` | Top copper: tracks, every pad, vias |
-| `<project>-B_Cu.gbl` | Bottom copper: tracks, through-hole pads, the pads of surface-mount parts on the bottom, vias, and the ground pour when the board has one |
+| `<project>-In1_Cu.g2` | **Four-layer boards only.** Inner copper layer 1, the one next under the top: tracks on that layer, the land of every through-hole pad and via, and the pour or plane on it when the board has one. No surface-mount pad |
+| `<project>-In2_Cu.g3` | **Four-layer boards only.** Inner copper layer 2, the one next above the bottom: the same |
+| `<project>-B_Cu.gbl` | Bottom copper: tracks, through-hole pads, the pads of surface-mount parts on the bottom, vias, and the ground pour when the board has one on this layer |
 | `<project>-F_Mask.gts` | Top soldermask openings: each pad on the top layer grown 0.05 mm a side |
 | `<project>-B_Mask.gbs` | Bottom soldermask openings: through-hole pads and the pads of surface-mount parts on the bottom |
 | `<project>-F_Silkscreen.gto` | Top silkscreen: outlines, pin-1 dots and designators of the parts on the top |
@@ -42,7 +45,7 @@ see [Parts on the bottom side](#parts-on-the-bottom-side).
 | `<project>-Edge_Cuts.gm1` | Board outline, a 0.1 mm line centred on the edge: one closed loop, straight edges as strokes and round ones as true arcs |
 | `<project>-PTH.drl` | Plated holes: through-hole pads and vias |
 | `<project>-NPTH.drl` | Non-plated holes: the mounting holes, four of 3.2 mm unless the design lists its own. With no mounting hole the file is still there, and holds none |
-| `README.txt` | Board size (the box round the outline, and the shape when one was set), counts, track widths, the routing and check result, generic headers, and what the board is specified as: 1.6 mm, 2 layers, 1 oz copper |
+| `README.txt` | Board size (the box round the outline, and the shape when one was set), the number of copper layers, counts, track widths, the routing and check result, generic headers, and what the board is specified as: 1.6 mm, 2 layers, 1 oz copper; or, for a four-layer board, the four layers in order from the top with each file, the stack-up sheet by sheet with its source, and 1.6 mm, 4 layers, 1 oz copper on the outer layers and 0.5 oz on the inner ones |
 
 Gerber details: RS-274X with X2 file attributes (`TF.FileFunction`,
 `TF.FilePolarity`, `TF.SameCoordinates`), format 4.6, absolute coordinates,
@@ -54,7 +57,7 @@ of short lines. A rectangle with square corners, set or automatic, is drawn
 with four strokes and the file holds no `G75`. A pad with rounded corners (the fine-pitch packages have
 them) is flashed as the two rectangles and four circles that together are
 exactly its shape: six flashes on the copper layer and six on the mask, not
-one. A ground pour is the only thing drawn as regions
+one. A ground pour, or a supply plane, is the only thing drawn as regions
 (`G36`/`G37`, one closed rectangle each); a board without one has none. Vias are covered by soldermask. The bottom
 silkscreen's file function is `Legend,Bot`; like the other bottom layers it is
 drawn as seen from the top, so its lettering is mirrored in the file and reads
@@ -64,6 +67,16 @@ paste layers, for either side. Drill files are
 Excellon with explicit decimal points; plating is stated by the X2 file
 function, by each tool's `TA.AperFunction` and by a `;TYPE=` comment, because
 readers differ in which they honour.
+
+**The copper files number the layers from the top.** On a two-layer board the
+top is `Copper,L1,Top` and the bottom `Copper,L2,Bot`. On a four-layer board
+the top is `Copper,L1,Top`, the inner files `Copper,L2,Inr` and
+`Copper,L3,Inr`, and **the bottom becomes `Copper,L4,Bot`**; the drill files'
+function says the span, `Plated,1,4,PTH` and `NonPlated,1,4,NPTH`, and are
+otherwise as they were. The inner files are named as KiCad names them
+(`In1_Cu.g2`, `In2_Cu.g3`), are drawn as seen from the top like every layer,
+and come between the top and the bottom copper in the package. A two-layer
+package has no inner file.
 
 The Gerber download is **refused** while any connection is unrouted, the
 clearance check fails, or a pin is wired to two nets. The dialog shows the
@@ -129,19 +142,24 @@ the Gerber package, and describes the same copper shape for shape.
 | `LogisticHeader`, `HistoryRecord` | Who sent it (see neutral values below); the time of the download, the project's name and revision, and "ZapLabs Studio" as the software, certification status `SELFTEST` |
 | `Bom` | One item per group of parts with the same type, name, value, package, part number and manufacturer; each part's designator, package and `populate="true"`; the value, the package and "generic pin header" where that applies |
 | `Avl` | The part number and manufacturer of each BOM item that has a part number in the design. Left out when no part has one |
-| Layers | `F_Cu` and `B_Cu` (conductor), `Core` (dielectric), `F_Mask` and `B_Mask` (soldermask), `F_Silkscreen`, `B_Silkscreen` when a part is on the bottom, `Drill` (spanning `F_Cu` to `B_Cu`) |
-| `Stackup` | 0.035 mm of copper (1 oz) on each side of a 1.53 mm core: 1.6 mm overall |
+| Layers | `F_Cu` and `B_Cu` (conductor), `Core` (dielectric), `F_Mask` and `B_Mask` (soldermask), `F_Silkscreen`, `B_Silkscreen` when a part is on the bottom, `Drill` (spanning `F_Cu` to `B_Cu`). **A four-layer board** has, between `F_Cu` and `B_Cu` and in this order, `Prepreg_1` (`DIELPREG`), `In1_Cu` (conductor, side `INTERNAL`), `Core`, `In2_Cu` and `Prepreg_2` |
+| `Stackup` | Two layers: 0.035 mm of copper (1 oz) on each side of a 1.53 mm core, 1.6 mm overall. Four layers: seven sheets from the top down, 0.035 copper, 0.2104 prepreg, 0.0152 copper, 1.0788 core, 0.0152 copper, 0.2104 prepreg, 0.035 copper, which add up to the same 1.6 mm; see [Copper layers](#copper-layers) |
 | `Step` `board` | The outline as the step's `Profile`, which is where the standard puts it (there is no separate outline layer): one polygon, counter-clockwise, a straight edge as a `PolyStepSegment` and an arc as the standard's `PolyStepCurve` with its centre and direction; a `PadStackDef` per kind of pad and via; a `Package` per footprint with its pins; a `Component` per part; a `LogicalNet` per net; the features of each layer |
 
 What is on each layer:
 
 - **Copper.** Every pad on the layers it is on (a surface-mount pad on its
-  part's side only), with its net, its part and its pad number (and the
-  schematic's pin name as the pin's title). Every track as a polyline with
-  round ends at its own width, on its net. Tracks drawn or locked by hand are
-  ordinary copper here, as they are in the Gerbers. Vias as pads on both
-  layers. A ground pour as filled rectangles on the ground net, one per
-  rectangle of the model, exactly the regions of the bottom copper Gerber.
+  part's side only; a through-hole pad on every copper layer, the inner ones
+  of a four-layer board included), with its net, its part and its pad number
+  (and the schematic's pin name as the pin's title). Every track as a
+  polyline with round ends at its own width, on its net, on its layer. Tracks
+  drawn or locked by hand are ordinary copper here, as they are in the
+  Gerbers. Vias as pads on every copper layer. A ground pour or a supply
+  plane as filled rectangles on its net, one per rectangle of the model, on
+  the layer the model has it on: exactly the regions of that layer's Gerber.
+  A `PadStackDef` lists a land for each copper layer the pad or via is on:
+  two for a hole through a two-layer board, four through a four-layer one,
+  one for a surface-mount pad.
 - **Drill.** Through-hole pads as `PLATED` holes and vias as `VIA` holes, each
   with its net and the padstack it belongs to; the mounting holes as
   `NONPLATED`.
@@ -165,19 +183,25 @@ What is on each layer:
   rectangle or a circle), or the box round the pads for a dev-board pattern,
   which has no body.
 
-**What the file specifies.** The Studio designs one kind of board, and the
-file says so; order the same:
+**What the file specifies.** The Studio designs two kinds of board, both
+1.6 mm thick, and the file says which; order the same:
 
 | Stated | Value | Where it comes from |
 | --- | --- | --- |
 | Board thickness | 1.6 mm (`Stackup` `overallThickness`) | `BOARD_THICKNESS` in `studio/app/src/canvas/pcb.ts` |
-| Copper layers | 2 | The router has two |
+| Copper layers | 2, or 4 | `design.fab.layers`; see [Copper layers](#copper-layers) |
 | Copper weight | 1 oz finished on both layers, written as a thickness of 0.035 mm on `F_Cu` and `B_Cu` | `COPPER_THICKNESS` in the same file. An ounce of copper over a square foot is 28.35 g / (929.03 cm² × 8.96 g/cm³) = 34.1 µm thick; fabricators quote it as 35 µm (JLCPCB's copper weight guide: "1oz copper = copper thickness of 35 µm") |
-| Core | 1.53 mm | What is left of the 1.6 mm once both copper layers are taken off |
+| Core | 1.53 mm on two layers | What is left of the 1.6 mm once both copper layers are taken off |
+| Inner copper, four layers | 0.5 oz, written as 0.0152 mm on `In1_Cu` and `In2_Cu` | `INNER_COPPER_THICKNESS`: the published figure of the build named under [Copper layers](#copper-layers) |
+| Prepreg, four layers | 0.2104 mm between each outer layer and the inner layer next to it | `PREPREG_THICKNESS`, the same source |
+| Core, four layers | 1.0788 mm | What is left of the 1.6 mm once the four copper layers and the two prepregs are taken off. The source publishes 1.065 mm |
 
 The README in the Gerber zip and the note in the Export dialog state the same
-thickness, layer count and copper weight. The laminate, the surface finish,
-the colours and every tolerance are not stated anywhere.
+thickness, layer count and copper weights. The laminate, the surface finish,
+the colours, every tolerance and every dielectric constant are not stated
+anywhere. **A stack-up is the fabricator's to confirm**: these are nominal
+figures, a starting point for the order, not a specification a fabricator
+has agreed to (the file says `PROPOSED`).
 
 **Part numbers.** A part's part number and manufacturer are the two fields of
 that name in the Inspector, the ones the BOM's CSV lists. The file carries
@@ -444,8 +468,8 @@ the board seen from above. Nothing is ever described "as seen from below".
   handedness of the pads changes. A dev-board pattern's header rows are
   mirrored with it.
 - A surface-mount pad is on the outer copper layer of its part's side, and has
-  its soldermask opening there. A through-hole pad is on both layers whichever
-  side its part is on; the part's body is on its own side and is soldered on
+  its soldermask opening there. A through-hole pad is on every copper layer
+  (both, or all four) whichever side its part is on; the part's body is on its own side and is soldered on
   the other. One function, `padLayers()` in `studio/app/src/canvas/pcb.ts`,
   says which copper layers a pad is on, and the router, the check, the pour,
   stored copper and every exporter ask it.
@@ -494,6 +518,150 @@ In "Route by hand" parts do not move and F is not a key.
 hides it. When the board has one, "View from below" turns the board over
 about its vertical axis, so the bottom face, its pads and its parts are the
 ones in sight.
+
+### Copper layers
+
+A board has two copper layers, or four. Four is stored as
+`design.fab.layers = 4`. No such key, or any other value, is two layers, and
+a two-layer board is, in every file, byte for byte what it was before four
+could be chosen (pinned by SHA-256 for 42 test boards).
+
+**A layer is a number, and a number never changes its meaning.**
+
+| Number | Layer | On two layers | On four layers |
+| --- | --- | --- | --- |
+| 0 | top | the first | the first |
+| 2 | inner 1 | not there | the second: next under the top |
+| 3 | inner 2 | not there | the third: next above the bottom |
+| 1 | bottom | the second | the fourth |
+
+From the top down the order is **0, 1** on two layers and **0, 2, 3, 1** on
+four. Copper stored on layer 1 (`design.fab.tracks`) is on the bottom
+whatever the count, and a bottom part's surface-mount pads are on layer 1 on
+both: nothing stored is converted when the count changes. `board.layers`
+lists a board's layers in that order, and one function, `copperLayer()` in
+`studio/app/src/canvas/pcb.ts`, turns a number into the layer's place in the
+board and its name everywhere:
+
+| | top | inner 1 | inner 2 | bottom |
+| --- | --- | --- | --- | --- |
+| On the PCB tab, in the check and the checklist | top | inner 1 | inner 2 | bottom |
+| Gerber file | `F_Cu.gtl` | `In1_Cu.g2` | `In2_Cu.g3` | `B_Cu.gbl` |
+| X2 file function, four layers | `Copper,L1,Top` | `Copper,L2,Inr` | `Copper,L3,Inr` | `Copper,L4,Bot` |
+| X2 file function, two layers | `Copper,L1,Top` | | | `Copper,L2,Bot` |
+| IPC-2581 layer | `F_Cu` | `In1_Cu` | `In2_Cu` | `B_Cu` |
+| Finished copper | 1 oz, 0.035 mm | 0.5 oz, 0.0152 mm | 0.5 oz, 0.0152 mm | 1 oz, 0.035 mm |
+
+**Through holes only.** A via and a through-hole pad go through the whole
+board and have their full land on every copper layer; a land on an inner
+layer that nothing joins is still there. A surface-mount pad is on the outer
+layer of its part's side and on no other. There are no blind vias, no buried
+vias and no microvias, and none can be drawn by hand.
+
+**The stack-up is a stated nominal.** A two-layer board is 1 oz copper on
+each side of a core, 1.6 mm overall, as before. A four-layer board is
+specified as one fabricator's published standard build of that thickness,
+JLCPCB's `JLC04161H-7628`, taken from the page "Controlled Impedance PCB
+Layer Stackup" (jlcpcb.com/impedance, the 4-layer table for 1.6 mm, 1 oz
+outer and 0.5 oz inner copper; read on 28 November 2026). The page gives the
+same seven figures as its "No requirement" stack-up for that thickness.
+
+| From the top | Sheet | Published | Written in the files |
+| --- | --- | --- | --- |
+| 1 | Top copper (L1) | 0.035 mm | 0.035 mm |
+| 2 | Prepreg, 7628 × 1 | 0.2104 mm | 0.2104 mm |
+| 3 | Inner copper (L2) | 0.0152 mm | 0.0152 mm |
+| 4 | Core | 1.065 mm ("1.1 mm H/HOZ with copper") | **1.0788 mm** |
+| 5 | Inner copper (L3) | 0.0152 mm | 0.0152 mm |
+| 6 | Prepreg, 7628 × 1 | 0.2104 mm | 0.2104 mm |
+| 7 | Bottom copper (L4) | 0.035 mm | 0.035 mm |
+| | Together | 1.5862 mm, sold as 1.6 mm | 1.6 mm |
+
+- **One figure is not the published one, and this is why.** The published
+  sheets add up to 1.5862 mm and the build is sold as 1.6 mm (soldermask and
+  plating are not in the table). Every file the Studio writes states the
+  board as 1.6 mm, and an IPC-2581 stack-up has to add up to its overall
+  thickness, so the core is written as what is left of 1.6 mm once the
+  copper and the prepreg are taken off: 1.0788 mm, 0.0138 mm more than
+  published. The README in the Gerber zip prints both figures.
+- **A stack-up is the fabricator's to confirm.** These are one fabricator's
+  nominal figures on one day. Another fabricator's standard four-layer board
+  differs, and this one's may change. The numbers are in the files so that
+  the order has a starting point; none was agreed by anyone.
+- Nothing is derived from the stack-up. The Studio computes no impedance,
+  writes no dielectric constant, and its track widths are the design rules',
+  whatever the layer.
+- The constants are beside the two-layer ones in `pcb.ts`
+  (`INNER_COPPER_THICKNESS`, `PREPREG_THICKNESS`, `FOUR_LAYER_CORE_PUBLISHED`,
+  `FOUR_LAYER_BUILD`), with the source in the comment, and `stackupOf()`
+  returns the sheets from the top down for the README, the IPC-2581 file and
+  the tests.
+
+**What four layers change, reader by reader.**
+
+| Reader | On a four-layer board |
+| --- | --- |
+| Router | Routes on the two outer layers first, then opens the inner two for what is left; see [The autorouter](#the-autorouter) |
+| Pours | The ground pour goes on the inner layer under the top unless other layers are chosen, a supply net can have a plane on an inner layer, and a plane makes the connections it reaches; see [The ground pour](#the-ground-pour) |
+| Copper check | Measures every layer; see [The clearance check](#the-clearance-check) |
+| Stored copper | A drawn or locked track may be on any of the four layers; a part turned over carries its own copper to the layer as far from the bottom as it was from the top (inner 1 to inner 2) |
+| Gerbers | Two more copper files, the bottom numbered L4, the README's list of layers and stack-up |
+| IPC-2581 | Four conductor layers, two prepregs and the core, a stack-up of seven sheets, lands on every layer a hole goes through |
+| Pick & place, STL, STEP | Nothing. They are the same bytes as for the same board on two layers |
+| 3D tab | Nothing: it draws no copper |
+
+**On the PCB tab.**
+
+- **Choosing.** In Board mode the panel has "Two layers" and "Four layers";
+  the one in use shows pressed. Each change is one saved step and is
+  announced ("The board has four copper layers now, from the top down: top,
+  inner 1, inner 2, bottom. Vias and through-hole pads go through all
+  four.").
+- **Telling the layers apart.** Each layer has its own colour. The inner two
+  also have a line pattern each, so that they are told apart, and from the
+  outer layers, without colour: inner 1 is drawn in long dashes and inner 2
+  in dots, tracks and keys alike, and a pour on inner 1 is hatched with
+  diagonal lines and one on inner 2 with dots. The top and the bottom are
+  solid, as they were; those two are still told from each other by colour
+  alone.
+- **Showing and hiding.** The keys in the legend at the bottom left are
+  buttons, one a layer, in the order of the layers, on two-layer boards too.
+  A press, or Space or Enter when it has the focus, hides that layer's
+  tracks and its pour, and the next press shows them again; a hidden key is
+  struck through. Pads and vias stay, since they are on more than one
+  layer. Hiding is a way of looking, not a change to the board: nothing is
+  saved, and what was done is announced ("The inner 1 copper layer is
+  hidden: 3 of 4 layers shown. …"). The summary for a screen reader lists
+  the layers and which are not shown.
+- **Routing by hand** picks its layer among the four: see
+  [Routing by hand](#routing-by-hand).
+- **Pours and a plane.** On four layers the Board panel says which layers
+  carry the ground pour (inner 1, inner 2, bottom; any of them, or none) and
+  has a list of the board's nets for a supply plane.
+- **Going back to two layers.** With nothing stored on an inner layer it is
+  one step. With a hand-drawn or locked track there, the panel first says
+  what will happen and asks: the track is **not deleted**. It stays in the
+  design exactly as stored, is drawn dashed in red, is in no file, and the
+  copper check reports it ("1 hand-drawn piece of copper is on an inner
+  layer, and the board has two layers: it is in no file. …"), which refuses
+  the Gerbers and IPC-2581, as for copper whose net is gone. It ends when
+  the board has four layers again (the track is copper again, as it was) or
+  when "Delete stray tracks" removes it. Meanwhile the autorouter makes the
+  connection again on two layers where it can. A ground pour chosen for an
+  inner layer and a supply plane are not made on two layers, the checklist
+  says so, and the choice is kept for when the board has four again.
+
+Limits to know:
+
+- Two or four. Six layers and more, and odd counts, are not offered.
+- The inner layers cannot be given other copper weights, and the 1.6 mm is
+  fixed; a 0.8 or 1.0 mm four-layer board is not offered.
+- The top and the bottom copper are told apart by colour alone on the PCB
+  tab, as before this step; only the inner layers gained a pattern.
+- A layer cannot be locked against editing or dimmed; it is shown or hidden.
+- The Layers panel beside the schematic (its 2, 4 and 6 layer presets) is
+  about the drawing layers of the canvas and does not set the board's copper
+  layers; the Board control on the PCB tab does.
 
 ## Footprints
 
@@ -1084,8 +1252,21 @@ drawn or locked by hand are stored, and it routes the rest around them; see
 connection between two given points, which is how stored copper is brought
 back to a pad that has moved.
 
-- Two layers, a 0.25 mm grid, tracks in eight directions, vias 0.8 mm pad /
-  0.4 mm hole (larger if the fab's minimum drill is larger).
+- The board's copper layers (two, or four), a 0.25 mm grid, tracks in eight
+  directions, vias 0.8 mm pad / 0.4 mm hole (larger if the fab's minimum
+  drill is larger). Every layer is a signal layer, and a via goes through
+  the whole board: it takes its place, and keeps its clearance, on every
+  layer.
+- **Four layers are used in two steps.** The board is first routed on its
+  two outer layers alone, rip-up included: that is, track for track, the
+  copper the same board gets on two layers. Only when connections are then
+  still open are the inner layers opened; the open connections are tried
+  again on all four, and rip-up runs once more with them. Two things follow.
+  **A four-layer board is never left with more open connections than the
+  same board on two layers.** And the inner layers carry tracks only where
+  the outer two did not suffice, so a board that two layers finish has
+  nothing on its inner layers but the lands of its holes, and a plane there
+  is not cut up by tracks that had no need to be there.
 - **The grid is lined up with fine-pitch pads.** It starts at the corner of
   the outline (of the box round it, when it is not a rectangle), moved by
   less than one step each way so that its lines run
@@ -1103,8 +1284,9 @@ back to a pad that has moved.
   [Copper follows its part](#copper-follows-its-part)) is on the same grid
   and leaves a fine-pitch pad the same way.
 - A track leaves a surface-mount pad on the layer of the side its part is on:
-  the top for a top part, the bottom for a bottom part. Reaching the other
+  the top for a top part, the bottom for a bottom part. Reaching another
   layer takes a via, which never stands in a pad of either side. A
+  through-hole pad can be left on any layer, an inner one included. A
   fine-pitch pad of a bottom part is left along its axis on the bottom layer.
 - Track width is the net's width rule or its own width, otherwise 0.25 mm;
   clearance is the net's clearance rule, otherwise 0.2 mm. Neither goes under
@@ -1177,8 +1359,24 @@ Limits to know:
 - A board over about 75,000 mm² is routed on a 0.5 mm grid, where small chip
   pads (0402 to 0805) can be out of reach. Those connections are reported as
   unrouted.
-- The stackup presets for 4 and 6 layers are not used: routing is always on
-  top and bottom.
+- **What four layers do not fix.** A pad lying on another net's pad, and a
+  track too wide to leave its own pad, are open on any number of layers:
+  at 0.4 mm pitch a 0.25 mm track still fits between no two pads, and all
+  2,512 pads of the thirteen such packages stay unrouted on four layers as
+  on two. A dense package is short of room for vias at its own pads before
+  it is short of layers: see
+  [What four layers buy](#what-four-layers-buy).
+- A four-layer board costs more to route when the outer layers leave
+  connections open, because the rest is then searched on four layers; the
+  search arrays are sized for four layers from the start. See
+  [What four layers buy](#what-four-layers-buy) for both.
+- The router does not know a plane is coming: it puts a track on an inner
+  layer whenever the outer two could not make the connection, and the pour
+  then fills what is left of that layer. It never moves a track off a plane
+  layer to keep the plane whole.
+- The Layers panel's presets for 2, 4 and 6 layers (beside the schematic)
+  are not read here: the board's copper layers are chosen on the PCB tab
+  (Board), as two or four.
 
 ### Routing by hand
 
@@ -1190,6 +1388,20 @@ not move in it; dragging still pans.
   0.25 mm grid), pick another pad of the same net. Changing layer on the way
   (the Layer button, or V) drops a via where the track stands. A track starts
   and ends on pads only; a pad of another net is refused with the reason.
+- **On a four-layer board the layer is picked among four.** The toolbar has
+  a button for each layer, in order from the top, the one being drawn on
+  pressed, each with the layer's line pattern beside its name. From the
+  keyboard V goes to the next layer down and Shift+V to the next one up
+  (past the bottom comes the top), and 1 to 4 pick a layer counted from the
+  top. While a track is being drawn any of these drops a via, which goes
+  through all four layers; picking yet another layer at the same place
+  re-aims that one via, and going back to the layer the track came from
+  takes it away. A track may start or end on a through-hole pad on any
+  layer, and on a surface-mount pad only on that pad's own outer layer; a
+  via cannot stand in a surface-mount pad. Every pick is announced
+  ("Drawing on the inner 1 layer, drawn in long dashes.", "Via at 22.75,
+  5.04 mm, through all four layers; now on the inner 1 layer."), and
+  drawing on a layer that was hidden shows it again.
 - **Lock a net:** pick one of its routed tracks and press Lock (or L). The
   copper the autorouter gave the net is stored as it stands and stays put from
   then on. Unlock deletes everything stored for the net.
@@ -1198,12 +1410,14 @@ not move in it; dragging still pans.
   track goes alone.
 - **By keyboard:** the board takes focus. Arrow keys move a cursor (Shift for
   2.5 mm), N goes to the next pad, Enter does what a click would do there, V
-  changes layer, Backspace takes the last point back, T picks the next track,
+  changes layer (on four layers also Shift+V and 1 to 4, as above), Backspace takes the last point back, T picks the next track,
   Delete removes it, L locks its net, Escape cancels the track, then the mode.
   The banner carries the same list, and each step is announced.
 
 Hand-drawn and locked copper is stored in the design as `design.fab.tracks`
-and `design.fab.vias` (board millimetres; the net by its id), so undo, redo,
+and `design.fab.vias` (board millimetres; the net by its id; a track's
+`layer` is the layer's number, 0 top, 1 bottom, 2 and 3 the inner ones, see
+[Copper layers](#copper-layers)), so undo, redo,
 version history and reload treat it like a moved part. It is **fixed**: the
 autorouter routes the remaining connections around it, does not route again
 what it already joins, and rip-up never takes it up. It goes through the same
@@ -1246,7 +1460,8 @@ vias drawn as one connection, or a single locked track):
   for two parts shifted by the same amount.
 - **Both ends on one part that was turned over** to the other side: the
   connection goes with it as its mirror image, each track on the layer
-  opposite the one it was on, vias in their mirrored places. That is exactly
+  opposite the one it was on (on four layers: as far from the bottom as it
+  was from the top, so inner 1 becomes inner 2), vias in their mirrored places. That is exactly
   the copper as it was, seen from the other side, so it meets the part's pads
   as before. To know a part was turned over, each attachment stores the side
   the part was on (`"side": "bottom"`; none for the top).
@@ -1314,21 +1529,28 @@ Limits to know:
   the router's size. Neither can be chosen per track.
 - If the net a track was drawn on is deleted, the track is kept, drawn dashed,
   reported as a fault, and removed with the "Delete stray tracks" button.
+  The same holds for a track on an inner layer of a board that has gone back
+  to two layers; see [Copper layers](#copper-layers).
+- A via drawn by hand goes through the whole board, like the router's.
 
 ### The ground pour
 
 The "Ground pour" switch on the PCB tab fills the free bottom layer with
 copper joined to the ground net (`studio/app/src/canvas/pcbpour.ts`). It is
 **off unless switched on**, per board, and stored in the design as
-`design.fab.pour`; a board that had no pour yesterday has none today.
+`design.fab.pour`; a board that had no pour yesterday has none today. This
+part describes a two-layer board, where nothing has changed; what is
+different on four layers (the layer, a supply plane, and what a plane
+connects) is under
+[Pours and planes on a four-layer board](#pours-and-planes-on-a-four-layer-board).
 
 - The ground net is the one net named GND, ground, VSS, 0V or earth (a ground
   symbol names its net GND). With none, or more than one, nothing is poured and
   the status and the checklist say why.
 - The pour is laid over the finished routing and only adds copper. No
-  connection the router made depends on it, and a ground connection the router
-  could not make stays reported as unrouted even where the pour happens to
-  join the two pads.
+  connection the router made depends on it, and **on a two-layer board** a
+  ground connection the router could not make stays reported as unrouted
+  even where the pour happens to join the two pads.
 - It is made of rectangles on a 0.25 mm raster. Every rectangle keeps the
   larger of the two nets' clearances from all other copper on the layer,
   0.5 mm from the board edge and 0.3 mm from the mounting holes, so its outline
@@ -1363,8 +1585,103 @@ copper joined to the ground net (`studio/app/src/canvas/pcbpour.ts`). It is
   that is larger; areas that meet over less count as separate.
 - An area that reaches no ground pad, via or track would float. It is left
   out, and the README says how many were.
-- Top layer pours, pours on other nets, and a keep-out the user draws are not
-  offered.
+- A pour on the top layer, a pour for another net on a two-layer board, and
+  a keep-out the user draws are not offered.
+
+#### Pours and planes on a four-layer board
+
+```
+design.fab.pour  = true                              the ground pour, on its default layer
+                 | { "layers": [2, 1] }              the ground pour on these layers (numbers as under Copper layers)
+design.fab.plane = { "net": "<design net id>" }      a plane on that net, on an inner layer (four layers only)
+                 | { "net": "…", "layer": 3 }        on that inner layer
+```
+
+- **The default layer is the inner one under the top** (inner 1). `pour:
+  true` therefore means the bottom on a two-layer board and inner 1 on a
+  four-layer one; switching a poured board to four layers moves its pour
+  there, and the panel says so.
+- **Other layers, and more than one.** The Board panel has a button for each
+  layer below the top (inner 1, inner 2, bottom); the pour is on the ones
+  pressed, each made and measured by itself. The top takes no pour: a `0`
+  in the list is ignored.
+- **A plane on a supply net.** The panel's "Supply plane" list names the
+  board's nets other than ground. The chosen net gets a pour of its own on
+  an inner layer: the one stated, otherwise the inner layer the ground pour
+  leaves free (inner 2 by default). One net, one layer. It is refused, with
+  the reason in the status and the checklist, when the board has two
+  layers, when the net is no longer on the board, when it is the ground
+  net, or when the ground pour is on that layer or on both inner layers.
+- **The same copper, made the same way**: rectangles on the 0.25 mm raster,
+  clipped to the edge, no strip under the minimum width, areas that reach
+  nothing of their net left out. On an inner layer that means: the land of
+  every through-hole pad and via **of another net** is cleared by the
+  larger of the two nets' clearances; a through-hole pad **of the plane's
+  net** is joined by thermal spokes, and a via of it solid; tracks on that
+  layer are cleared like any copper. Surface-mount pads are not on an inner
+  layer, so a plane runs under them whatever their net.
+
+**What a plane connects.** On a two-layer board, nothing: the rule above
+stands and those boards are unchanged. On a four-layer board a poured net
+(the ground pour's, a supply plane's) is connected by its plane where the
+plane reaches, and by tracks elsewhere. The order of work
+(`studio/app/src/canvas/fab.ts`):
+
+1. Every other net is routed.
+2. The pours are laid on that copper, and the copper check is asked which
+   pads of each poured net are now one piece of copper.
+3. The router joins the pieces that are left, with tracks, as it joins pads.
+4. The pours are laid again over the finished copper (a new via has to be
+   cleared on the other plane), and the check is asked again.
+
+- **What is reported as connected is the check's answer in step 4, read off
+  the finished copper, and nothing else.** A connection of a poured net is
+  open exactly when its pads are in different pieces of copper. The router's
+  own belief, and what the first pour joined, decide nothing: if a via laid
+  in step 3 cut a spoke of the other plane, that pad is in a piece of its
+  own in step 4 and its connection is reported open.
+- **How a pad reaches its plane.** A through-hole pad through its own plated
+  hole: its land on the plane's layer is joined by the thermal spokes, and
+  it needs no track. Anything joined to such a pad, to a via of the net or
+  to a track of the net on the plane's layer is joined with it. The README
+  and the checklist say how many connections a plane makes with no track
+  ("11 of the connections are made by a plane, through a pad's own hole or
+  a via, with no track").
+- **A surface-mount pad still gets a track**, to the nearest pad or other
+  copper of its net. The router does not drop a via beside a surface-mount
+  pad into the plane by itself, and a via cannot be drawn by hand without a
+  track that ends on a pad.
+- **Copper counts as joined to a pour only where it laps it by half the
+  minimum track width**, and two rectangles of a pour only along an edge at
+  least that width long, as on two layers. A pad whose spokes were all cut
+  by another net's copper is not joined, and gets a track. A plane cut in
+  two by a row of other nets' holes is two pieces, and the router joins
+  them like any two pieces if it can.
+- **A plane never costs a connection.** Routing the poured nets last means
+  routing them round everything else, and between the pins of a fine-pitch
+  package that can leave a ground pin with no way out. Where step 4 has a
+  connection open, the board is also routed the plain way (every net in its
+  turn, the pours laid over the result, the check asked in the same way),
+  and the result with fewer open connections is kept. On the `fourFine`
+  test board the first way leaves two ground pins of the QFN-32 open and
+  the second none, so the second is what the board gets; its ground is then
+  joined by tracks and the planes add copper only.
+- **Why this is safe to rely on, and what that rests on.** The piece of
+  copper each pad is in is computed by the copper check
+  (`padPieces` in `pcbcheck.ts`), from the shapes alone, by the same code
+  that reports an open net; the check then holds the routing's claim to it
+  again. Two readings that share no code with the check agree with it on
+  the test boards: the Python reader extracts the netlist from the Gerbers,
+  through all four layers joined at the plated holes, and finds every net
+  one piece and, with the inner layers left out, the poured nets in several
+  (see [How it was verified](#how-it-was-verified)); and a unit test draws
+  each layer as a bitmap at 0.025 mm, with no knowledge of nets beyond
+  which shapes are whose, and finds the same pads joined, with the plane
+  and without it. It rests on software only: no four-layer board has been
+  made.
+- Not offered: more than one supply plane, a plane on the top layer, a
+  plane split between two nets, a plane that is not relieved at
+  through-hole pads, and a plane on a two-layer board.
 
 ### The clearance check
 
@@ -1374,10 +1691,14 @@ circles, rectangles (to the arc of the corner where a pad has rounded ones)
 and round-ended strokes. It shares no code path with the
 router's grid. It reports, by pad name and distance:
 
-- copper of two nets closer than their clearance, on either layer; a pad is
-  measured on the layers it is on, so a surface-mount pad of a bottom part
-  meets bottom copper only, and two surface-mount parts back to back are not
-  a short,
+- copper of two nets closer than their clearance, on any layer the board
+  has; a pad is measured on the layers it is on, so a surface-mount pad of a
+  bottom part meets bottom copper only, two surface-mount parts back to back
+  are not a short, and **on a four-layer board a through-hole pad and a via
+  are measured as their full land on each of the four layers**, against the
+  tracks and the pour of that layer. A fault is named by its layer ("… on
+  the inner 1 layer"). A track on an inner layer may pass under a
+  surface-mount pad: the pad is not on that layer,
 - copper closer than 0.5 mm to the edge or 0.3 mm to a mounting hole. **The
   edge is the loop of lines and arcs the model carries, and each piece of
   copper is measured against each of them as what it is**: a circle to a
@@ -1396,7 +1717,11 @@ router's grid. It reports, by pad name and distance:
   than 0.25 mm of board between it and the edge, across the edge or off the
   board,
 - a net whose pads are not actually joined by touching copper where the router
-  says they are,
+  says they are. Copper is joined through the layers only where a via or a
+  drilled pad stands: a track on inner 1 and a track on the bottom that
+  cross are not joined. On a four-layer board with a pour this is also what
+  decides which connections a plane makes: see
+  [Pours and planes on a four-layer board](#pours-and-planes-on-a-four-layer-board),
 - a track or hole under the fab minimum,
 - pour copper too close to another net, the edge or a hole (it is measured
   rectangle by rectangle like any other copper), and any area of pour that is
@@ -1408,8 +1733,17 @@ router's grid. It reports, by pad name and distance:
 
 - copper stored in the design (hand-drawn or locked): measured like the
   router's and named as hand-drawn where it is at fault; also a stored track
-  or via that reaches no pad of its net, and stored copper whose net the board
-  no longer has.
+  or via that reaches no pad of its net, stored copper whose net the board
+  no longer has, and a stored track on an inner layer of a board that now
+  has two layers,
+- a pour or a track on a layer the board does not have.
+
+The check has no rule of its own for the width of the copper ring round a
+plated hole. The router's via is 0.2 mm of copper round a 0.4 mm hole on
+every layer, the library's through-hole pads have 0.3 mm and more, and the
+independent reader measures the smallest ring on every layer of every test
+board (0.2 mm); a via stored by hand with a thinner ring is not caught
+here.
 
 The check does not know how the pour was made: it is handed rectangles. It
 does not measure the width of a strip of pour; the generator keeps that, and
@@ -1424,7 +1758,7 @@ as two parts dragged onto each other.
 Run it again with:
 
 ```
-node scripts/studio-p18-fab-verify.mjs          # files read back by independent tools
+node scripts/studio-p18-fab-verify.mjs          # files read back by independent tools (--only name,name for some boards)
 node scripts/studio-p22-ipc2581-verify.mjs      # the IPC-2581 file, the same way
 npm run studio:build && node scripts/studio-p18-fab-export-verify.js   # the browser
 npm test                                         # unit tests, no Python needed
@@ -1549,6 +1883,61 @@ boards that export, from the files alone:
   drill file with no hole. Whether a fabricator's upload minds one was not
   tried; KiCad writes the same.
 
+P27 added six boards with four copper layers (`P27_FIXTURES`): `fourCrossed`
+(two 16-pin headers wired in reverse on a set rectangle close round them,
+which two layers leave two connections short on and four finish with tracks
+on both inner layers), `fourPlanes` (`mixed` with the ground pour on inner 1
+and a VCC plane on inner 2: the planes make 11 of its 25 connections),
+`fourFine` (`qfnBelow`, parts on both sides and a QFN-32 below, with the
+ground pour on inner 1 and on the bottom as well), `fourByHand` (`blink` with
+one net drawn by hand from a surface-mount pad on the top, through a via, on
+inner 1 to a header pin), `fourEll` (the rounded L of `shapedEllRound`, parts
+on both sides and a hand-drawn track, with both planes) and `fourBack`
+(`fourByHand` set back to two layers: refused). Result on 28 November 2026
+for all forty-six boards: **80 of 80 zip checks and 1,840 of 1,840 reader
+checks passed** (312 of them on the six new boards; the forty earlier boards
+keep their 1,528). What the readers established on the five four-layer
+boards that export, from the files alone:
+
+| Board | Copper files, numbered | Track on inner 1, inner 2 | Planes | With the inner layers left out | Smallest gap between nets; copper inside the edge |
+| --- | --- | --- | --- | --- | --- |
+| `fourCrossed` | L1 Top, L2 Inr, L3 Inr, L4 Bot | 9.691 mm in 5 segments; 40.999 mm in 7 | none | 2 nets come apart | 0.241 mm; 0.625 mm |
+| `fourPlanes` | the same | none | inner 1: GND, 280 rectangles, 3,064.69 mm², 7 through-hole pads on four spokes each; inner 2: VCC, 280 rectangles, 3,062.50 mm², 6 pads | 2 nets come apart (GND and VCC) | 0.205 mm; 0.540 mm |
+| `fourFine` | the same | none | inner 1: GND, 108 rectangles, 1,357.69 mm², 1 pad; bottom: GND, 147 rectangles, 1,282.94 mm², 6 pads, 5 of them surface-mount | none: the outer layers join every net | 0.205 mm; 0.630 mm |
+| `fourByHand` | the same | 11.177 mm in 2 segments; none | none | 1 net comes apart (the hand-drawn one) | 0.295 mm; 4.640 mm |
+| `fourEll` | the same | none | inner 1: GND, 275 rectangles, 2,369.81 mm²; inner 2: VCC, 258 rectangles, 2,376.38 mm² | 2 nets come apart | 0.205 mm; 0.505 mm |
+
+- **The netlist goes through four layers.** shapely rebuilds the copper of
+  each of the four files with no knowledge of nets, joins shapes that touch
+  on one layer, joins the layers wherever a plated hole of the drill file
+  stands, and then asks which pads are one piece: on every board no piece
+  carries two nets, none floats, and every net of the design is one piece.
+  A pour counts as joined to other copper only where it laps it by half the
+  minimum track width, as on the two-layer boards.
+- **The same extraction without the two inner files** must come apart
+  exactly where the model has copper on them, and does: two nets on
+  `fourCrossed` (the ones routed on the inner layers), the hand-drawn net on
+  `fourByHand`, and GND and VCC on `fourPlanes` and `fourEll`, **which have
+  no track on an inner layer at all: there the planes alone make the
+  connections**, 11 of them on each board as the model counts. On `fourFine`
+  nothing comes apart, as the model says: its ground is joined by tracks.
+  This is the independent reading that the Studio's "connected by a plane"
+  is copper.
+- **Inner layers hold no surface-mount pad**: every flash of an inner file
+  is centred on a plated hole of the drill file. **No blind or buried via**:
+  every plated hole has a pad or via on each of the four layers, with at
+  least 0.2 mm of copper round it on each.
+- The X2 layer numbers run L1 to L4 from the top with no gap and only the
+  first and the last are outer layers; the drill files' function says
+  `1,4`. pygerber parses all eight layers (nine on a board with parts
+  below) and agrees with gerbonara on their extents.
+- Planes: the regions are closed rectangles that do not overlap, with the
+  model's count and area, no strip narrower than the minimum, and in the
+  ring round each through-hole pad of the plane's net only spokes (four a
+  pad, at most 33 % of the ring).
+- Pick & place, STL and STEP of these boards are checked as for any board;
+  they are the bytes of the same board on two layers.
+
 | Tool | What it checked | Result |
 | --- | --- | --- |
 | `unzip -t`, `unzip -Z1` | The zip opens, every CRC holds; nine entries, or ten with the bottom silkscreen when a part is on the bottom and only then | 18 packages, no errors; the seven two-sided packages have ten entries each |
@@ -1648,6 +2037,57 @@ boards that store no outline exports, by SHA-256, what it exported before**:
 the 29 all-top boards as pinned before P25, the seven two-sided ones as the
 code before this step produced them (`fab-digests-two-sided.json`).
 
+For four layers (`pcblayers.test.mts`): what each layer number means on two
+layers and on four, row by row of the table under
+[Copper layers](#copper-layers), and that only 4 is four; the stack-up's
+seven sheets against the published figures, their sum, and the core; that
+four layers change nothing of the board but its layers. The router: on 23
+boards that two layers finish the four-layer copper is the two-layer copper
+track for track with nothing on the inner layers; `fourCrossed` finished
+with the inner layers where two layers leave two open, every inner track
+ending in a via or a drilled pad, the same result twice; a surface-mount pad
+met on its own layer only; a 100-pin package getting 99 pads out; a 0.4 mm
+package none; 40 random boards and two large packed ones on both counts,
+never more open on four. The check: an inner track taken away (the net is
+reported in two pieces) and moved to the other inner layer (still joined,
+through its vias); a track across another net's through-hole pad on an inner
+layer and 0.1 mm from a via there, each reported by that layer's name; a
+track under a surface-mount pad on each layer, a fault on the pad's own
+layer only; a pour and a track on a layer the board lacks. Pours and planes:
+how the settings are read, which layers and nets are poured for each
+combination and the reason for each refusal; every rectangle of a plane
+against every pad, via and track of other nets on its layer (never under the
+clearance), every through-hole pad of its net on spokes, the plane under
+surface-mount pads. **Connections made by a plane**: on `fourPlanes` and
+`fourEll` each poured net is one piece of copper by the check and by a
+bitmap of the four layers drawn at 0.025 mm in the test (a pixel is copper
+only when it lies inside a shape of the net by half its diagonal, pixels
+join their four neighbours, layers join at vias and drilled pads), the two
+agree pad for pad, and with the plane taken away both find the net in the
+same pieces and the check reports it open; the count of plane-made
+connections; that a board with a plane has fewer tracks and never more open
+connections than without, on twelve random boards with a ground net, where
+the open ground connections are exactly the pieces of copper beyond the
+first; that `fourFine` keeps the routing that leaves nothing open; that a
+two-layer pour makes no connection and changes no track. Stored copper: a
+track on layer 2 or 3 is kept and layer 4 is not; a connection drawn through
+a via onto an inner layer; the board back on two layers (the track unchanged
+in the design, in no file, reported, the copper files refused and the 3D
+ones not; four layers again or the track deleted and the board passes); a
+connection on inner 1 laid again on inner 1 when its part moves, and carried
+mirrored to inner 2 when its part is turned over. The files, each read by a
+small reader written in the test: the package's eleven names in order, each
+copper file's X2 function, flashes and strokes, the drill files' span, no
+surface-mount pad and the plane's regions on the inner files; the README's
+layer list and stack-up word for word; the IPC-2581 layers, stack-up,
+padstack lands and layer features, and each exported board against the
+schema; pick & place, STL and STEP equal to the two-layer board's; the
+checklist rows and the dialog's notes. And that **each of the 42 two-layer
+boards exports, by SHA-256, what it exported before**: the 36 as pinned
+earlier, the six with a set outline as the code before this step produced
+them (`fab-digests-outlines.json`); the six four-layer boards are pinned as
+this step exports them (`fab-digests-four-layers.json`).
+
 The independent readers were also turned on bad files once by hand, to see
 that they notice: a pour region laid across another net's pad (reported as a
 short), one 0.1 mm from it (reported as a 0.1 mm gap against the 0.2 mm rule)
@@ -1688,7 +2128,8 @@ pad of another net, a spoke reaching the exposed pad, none reaching the three
 fine-pitch ground pins, and the count of 3 pads on spokes, 2 of them
 surface-mount, in the model and in the README.
 
-The browser harness (305 checks; 68 of them are P26's, on the Board control,
+The browser harness (356 checks; 51 of them are P27's, on four layers,
+described in the last paragraph; 68 are P26's, on the Board control,
 described in the next paragraph; 54 are P25's, on parts turned over,
 described at the end of this paragraph; 22 are P23's, on `megaQfn` and the
 two `rp2040` boards: rounded pads on the PCB tab, the exposed pad on ground,
@@ -1764,6 +2205,38 @@ one save that one undo takes back. A second board whose stored outline
 crosses itself opens on the automatic rectangle with the reason on the PCB
 tab and every fabrication download refused, until Rectangle replaces it.
 
+For four layers (part 11) it opens a two-layer board, finds a key for each
+of the two layers in the legend, and chooses Four layers in the Board
+panel: one saved design holds `layers: 4` and nothing else, the change is
+announced, the copper is the two-layer copper, the legend has four keys in
+order, and the inner two have a dash pattern each (read from the computed
+style) and say so in their labels. It switches the ground pour on (it goes
+on inner 1, hatched, and the status says so), adds the bottom by its
+button, hides inner 1 with the mouse and the bottom with the keyboard (their
+tracks and pours go, nothing is saved, each is announced) and shows them
+again. In Route by hand it finds a button for each layer, walks them with
+V, Shift+V and 3, finds a hidden layer shown again when it is picked, is
+refused a layer change on a surface-mount pad, then draws a connection from
+that pad on the top, through a via dropped by the inner 1 button and
+re-aimed with 4 and 2, on inner 1 to a header pin: one saved design holds a
+top track, a via and a track on layer 2 attached to the pin; the board
+draws the model's polyline dashed in the inner layer's colour and passes
+the check; T reaches the track and names its layer. The Export checklist
+states the four layers, the inner track and both pours; the Gerber zip is
+the exporter's bytes with eleven entries, the inner files numbered L2 and
+L3 and the bottom L4, the pour on inner 1 and none on inner 2, the README's
+layer list and stack-up; the IPC-2581 file is the exporter's with four
+conductor layers and a stack-up of seven; pick & place and the STL are the
+two-layer board's bytes. One undo takes the drawn connection back and redo
+brings it again. Two layers is asked about first and says what will happen
+to the inner track; "Stay on four layers" changes nothing; confirmed, one
+save drops the count and keeps every track, the board draws the inner track
+as stray copper, the check, the panel and the toolbar say so, the copper
+files are refused, and Four layers makes it copper again. On a second board
+it chooses VCC as the supply plane and finds it made on inner 2, hatched in
+its own way, named in the status and the checklist and in the downloaded
+Gerbers, and taken away again by "none".
+
 ### IPC-2581, read back
 
 ```
@@ -1826,6 +2299,56 @@ with the Gerbers' reason. What was found about the outline:
   side of the edge copper is on. The script prints this and does not count
   it.
 
+With the six four-layer boards (P27), on 28 November 2026: **2,370 of 2,370
+checks passed** (875 on the files, 1,495 on pcbc's Gerbers). 40 boards were
+exported and five refused, `fourBack` among them with the Gerbers' reason.
+The script expects, for a four-layer board, four copper layers of eleven
+(twelve with a bottom silkscreen), the seven sheets by name, kind and
+thickness, a sum equal to the overall thickness, and both copper weights.
+**What pcbc does with inner layers and a four-layer stack-up**, which was
+not known before this step:
+
+- **It reads them.** `pcbc ipc2581 info` reports 4 copper layers and the
+  seven sheets in order, `F_Cu`, `Prepreg_1` (as prepreg), `In1_Cu`, `Core`
+  (as core), `In2_Cu`, `Prepreg_2`, `B_Cu`, with the thicknesses written,
+  1.6 mm overall. It names the outer copper 1 oz and **the inner copper
+  0.5 oz**: it works a weight out of the 0.0152 mm (0.44 oz) and rounds to
+  the nominal.
+- **It writes four copper Gerbers**, with the X2 functions `Copper,L1,Top`,
+  `Copper,L2,Inr`, `Copper,L3,Inr` and `Copper,L4,Bot` and drill files
+  spanning `1,4`. It names the inner files `In1_Cu.g1` and `In2_Cu.g2`,
+  where the Studio (and KiCad) name them `.g2` and `.g3`; the readers go by
+  the file function. Those files go through the same readers as the
+  Studio's own: pads, vias, tracks and plane regions on every layer as the
+  model has them, the netlist through four layers, and the same nets coming
+  apart without the inner two.
+- **On an inner layer it labels a through-hole pad with its part and its
+  net but not its pin** (`.C` and `.N`, aperture function `ComponentPad`,
+  no `.P`), where on the outer layers it writes the pin too. The script
+  compares part and net there.
+- **Its design-rule check passes all five**, `standard` and `jlc` kits, 0
+  errors, 0 warnings, nothing left unevaluated (for `fourPlanes`: 45 of 61
+  rules passed and 16 not applicable; 45 of 82 and 37). The `jlc` kit took
+  its one-ounce profile from the outer copper. With these, 40 of the 40
+  exported boards pass. Nothing in its output says that it judged the inner
+  copper's weight or the stack-up as such, and it has no rule about what a
+  plane connects.
+- **Nothing here checks that a stack-up adds up, or the order of its
+  sheets, but the script.** With a prepreg made 0.1 mm thinner the file
+  still validates against the schema and `pcbc ipc2581 info` reports the
+  thinner sheet beside 1.6 mm overall; with the two inner copper layers
+  listed in the other order in the stack-up it reports that order and still
+  writes `In1_Cu` as L2. Both are caught by the script's own comparison of
+  what `info` reports with the model, and by nothing else. pcbc's
+  design-rule check was not run on these two broken files.
+- Six kinds of fault were added to the deliberate ones, on `fourCrossed`,
+  `fourPlanes` and `fourByHand`: the plane on inner 1 left out, the copper
+  of the two inner layers changing places, a via with no land on inner 1, a
+  track on an inner layer left out, the stack-up's inner layers reordered,
+  a prepreg thinner than the sum needs. All were noticed: **54 of 54 broken
+  files, twenty kinds of fault**. A plane left out is noticed three ways,
+  one of them the netlist: its net is no longer one piece of copper.
+
 | Tool | What it checked | Result |
 | --- | --- | --- |
 | xmllint (libxml2 2.9.13) against `IPC-2581C.xsd` | Every exported file is valid revision C, the schema's key and key-reference rules included (every pin names a part of the BOM, every pad a padstack, every feature a layer) | 18 files valid. A file with one pin moved to a part the BOM lacks is rejected |
@@ -1873,7 +2396,9 @@ files are pcbc's:
 `shapedRound` in the two that concern the outline, and read again; every one
 of the 39 broken files was noticed. Thirteen of the fourteen kinds of fault
 leave the file valid against the schema,
-so only a reader that understands the board can see them:
+so only a reader that understands the board can see them (the six kinds
+added for four-layer boards, which make it 54 files and twenty kinds, are
+listed above, with the four-layer boards):
 
 | Fault | Noticed by |
 | --- | --- |
@@ -2022,6 +2547,79 @@ run itself, unchanged by this step: 1,086 of 34,685 unrouted, as before it.
   because every grid node is measured against every line and arc of the
   edge and the check measures every piece of copper against them. The
   slowest board took 203 ms.
+
+### What four layers buy
+
+Measured on 28 November 2026 on one machine (Apple M-series, Node 26) with
+`ROUTE_BOARDS=3000 ROUTE_LARGE=150 ROUTE_ESCAPES=all node --test
+studio/app/tests/pcblayers.test.mts`, which routes each board twice, on two
+layers and on four, and holds every board to the copper check. The two-layer
+column is this step's code, which routes a two-layer board exactly as the
+code before it did: the random run was repeated on both and leaves 1,086 of
+34,685 unrouted on each.
+
+| Run | Connections | Unrouted on two layers | On four layers | Time a board on two layers: mean, slowest | On four |
+| --- | --- | --- | --- | --- | --- |
+| Random run, seeds 1 to 3,000 | 34,685 | 1,086 (3.131 %) | 1,084 (3.125 %) | 7.7 ms, 138 ms | 8.4 ms, 215 ms |
+| 150 large boards packed 0.51 mm apart (43 to 51 parts) | 12,931 | 71 (0.55 %) | 12 (0.09 %) | 533 ms, 1.48 s | 559 ms, 1.64 s |
+| Package to header, 0.8 mm pitch (7 files, 28 boards) | 1,184 | 0 | 0 | | |
+| Package to header, 0.65 and 0.635 mm (34 files, 136 boards) | 3,096 | 0 | 0 | | |
+| Package to header, 0.5 mm (57 files, 228 boards) | 8,320 | 28, on the eight boards of the two 100-pin packages | 8, one on each of those eight | | |
+| Package to header, 0.4 mm (13 files, 52 boards) | 2,512 | 2,512 | 2,512 | | |
+| `fourCrossed`: two 16-pin headers wired in reverse on a tight outline | 16 | 2 | 0 | | |
+
+- **The random run barely moves, and that is the truth of it.** 1,083 of its
+  1,086 open connections have a pad lying on another net's pad, which no
+  layer helps. Of the three with no path on two layers, two are made on
+  four. The inner layers were opened on 350 of the 3,000 boards (every
+  board with anything open) and carry two tracks in all.
+- **Crowded boards are where four layers pay**: on the large packed boards
+  59 of the 71 connections two layers leave open are made, 0.55 % to 0.09 %.
+  The check found no fault in any track or via of any board in the table.
+- **The large-board row was measured afresh.** The earlier row above (13,065
+  connections, 65 unrouted, 0.50 %) came from a generator that was not kept
+  in the repository. This row's is (`randomBoard(seed, { least: 43, spread:
+  10 })` in `studio/app/tests/random-boards.mts`, the odd seeds 1 to 299,
+  packed 0.51 mm apart), so it can be run again; on two layers it leaves
+  71 of 12,931 (0.55 %), the same order as the earlier figure and not the
+  same boards.
+- **A hundred pins round one header: 99 of 100 get out on four layers, where
+  97 or 96 did on two.** No 100-pin board is complete on either: the pad
+  left is at a corner, shut in by its neighbours' tracks before it can
+  reach a via, which is a limit of how the router fans a dense package out
+  (one connection at a time, no planned rows of vias), not of the number of
+  layers. Every other 0.5 mm package was complete on two layers already.
+- **0.4 mm pitch: nothing, on any number of layers.** A 0.25 mm track fits
+  between no two pads there; see [Fine-pitch packages](#fine-pitch-packages).
+- **By construction four layers are never worse**: the outer layers are
+  routed first and give the two-layer result, and what follows only adds.
+  On all 3,000 random boards the count left by the outer layers alone was
+  the two-layer board's count, and the four-layer count was never higher;
+  the same held on the 150 large boards and the 444 escape boards.
+- **Time.** Where the outer layers finish the board, a four-layer board
+  costs what a two-layer one does, plus arrays twice the size to clear: 8.4
+  against 7.7 ms a board over the random run. Where they do not, the open
+  connections are searched again on four layers and rip-up runs again: 5 %
+  more on the large boards (559 against 533 ms), and the slowest board took
+  1.64 s. With a pour on a four-layer board the poured nets are routed in a
+  second pass, and the board is routed a third time when that leaves a
+  connection open (see
+  [Pours and planes on a four-layer board](#pours-and-planes-on-a-four-layer-board)),
+  so a poured four-layer board takes two to three times as long as the same
+  board without the pour.
+- **Memory, on a board near the largest the 0.25 mm grid covers.** One board
+  of 250 × 290 mm with 60 parts thrown on it, routed in a Node process of
+  its own (which holds 93 MB before it routes anything): on two layers the
+  process peaked at 268 MB and took 1.6 s; on four layers 373 MB and 1.5 s;
+  on four layers with a ground plane 546 MB and 3.3 s. The search keeps
+  about 45 bytes for every grid node of every layer, and 24 more while
+  rip-up runs, so four layers need twice what two do: 105 MB more on this
+  board, and about 330 MB for the router's arrays alone on the largest
+  board (1.2 million nodes a layer) with rip-up, against 165 MB on two. A board of 120 × 100 mm peaked at 137 MB on
+  two layers, 150 MB on four and 198 MB on four with a plane. In the
+  Studio this runs in the layout worker, so the page stays responsive, but
+  the memory is still the browser's to find; it was measured in Node, not
+  in a browser.
 
 ### Not verified
 
