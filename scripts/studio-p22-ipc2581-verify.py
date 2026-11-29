@@ -269,18 +269,23 @@ def check_board(d, exp):
         (bx0, by0), (bx1, by1) = below.bounding_box(MM)
         ok(bx0 >= 0 and by0 >= 0 and bx1 <= w and by1 <= h, 'bottom silkscreen lies inside the outline')
         p18.lettering_check(exp, silk, below)
-    outline = p18.lines_of(parsed['outline'])
-    corners = sorted({(round(o.x1, 4), round(o.y1, 4)) for o in outline} | {(round(o.x2, 4), round(o.y2, 4)) for o in outline})
-    ok(len(outline) == 4 and corners == sorted([(0.0, 0.0), (round(w, 4), 0.0), (0.0, round(h, 4)), (round(w, 4), round(h, 4))]),
-       f'outline: a closed rectangle from (0, 0) to ({w:.3f}, {h:.3f}) mm')
+    # pcbc draws the profile it read: straight edges as strokes and the standard's curve steps as arcs.
+    board = p18.outline_check(parsed['outline'], exp)
 
     pth = ExcellonFile.open(path('plated'))
-    npth = ExcellonFile.open(path('nonPlated'))
+    # pcbc writes no non-plated drill file for a board that has no mounting hole.
+    class NoHoles:
+        objects = []
+    npth = ExcellonFile.open(path('nonPlated')) if names.get('nonPlated') else NoHoles()
     holes = lambda f: [(o.x, o.y, 'C', o.aperture.diameter, o.aperture.diameter) for o in f.objects]
     ok(p18.same_set(holes(pth), exp['plated']) and plating_of(path('plated')) == 'Plated',
        f"gerbonara parses pcbc's {names['plated']}: {len(pth.objects)} holes at the model's positions and sizes; the file function says plated")
-    ok(p18.same_set(holes(npth), exp['nonPlated']) and plating_of(path('nonPlated')) == 'NonPlated',
-       f"gerbonara parses pcbc's {names['nonPlated']}: {len(npth.objects)} holes at the model's positions and sizes; the file function says non-plated")
+    if names.get('nonPlated'):
+        ok(p18.same_set(holes(npth), exp['nonPlated']) and plating_of(path('nonPlated')) == 'NonPlated',
+           f"gerbonara parses pcbc's {names['nonPlated']}: {len(npth.objects)} holes at the model's positions and sizes; the file function says non-plated")
+    else:
+        ok(not exp['nonPlated'], 'pcbc writes no non-plated drill file, and the model has no mounting hole')
+    p18.hole_wall_check(board, npth, exp)
 
     ring = None
     for hl in pth.objects:
@@ -290,7 +295,7 @@ def check_board(d, exp):
             ring = r if ring is None else min(ring, r)
     ok(ring is None or ring >= 0.15, 'every plated hole is centred in a pad or via on both layers' + ('' if ring is None else f' (smallest annular ring {ring:.3f} mm)'))
 
-    c = p18.copper_check(exp, parsed['topCopper'], parsed['bottomCopper'], pth)
+    c = p18.copper_check(exp, parsed['topCopper'], parsed['bottomCopper'], pth, board)
     ok(c['lost'] == 0 and c['shorts'] == 0 and c['stray'] == 0,
        f"shapely, netlist from the copper: {c['pieces']} separate pieces, none carrying two nets, none floating")
     ok(c['opens'] == 0, f"shapely: every net of the design is one piece of copper ({len(set(p[2] for p in exp['pads']))} nets and unused pads)")
@@ -311,6 +316,7 @@ def check_board(d, exp):
         return
     agree = True
     loose = False
+    curved = False
     for key in layers:
         info = PyGerber.from_file(path(key)).parse().get_info()
         if not parsed[key].objects:
@@ -320,10 +326,15 @@ def check_board(d, exp):
         side = {'topCopper': 'top', 'topMask': 'top', 'bottomCopper': 'bottom', 'bottomMask': 'bottom'}.get(key)
         outlines = side is not None and any(l[5] > 0 for l in exp[side]['lands'])
         over = max([max(f[3], f[4]) for f in p18.flashes_of(parsed[key])] + [0]) / 2 if outlines else 0
+        # And it puts the whole pen, not half of it, round an arc of the outline.
+        arcs = p18.arcs_of(parsed[key])
+        over = max([over] + [o.aperture.diameter / 2 for o in arcs])
+        curved = curved or bool(arcs)
         loose = loose or over > 0
         agree = agree and all(-1e-3 < d < over + 1e-3 for d in (x0 - float(info.min_x_mm), y0 - float(info.min_y_mm), float(info.max_x_mm) - x1, float(info.max_y_mm) - y1))
     ok(agree, f"pygerber parses all {'seven' if len(layers) == 7 else 'six'} layers and reports the same extents as gerbonara"
-       + (' (within half an aperture on the layers with rounded pads)' if loose else ''))
+       + (' (within half an aperture on the layers with rounded pads)' if loose and not curved else '')
+       + (' (within half a pen on the outline, which has arcs)' if curved else ''))
 
 
 def main():

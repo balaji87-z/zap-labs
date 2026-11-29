@@ -12,7 +12,8 @@ shapely     rebuilds the copper from what gerbonara parsed, with no knowledge
             of nets, joins the two layers at the plated holes, and extracts
             the netlist: every pad group must be exactly one net of the design
             (no short, no open). It then measures the smallest gap between
-            different nets and the distance to the board edge. A ground pour
+            different nets and the distance to the board edge, which is the
+            outline file read as one closed loop of strokes and arcs. A ground pour
             arrives as regions: they are joined into areas, proved to hold no
             strip narrower than the minimum track width, and count as
             connected to other copper only where they overlap it by half
@@ -81,6 +82,66 @@ def lines_of(gf):
     return [o for o in gf.objects if type(o).__name__ == 'Line']
 
 
+def arcs_of(gf):
+    return [o for o in gf.objects if type(o).__name__ == 'Arc']
+
+
+def outline_loop(gf):
+    """The outline file as one loop: (polygon, closed, lines, arcs).
+
+    Strokes and arcs are chained end to end from the file alone. `closed` says
+    every object was used once and the chain came back to where it began. An
+    arc becomes chords no more than 0.00001 mm inside it, cut by gerbonara
+    from its own reading of the arc's centre and direction.
+    """
+    objs = lines_of(gf) + arcs_of(gf)
+    if not objs:
+        return None, False, 0, 0
+    def points(o, forward):
+        if type(o).__name__ == 'Line':
+            pts = [(o.x1, o.y1), (o.x2, o.y2)]
+        else:
+            chords = o.approximate(max_error=1e-5, unit=MM)
+            pts = [(chords[0].x1, chords[0].y1)] + [(c.x2, c.y2) for c in chords]
+        return pts if forward else pts[::-1]
+    near = lambda a, b: abs(a[0] - b[0]) < TOL and abs(a[1] - b[1]) < TOL
+    left = list(objs[1:])
+    chain = points(objs[0], True)
+    while left:
+        end = chain[-1]
+        nxt = next(((o, f) for o in left for f in (True, False) if near(points(o, f)[0], end)), None)
+        if nxt is None:
+            break
+        left.remove(nxt[0])
+        chain.extend(points(*nxt)[1:])
+    closed = not left and near(chain[0], chain[-1])
+    polygon = Polygon(chain[:-1]) if closed and len(chain) > 3 else None
+    return polygon, closed and polygon is not None and polygon.is_valid, len(lines_of(gf)), len(arcs_of(gf))
+
+
+def outline_check(gf, exp):
+    """The outline layer against the model: one closed loop, of the model's area and extent. Returns it as a polygon."""
+    w, h = exp['size']['w'], exp['size']['h']
+    want = exp['outline']
+    polygon, closed, lines, arcs = outline_loop(gf)
+    if want['plain']:
+        outline = lines_of(gf)
+        corners = sorted({(round(o.x1, 4), round(o.y1, 4)) for o in outline} | {(round(o.x2, 4), round(o.y2, 4)) for o in outline})
+        ok(closed and len(outline) == 4 and not arcs and corners == sorted([(0.0, 0.0), (round(w, 4), 0.0), (0.0, round(h, 4)), (round(w, 4), round(h, 4))]),
+           f'outline: a closed rectangle from (0, 0) to ({w:.3f}, {h:.3f}) mm')
+    else:
+        ok(closed and lines == want['lines'] and arcs == want['arcs'],
+           f"outline: one closed loop of {lines} straight edges and {arcs} arcs, as the model has them ({want['text']})")
+    if polygon is None:
+        ok(False, 'outline: no loop to measure')
+        return box(0, 0, w, h)
+    if want['set']:
+        x0, y0, x1, y1 = polygon.bounds
+        ok(abs(polygon.area - want['area']) < 0.01 and all(abs(a - b) < 1e-3 for a, b in ((x0, 0), (y0, 0), (x1, w), (y1, h))),
+           f"outline: it encloses {polygon.area:.3f} mm\u00b2 (model {want['area']:.3f}) in a box of {x1 - x0:.3f} x {y1 - y0:.3f} mm from the origin")
+    return polygon
+
+
 def regions_of(gf):
     return [o for o in gf.objects if type(o).__name__ == 'Region']
 
@@ -139,8 +200,8 @@ def split_regions(regions):
     return [r for r in regions if is_rect(r)], [r for r in regions if not is_rect(r)]
 
 
-def copper_check(exp, top, bottom, drill):
-    """Netlist and clearance from the parsed copper alone."""
+def copper_check(exp, top, bottom, drill, outline=None):
+    """Netlist and clearance from the parsed copper alone. `outline` is the board edge as read from its own file."""
     # Each piece of copper twice: as it is (for gaps), and as what of it can
     # carry a connection (for joins). They differ only for poured areas, which
     # join other copper through their core: the area shrunk by half the
@@ -224,9 +285,24 @@ def copper_check(exp, top, bottom, drill):
             gap = g.distance(geoms[j])
             if worst is None or gap - need < worst[0] - worst[1]:
                 worst = (gap, need)
+    # How far inside the edge the copper is: against the outline as a shape, every line and arc of it.
     w, h = exp['size']['w'], exp['size']['h']
-    edge = min(min(g.bounds[0], g.bounds[1], w - g.bounds[2], h - g.bounds[3]) for g in geoms)
+    board = outline if outline is not None else box(0, 0, w, h)
+    edge = min((board.exterior.distance(g) if board.contains(g) else -board.exterior.distance(g)) for g in geoms)
     return {'pieces': len(nets_of), 'shorts': shorts, 'opens': opens, 'stray': stray, 'lost': lost, 'worst': worst, 'edge': edge, 'pours': pours}
+
+
+def hole_wall_check(board, npth, exp):
+    """On a board whose outline was set: every mounting hole has board all round it."""
+    if not exp['outline']['set']:
+        return
+    if not npth.objects:
+        ok(True, 'the board has no mounting hole, and the non-plated drill file holds none')
+        return
+    walls = [(board.exterior.distance(Point(o.x, o.y)) - o.aperture.diameter / 2) if board.contains(Point(o.x, o.y)) else -1 for o in npth.objects]
+    apart = [math.hypot(a.x - b.x, a.y - b.y) - (a.aperture.diameter + b.aperture.diameter) / 2 for i, a in enumerate(npth.objects) for b in npth.objects[i + 1:]]
+    least = min(walls + apart)
+    ok(least >= exp['holeWall'] - 1e-3, f"shapely: every mounting hole is inside the outline with board all round it (least {least:.3f} mm to the edge or the next hole; {exp['holeWall']:.2f} mm asked)")
 
 
 def pour_check(exp, side, gf, path, pour):
@@ -427,10 +503,7 @@ def check_gerbers(d, exp):
         shared = {(round(p[0], 3), round(p[1], 3)) for p in surface if sum(1 for q in surface if abs(q[0] - p[0]) < TOL and abs(q[1] - p[1]) < TOL) > 1}
         wrong = [p for p in wrong if (round(p[0], 3), round(p[1], 3)) not in shared]
         ok(not wrong, f"{sum(1 for p in surface if p[4] == [1])} surface-mount pads of bottom parts are on the bottom copper and mask only, {sum(1 for p in surface if p[4] == [0])} of top parts on the top only")
-    outline = lines_of(parsed['outline'])
-    corners = sorted({(round(o.x1, 4), round(o.y1, 4)) for o in outline} | {(round(o.x2, 4), round(o.y2, 4)) for o in outline})
-    ok(len(outline) == 4 and corners == sorted([(0.0, 0.0), (round(w, 4), 0.0), (0.0, round(h, 4)), (round(w, 4), round(h, 4))]),
-       f'outline: a closed rectangle from (0, 0) to ({w:.3f}, {h:.3f}) mm')
+    board = outline_check(parsed['outline'], exp)
 
     pth = ExcellonFile.open(path('plated'))
     npth = ExcellonFile.open(path('nonPlated'))
@@ -439,6 +512,9 @@ def check_gerbers(d, exp):
        f"gerbonara parses {names['plated']}: {len(pth.objects)} holes, all plated, at the model's positions and sizes")
     ok(same_set(holes(npth), exp['nonPlated']) and npth.is_nonplated,
        f"gerbonara parses {names['nonPlated']}: {len(npth.objects)} holes, all non-plated, at the model's positions and sizes")
+    hole_wall_check(board, npth, exp)
+    # What the 3D files are held to: the area inside the outline less the mounting holes, from these two files alone.
+    exp['fromGerbers'] = {'area': board.area - sum(math.pi * (o.aperture.diameter / 2) ** 2 for o in npth.objects), 'holes': len(npth.objects)}
 
     # Each plated hole sits in copper on both layers with an annular ring.
     ring = None
@@ -449,7 +525,7 @@ def check_gerbers(d, exp):
             ring = r if ring is None else min(ring, r)
     ok(ring is None or ring >= 0.15, 'every plated hole is centred in a pad or via on both layers' + ('' if ring is None else f' (smallest annular ring {ring:.3f} mm)'))
 
-    c = copper_check(exp, parsed['topCopper'], parsed['bottomCopper'], pth)
+    c = copper_check(exp, parsed['topCopper'], parsed['bottomCopper'], pth, board)
     ok(c['lost'] == 0 and c['shorts'] == 0 and c['stray'] == 0,
        f"shapely, netlist from the copper: {c['pieces']} separate pieces, none carrying two nets, none floating")
     ok(c['opens'] == 0, f"shapely: every net of the design is one piece of copper ({len(set(p[2] for p in exp['pads']))} nets and unused pads)")
@@ -469,13 +545,18 @@ def check_gerbers(d, exp):
         print('  - pygerber is not installed: second Gerber parser skipped')
         return
     agree = True
+    loose = False
     for key in layers:
         info = PyGerber.from_file(path(key)).parse().get_info()
         if not parsed[key].objects:
             continue
         (x0, y0), (x1, y1) = parsed[key].bounding_box(MM)
-        agree = agree and all(abs(float(a) - b) < 1e-3 for a, b in ((info.min_x_mm, x0), (info.min_y_mm, y0), (info.max_x_mm, x1), (info.max_y_mm, y1)))
-    ok(agree, f"pygerber parses all {'seven' if len(layers) == 7 else 'six'} layers and reports the same extents as gerbonara")
+        # pygerber puts the whole pen, not half of it, round an arc: on an outline with arcs its extent may run half a pen past gerbonara's.
+        over = max(o.aperture.diameter for o in arcs_of(parsed[key])) / 2 if arcs_of(parsed[key]) else 0
+        loose = loose or over > 0
+        agree = agree and all(-1e-3 < d < over + 1e-3 for d in (x0 - float(info.min_x_mm), y0 - float(info.min_y_mm), float(info.max_x_mm) - x1, float(info.max_y_mm) - y1))
+    ok(agree, f"pygerber parses all {'seven' if len(layers) == 7 else 'six'} layers and reports the same extents as gerbonara"
+       + (' (within half a pen on the outline, which has arcs)' if loose else ''))
 
 
 def check_pnp(d, exp):
@@ -513,13 +594,24 @@ def check_stl(d, exp):
     want = sorted(s['faceted'] for s in solids)
     worst = max(abs(a - b) / b for a, b in zip(found, want)) if len(found) == len(want) else 1
     ok(worst < 1e-5, f'trimesh: every body has its analytic volume (worst relative error {worst:.1e}); total {mesh.volume:.3f} mm\u00b3')
-    plate = max(solids, key=lambda s: s['exact'])
+    plate = next(s for s in solids if s['name'] == 'board')
     ok(abs(plate['faceted'] - plate['exact']) / plate['exact'] < 2e-3,
-       f"the board is {plate['faceted']:.3f} mm\u00b3 as faceted and {plate['exact']:.3f} mm\u00b3 with true round holes ({plate['holes']} holes)")
+       f"the board is {plate['faceted']:.3f} mm\u00b3 as faceted and {plate['exact']:.3f} mm\u00b3 with true round holes ({plate['holes']} holes)"
+       + (' and true arcs in its outline' if exp['outline']['arcs'] else ''))
+    derived = exp.get('fromGerbers')
+    if derived:
+        # The largest body is the board. Faceting takes at most 0.01 mm off an arc of the outline and a 48-sided hole is a little small.
+        want = derived['area'] * exp['thickness']
+        board = max(float(b.volume) for b in bodies)
+        ok(abs(board - want) / want < 2e-3,
+           f"trimesh against the Gerbers: the board's body is {board:.3f} mm\u00b3; the outline's area less {derived['holes']} drilled holes, times {exp['thickness']} mm, is {want:.3f} mm\u00b3 (within 0.2 %)")
     (x0, y0, z0), (x1, y1, z1) = mesh.bounds
     low = min(s['z0'] for s in solids)
     high = max(s['z1'] for s in solids)
-    ok(abs(x0) < 1e-4 and abs(y0) < 1e-4 and abs(z0 - low) < 1e-4 and abs(z1 - high) < 1e-4 and abs(x1 - exp['size']['w']) < 1e-3 and abs(y1 - exp['size']['h']) < 1e-3,
+    # Where the outline has arcs its flat sides lie up to 0.01 mm inside them, so the mesh may stop that short of the box.
+    short = 0.01 if exp['outline']['arcs'] else 0
+    ok(-1e-4 < x0 < short + 1e-4 and -1e-4 < y0 < short + 1e-4 and abs(z0 - low) < 1e-4 and abs(z1 - high) < 1e-4
+       and -1e-3 < exp['size']['w'] - x1 < short + 1e-3 and -1e-3 < exp['size']['h'] - y1 < short + 1e-3,
        f'trimesh: the model spans the board, {x1 - x0:.3f} x {y1 - y0:.3f} mm, {z1:.2f} mm tall with its parts'
        + (f', {-z0:.2f} mm deep under it' if low < 0 else ''))
     hanging = sum(1 for s in solids if s['z1'] <= 0 and s['z0'] < 0)
@@ -551,6 +643,23 @@ def z_span(solid):
     bounds.SetGap(0.0)
     (getattr(BRepBndLib, 'AddOptimal_s', None) or BRepBndLib.AddOptimal)(solid, bounds, False, False)
     return bounds.CornerMin().Z(), bounds.CornerMax().Z()
+
+
+def curved_faces(shape):
+    """How many faces of a shape lie on a cylinder."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Cylinder
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+    to_face = getattr(TopoDS, 'Face_s', None) or TopoDS.Face
+    n = 0
+    ex = TopExp_Explorer(shape, TopAbs_FACE)
+    while ex.More():
+        if BRepAdaptor_Surface(to_face(ex.Current())).GetType() == GeomAbs_Cylinder:
+            n += 1
+        ex.Next()
+    return n
 
 
 def check_step(d, exp):
@@ -593,6 +702,15 @@ def check_step(d, exp):
     want = sorted(s['exact'] for s in solids)
     worst = max(abs(a - b) / b for a, b in zip(found, want)) if len(found) == len(want) else 1
     ok(worst < 1e-6, f'OpenCASCADE: every solid has its exact volume (worst relative error {worst:.1e}); board {max(volumes):.4f} mm\u00b3')
+    derived = exp.get('fromGerbers')
+    if derived:
+        want = derived['area'] * exp['thickness']
+        ok(abs(max(volumes) - want) / want < 2e-5,
+           f"OpenCASCADE against the Gerbers: the board solid is {max(volumes):.4f} mm\u00b3; the outline's area less {derived['holes']} drilled holes, times {exp['thickness']} mm, is {want:.4f} mm\u00b3")
+    if exp['outline']['arcs']:
+        curved = curved_faces(shape)
+        ok(curved >= exp['outline']['arcs'] + (derived['holes'] if derived else 0),
+           f"OpenCASCADE: {curved} faces of the file are cylinders: the outline's {exp['outline']['arcs']} arcs and the round holes and bodies, none cut into flat sides")
     hanging = sum(1 for s in solids if s['z1'] <= 0 and s['z0'] < 0)
     if hanging:
         t = exp['thickness']

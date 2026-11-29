@@ -1,6 +1,6 @@
 // P22 IPC-2581 export: read back by tools that are not the Studio.
 //
-//   node scripts/studio-p22-ipc2581-verify.mjs [--keep] [--verbose] [--tools DIR] [--python /path/to/python] [--offline]
+//   node scripts/studio-p22-ipc2581-verify.mjs [--keep] [--verbose] [--tools DIR] [--python /path/to/python] [--offline] [--only board,board]
 //
 // Builds the IPC-2581 file for the shared test boards
 // (studio/app/tests/fab-fixtures.mts) with the Studio's own exporter and hands
@@ -49,7 +49,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = (p) => path.join(ROOT, 'studio', 'app', p);
-const { FIXTURES, P19_FIXTURES, P20_FIXTURES, P22_FIXTURES, P23_FIXTURES, P25_FIXTURES } = await import(src('tests/fab-fixtures.mts'));
+const { FIXTURES, P19_FIXTURES, P20_FIXTURES, P22_FIXTURES, P23_FIXTURES, P25_FIXTURES, P26_FIXTURES } = await import(src('tests/fab-fixtures.mts'));
 const { listComps, refdesMap } = await import(src('src/canvas/model.ts'));
 const { fabOf } = await import(src('src/canvas/fab.ts'));
 const { boardSize, COPPER_THICKNESS, COPPER_WEIGHT_OZ, exportX, exportY, padLayers } = await import(src('src/canvas/pcb.ts'));
@@ -295,7 +295,9 @@ function gerbersByPcbc(file, fab, dir, say) {
   let job = null;
   try { job = JSON.parse(fs.readFileSync(path.join(gerbers, 'job.gbrjob'), 'utf8')); } catch { /* reported below */ }
   const files = new Map((job?.FilesAttributes || []).map((f) => [f.FileFunction, f.Path]));
-  const wanted = fab.board.parts.some((p) => p.side === 'bottom') ? { ...FILE_FUNCTIONS, ...BOTTOM_SILK } : FILE_FUNCTIONS;
+  const wanted = fab.board.parts.some((p) => p.side === 'bottom') ? { ...FILE_FUNCTIONS, ...BOTTOM_SILK } : { ...FILE_FUNCTIONS };
+  // pcbc writes a non-plated drill file only when there is such a hole.
+  if (!fab.board.holes.length) delete wanted.nonPlated;
   const names = Object.fromEntries(Object.entries(wanted).map(([key, fn]) => [key, files.get(fn)]));
   const complete = files.size === Object.keys(wanted).length && Object.values(names).every((n) => n && fs.existsSync(path.join(gerbers, n)));
   say(complete, `it writes the layers the model has and no others: ${[...files.keys()].join('; ')}`);
@@ -414,20 +416,38 @@ const MUTATIONS = [
     key: 'maker-lost', what: 'a part number loses its manufacturer', schema: true,
     apply: (x) => { const m = /<AvlVendor enterpriseRef="MANUFACTURER_\d+"\/>/.exec(x); return m && x.replace(m[0], '<AvlVendor enterpriseRef="UNKNOWN"/>'); },
   },
+  {
+    key: 'edge-moved', what: 'the right-hand edge of the board is moved 12 mm in, over the copper', schema: true, outline: true,
+    apply: (x) => {
+      const m = /<Profile>[\s\S]*?<\/Profile>/.exec(x);
+      const right = m && Math.max(...[...m[0].matchAll(/ x="([^"]*)"/g)].map((p) => Number(p[1])));
+      return m && x.replace(m[0], m[0].split(` x="${num(right)}"`).join(` x="${num(right - 12)}"`));
+    },
+  },
+  {
+    key: 'curve-turned', what: 'an arc of the outline is turned the other way round', schema: true, outline: true,
+    apply: (x) => {
+      const m = /<Profile>[\s\S]*?<\/Profile>/.exec(x);
+      const c = m && /(<PolyStepCurve [^>]*clockwise=")false"/.exec(m[0]);
+      return c && x.replace(m[0], m[0].replace(c[0], `${c[1]}true"`));
+    },
+  },
 ];
 
 // ── run ─────────────────────────────────────────────────────────────────────────
 
 const exported = [];     // { name, fab, xml, dir, file }
 let refused = 0;
-for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES, ...P22_FIXTURES, ...P23_FIXTURES, ...P25_FIXTURES })) {
+const only = option('--only') ? option('--only').split(',') : null;
+for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES, ...P22_FIXTURES, ...P23_FIXTURES, ...P25_FIXTURES, ...P26_FIXTURES })) {
+  if (only && !only.includes(name)) continue;
   const design = make();
   const refs = refdesMap(listComps(design));
   const fab = fabOf(design, refs);
   const checklist = exporters.exportChecklist(design, refs, fab);
   const blocked = exporters.fabBlocked(checklist, 'ipc2581');
   const under = fab.board.parts.filter((p) => p.side === 'bottom').length;
-  console.log(`\n\u25b8 ${name}: ${fab.board.parts.length} parts${under ? ` (${under} on the bottom)` : ''}, ${fab.routing.routed}/${fab.routing.connections} connections routed, check ${fab.check.ok ? 'passed' : 'FAILED'}`);
+  console.log(`\n\u25b8 ${name}: ${fab.board.shape.kind === 'auto' ? '' : `${fab.board.shape.text}, `}${fab.board.parts.length} parts${under ? ` (${under} on the bottom)` : ''}, ${fab.routing.routed}/${fab.routing.connections} connections routed, check ${fab.check.ok ? 'passed' : 'FAILED'}`);
   if (blocked) {
     refused += 1;
     ok(blocked === exporters.fabBlocked(checklist, 'gerber') && (fab.routing.unrouted.length > 0 || !fab.check.ok), `IPC-2581 is refused, with the reason the Gerbers are refused for: ${blocked.slice(0, 90)}${blocked.length > 90 ? '…' : ''}`);
@@ -439,8 +459,11 @@ for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20
       fs.writeFileSync(file, exporters.boardIpc2581(fab, name, REVISION, STAMP));
       const report = json(pcbc('dfm', 'check', '--pdk', 'standard', file));
       const hits = (report?.rules || []).filter((r) => r.status === 'fail');
-      ok(report?.verdict === 'fail' && hits.some((r) => /clearance/.test(r.id)),
-        `built anyway, pcbc dfm (standard) flags it too: ${hits.map((r) => `${r.id}, ${r.finding_count} finding${r.finding_count === 1 ? '' : 's'}, limit ${r.limit?.pdk_value}`).join('; ') || 'nothing'}`);
+      const said = hits.map((r) => `${r.id}, ${r.finding_count} finding${r.finding_count === 1 ? '' : 's'}, limit ${r.limit?.pdk_value}`).join('; ') || 'nothing';
+      // Copper too close to copper is pcbc's to flag. Copper beyond the board edge is not: its edge rule measures how far
+      // the edge is from copper and not which side of it the copper is on, so what it says of such a board is printed, not required.
+      if (fab.check.violations.some((v) => v.kind === 'clearance')) ok(report?.verdict === 'fail' && hits.some((r) => /clearance/.test(r.id)), `built anyway, pcbc dfm (standard) flags it too: ${said}`);
+      else note(`built anyway, pcbc dfm (standard) says ${report?.verdict}: it flags ${said}. The Studio's fault is ${fab.check.violations[0]?.text || 'an open connection'}`);
     }
     continue;
   }
@@ -465,14 +488,16 @@ if (can.gerbers) {
   if (py.crashed) ok(false, 'the Python readers ran to the end');
 }
 
-// Mutations: on the board with a pour and vias, the one with turned parts, the one with part numbers and one with parts on the bottom.
+// Mutations: on the board with a pour and vias, the one with turned parts, the one with part numbers, one with parts on the bottom, and (its outline only) the one with rounded corners.
 let caught = 0;
 let tried = 0;
 if (can.xsd && can.gerbers) {
   console.log('\n\u25b8 the file broken on purpose: each fault must be noticed');
   const mutants = [];
-  for (const base of exported.filter((b) => ['mixedPour', 'turned', 'sourced', 'smdBelow'].includes(b.name))) {
+  // The board with rounded corners is broken in its outline only: its copper is another board's, broken above.
+  for (const base of exported.filter((b) => ['mixedPour', 'turned', 'sourced', 'smdBelow', 'shapedRound'].includes(b.name))) {
     for (const mutation of MUTATIONS) {
+      if (base.name === 'shapedRound' && !mutation.outline) continue;
       const xml = mutation.apply(base.xml);
       if (!xml || xml === base.xml) continue;
       const name = `${base.name}-${mutation.key}`;

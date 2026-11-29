@@ -12,7 +12,7 @@ const src = (p) => path.join(ROOT, 'studio', 'app', p);
 const { boardSize, exportX, exportY, padLayers } = await import(src('src/canvas/pcb.ts'));
 const { GERBER_NAMES, MASK_EXPANSION, holesOf } = await import(src('src/canvas/gerber.ts'));
 const { silkOf, TEXT_GAP, TEXT_HEIGHT } = await import(src('src/canvas/silk.ts'));
-const { FACETS, meshOf, solidsOf, volumeOf } = await import(src('src/canvas/solid.ts'));
+const { FACETS, HOLE_WALL, meshOf, solidsOf, volumeOf } = await import(src('src/canvas/solid.ts'));
 const exporters = await import(src('src/panels/exporters.ts'));
 
 export function expectations(fab) {
@@ -67,6 +67,13 @@ export function expectations(fab) {
   const netKey = (p) => (p.net >= 0 ? `net:${p.net}:${board.nets[p.net].name}` : `pad:${p.index}`);
   return {
     size: boardSize(board),
+    // The outline: whether the design set it, and what the loop is made of. The readers get its
+    // area and its extent from here and everything else about it from the files.
+    outline: {
+      set: board.shape.kind !== 'auto', kind: board.shape.kind, plain: board.shape.plain, text: board.shape.text, area: board.shape.area,
+      lines: board.shape.edges.filter((e) => e.t === 'line').length, arcs: board.shape.edges.filter((e) => e.t === 'arc').length,
+    },
+    holeWall: HOLE_WALL,
     // Each pad: where, its net, whether it is drilled, and the copper layers it is on (0 = top).
     pads: board.pads.map((p) => [...at(p.x, p.y), netKey(p), p.drill > 0, [...padLayers(p)]]),
     clearance: Object.fromEntries(board.pads.map((p) => [netKey(p), p.net >= 0 ? routing.rules.nets[p.net].clearance : routing.rules.clearance])),
@@ -87,7 +94,7 @@ export function expectations(fab) {
     plated: holesOf(board, routing, true).map((h) => [...at(h.x, h.y), 'C', h.d, h.d]),
     nonPlated: holesOf(board, routing, false).map((h) => [...at(h.x, h.y), 'C', h.d, h.d]),
     parts: board.parts.map((p) => ({ ref: p.ref, x: exportX(board, p.x), y: exportY(board, p.y), rot: p.rot, side: p.side, pnpRot: exporters.pnpRotation(p), mount: p.fp.mount === 'smd' ? 'SMD' : 'THT', pkg: p.fp.id })),
-    solids: solids.map((s) => ({ name: s.name, kind: s.kind, exact: volumeOf(s), faceted: volumeOf(s, FACETS), triangles: meshOf(s).length, holes: s.kind === 'plate' ? s.holes.length : 0, z0: s.z0, z1: s.z1 })),
+    solids: solids.map((s) => ({ name: s.name, kind: s.kind, exact: volumeOf(s), faceted: volumeOf(s, FACETS), triangles: meshOf(s).length, holes: s.kind === 'cylinder' ? 0 : s.holes.length, z0: s.z0, z1: s.z1 })),
     step: typeof exporters.boardStep === 'function',
   };
 }

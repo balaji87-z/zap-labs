@@ -406,11 +406,17 @@ export function boxInset(shape: Shape, b: Box): number {
 
 // ── the shape as others need it ───────────────────────────────────────────────
 
-/** How many flat sides stand for an arc of this radius and turn: at least FACETS_A_TURN to a full turn, and none more than `tolerance` inside the arc. */
+/**
+ * How many flat sides stand for an arc of this radius and turn: at least
+ * FACETS_A_TURN to a full turn, and none more than `tolerance` inside the
+ * arc. An even number, so that the middle of the arc is a corner: the top of
+ * a half circle is then as high as the circle.
+ */
 export function facetCount(r: number, sweep: number, tolerance = FACET_TOLERANCE): number {
   const byTurn = (sweep * FACETS_A_TURN) / TAU;
   const byDepth = r > tolerance ? sweep / (2 * Math.acos(1 - tolerance / r)) : 1;
-  return Math.max(1, Math.ceil(Math.max(byTurn, byDepth) - 1e-9));
+  const n = Math.max(1, Math.ceil(Math.max(byTurn, byDepth) - 1e-9));
+  return n > 1 ? n + (n % 2) : n;
 }
 export const facetsOf = (e: ArcEdge, tolerance = FACET_TOLERANCE): number => facetCount(e.r, e.sweep, tolerance);
 
