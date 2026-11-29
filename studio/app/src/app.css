@@ -728,6 +728,26 @@
 .pcb-mode-keys { margin-top: 3px; font-size: 11px; color: var(--text-3); }
 .pcb-faults { position: absolute; right: 12px; top: 48px; max-width: min(420px, 42%); margin: 0; padding: 6px 12px 6px 26px; font-size: 11px; color: var(--text); background: var(--surface); border: 1px solid var(--error); border-radius: var(--r-overlay); pointer-events: none; }
 .pcb-faults li + li { margin-top: 2px; }
+/* P26 — the board's outline and holes: a path for any shape, handles while it is being set, the panel's fields. */
+.pcb-notes { position: absolute; right: 12px; top: 48px; max-width: min(420px, 42%); display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.pcb-notes .pcb-faults { position: static; max-width: none; }
+.pcb-board-notes { border-color: var(--warning); }
+.pcb-mode.pcb-board { pointer-events: auto; max-width: min(620px, 100%); }
+.pcb-board-row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 5px; }
+.pcb-field { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-2); }
+.pcb-field input { font: inherit; font-size: 12px; width: 5.5em; padding: 3px 6px; color: var(--text); background: var(--sunken); border: 1px solid var(--border); border-radius: var(--r-control, 6px); }
+.pcb-field input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pcb-outline-draft { fill: color-mix(in srgb, var(--accent) 10%, transparent); stroke: var(--accent); stroke-width: 0.2; stroke-dasharray: 0.8 0.5; pointer-events: none; }
+.pcb-outline-draft.is-fault { stroke: var(--error); fill: color-mix(in srgb, var(--error) 10%, transparent); }
+.pcb-handle { fill: var(--surface); stroke: var(--accent); stroke-width: 1.5px; vector-effect: non-scaling-stroke; cursor: grab; }
+.pcb-handle:hover { fill: color-mix(in srgb, var(--accent) 35%, var(--surface)); }
+.pcb-handle.is-picked { fill: var(--accent); }
+.pcb-handle-hole { fill: color-mix(in srgb, var(--accent) 12%, transparent); }
+.pcb-handle-hole.is-picked { fill: color-mix(in srgb, var(--accent) 45%, transparent); }
+.pcb-handle-move { cursor: move; }
+.pcb-handle-add { fill: color-mix(in srgb, var(--surface) 70%, transparent); stroke: var(--accent); stroke-width: 1px; stroke-dasharray: 2px 2px; vector-effect: non-scaling-stroke; cursor: copy; }
+.pcb-handle-add:hover { fill: var(--accent); }
+.pcb-stage[data-mode="board"] .pcb-pad, .pcb-stage[data-mode="board"] .pcb-body { cursor: default; }
 
 /* Tool pill — left edge, spec §9.3: active = soft accent bg + 2px accent bar. */
 .tool-palette {

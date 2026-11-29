@@ -13,6 +13,7 @@ import type { PointerEvent as RPointerEvent } from 'react';
 import { listComps, refdesMap } from './model';
 import type { Design } from './model';
 import { boardOf, layerOfSide, padLayers } from './pcb';
+import { flatten } from './outline';
 
 interface Pt { x: number; y: number }
 
@@ -122,10 +123,8 @@ export default function ThreeView({ design, dirty }: { design: Design; dirty: nu
     return dx * Math.sin(yaw) + dy * Math.cos(yaw);
   }, [bounds, fromBelow, yaw]);
 
-  const corners: Pt[] = [
-    { x: bounds.minX, y: bounds.minY }, { x: bounds.maxX, y: bounds.minY },
-    { x: bounds.maxX, y: bounds.maxY }, { x: bounds.minX, y: bounds.maxY },
-  ];
+  // The board's true edge: its straight sides, and each arc as the flat sides the STL has.
+  const corners: Pt[] = useMemo(() => flatten(board.shape), [board]);
   const H = board.thickness;
   // The face in sight and the one away from the viewer, as heights in the board's own frame.
   const near = fromBelow ? 0 : H;
@@ -189,12 +188,12 @@ export default function ThreeView({ design, dirty }: { design: Design; dirty: nu
         {/* the bodies on the far side hang under the board, which covers them */}
         {parts3d.filter(({ it }) => it.side !== nearSide).map(bodyOf)}
         {/* board side walls */}
-        {corners.map((p, i) => {
-          const q = corners[(i + 1) % 4];
-          return <polygon key={i} className="p3d-face" points={facePath(p, q, H)} fill="#0B2E26" stroke="#0E3A2F" strokeWidth="0.6" />;
-        })}
+        {corners
+          .map((p, i) => ({ p, q: corners[(i + 1) % corners.length], i }))
+          .sort((u, v) => depthKey((u.p.x + u.q.x) / 2, (u.p.y + u.q.y) / 2) - depthKey((v.p.x + v.q.x) / 2, (v.p.y + v.q.y) / 2))
+          .map(({ p, q, i }) => <polygon key={i} className="p3d-face" points={facePath(p, q, H)} fill="#0B2E26" stroke="#0E3A2F" strokeWidth="0.6" />)}
         {/* board top */}
-        <polygon className="p3d-top" points={poly(topFace)} fill="#0E3A2F" stroke="#E8E4D8" strokeWidth="0.5" />
+        <polygon className="p3d-top" data-shape={board.shape.kind} data-corners={corners.length} points={poly(topFace)} fill="#0E3A2F" stroke="#E8E4D8" strokeWidth="0.5" />
         {board.holes.map((h, i) => (
           <polygon key={`h${i}`} className="p3d-hole" points={poly(ring(h.x, h.y, h.d / 2, 20).map((q) => project(q.x, q.y, near)))} fill="#061A15" />
         ))}

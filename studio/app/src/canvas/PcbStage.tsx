@@ -34,6 +34,17 @@
 // and dashed, its designator lettered backwards as the bottom silkscreen has
 // it. What was picked, which side it is on and what a flip did are announced.
 //
+// "Board" is a third mode: the outline and the mounting holes are the user's
+// to set (design.fab.outline and design.fab.holes; outline.ts). Its panel
+// chooses Automatic, Rectangle, Circle or Polygon and takes the sizes as
+// numbers; on the board the outline's handles (the corners and edges of a
+// rectangle, the centre and rim of a circle, the corners of a polygon, the
+// outline as a whole, each hole) are dragged with the mouse or picked with N
+// and moved with the arrow keys. Each change is one step of history, an
+// outline that cannot be a board is refused with the reason, and what was
+// done is announced. Parts do not move in this mode, and a part that the
+// outline leaves over its edge is named in the notes, not moved.
+//
 // Read-only when the project is opened for viewing.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as RKeyboardEvent, PointerEvent as RPointerEvent } from 'react';
@@ -42,6 +53,10 @@ import type { Design } from './model';
 import { chainCost, totalPts } from './netart';
 import { boardOf, COPPER_LAYERS, padLayers, storedPcb } from './pcb';
 import type { BoardPart, Side } from './pcb';
+import { MAX_HOLE, MIN_HOLE, outlineFault, pathOf, storedHoles, storedOutline } from './outline';
+import type { StoredHole, StoredOutline } from './outline';
+import { addCorner, boxOf, EDIT_GRID, handlesOf, midpointsOf, moveHandle, newHole, outlineSize, removeCorner, startOutline } from './outlineedit';
+import type { Handle } from './outlineedit';
 import { partSilk } from './silk';
 import { copperFor } from './fabwork';
 import type { CopperResult } from './fabwork';
@@ -69,9 +84,43 @@ const EVERY_LAYER = LAYER_NAME.map((_, i) => i);
 /** Where the parts are and what copper is stored: the same text for the same board, whichever object carries it. */
 const layoutKey = (d: Design): string => JSON.stringify([(d as { pcb?: unknown }).pcb, (d as { fab?: unknown }).fab]);
 const MOVE_KEYS = 'N picks the next part (Shift+N the one before), F turns the picked part over to the other side of the board, Escape lets go of it.';
+const BOARD_KEYS = 'N picks the next handle of the outline or the next hole (Shift+N the one before), the arrow keys move it by 0.5 mm (Shift for 2.5 mm), A adds a corner after the picked corner of a polygon, H adds a hole, Delete removes the picked corner or hole, Escape lets go of the handle, then leaves. Sizes are typed in the fields.';
 const ROUTE_KEYS = 'Arrow keys move the cursor (Shift for 2.5 mm), N goes to the next pad, Enter places a point or picks what is under the cursor, V changes layer, Backspace takes the last point back, Escape cancels, T picks the next track, Delete removes a hand-drawn track, L locks the picked net.';
 
 interface Draft { net: number; startPad: number; points: RoutePoint[] }
+type Mode = 'move' | 'route' | 'board';
+type ShapeKind = 'auto' | StoredOutline['kind'];
+const SHAPE_NAME: Record<ShapeKind, string> = { auto: 'Automatic', rect: 'Rectangle', circle: 'Circle', polygon: 'Polygon' };
+const round3 = (v: number): number => Math.round(v * 1000) / 1000 + 0;
+
+/** A length in millimetres typed as a number: stored on Enter or when the field is left, put back when it is refused. */
+function MmField({ label, field, value, disabled, onSet }: { label: string; field: string; value: number; disabled: boolean; onSet: (v: number) => boolean }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => { setText(String(value)); }, [value]);
+  const store = () => {
+    const v = Number(text.replace(',', '.'));
+    if (text.trim() === '' || !Number.isFinite(v)) { setText(String(value)); return; }
+    if (v !== value && !onSet(v)) setText(String(value));
+  };
+  return (
+    <label className="pcb-field">
+      <span>{label}</span>
+      <input
+        type="text"
+        inputMode="decimal"
+        size={6}
+        value={text}
+        data-field={field}
+        disabled={disabled}
+        aria-label={`${label} in millimetres`}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={store}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); store(); } else if (e.key === 'Escape') setText(String(value)); }}
+      />
+      <span aria-hidden="true">mm</span>
+    </label>
+  );
+}
 
 interface Props {
   design: Design;
@@ -97,7 +146,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   const [partNote, setPartNote] = useState('');
 
   // Route-by-hand mode.
-  const [mode, setModeState] = useState<'move' | 'route'>('move');
+  const [mode, setModeState] = useState<Mode>('move');
   const modeRef = useRef(mode);
   const [layer, setLayer] = useState<0 | 1>(0);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -107,6 +156,12 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   // What the last move here did to the stored copper, and the board it left.
   const [lastMove, setLastMove] = useState<{ key: string; followed: Followed } | null>(null);
   const click = useRef<{ x: number; y: number; el: Element; moved: boolean } | null>(null);
+  // Board mode: the picked handle, the handle being dragged and what the drag would store.
+  const [handle, setHandle] = useState<string | null>(null);
+  const [boardNote, setBoardNote] = useState('');
+  const [askAuto, setAskAuto] = useState(false);
+  const edgeRef = useRef<{ id: string; sx: number; sy: number; moved: boolean } | null>(null);
+  const [edgeDraft, setEdgeDraft] = useState<{ outline: StoredOutline | null; holes: StoredHole[] } | null>(null);
 
   const comps = useMemo(() => listComps(design), [design]);
   const nets = useMemo(() => listNets(design), [design]);
@@ -146,7 +201,8 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
 
   // Refit on tab entry and big edits; not while drawing, where every stored
   // track is an edit and the view must stay where the user put it.
-  useEffect(() => { if (modeRef.current !== 'route') fit(); }, [dirty, fit]);
+  // Nor while the outline is being set, where the board must not jump under the handle in hand.
+  useEffect(() => { if (modeRef.current === 'move') fit(); }, [dirty, fit]);
 
   const toWorld = (e: { clientX: number; clientY: number }): Pt => {
     const r = hostRef.current!.getBoundingClientRect();
@@ -177,7 +233,27 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     if (e.button !== 0) return;
     const target = e.target as Element;
     // The toolbar's buttons take their own clicks: no pan, no part.
-    if (target.closest('.pcb-tools')) { pressed.current = null; return; }
+    if (target.closest('.pcb-tools, .pcb-board')) { pressed.current = null; return; }
+    if (mode === 'board') {
+      const grip = readOnly ? null : target.closest('[data-handle]');
+      const add = readOnly ? null : target.closest('[data-add]');
+      hostRef.current!.focus({ preventScroll: true });
+      if (add) { addCornerAfter(Number(add.getAttribute('data-add'))); return; }
+      if (grip) {
+        const w = toWorld(e);
+        const id = grip.getAttribute('data-handle')!;
+        edgeRef.current = { id, sx: w.x, sy: w.y, moved: false };
+        pickHandle(id);
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        return;
+      }
+      const v = viewRef.current;
+      const r = hostRef.current!.getBoundingClientRect();
+      panRef.current = { sx: e.clientX - r.left, sy: e.clientY - r.top, vx: v.x, vy: v.y };
+      setPanning(true);
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      return;
+    }
     if (mode === 'route') {
       // A press that does not move is a click on what was under it; one that moves pans.
       click.current = { x: e.clientX, y: e.clientY, el: target, moved: false };
@@ -210,6 +286,14 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   };
 
   const onPointerMove = (e: RPointerEvent<HTMLDivElement>) => {
+    if (edgeRef.current) {
+      const g = edgeRef.current;
+      const w = toWorld(e);
+      if (!g.moved && Math.hypot(w.x - g.sx, w.y - g.sy) * viewRef.current.k < 3) return;
+      g.moved = true;
+      setEdgeDraft(moveHandle(outlineSet, holesNow, g.id, w.x - g.sx, w.y - g.sy));
+      return;
+    }
     if (dragRef.current) {
       const g = dragRef.current;
       const w = toWorld(e);
@@ -260,6 +344,13 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
       const track = c.el.closest('[data-track]');
       actAt({ x: snap(w.x), y: snap(w.y) }, pad ? Number(pad.getAttribute('data-pad')) : -1, track ? Number(track.getAttribute('data-track')) : -1);
     }
+    if (edgeRef.current) {
+      const g = edgeRef.current;
+      const d = edgeDraft;
+      edgeRef.current = null;
+      setEdgeDraft(null);
+      if (g.moved && d) storeMove(g.id, d);
+    }
     if (dragRef.current) {
       const g = dragRef.current;
       const d = dragPos;
@@ -272,7 +363,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   };
 
   const onDoubleClick = () => {
-    if (readOnly || mode === 'route') return;
+    if (readOnly || mode !== 'move') return;
     const p = pressed.current ? partById.get(pressed.current) : undefined;
     if (p) place(p.id, { x: p.x, y: p.y, rot: (p.rot + 90) % 360 });
   };
@@ -287,7 +378,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   };
   const flip = () => {
     backToBoard();
-    if (readOnly || mode === 'route') return;
+    if (readOnly || mode !== 'move') return;
     const p = selectedPart;
     if (!p) { setPartNote('Pick a part first: press it, or use N.'); return; }
     setPartNote(`${p.ref} turned over: it is now on the ${other(p.side)} side.`);
@@ -314,11 +405,16 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   const faultOf = (net: number, a: Pt, b: Pt, layers: number[], width: number): string =>
     (routing && width > 0 ? drawnFault(board, routing.rules, fixedCopper, { net, layers, a, b, width }) : '');
   const padLabel = (pi: number) => `${board.parts[board.pads[pi].part].ref} pad ${board.pads[pi].num}`;
-  const setMode = (next: 'move' | 'route') => {
+  const setMode = (next: Mode) => {
     modeRef.current = next;
     setModeState(next);
     setDraft(null);
     setPicked(null);
+    setHandle(null);
+    setAskAuto(false);
+    setEdgeDraft(null);
+    edgeRef.current = null;
+    if (next === 'board') setBoardNote(`Board: ${outlineSize(outlineSet)}, ${holeCount(board.holes.length)}. Choose a shape, type its size, or pick a handle on the board.`);
     setNote(next === 'route' ? 'Route by hand: pick a pad to start a track.' : '');
     if (next === 'route') {
       if (!cursor) setCursor({ x: snap((bounds.minX + bounds.maxX) / 2), y: snap((bounds.minY + bounds.maxY) / 2) });
@@ -455,9 +551,145 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     if (sx < 30 || sy < 60 || sx > r.width - 30 || sy > r.height - 60) setView({ ...v, x: r.width / 2 - to.x * v.k, y: r.height / 2 - to.y * v.k });
   };
 
+  // ── the board's outline and holes ────────────────────────────────────────────
+  const outlineRead = useMemo(() => storedOutline(design), [design]);
+  const outlineSet = outlineRead.outline;
+  const holesListed = useMemo(() => storedHoles(design), [design]);
+  const holesNow: StoredHole[] = useMemo(() => board.holes.map((h) => ({ x: round3(h.x), y: round3(h.y), d: h.d })), [board]);
+  const shapeKind: ShapeKind = outlineSet ? outlineSet.kind : 'auto';
+  const holeCount = (n: number): string => (n ? `${n} mounting hole${n === 1 ? '' : 's'}` : 'no mounting hole');
+  const handles = useMemo(() => handlesOf(outlineSet, holesNow), [outlineSet, holesNow]);
+  const handleNow: Handle | undefined = handle ? handles.find((h) => h.id === handle) : undefined;
+  const place2 = (x: number, y: number): string => `${mm(x - bounds.minX)}, ${mm(bounds.maxY - y)} mm`;
+
+  /**
+   * Stores an outline and, when given, a list of holes (null removes the
+   * list), as one change. An outline that cannot be a board is refused with
+   * the reason and nothing is stored.
+   */
+  const storeBoard = (outline: StoredOutline | null, holes: StoredHole[] | null | undefined, said: string): boolean => {
+    if (readOnly) return false;
+    const fault = outline ? outlineFault(outline) : '';
+    if (fault) { setBoardNote(`Not stored: ${fault}.`); return false; }
+    if (holes && holes.some((h) => !(h.d >= MIN_HOLE && h.d <= MAX_HOLE))) { setBoardNote(`Not stored: a mounting hole is ${MIN_HOLE} to ${MAX_HOLE} mm across.`); return false; }
+    const from = settled();
+    const fab: Record<string, unknown> = { ...((from as { fab?: Record<string, unknown> }).fab || {}) };
+    if (outline) fab.outline = outline; else delete fab.outline;
+    if (holes === null) delete fab.holes; else if (holes) fab.holes = holes;
+    // A set outline finds a place itself for a part that has none stored. The first time one is set, every part is kept where it is.
+    const pcb = { ...storedPcb(from) };
+    if (outline && !outlineSet) for (const p of board.parts) if (p.auto) pcb[p.id] = { ...(pcb[p.id] || {}), x: p.x, y: p.y };
+    setBoardNote(said);
+    setAskAuto(false);
+    commit({ ...from, pcb, fab } as Design);
+    return true;
+  };
+
+  const chooseShape = (kind: ShapeKind) => {
+    if (kind === 'auto') {
+      if (!outlineSet && !outlineRead.refused && !holesListed) { setBoardNote('The outline is automatic already: a rectangle 6 mm beyond the parts, with four corner holes.'); return; }
+      setAskAuto(true);
+      setBoardNote(`Automatic sizes the board to the parts again, 6 mm beyond them, with four corner holes. ${outlineSet ? `The ${outlineSize(outlineSet)} you set` : 'The stored outline'}${holesListed ? ` and ${holesListed.length === 1 ? 'the hole' : `the ${holesListed.length} holes`} you placed` : ''} will be removed; the parts stay where they are. Remove, or keep?`);
+      return;
+    }
+    if (outlineSet?.kind === kind) { setBoardNote(`The outline is a ${SHAPE_NAME[kind].toLowerCase()} already: ${outlineSize(outlineSet)}.`); return; }
+    const next = startOutline(kind, outlineSet ? boxOf(outlineSet) : bounds);
+    const holes = holesListed ? `${holesListed.length === 1 ? 'The hole' : `The ${holesListed.length} holes`} you placed ${holesListed.length === 1 ? 'is' : 'are'} kept`
+      : kind === 'rect' ? 'It has a mounting hole at each corner where there is room' : 'It has no mounting hole until you add one';
+    setHandle(null);
+    storeBoard(next, undefined, `Outline set: ${outlineSize(next)}. ${outlineSet ? '' : 'The board no longer grows with the parts, and every part stays where it is. '}${holes}.`);
+  };
+  const backToAutomatic = () => {
+    backToBoard();
+    setHandle(null);
+    storeBoard(null, null, 'The outline is automatic again: a rectangle 6 mm beyond the parts, with four corner holes.');
+  };
+
+  const setSize = (field: 'w' | 'h' | 'r' | 'd', v: number): boolean => {
+    if (!outlineSet) return false;
+    const next = { ...outlineSet, [field]: v } as StoredOutline;
+    if (field === 'r' && v === 0) delete (next as { r?: number }).r;
+    return storeBoard(next, undefined, `Outline: ${outlineSize(next)}.`);
+  };
+  const pickedHole = handleNow?.kind === 'hole' ? Number(handleNow.id.slice(1)) : -1;
+  const setHoleSize = (v: number): boolean => {
+    if (pickedHole < 0) return false;
+    return storeBoard(outlineSet, holesNow.map((h, i) => (i === pickedHole ? { ...h, d: v } : h)), `Hole ${pickedHole + 1} is ${mm(v)} mm across.`);
+  };
+
+  const pickHandle = (id: string | null) => {
+    setHandle(id);
+    const h = id ? handles.find((q) => q.id === id) : undefined;
+    setBoardNote(h ? `Picked ${h.label}, at ${place2(h.x, h.y)}. The arrow keys move it${h.kind === 'vertex' ? '; A adds a corner after it, Delete removes it' : h.kind === 'hole' ? '; Delete removes it' : ''}.` : 'Nothing picked.');
+  };
+  /** Stores what moving a handle gave. A hole that is moved makes the holes a list of the user's own. */
+  const storeMove = (id: string, next: { outline: StoredOutline | null; holes: StoredHole[] }) => {
+    const before = handles.find((q) => q.id === id);
+    if (JSON.stringify(next) === JSON.stringify({ outline: outlineSet, holes: holesNow })) { setBoardNote(`${before ? before.label[0].toUpperCase() + before.label.slice(1) : 'It'} is where it was.`); return; }
+    const h = handlesOf(next.outline, next.holes).find((q) => q.id === id);
+    const at = h ? ` ${h.label[0].toUpperCase()}${h.label.slice(1)} at ${place2(h.x, h.y)}.` : '';
+    if (id[0] === 'h') storeBoard(outlineSet, next.holes, `Hole moved.${at}`);
+    else storeBoard(next.outline, id === 'move' && holesListed ? next.holes : undefined, `Outline: ${outlineSize(next.outline)}.${at}`);
+  };
+  const addCornerAfter = (i: number) => {
+    if (outlineSet?.kind !== 'polygon') { setBoardNote('Only a polygon takes more corners.'); return; }
+    const next = addCorner(outlineSet, i);
+    if (storeBoard(next, undefined, `Corner added: the polygon has ${next.kind === 'polygon' ? next.pts.length : 0} corners. Corner ${i + 2} is picked; the arrow keys move it.`)) setHandle(`v${i + 1}`);
+  };
+  const addHole = () => {
+    backToBoard();
+    const hole = newHole(bounds, holesNow);
+    if (storeBoard(outlineSet, [...holesNow, hole], `Hole ${holesNow.length + 1} added, ${mm(hole.d)} mm across, at ${place2(hole.x, hole.y)}. It is picked; the arrow keys move it.`)) setHandle(`h${holesNow.length}`);
+  };
+  const removePickedHandle = () => {
+    backToBoard();
+    if (!handleNow) { setBoardNote('Pick a corner of a polygon or a hole first.'); return; }
+    if (handleNow.kind === 'hole') {
+      if (storeBoard(outlineSet, holesNow.filter((_, i) => i !== pickedHole), `Hole ${pickedHole + 1} removed: ${holeCount(holesNow.length - 1)} left.`)) setHandle(null);
+    } else if (handleNow.kind === 'vertex' && outlineSet) {
+      const i = Number(handleNow.id.slice(1));
+      const next = removeCorner(outlineSet, i);
+      if (storeBoard(next, undefined, `Corner ${i + 1} removed: the polygon has ${next.kind === 'polygon' ? next.pts.length : 0} corners.`)) setHandle(null);
+    } else setBoardNote(`${handleNow.label[0].toUpperCase()}${handleNow.label.slice(1)} cannot be removed.`);
+  };
+  const nudge = (key: string, far: boolean) => {
+    const h = handleNow;
+    if (!h) { setBoardNote('Pick a handle first: N goes to the next one.'); return; }
+    const step = far ? 2.5 : EDIT_GRID;
+    let dx = key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0;
+    let dy = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0;
+    // The rim of a circle has one way to go: out with Right or Up, in with Left or Down.
+    if (h.kind === 'rim') { dx = key === 'ArrowRight' || key === 'ArrowUp' ? step : -step; dy = 0; }
+    if (h.kind === 'edge' && ((h.id === 'n' || h.id === 's') ? dx !== 0 : dy !== 0)) { setBoardNote(`${h.label[0].toUpperCase()}${h.label.slice(1)} moves ${h.id === 'n' || h.id === 's' ? 'up and down' : 'left and right'} only.`); return; }
+    storeMove(h.id, moveHandle(outlineSet, holesNow, h.id, dx, dy));
+  };
+
   const onKeyDown = (e: RKeyboardEvent<HTMLDivElement>) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if ((e.target as Element).closest('.pcb-tools')) return;          // the toolbar's buttons keep their own keys
+    if ((e.target as Element).closest('.pcb-tools, .pcb-board')) return;          // the toolbar's buttons and the Board panel's fields keep their own keys
+    if (mode === 'board') {
+      const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (k === 'Escape') {
+        if (askAuto) { setAskAuto(false); setBoardNote('Kept as it is.'); }
+        else if (handle) pickHandle(null);
+        else setMode('move');
+      } else if (readOnly) return;
+      else if (k === 'n') {
+        if (!handles.length) setBoardNote('The automatic outline has no handle and no hole of yours: choose a shape, or add a hole with H.');
+        else {
+          const at = handleNow ? handles.indexOf(handleNow) : -1;
+          pickHandle(handles[at < 0 ? (e.shiftKey ? handles.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + handles.length) % handles.length].id);
+        }
+      } else if (k.startsWith('Arrow')) nudge(k, e.shiftKey);
+      else if (k === 'a') {
+        if (handleNow?.kind === 'vertex') addCornerAfter(Number(handleNow.id.slice(1)));
+        else setBoardNote('Pick a corner of a polygon first: the new corner goes after it.');
+      } else if (k === 'h') addHole();
+      else if (k === 'Delete' || k === 'Backspace') removePickedHandle();
+      else return;
+      e.preventDefault();
+      return;
+    }
     if (mode !== 'route') {
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       if (k === 'n') {
@@ -566,6 +798,19 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     : draft ? `Route by hand · ${board.nets[draft.net].name} from ${padLabel(draft.startPad)} · ${LAYER_NAME[layer]} layer · ${draft.points.length - 1} point${draft.points.length === 2 ? '' : 's'} · pick a ${board.nets[draft.net].name} pad to finish${rubberFault ? ` · from here the track ${rubberFault}` : ''}`
     : `Route by hand · ${LAYER_NAME[layer]} layer · pick a pad to start, or a track to select it`;
 
+  // What a set outline leaves wrong, said and not mended: the outline itself when it cannot be used, and the parts over its edge.
+  const boardNotes: string[] = [
+    ...(outlineRead.refused ? [`The stored outline is not used: ${outlineRead.refused}. The board is shown as the automatic rectangle; set the outline again under Board, or choose Automatic there.`] : []),
+    ...board.overEdge.filter((e) => !board.noRoom.includes(e.ref)).map((e) => `${e.ref} ${e.how === 'outside' ? 'is outside the board' : 'lies across the board edge'}: move it onto the board, or make the outline larger.`),
+    ...(board.noRoom.length ? [`${board.noRoom.join(', ')} found no room on the board and ${board.noRoom.length === 1 ? 'was' : 'were'} put beside it.`] : []),
+  ];
+  // While a handle is dragged: the outline it would give, its fault if it has one, and the handles where they would be.
+  const draftFault = edgeDraft?.outline ? outlineFault(edgeDraft.outline) : '';
+  const shownHandles = edgeDraft ? handlesOf(edgeDraft.outline, edgeDraft.holes) : handles;
+  const shownHoles = edgeDraft ? edgeDraft.holes : board.holes;
+  const grip = 9 / view.k;                         // a handle is 9 px across at any zoom
+  const boardBanner = `Board · ${outlineSize(edgeDraft ? edgeDraft.outline : outlineSet)} · ${holeCount(shownHoles.length)}${handleNow ? ` · ${handleNow.label} picked` : ''}${draftFault ? ` · this cannot be stored: ${draftFault}` : ''}`;
+
   const below = board.parts.filter((p) => p.side === 'bottom');
   // Bottom parts first: what is on the top is drawn over them.
   const drawn = [...below, ...board.parts.filter((p) => p.side !== 'bottom')];
@@ -591,8 +836,10 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
       role="application"
       aria-label={mode === 'route'
         ? 'PCB view, routing by hand — pick a pad to start a track, add points, pick a pad of the same net to finish'
-        : 'PCB view — drag a part to move it, double-click to turn it, F turns the picked part over to the other side, wheel zooms, drag the board to pan'}
-      aria-describedby={mode === 'route' ? 'pcb-route-keys' : 'pcb-move-keys'}
+        : mode === 'board'
+          ? 'PCB view, setting the board outline and its mounting holes — drag a handle, or pick one with N and move it with the arrow keys'
+          : 'PCB view — drag a part to move it, double-click to turn it, F turns the picked part over to the other side, wheel zooms, drag the board to pan'}
+      aria-describedby={mode === 'route' ? 'pcb-route-keys' : mode === 'board' ? 'pcb-board-keys' : 'pcb-move-keys'}
       data-mode={mode}
       data-layer={LAYER_NAME[layer]}
       data-draft={draft ? draft.points.length : 0}
@@ -605,15 +852,15 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
       data-pour={!copper || !pours ? 'off' : pours.length ? 'on' : 'none'}
       data-selected={selectedPart ? selectedPart.ref : undefined}
       data-bottom={below.length}
+      data-outline={outlineRead.refused ? 'refused' : shapeKind}
+      data-holes={board.holes.length}
+      data-over-edge={board.overEdge.length}
+      data-handle={handleNow ? handleNow.id : undefined}
     >
       <svg className="pcb-svg">
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-          <rect
-            className="pcb-outline"
-            x={bounds.minX} y={bounds.minY}
-            width={bounds.maxX - bounds.minX} height={bounds.maxY - bounds.minY}
-          />
-          {board.holes.map((h, i) => (
+          <path className="pcb-outline" data-shape={shapeKind} d={pathOf(board.shape)} />
+          {shownHoles.map((h, i) => (
             <circle key={i} className="pcb-hole" cx={h.x} cy={h.y} r={h.d / 2} />
           ))}
           {routing && (
@@ -693,6 +940,21 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
             );
           })}
           {check && !check.ok && check.violations.map((v, i) => (v.at ? <circle key={`f${i}`} className="pcb-fault" cx={v.at.x} cy={v.at.y} r={1.1} /> : null))}
+          {mode === 'board' && (
+            <g className="pcb-handles">
+              {edgeDraft?.outline && (edgeDraft.outline.kind === 'rect'
+                ? <rect className={`pcb-outline-draft${draftFault ? ' is-fault' : ''}`} x={edgeDraft.outline.x} y={edgeDraft.outline.y} width={Math.max(0, edgeDraft.outline.w)} height={Math.max(0, edgeDraft.outline.h)} />
+                : edgeDraft.outline.kind === 'circle'
+                  ? <circle className={`pcb-outline-draft${draftFault ? ' is-fault' : ''}`} cx={edgeDraft.outline.cx} cy={edgeDraft.outline.cy} r={edgeDraft.outline.d / 2} />
+                  : <polygon className={`pcb-outline-draft${draftFault ? ' is-fault' : ''}`} points={edgeDraft.outline.pts.map((q) => `${mm(q.x)},${mm(q.y)}`).join(' ')} />)}
+              {!readOnly && !edgeDraft && midpointsOf(outlineSet).map((m) => (
+                <circle key={`a${m.after}`} className="pcb-handle-add" data-add={m.after} cx={m.x} cy={m.y} r={grip * 0.4}><title>Add a corner here</title></circle>
+              ))}
+              {!readOnly && shownHandles.map((h) => (h.kind === 'hole'
+                ? <circle key={h.id} className={`pcb-handle pcb-handle-hole${handle === h.id ? ' is-picked' : ''}`} data-handle={h.id} cx={h.x} cy={h.y} r={Math.max(shownHoles[Number(h.id.slice(1))].d / 2, grip * 0.6)}><title>{h.label}</title></circle>
+                : <rect key={h.id} className={`pcb-handle pcb-handle-${h.kind}${handle === h.id ? ' is-picked' : ''}`} data-handle={h.id} x={h.x - grip / 2} y={h.y - grip / 2} width={grip} height={grip} rx={h.kind === 'move' || h.kind === 'rim' ? grip / 2 : 0}><title>{h.label}</title></rect>))}
+            </g>
+          )}
           {mode === 'route' && (
             <g className="pcb-drawing">
               {draftRuns.map((run, i) => (
@@ -786,6 +1048,17 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
             <button
               type="button"
               className="pcb-tool"
+              data-tool="board"
+              aria-pressed={mode === 'board'}
+              disabled={readOnly}
+              onClick={() => setMode(mode === 'board' ? 'move' : 'board')}
+              title="Set the board's outline (automatic, a rectangle, a circle or a polygon) and its mounting holes"
+            >
+              Board
+            </button>
+            <button
+              type="button"
+              className="pcb-tool"
               aria-pressed={settings.pour}
               disabled={readOnly}
               onClick={togglePour}
@@ -801,6 +1074,44 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
               <p className="pcb-mode-keys">{MOVE_KEYS}</p>
             </div>
           )}
+          {mode === 'board' && (
+            <div className="pcb-mode pcb-board" data-testid="pcb-board">
+              <p className="pcb-mode-now mono" data-testid="pcb-board-now">{boardBanner}</p>
+              <div className="pcb-board-row" role="group" aria-label="Board outline">
+                {(['auto', 'rect', 'circle', 'polygon'] as ShapeKind[]).map((k) => (
+                  <button key={k} type="button" className="pcb-tool" data-shape={k} aria-pressed={!outlineRead.refused && shapeKind === k} disabled={readOnly} onClick={() => chooseShape(k)}>
+                    {SHAPE_NAME[k]}
+                  </button>
+                ))}
+              </div>
+              {askAuto && (
+                <div className="pcb-board-row" role="group" aria-label="Go back to the automatic outline">
+                  <button type="button" className="pcb-tool" data-tool="auto-confirm" onClick={backToAutomatic}>Remove the outline and holes I set</button>
+                  <button type="button" className="pcb-tool" data-tool="auto-cancel" onClick={() => { setAskAuto(false); setBoardNote('Kept as it is.'); }}>Keep them</button>
+                </div>
+              )}
+              {outlineSet && (
+                <div className="pcb-board-row" role="group" aria-label="Size of the outline">
+                  {outlineSet.kind === 'rect' && <MmField label="Width" field="w" value={outlineSet.w} disabled={readOnly} onSet={(v) => setSize('w', v)} />}
+                  {outlineSet.kind === 'rect' && <MmField label="Height" field="h" value={outlineSet.h} disabled={readOnly} onSet={(v) => setSize('h', v)} />}
+                  {outlineSet.kind === 'circle' && <MmField label="Diameter" field="d" value={outlineSet.d} disabled={readOnly} onSet={(v) => setSize('d', v)} />}
+                  {outlineSet.kind !== 'circle' && <MmField label="Corner radius" field="r" value={outlineSet.r || 0} disabled={readOnly} onSet={(v) => setSize('r', v)} />}
+                </div>
+              )}
+              <div className="pcb-board-row" role="group" aria-label="Mounting holes and corners">
+                <button type="button" className="pcb-tool" data-tool="add-hole" disabled={readOnly} onClick={addHole} title="Add a 3.2 mm mounting hole in the middle of the board, then move it (H)">Add hole</button>
+                {pickedHole >= 0 && <MmField label={`Hole ${pickedHole + 1} diameter`} field="hole" value={holesNow[pickedHole].d} disabled={readOnly} onSet={setHoleSize} />}
+                {handleNow?.kind === 'vertex' && (
+                  <button type="button" className="pcb-tool" data-tool="add-corner" disabled={readOnly} onClick={() => { backToBoard(); addCornerAfter(Number(handleNow.id.slice(1))); }} title="Add a corner in the middle of the side after the picked corner (A)">Add corner</button>
+                )}
+                {(handleNow?.kind === 'vertex' || handleNow?.kind === 'hole') && (
+                  <button type="button" className="pcb-tool" data-tool="remove-handle" disabled={readOnly} onClick={removePickedHandle} title="Remove the picked corner or hole (Delete)">{handleNow.kind === 'hole' ? 'Delete hole' : 'Delete corner'}</button>
+                )}
+              </div>
+              <p className="pcb-mode-note" role="status" aria-live="polite" data-testid="pcb-board-note">{boardNote}</p>
+              <p id="pcb-board-keys" className="pcb-mode-keys">{BOARD_KEYS}</p>
+            </div>
+          )}
           {mode === 'route' && (
             <div className="pcb-mode" data-testid="pcb-mode">
               <p className="pcb-mode-now mono">{banner}</p>
@@ -811,14 +1122,23 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
         </div>
       )}
       <p className="pcb-legend mono" aria-hidden="true">
-        <span className="pcb-key pcb-key-top" /> top copper · <span className="pcb-key pcb-key-bottom" /> bottom copper · dashed = not routed · {mode === 'route' ? 'pick a pad to draw a track, drag to pan' : below.length > 0 ? 'dashed outline = part on the bottom' : 'drag a part to move it, double-click to turn it'}
+        <span className="pcb-key pcb-key-top" /> top copper · <span className="pcb-key pcb-key-bottom" /> bottom copper · dashed = not routed · {mode === 'route' ? 'pick a pad to draw a track, drag to pan' : mode === 'board' ? 'drag a handle to reshape the board, drag the board to pan' : below.length > 0 ? 'dashed outline = part on the bottom' : 'drag a part to move it, double-click to turn it'}
       </p>
       {status && <p className="pcb-status mono" role="status" data-testid="pcb-status">{status}{pourStatus}{followStatus}</p>}
-      {check && !check.ok && (
-        <ul className="pcb-faults" data-testid="pcb-faults" aria-label="Problems the copper check found">
-          {check.violations.slice(0, 3).map((v, i) => <li key={i}>{v.text}</li>)}
-          {check.count > 3 && <li>{`and ${check.count - 3} more`}</li>}
-        </ul>
+      {(boardNotes.length > 0 || (check && !check.ok)) && (
+        <div className="pcb-notes">
+          {boardNotes.length > 0 && (
+            <ul className="pcb-faults pcb-board-notes" data-testid="pcb-board-notes" aria-label="What the set outline leaves wrong">
+              {boardNotes.map((text, i) => <li key={i}>{text}</li>)}
+            </ul>
+          )}
+          {check && !check.ok && (
+            <ul className="pcb-faults" data-testid="pcb-faults" aria-label="Problems the copper check found">
+              {check.violations.slice(0, 3).map((v, i) => <li key={i}>{v.text}</li>)}
+              {check.count > 3 && <li>{`and ${check.count - 3} more`}</li>}
+            </ul>
+          )}
+        </div>
       )}
       {mode === 'move' && (
         <>
@@ -826,6 +1146,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
           <p id="pcb-move-keys" className="sr-only">{MOVE_KEYS}</p>
         </>
       )}
+      <span className="sr-only">{`Board outline: ${outlineSize(outlineSet)}, ${holeCount(board.holes.length)}${boardNotes.length ? `. ${boardNotes.join(' ')}` : ''}.`}</span>
       <span className="sr-only">{`PCB: ${board.parts.length} parts with footprints${below.length ? ` (${below.length} on the bottom side: ${below.map((p) => p.ref).join(', ')})` : ''}, ${board.nets.length} nets`}</span>
     </div>
   );
