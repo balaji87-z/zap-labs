@@ -101,3 +101,8 @@ A probe/scope bridge: real telemetry from a physical board streaming into ZapLab
 ## P21: Browser harnesses
 
 > 2026-11-28: `npm run studio:e2e` runs 31 browser harnesses with no server, database or credentials, and CI runs it. Which harnesses still need a live server: `scripts/README.md`.
+
+## P28–P31: 3D bench, deeper simulation, model-backed agent (planned, not started)
+
+> Planned 2026-11-28 at the owner's request: transistor, MOSFET and op-amp models (P28); I2C, SPI and virtual devices on the simulated Uno, with a logic analyzer (P29); a WebGL 3D board and breadboard that run the simulation (P30); a language model behind the existing propose, verify, apply loop, off unless a key is set (P31, which reverses the earlier "no live LLM" decision). The comparison with today's build, what is and is not in reach, and 62 small tasks with exact instructions: `tasks/plan-studio-3d-sim-agent.md`.
+
