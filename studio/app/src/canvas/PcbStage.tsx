@@ -45,13 +45,25 @@
 // done is announced. Parts do not move in this mode, and a part that the
 // outline leaves over its edge is named in the notes, not moved.
 //
+// A board has two copper layers or four (design.fab.layers; pcb.ts). The
+// Board panel chooses, and on four layers says which layers carry the ground
+// pour and whether a supply net has a plane. Each layer is drawn in its own
+// colour and, for the inner two, its own line pattern (long dashes, dots) and
+// its own hatching where it is poured, so that they are told apart without
+// colour; the keys at the bottom left are buttons that hide and show a layer.
+// Routing by hand picks its layer among all of them, by button, with V and
+// Shift+V, or by number. Going back from four layers to two is asked about
+// first when copper is stored on an inner layer: that copper is kept, drawn
+// dashed, reported by the check and refuses the Gerbers until the board has
+// four layers again or it is deleted.
+//
 // Read-only when the project is opened for viewing.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as RKeyboardEvent, PointerEvent as RPointerEvent } from 'react';
 import { listComps, listNets, refdesMap } from './model';
 import type { Design } from './model';
 import { chainCost, totalPts } from './netart';
-import { boardOf, padLayers, storedPcb } from './pcb';
+import { boardOf, copperLayer, INNER_LAYERS, layerName, padLayers, storedPcb } from './pcb';
 import type { BoardPart, Side } from './pcb';
 import { MAX_HOLE, MIN_HOLE, outlineFault, pathOf, storedHoles, storedOutline } from './outline';
 import type { StoredHole, StoredOutline } from './outline';
@@ -60,7 +72,7 @@ import type { Handle } from './outlineedit';
 import { partSilk } from './silk';
 import { copperFor } from './fabwork';
 import type { CopperResult } from './fabwork';
-import { fabSettingsOf } from './pcbpour';
+import { defaultPourLayer, fabSettingsOf, groundNetOf } from './pcbpour';
 import { addRoute, deleteStored, deleteTrack, drawnFault, followText, lockNet, settleCopper, storedCopper, unlockNet } from './pcbmanual';
 import type { Followed, RoutePoint } from './pcbmanual';
 
@@ -79,13 +91,16 @@ function markLayout(mode: string, pts: number, cost: number, ms: number) {
 
 const SNAP = 0.25;                                   // hand-drawn points sit on this grid, mm
 const snap = (v: number): number => Math.round(v / SNAP) * SNAP;
-const LAYER_NAME = ['top', 'bottom'];
-const EVERY_LAYER = LAYER_NAME.map((_, i) => i);
+/** The class that gives a copper layer its colour and, for an inner layer, its line pattern. */
+const layerClass = (layer: number): string => (layer === 0 ? 'pcb-l-top' : layer === 1 ? 'pcb-l-bottom' : layer === INNER_LAYERS[0] ? 'pcb-l-inner1' : 'pcb-l-inner2');
+/** What tells a layer from the others besides its colour, in words. */
+const layerLook = (layer: number): string => (layer === INNER_LAYERS[0] ? ', drawn in long dashes' : layer === INNER_LAYERS[1] ? ', drawn in dots' : '');
 /** Where the parts are and what copper is stored: the same text for the same board, whichever object carries it. */
 const layoutKey = (d: Design): string => JSON.stringify([(d as { pcb?: unknown }).pcb, (d as { fab?: unknown }).fab]);
 const MOVE_KEYS = 'N picks the next part (Shift+N the one before), F turns the picked part over to the other side of the board, Escape lets go of it.';
 const BOARD_KEYS = 'N picks the next handle of the outline or the next hole (Shift+N the one before), the arrow keys move it by 0.5 mm (Shift for 2.5 mm), A adds a corner after the picked corner of a polygon, H adds a hole, Delete removes the picked corner or hole, Escape lets go of the handle, then leaves. Sizes are typed in the fields.';
 const ROUTE_KEYS = 'Arrow keys move the cursor (Shift for 2.5 mm), N goes to the next pad, Enter places a point or picks what is under the cursor, V changes layer, Backspace takes the last point back, Escape cancels, T picks the next track, Delete removes a hand-drawn track, L locks the picked net.';
+const ROUTE_KEYS_FOUR = ROUTE_KEYS.replace('V changes layer', 'V goes to the next layer down and Shift+V to the next one up (past the bottom comes the top), 1 to 4 pick a layer counted from the top');
 
 interface Draft { net: number; startPad: number; points: RoutePoint[] }
 type Mode = 'move' | 'route' | 'board';
@@ -149,6 +164,10 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   const [mode, setModeState] = useState<Mode>('move');
   const modeRef = useRef(mode);
   const [layer, setLayer] = useState<number>(0);
+  // The copper layers not drawn just now: a choice about the view, not about the board, so it is not stored.
+  const [hidden, setHidden] = useState<number[]>([]);
+  const [layerNote, setLayerNote] = useState('');
+  const [askTwo, setAskTwo] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [picked, setPicked] = useState<number | null>(null);      // index into routing.tracks
@@ -262,7 +281,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     if (e.button !== 0) return;
     const target = e.target as Element;
     // The toolbar's buttons take their own clicks: no pan, no part.
-    if (target.closest('.pcb-tools, .pcb-board')) { pressed.current = null; return; }
+    if (target.closest('.pcb-tools, .pcb-board, .pcb-legend')) { pressed.current = null; return; }
     if (mode === 'board') {
       const grip = readOnly ? null : target.closest('[data-handle]');
       const add = readOnly ? null : target.closest('[data-add]');
@@ -425,6 +444,8 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   // ── route by hand ────────────────────────────────────────────────────────────
   const routing = copper?.routing;
   const check = copper?.check;
+  const pours = routing?.pours;
+  const groundNet = useMemo(() => groundNetOf(board), [board]);
   const draftWidth = draft && routing ? routing.rules.nets[draft.net].width : 0.25;
   // What a piece drawn now is measured against: the copper that stays when it is stored.
   const fixedCopper = useMemo(
@@ -441,6 +462,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     setPicked(null);
     setHandle(null);
     setAskAuto(false);
+    setAskTwo(false);
     setEdgeDraft(null);
     edgeRef.current = null;
     if (next === 'board') setBoardNote(`Board: ${outlineSize(outlineSet)}, ${holeCount(board.holes.length)}. Choose a shape, type its size, or pick a handle on the board.`);
@@ -453,30 +475,62 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   // A new design object means new copper: an index into the old tracks no longer names anything.
   useEffect(() => { setPicked(null); }, [design]);
 
-  const switchLayer = () => {
-    const other = layer === 0 ? 1 : 0;
-    const sideName = (pi: number) => LAYER_NAME[padLayers(board.pads[pi], board.layers)[0]];
-    if (!draft) { setLayer(other); setNote(`Drawing on the ${LAYER_NAME[other]} layer.`); return; }
+  // ── the copper layers: which are shown, and which one is drawn on ────────────
+  const layers = board.layers;
+  const nameOf = (l: number): string => layerName(l, layers);
+  const four = layers.length === 4;
+  // A board that is back to two layers has no inner layer to draw on or to hide.
+  useEffect(() => {
+    if (!layers.includes(layer)) setLayer(layers[0]);
+    if (hidden.some((l) => !layers.includes(l))) setHidden(hidden.filter((l) => layers.includes(l)));
+  }, [layers, layer, hidden]);
+  const shown = (l: number): boolean => !hidden.includes(l);
+  const toggleShown = (l: number) => {
+    const next = shown(l) ? [...hidden, l] : hidden.filter((h) => h !== l);
+    setHidden(next);
+    setLayerNote(`The ${nameOf(l)} copper layer is ${shown(l) ? 'hidden' : 'shown again'}: ${layers.length - next.length} of ${layers.length} layers shown.${shown(l) ? ' Its tracks and its pour are not drawn; they are still on the board and in every file.' : ''}`);
+  };
+  /** Drawing on a layer shows it. */
+  const drawOn = (l: number) => {
+    setLayer(l);
+    if (hidden.includes(l)) setHidden(hidden.filter((h) => h !== l));
+  };
+
+  /** Changes the layer being drawn on: to `to`, or to the next one down (`back`: up), round past the bottom to the top. While drawing this drops a via. */
+  const switchLayer = (to?: number, back = false) => {
+    const at = layers.indexOf(layer);
+    const other = to ?? layers[(at + (back ? layers.length - 1 : 1)) % layers.length];
+    if (!layers.includes(other)) { setNote(`This board has no such layer: it has ${layers.map(nameOf).join(', ')}.`); return; }
+    if (other === layer) { setNote(`Already on the ${nameOf(layer)} layer.`); return; }
+    const sideName = (pi: number) => nameOf(padLayers(board.pads[pi], layers)[0]);
+    if (!draft) { drawOn(other); setNote(`Drawing on the ${nameOf(other)} layer${layerLook(other)}.`); return; }
     const last = draft.points[draft.points.length - 1];
     if (draft.points.length === 1) {
-      // Still on the starting pad: a through-hole pad is on both layers already.
-      if (!padLayers(board.pads[draft.startPad], board.layers).includes(other)) { setNote(`${padLabel(draft.startPad)} is a surface-mount pad on the ${sideName(draft.startPad)} layer: a via cannot stand in it. Add a point first, then change layer.`); return; }
+      // Still on the starting pad: a through-hole pad is on every layer already.
+      if (!padLayers(board.pads[draft.startPad], layers).includes(other)) { setNote(`${padLabel(draft.startPad)} is a surface-mount pad on the ${sideName(draft.startPad)} layer: a via cannot stand in it. Add a point first, then change layer.`); return; }
       setDraft({ ...draft, points: [{ ...last, layer: other }] });
-      setLayer(other);
-      setNote(`Leaving ${padLabel(draft.startPad)} on the ${LAYER_NAME[other]} layer.`);
+      drawOn(other);
+      setNote(`Leaving ${padLabel(draft.startPad)} on the ${nameOf(other)} layer.`);
       return;
     }
-    if (draft.points.length > 1 && draft.points[draft.points.length - 2].x === last.x && draft.points[draft.points.length - 2].y === last.y) {
-      // Changed layer here a moment ago: change back and the via goes.
-      setDraft({ ...draft, points: draft.points.slice(0, -1) });
-      setLayer(other);
-      setNote(`Back on the ${LAYER_NAME[other]} layer; no via.`);
+    const before = draft.points[draft.points.length - 2];
+    if (before.x === last.x && before.y === last.y) {
+      // Changed layer here a moment ago. Back to the layer it came from and the via goes; to another layer and the same via leads there.
+      if (before.layer === other) {
+        setDraft({ ...draft, points: draft.points.slice(0, -1) });
+        drawOn(other);
+        setNote(`Back on the ${nameOf(other)} layer; no via.`);
+      } else {
+        setDraft({ ...draft, points: [...draft.points.slice(0, -1), { ...last, layer: other }] });
+        drawOn(other);
+        setNote(`The via here now leads to the ${nameOf(other)} layer.`);
+      }
       return;
     }
     setDraft({ ...draft, points: [...draft.points, { x: last.x, y: last.y, layer: other }] });
-    setLayer(other);
-    const bad = faultOf(draft.net, last, last, EVERY_LAYER, routing?.rules.viaDia || 0);
-    setNote(`Via at ${mm(last.x - bounds.minX)}, ${mm(bounds.maxY - last.y)} mm; now on the ${LAYER_NAME[other]} layer.${bad ? ` The via ${bad}.` : ''}`);
+    drawOn(other);
+    const bad = faultOf(draft.net, last, last, [...layers], routing?.rules.viaDia || 0);
+    setNote(`Via at ${mm(last.x - bounds.minX)}, ${mm(bounds.maxY - last.y)} mm${four ? ', through all four layers' : ''}; now on the ${nameOf(other)} layer.${bad ? ` The via ${bad}.` : ''}`);
   };
 
   const actOnPad = (pi: number) => {
@@ -485,15 +539,15 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     if (pad.net < 0) { setNote(`${padLabel(pi)} is not on a net.`); return; }
     if (!draft) {
       const start = (padLayers(pad, board.layers).includes(layer) ? layer : padLayers(pad, board.layers)[0]);
-      setLayer(start);
+      drawOn(start);
       setPicked(null);
       setDraft({ net: pad.net, startPad: pi, points: [{ x: pad.x, y: pad.y, layer: start }] });
-      setNote(`${board.nets[pad.net].name} from ${padLabel(pi)} on the ${LAYER_NAME[start]} layer: add points, then pick another ${board.nets[pad.net].name} pad.`);
+      setNote(`${board.nets[pad.net].name} from ${padLabel(pi)} on the ${nameOf(start)} layer: add points, then pick another ${board.nets[pad.net].name} pad.`);
       return;
     }
     if (pad.net !== draft.net) { setNote(`${padLabel(pi)} is on ${board.nets[pad.net].name}; this track is on ${board.nets[draft.net].name}.`); return; }
     if (pi === draft.startPad) { setNote('That is the pad the track started from.'); return; }
-    if (!padLayers(pad, board.layers).includes(layer)) { setNote(`${padLabel(pi)} is a surface-mount pad on the ${LAYER_NAME[padLayers(pad, board.layers)[0]]} layer: change layer (V) before ending on it.`); return; }
+    if (!padLayers(pad, board.layers).includes(layer)) { setNote(`${padLabel(pi)} is a surface-mount pad on the ${nameOf(padLayers(pad, board.layers)[0])} layer: change layer (V) before ending on it.`); return; }
     const points = [...draft.points, { x: pad.x, y: pad.y, layer }];
     const rules = routing.rules;
     const next = addRoute(settled(), board.nets[draft.net].ids[0], rules.nets[draft.net].width, points, { d: rules.viaDia, drill: rules.viaDrill });
@@ -521,7 +575,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   const pick = (i: number) => {
     const t = routing!.tracks[i];
     setPicked(i);
-    setNote(`${board.nets[t.net].name}, a ${t.manual ? 'hand-drawn or locked' : 'routed'} track on the ${LAYER_NAME[t.layer]} layer. ${t.manual ? 'Delete removes it.' : 'L locks the net as it stands.'}`);
+    setNote(`${board.nets[t.net].name}, a ${t.manual ? 'hand-drawn or locked' : 'routed'} track on the ${nameOf(t.layer)} layer. ${t.manual ? 'Delete removes it.' : 'L locks the net as it stands.'}`);
   };
 
   /** A click, or Enter at the cursor: on a pad, on a track, or on bare board. */
@@ -534,7 +588,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
       if (last.x === w.x && last.y === w.y) return;
       setDraft({ ...draft, points: [...draft.points, { x: w.x, y: w.y, layer }] });
       const bad = faultOf(draft.net, last, w, [layer], draftWidth);
-      setNote(`Point ${draft.points.length} at ${mm(w.x - bounds.minX)}, ${mm(bounds.maxY - w.y)} mm on the ${LAYER_NAME[layer]} layer.${bad ? ` The track to it ${bad}.` : ''}`);
+      setNote(`Point ${draft.points.length} at ${mm(w.x - bounds.minX)}, ${mm(bounds.maxY - w.y)} mm on the ${nameOf(layer)} layer.${bad ? ` The track to it ${bad}.` : ''}`);
       return;
     }
     if (trackIndex >= 0 && routing?.tracks[trackIndex]) { pick(trackIndex); return; }
@@ -566,6 +620,9 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     commit(unlockNet(settled(), board, pickedTrack.net));
   };
   const orphans = routing?.orphans || [];
+  // Tracks on an inner layer of a board that is back to two layers: kept, and reported like copper whose net is gone.
+  const offLayer = routing?.offLayer || [];
+  const strays = [...orphans, ...offLayer];
   const stored = useMemo(() => storedCopper(design), [design]);
 
   const moveCursor = (to: Pt) => {
@@ -634,6 +691,54 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     storeBoard(null, null, 'The outline is automatic again: a rectangle 6 mm beyond the parts, with four corner holes.');
   };
 
+  // ── how many copper layers, and what is poured on them ───────────────────────
+  const innerStored = stored.tracks.filter((t) => INNER_LAYERS.includes(t.layer)).length;
+  /** Stores a change to design.fab as one step, with what to say about it. */
+  const storeFab = (change: (fab: Record<string, unknown>) => void, said: string) => {
+    if (readOnly) return;
+    const from = settled();
+    const fab: Record<string, unknown> = { ...((from as { fab?: Record<string, unknown> }).fab || {}) };
+    change(fab);
+    setBoardNote(said);
+    setAskTwo(false);
+    commit({ ...from, fab } as Design);
+  };
+  const setLayerCount = (count: 2 | 4, sure = false) => {
+    backToBoard();
+    if (count === layers.length) { setBoardNote(`The board has ${count === 4 ? 'four' : 'two'} copper layers already.`); return; }
+    if (count === 4) {
+      storeFab((fab) => { fab.layers = 4; }, `The board has four copper layers now, from the top down: top, inner 1, inner 2, bottom. Vias and through-hole pads go through all four.${innerStored ? ` The ${innerStored === 1 ? 'track' : `${innerStored} tracks`} stored on the inner layers ${innerStored === 1 ? 'is' : 'are'} copper again.` : ''}${settings.pour && !settings.pourLayers ? ' The ground pour moves to the inner layer under the top unless you choose its layers.' : ''}`);
+      return;
+    }
+    if (innerStored && !sure) {
+      setAskTwo(true);
+      setBoardNote(`Two layers leave no place for the ${innerStored === 1 ? 'track' : `${innerStored} tracks`} drawn by hand or locked on the inner layers. ${innerStored === 1 ? 'It is' : 'They are'} not deleted: ${innerStored === 1 ? 'it stays' : 'they stay'} in the design, drawn dashed in red, in no file, reported by the check, and the Gerbers are refused until the board has four layers again or you delete ${innerStored === 1 ? 'it' : 'them'} ("Delete stray tracks"). The autorouter makes those connections again on two layers where it can. Go to two layers, or stay on four?`);
+      return;
+    }
+    const lost = [
+      ...(settings.pourLayers && settings.pourLayers.some((l) => INNER_LAYERS.includes(l)) ? ['the ground pour chosen for an inner layer is not made'] : []),
+      ...(settings.plane ? ['the supply plane is not made'] : []),
+    ];
+    storeFab((fab) => { delete fab.layers; }, `The board has two copper layers again: top and bottom.${innerStored ? ` ${innerStored === 1 ? 'One track' : `${innerStored} tracks`} on the inner layers ${innerStored === 1 ? 'is' : 'are'} kept and reported until dealt with.` : ''}${lost.length ? ` On two layers ${lost.join(' and ')}; the choice is kept for when the board has four again.` : ''}`);
+  };
+  // The layers the ground pour is on, as the board has them now.
+  const pourOn = !settings.pour ? [] : (settings.pourLayers || [defaultPourLayer(layers)]).filter((l) => layers.includes(l));
+  const togglePourLayer = (l: number) => {
+    backToBoard();
+    const next = layers.filter((q) => (q === l ? !pourOn.includes(q) : pourOn.includes(q)));
+    const only = next.length === 1 && next[0] === defaultPourLayer(layers);
+    storeFab((fab) => { if (!next.length) delete fab.pour; else if (only) fab.pour = true; else fab.pour = { layers: next }; },
+      next.length ? `Ground pour on ${next.map((q) => `the ${nameOf(q)} layer`).join(' and ')}.` : 'No ground pour.');
+  };
+  const planeNets = board.nets.map((n, i) => ({ id: n.ids[0], name: n.name, i })).filter((n) => n.i !== groundNet && n.id && board.nets[n.i].pads.length > 1);
+  const planeNow = settings.plane ? planeNets.find((n) => board.nets[n.i].ids.includes(settings.plane!.net)) : undefined;
+  const planeMade = (pours || []).find((p) => p.net !== groundNet);
+  const setPlane = (id: string) => {
+    const net = planeNets.find((n) => n.id === id);
+    storeFab((fab) => { if (net) fab.plane = { net: net.id }; else delete fab.plane; },
+      net ? `A ${net.name} plane is asked for on the inner layer the ground pour leaves free. It joins the through-hole ${net.name} pads by thermal spokes and its vias solid; it makes no connection the tracks have not made.` : 'No supply plane.');
+  };
+
   const setSize = (field: 'w' | 'h' | 'r' | 'd', v: number): boolean => {
     if (!outlineSet) return false;
     const next = { ...outlineSet, [field]: v } as StoredOutline;
@@ -695,11 +800,11 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
 
   const onKeyDown = (e: RKeyboardEvent<HTMLDivElement>) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if ((e.target as Element).closest('.pcb-tools, .pcb-board')) return;          // the toolbar's buttons and the Board panel's fields keep their own keys
+    if ((e.target as Element).closest('.pcb-tools, .pcb-board, .pcb-legend')) return;   // the toolbar's buttons, the Board panel's fields and the layer keys keep their own keys
     if (mode === 'board') {
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       if (k === 'Escape') {
-        if (askAuto) { setAskAuto(false); setBoardNote('Kept as it is.'); }
+        if (askAuto || askTwo) { setAskAuto(false); setAskTwo(false); setBoardNote('Kept as it is.'); }
         else if (handle) pickHandle(null);
         else setMode('move');
       } else if (readOnly) return;
@@ -755,13 +860,15 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
         : Math.abs(at.x - p.x) <= p.w / 2 && Math.abs(at.y - p.y) <= p.h / 2));
       actAt(at, pad ? pad.index : -1, pad || draft ? -1 : trackNear(at));
     } else if (key === 'v') {
-      switchLayer();
+      switchLayer(undefined, e.shiftKey);
+    } else if (four && /^[1-4]$/.test(key)) {
+      switchLayer(layers[Number(key) - 1]);
     } else if (key === 'Backspace' && draft) {
       if (draft.points.length <= 1) { setDraft(null); setNote('Track cancelled.'); }
       else {
         const points = draft.points.slice(0, -1);
         setDraft({ ...draft, points });
-        setLayer(points[points.length - 1].layer);
+        drawOn(points[points.length - 1].layer);
         setNote(`Last point taken back; ${points.length - 1} left.`);
       }
     } else if (key === 'Delete' || (key === 'Backspace' && !draft)) {
@@ -789,10 +896,10 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     : !copper ? 'routing…'
     : !routing!.connections ? 'no connections to route'
     : `${routing!.routed} of ${routing!.connections} connection${routing!.connections === 1 ? '' : 's'} routed · clearance check ${check!.ok ? 'passed' : `failed (${check!.count})`}`;
-  const pours = routing?.pours;
   const pourStatus = (!pours ? ''
-    : pours.length ? ` · ground pour ${mm(Math.round(pours[0].area))} mm² on ${board.nets[pours[0].net].name}`
-    : ` · no ground pour: ${routing!.pourNote}`)
+    : !pours.length ? ` · no ground pour: ${routing!.pourNote}`
+    : !four ? ` · ground pour ${mm(Math.round(pours[0].area))} mm² on ${board.nets[pours[0].net].name}`
+    : pours.map((p) => ` · ${p.net === groundNet ? 'ground pour' : `${board.nets[p.net].name} plane`} ${mm(Math.round(p.area))} mm² on the ${nameOf(p.layer)} layer`).join('') + (routing!.pourNote ? ` · not made: ${routing!.pourNote}` : ''))
     + (fixedCount ? ` · ${fixedCount} track${fixedCount === 1 ? '' : 's'} drawn by hand or locked` : '');
   const draftRuns: Array<{ layer: number; pts: Pt[] }> = [];
   if (draft) {
@@ -812,7 +919,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
       const prev = draft.points[i - 1];
       if (!prev) return;
       const via = prev.layer !== p.layer;
-      if (faultOf(draft.net, prev, p, via ? EVERY_LAYER : [p.layer], via ? viaD : draftWidth)) draftFaults.push({ a: prev, b: p, width: via ? viaD : draftWidth });
+      if (faultOf(draft.net, prev, p, via ? [...layers] : [p.layer], via ? viaD : draftWidth)) draftFaults.push({ a: prev, b: p, width: via ? viaD : draftWidth });
     });
     const last = draft.points[draft.points.length - 1];
     if (cursor && (cursor.x !== last.x || cursor.y !== last.y)) rubberFault = faultOf(draft.net, last, cursor, [layer], draftWidth);
@@ -824,8 +931,8 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   }, [rubberFault]);
 
   const banner = mode !== 'route' ? ''
-    : draft ? `Route by hand · ${board.nets[draft.net].name} from ${padLabel(draft.startPad)} · ${LAYER_NAME[layer]} layer · ${draft.points.length - 1} point${draft.points.length === 2 ? '' : 's'} · pick a ${board.nets[draft.net].name} pad to finish${rubberFault ? ` · from here the track ${rubberFault}` : ''}`
-    : `Route by hand · ${LAYER_NAME[layer]} layer · pick a pad to start, or a track to select it`;
+    : draft ? `Route by hand · ${board.nets[draft.net].name} from ${padLabel(draft.startPad)} · ${nameOf(layer)} layer · ${draft.points.length - 1} point${draft.points.length === 2 ? '' : 's'} · pick a ${board.nets[draft.net].name} pad to finish${rubberFault ? ` · from here the track ${rubberFault}` : ''}`
+    : `Route by hand · ${nameOf(layer)} layer · pick a pad to start, or a track to select it`;
 
   // What a set outline leaves wrong, said and not mended: the outline itself when it cannot be used, and the parts over its edge.
   const boardNotes: string[] = [
@@ -870,7 +977,10 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
           : 'PCB view — drag a part to move it, double-click to turn it, F turns the picked part over to the other side, wheel zooms, drag the board to pan'}
       aria-describedby={mode === 'route' ? 'pcb-route-keys' : mode === 'board' ? 'pcb-board-keys' : 'pcb-move-keys'}
       data-mode={mode}
-      data-layer={LAYER_NAME[layer]}
+      data-layer={nameOf(layer)}
+      data-layers={layers.length}
+      data-hidden={hidden.length ? hidden.map(nameOf).join(',') : undefined}
+      data-off-layer={offLayer.length}
       data-draft={draft ? draft.points.length : 0}
       data-fixed={fixedCount}
       data-followed={copper ? `${followed.rerouted}/${followed.moved}/${followed.stretched}` : 'pending'}
@@ -887,6 +997,17 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
       data-handle={handleNow ? handleNow.id : undefined}
     >
       <svg className="pcb-svg">
+        <defs>
+          {/* A poured inner layer is hatched, each its own way, so that it is told from the other without colour. */}
+          <pattern id="pcb-hatch-inner1" patternUnits="userSpaceOnUse" width="1.2" height="1.2" patternTransform="rotate(45)">
+            <rect className="pcb-hatch-ground pcb-l-inner1" width="1.2" height="1.2" />
+            <line className="pcb-hatch-line pcb-l-inner1" x1="0" y1="0.6" x2="1.2" y2="0.6" />
+          </pattern>
+          <pattern id="pcb-hatch-inner2" patternUnits="userSpaceOnUse" width="1.2" height="1.2">
+            <rect className="pcb-hatch-ground pcb-l-inner2" width="1.2" height="1.2" />
+            <circle className="pcb-hatch-dot pcb-l-inner2" cx="0.6" cy="0.6" r="0.22" />
+          </pattern>
+        </defs>
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
           <path className="pcb-outline" data-shape={shapeKind} d={pathOf(board.shape)} />
           {shownHoles.map((h, i) => (
@@ -894,27 +1015,31 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
           ))}
           {routing && (
             <g className="pcb-routed">
-              {(pours || []).map((pour, i) => (
+              {[...(pours || [])].sort((a, b) => layers.indexOf(b.layer) - layers.indexOf(a.layer)).map((pour, i) => (!shown(pour.layer) ? null : (
                 <path
                   key={`pour${i}`}
-                  className={`pcb-pour ${pour.layer === 0 ? 'pcb-l-top' : 'pcb-l-bottom'}`}
+                  className={`pcb-pour ${layerClass(pour.layer)}`}
+                  style={copperLayer(pour.layer, layers)?.inner ? { fill: `url(#pcb-hatch-${pour.layer === INNER_LAYERS[0] ? 'inner1' : 'inner2'})` } : undefined}
                   data-net={board.nets[pour.net].name}
+                  data-layer={nameOf(pour.layer)}
                   data-rects={pour.rects.length}
                   d={pour.rects.map((r) => `M${mm(r.x0)},${mm(r.y0)}H${mm(r.x1)}V${mm(r.y1)}H${mm(r.x0)}Z`).join('')}
                 />
-              ))}
-              {[1, 0].map((side) => routing.tracks.map((t, i) => (t.layer !== side ? null : (
+              )))}
+              {/* From the bottom layer up: what is nearer the eye is drawn over what is further. */}
+              {[...layers].reverse().map((side) => (!shown(side) ? null : routing.tracks.map((t, i) => (t.layer !== side ? null : (
                 <path
                   key={`${side}-${i}`}
-                  className={`pcb-copper ${side === 0 ? 'pcb-l-top' : 'pcb-l-bottom'}${t.manual ? ' pcb-manual' : ''}${picked === i ? ' is-picked' : ''}`}
+                  className={`pcb-copper ${layerClass(side)}${t.manual ? ' pcb-manual' : ''}${picked === i ? ' is-picked' : ''}`}
                   data-net={board.nets[t.net].name}
+                  data-layer={nameOf(side)}
                   data-track={i}
                   data-manual={t.manual ? t.id : undefined}
                   style={{ strokeWidth: t.width }}
                   d={path(t.pts)}
                 />
-              ))))}
-              {routing.tracks.map((t, i) => (t.manual ? <path key={`m${i}`} className="pcb-manual-mark" d={path(t.pts)} /> : null))}
+              )))))}
+              {routing.tracks.map((t, i) => (t.manual && shown(t.layer) ? <path key={`m${i}`} className="pcb-manual-mark" d={path(t.pts)} /> : null))}
               {routing.vias.map((v, i) => (
                 <g key={`v${i}`} data-manual={v.manual ? v.id : undefined}>
                   <circle className={`pcb-via${v.manual ? ' pcb-manual' : ''}`} cx={v.x} cy={v.y} r={v.d / 2} />
@@ -926,8 +1051,8 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
                 const b = board.pads[u.b];
                 return <line key={`u${i}`} className="pcb-rat" data-net={board.nets[u.net].name} x1={a.x} y1={a.y} x2={b.x} y2={b.y} />;
               })}
-              {orphans.length > 0 && stored.tracks.filter((t) => orphans.includes(t.id)).map((t) => (
-                <path key={`o${t.id}`} className="pcb-copper pcb-orphan" style={{ strokeWidth: t.width }} d={path(t.pts)} />
+              {strays.length > 0 && stored.tracks.filter((t) => strays.includes(t.id)).map((t) => (
+                <path key={`o${t.id}`} className="pcb-copper pcb-orphan" data-stray={offLayer.includes(t.id) ? 'layer' : 'net'} style={{ strokeWidth: t.width }} d={path(t.pts)} />
               ))}
             </g>
           )}
@@ -987,13 +1112,13 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
           {mode === 'route' && (
             <g className="pcb-drawing">
               {draftRuns.map((run, i) => (
-                <path key={`d${i}`} className={`pcb-copper pcb-draft ${run.layer === 0 ? 'pcb-l-top' : 'pcb-l-bottom'}`} style={{ strokeWidth: draftWidth }} d={path(run.pts)} />
+                <path key={`d${i}`} className={`pcb-copper pcb-draft ${layerClass(run.layer)}`} data-layer={nameOf(run.layer)} style={{ strokeWidth: draftWidth }} d={path(run.pts)} />
               ))}
               {draftVias.map((p, i) => <circle key={`dv${i}`} className="pcb-via pcb-draft-via" cx={p.x} cy={p.y} r={(routing?.rules.viaDia || 0.8) / 2} />)}
               {draftFaults.map((f, i) => <line key={`df${i}`} className="pcb-draft-fault" style={{ strokeWidth: f.width }} x1={f.a.x} y1={f.a.y} x2={f.b.x} y2={f.b.y} />)}
               {draft && cursor && (
                 <line
-                  className={`pcb-rubber ${layer === 0 ? 'pcb-l-top' : 'pcb-l-bottom'}${rubberFault ? ' is-fault' : ''}`}
+                  className={`pcb-rubber ${layerClass(layer)}${rubberFault ? ' is-fault' : ''}`}
                   x1={draft.points[draft.points.length - 1].x} y1={draft.points[draft.points.length - 1].y} x2={cursor.x} y2={cursor.y}
                 />
               )}
@@ -1044,9 +1169,29 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
             </button>
             {mode === 'route' && (
               <>
-                <button type="button" className="pcb-tool" data-tool="layer" onClick={switchLayer} title="Change the layer you draw on; while drawing this drops a via (V)">
-                  {`Layer: ${LAYER_NAME[layer]}`}
-                </button>
+                {!four && (
+                  <button type="button" className="pcb-tool" data-tool="layer" onClick={() => { switchLayer(); backToBoard(); }} title="Change the layer you draw on; while drawing this drops a via (V)">
+                    {`Layer: ${nameOf(layer)}`}
+                  </button>
+                )}
+                {four && (
+                  <span className="pcb-layer-pick" role="group" aria-label="Layer to draw on">
+                    {layers.map((l, i) => (
+                      <button
+                        key={l}
+                        type="button"
+                        className="pcb-tool"
+                        data-layer-pick={nameOf(l)}
+                        aria-pressed={layer === l}
+                        onClick={() => { switchLayer(l); backToBoard(); }}
+                        title={`Draw on the ${nameOf(l)} copper layer${layerLook(l)} (${i + 1}); while drawing this drops a via. V goes to the next layer down`}
+                      >
+                        <svg className="pcb-key-line" viewBox="0 0 22 6" aria-hidden="true"><line className={`pcb-key-stroke ${layerClass(l)}`} x1="2" y1="3" x2="20" y2="3" /></svg>
+                        {nameOf(l)}
+                      </button>
+                    ))}
+                  </span>
+                )}
                 {draft && (
                   <button type="button" className="pcb-tool" data-tool="cancel" onClick={() => { setDraft(null); setNote('Track cancelled.'); backToBoard(); }} title="Drop the track being drawn (Escape)">
                     Cancel track
@@ -1069,9 +1214,15 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
                 )}
               </>
             )}
-            {orphans.length > 0 && !readOnly && (
-              <button type="button" className="pcb-tool" data-tool="orphans" onClick={() => commit(deleteStored(settled(), orphans))} title="Hand-drawn copper whose net is no longer on the board">
-                {`Delete ${orphans.length} stray track${orphans.length === 1 ? '' : 's'}`}
+            {strays.length > 0 && !readOnly && (
+              <button
+                type="button"
+                className="pcb-tool"
+                data-tool="orphans"
+                onClick={() => commit(deleteStored(settled(), strays))}
+                title={offLayer.length ? 'Hand-drawn copper on an inner layer of a board that now has two layers, or whose net is no longer on the board' : 'Hand-drawn copper whose net is no longer on the board'}
+              >
+                {`Delete ${strays.length} stray track${strays.length === 1 ? '' : 's'}`}
               </button>
             )}
             <button
@@ -1091,7 +1242,9 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
               aria-pressed={settings.pour}
               disabled={readOnly}
               onClick={togglePour}
-              title="Fill the free bottom layer with copper joined to the ground net"
+              title={four
+                ? 'Fill a layer with copper joined to the ground net: the inner layer under the top, unless other layers are chosen under Board'
+                : 'Fill the free bottom layer with copper joined to the ground net'}
             >
               Ground pour
             </button>
@@ -1107,7 +1260,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
             <div className="pcb-mode" data-testid="pcb-mode">
               <p className="pcb-mode-now mono">{banner}</p>
               <p className="pcb-mode-note" role="status" aria-live="polite" data-testid="pcb-note">{note}</p>
-              <p id="pcb-route-keys" className="pcb-mode-keys">{ROUTE_KEYS}</p>
+              <p id="pcb-route-keys" className="pcb-mode-keys">{four ? ROUTE_KEYS_FOUR : ROUTE_KEYS}</p>
             </div>
           )}
         </div>
@@ -1122,6 +1275,62 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
               </button>
             ))}
           </div>
+          <div className="pcb-board-row" role="group" aria-label="Copper layers">
+            <span className="pcb-row-name" aria-hidden="true">Copper layers</span>
+            {([2, 4] as const).map((n) => (
+              <button
+                key={n}
+                type="button"
+                className="pcb-tool"
+                data-layers={n}
+                aria-pressed={layers.length === n}
+                disabled={readOnly}
+                onClick={() => setLayerCount(n)}
+                title={n === 4 ? 'Top, two inner layers and bottom; vias and through-hole pads go through all four' : 'Top and bottom'}
+              >
+                {n === 4 ? 'Four layers' : 'Two layers'}
+              </button>
+            ))}
+          </div>
+          {askTwo && (
+            <div className="pcb-board-row" role="group" aria-label="Go back to two copper layers">
+              <button type="button" className="pcb-tool" data-tool="two-confirm" onClick={() => setLayerCount(2, true)}>Go to two layers and keep the inner tracks stored</button>
+              <button type="button" className="pcb-tool" data-tool="two-cancel" onClick={() => { setAskTwo(false); setBoardNote('Kept as it is: four layers.'); backToBoard(); }}>Stay on four layers</button>
+            </div>
+          )}
+          {four && (
+            <div className="pcb-board-row" role="group" aria-label="Ground pour and supply plane">
+              <span className="pcb-row-name" aria-hidden="true">Ground pour on</span>
+              {layers.filter((l) => l !== layers[0]).map((l) => (
+                <button
+                  key={l}
+                  type="button"
+                  className="pcb-tool"
+                  data-pour-layer={nameOf(l)}
+                  aria-pressed={pourOn.includes(l)}
+                  aria-label={`Ground pour on the ${nameOf(l)} layer`}
+                  disabled={readOnly}
+                  onClick={() => togglePourLayer(l)}
+                >
+                  {nameOf(l)}
+                </button>
+              ))}
+              <label className="pcb-field">
+                <span>Supply plane</span>
+                <select
+                  data-field="plane"
+                  value={planeNow ? planeNow.id : ''}
+                  disabled={readOnly}
+                  aria-label="Net of the supply plane on an inner layer"
+                  onChange={(e) => setPlane(e.target.value)}
+                >
+                  <option value="">none</option>
+                  {planeNets.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
+                </select>
+                {planeMade && <span data-testid="pcb-plane-layer">{`on ${nameOf(planeMade.layer)}`}</span>}
+              </label>
+            </div>
+          )}
           {askAuto && (
             <div className="pcb-board-row" role="group" aria-label="Go back to the automatic outline">
               <button type="button" className="pcb-tool" data-tool="auto-confirm" onClick={backToAutomatic}>Remove the outline and holes I set</button>
@@ -1150,9 +1359,29 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
           <p id="pcb-board-keys" className="pcb-mode-keys">{BOARD_KEYS}</p>
         </div>
       )}
-      <p className="pcb-legend mono" aria-hidden="true">
-        <span className="pcb-key pcb-key-top" /> top copper · <span className="pcb-key pcb-key-bottom" /> bottom copper · dashed = not routed · {mode === 'route' ? 'pick a pad to draw a track, drag to pan' : mode === 'board' ? 'drag a handle to reshape the board' : below.length > 0 ? 'dashed outline = part on the bottom' : 'drag a part to move it, double-click to turn it'}
-      </p>
+      <div className="pcb-legend mono">
+        <span className="pcb-layer-keys" role="group" aria-label="Copper layers shown">
+          {layers.map((l, i) => (
+            <span key={l} className="pcb-layer-slot">
+              {i > 0 && <span aria-hidden="true"> · </span>}
+              <button
+                type="button"
+                className="pcb-layer-key"
+                data-show-layer={nameOf(l)}
+                aria-pressed={shown(l)}
+                aria-label={`Show the ${nameOf(l)} copper layer${layerLook(l)}`}
+                title={`${shown(l) ? 'Hide' : 'Show'} the ${nameOf(l)} copper layer${layerLook(l)}`}
+                onClick={() => toggleShown(l)}
+              >
+                <svg className="pcb-key-line" viewBox="0 0 22 6" aria-hidden="true"><line className={`pcb-key-stroke ${layerClass(l)}`} x1="2" y1="3" x2="20" y2="3" /></svg>
+                {`${nameOf(l)} copper`}
+              </button>
+            </span>
+          ))}
+        </span>
+        <span aria-hidden="true"> · dashed = not routed · {mode === 'route' ? 'pick a pad to draw a track, drag to pan' : mode === 'board' ? 'drag a handle to reshape the board' : below.length > 0 ? 'dashed outline = part on the bottom' : 'drag a part to move it, double-click to turn it'}</span>
+      </div>
+      <p className="sr-only" role="status" aria-live="polite" data-testid="pcb-layer-note">{layerNote}</p>
       {status && <p className="pcb-status mono" role="status" data-testid="pcb-status">{status}{pourStatus}{followStatus}</p>}
       {(boardNotes.length > 0 || (check && !check.ok)) && (
         <div className="pcb-notes">
@@ -1176,6 +1405,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
         </>
       )}
       <span className="sr-only">{`Board outline: ${outlineSize(outlineSet)}, ${holeCount(board.holes.length)}${boardNotes.length ? `. ${boardNotes.join(' ')}` : ''}.`}</span>
+      <span className="sr-only">{`Copper layers, from the top down: ${layers.map(nameOf).join(', ')}${hidden.length ? `; not shown: ${hidden.map(nameOf).join(', ')}` : ''}${offLayer.length ? `. ${offLayer.length} stored track${offLayer.length === 1 ? ' is' : 's are'} on an inner layer the board no longer has` : ''}.`}</span>
       <span className="sr-only">{`PCB: ${board.parts.length} parts with footprints${below.length ? ` (${below.length} on the bottom side: ${below.map((p) => p.ref).join(', ')})` : ''}, ${board.nets.length} nets`}</span>
     </div>
   );

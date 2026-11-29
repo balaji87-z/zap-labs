@@ -63,6 +63,20 @@
 //   edge is named and refuses the copper files, the downloads of a rounded
 //   board are the exporters' bytes with arcs in them, one undo takes back one
 //   change, and Automatic removes what was set after saying so.
+// Part 11 — four copper layers (P27): the Board control turns a two-layer
+//   board into a four-layer one in one saved change, announced; the legend's
+//   keys name the four layers, each inner one with a line pattern of its own,
+//   and hide and show a layer by mouse and by keyboard without saving
+//   anything; the ground pour goes to the inner layer under the top, can be
+//   put on other layers too, and a supply net gets a plane on the other inner
+//   layer; a connection is drawn by hand from a pad on the top, through a via,
+//   on an inner layer picked by its button, and the layer is also picked with
+//   V, Shift+V and the number keys, each step announced; the board draws that
+//   copper as the model has it; the downloads are the exporters' bytes, with
+//   two inner copper files and a four-layer IPC-2581 stack-up; one undo takes
+//   the drawn connection back. Going back to two layers is asked about first,
+//   keeps the inner track in the design, draws it as stray copper, fails the
+//   check and refuses the Gerbers until the board has four layers again.
 //
 // The boards are the shared fixtures (studio/app/tests/fab-fixtures.mts). The
 // files' contents are read back by independent tools in
@@ -1404,10 +1418,280 @@ async function outlineBoard(M) {
   }
 }
 
+async function fourLayers(M) {
+  console.log('\n▸ Part 11 — four copper layers');
+  const attr = (page, name) => stage(page).getAttribute(name);
+  const said = (page) => page.locator('[data-testid=pcb-board-note]').innerText();
+  const note = (page) => page.locator('[data-testid=pcb-note]').innerText();
+  const layerSaid = (page) => page.locator('[data-testid=pcb-layer-note]').innerText();
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const anyOrder = (o) => JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
+  const tool = (page, name) => page.locator(`.pcb-tool[data-tool=${name}]`);
+  const byText = (page, text) => page.locator('.pcb-tools .pcb-tool', { hasText: text });
+  const count2or4 = (page, n) => page.locator(`.pcb-board .pcb-tool[data-layers="${n}"]`);
+  const key = (page, name) => page.locator(`.pcb-layer-key[data-show-layer="${name}"]`);
+  const pickLayer = (page, name) => page.locator(`.pcb-tool[data-layer-pick="${name}"]`);
+  const pourLayer = (page, name) => page.locator(`.pcb-board .pcb-tool[data-pour-layer="${name}"]`);
+  const saved = async (h, n) => { await until(async () => h.saves.length >= n, 8000); return h.saves.length === n; };
+  const r3 = (v) => String(Math.round(v * 1000) / 1000);
+  const pathOf = (pts) => pts.map((q, i) => `${i ? 'L' : 'M'}${r3(q.x)},${r3(q.y)}`).join(' ');
+  const at = async (page, x, y) => {
+    const t = await page.locator('.pcb-svg > g').getAttribute('transform');
+    const [, tx, ty, k] = /translate\(([-\d.]+) ([-\d.]+)\) scale\(([-\d.]+)\)/.exec(t).map(Number);
+    const box = await stage(page).boundingBox();
+    return { x: box.x + tx + x * k, y: box.y + ty + y * k };
+  };
+  // The page draws the copper the model derives from this design, layer by layer.
+  const shows = async (page, design) => {
+    const want = M.fabOf(design);
+    const names = want.board.layers.map((l) => M.pcb.layerName(l, want.board.layers));
+    return until(async () => await routedAttr(page) === `${want.routing.routed}/${want.routing.connections}` && await attr(page, 'data-check') === (want.check.ok ? 'pass' : 'fail')
+      && await attr(page, 'data-layers') === String(want.board.layers.length)
+      && same(await Promise.all(names.map((n) => page.locator(`.pcb-routed .pcb-copper[data-track][data-layer="${n}"]`).count())), want.board.layers.map((l) => want.routing.tracks.filter((t) => t.layer === l).length))
+      && same((await page.locator('.pcb-pour').evaluateAll((els) => els.map((e) => `${e.getAttribute('data-layer')}:${e.getAttribute('data-net')}:${e.getAttribute('data-rects')}`))).sort(),
+        (want.routing.pours || []).map((q) => `${M.pcb.layerName(q.layer, want.board.layers)}:${want.board.nets[q.net].name}:${q.rects.length}`).sort()));
+  };
+  const strokeOf = (locator) => locator.evaluate((el) => { const c = getComputedStyle(el); return { stroke: c.stroke, dash: c.strokeDasharray, cap: c.strokeLinecap }; });
+
+  const start = M.fixtures.blink();
+  const two = M.fabOf(start);
+  const padIndex = (ref, num) => two.board.pads.find((q) => two.board.parts[q.part].ref === ref && q.num === num).index;
+  const pad = (page, ref, num) => page.locator(`.pcb-pad[data-pad="${padIndex(ref, num)}"]`);
+  const h = await open({ design: start });
+  const { page } = h;
+  try {
+    await openPcb(page);
+    ok(await attr(page, 'data-layers') === '2' && same(await page.locator('.pcb-layer-key').evaluateAll((els) => els.map((e) => `${e.getAttribute('data-show-layer')}:${e.getAttribute('aria-pressed')}`)), ['top:true', 'bottom:true'])
+      && await shows(page, start), 'the board opens with two copper layers, and the legend has a key for each, both shown');
+    await tool(page, 'board').click();
+    await until(async () => await attr(page, 'data-mode') === 'board');
+    ok(await count2or4(page, 2).getAttribute('aria-pressed') === 'true' && await count2or4(page, 4).getAttribute('aria-pressed') === 'false' && await page.locator('.pcb-board [data-pour-layer]').count() === 0
+      && await page.locator('.pcb-board [data-field=plane]').count() === 0 && h.saves.length === 0, 'the Board panel offers Two layers (pressed) and Four layers, and no plane controls on a two-layer board');
+
+    // ── two layers to four ──────────────────────────────────────────────────────────────
+    await count2or4(page, 4).click();
+    ok(await saved(h, 1) && same(h.saves[0].fab, { layers: 4 }) && h.saves[0].pcb === undefined, 'choosing Four layers saves once: design.fab.layers = 4 and nothing else');
+    const four = M.fabOf(h.saves[0] || start);
+    ok(await said(page) === 'The board has four copper layers now, from the top down: top, inner 1, inner 2, bottom. Vias and through-hole pads go through all four.'
+      && await page.locator('[data-testid=pcb-board-note]').getAttribute('aria-live') === 'polite' && await count2or4(page, 4).getAttribute('aria-pressed') === 'true', `what that did is announced (${await said(page)})`);
+    ok(await shows(page, h.saves[0]) && same(four.routing.tracks, two.routing.tracks) && same(four.routing.vias, two.routing.vias) && four.routing.outerLeft === 0,
+      'the copper is what it was: a board two layers can finish keeps its tracks on the top and the bottom, and the inner layers stay empty');
+    const keys = await page.locator('.pcb-layer-key').evaluateAll((els) => els.map((e) => `${e.getAttribute('data-show-layer')}:${e.getAttribute('aria-pressed')}:${e.innerText.trim()}`));
+    ok(same(keys, ['top:true:top copper', 'inner 1:true:inner 1 copper', 'inner 2:true:inner 2 copper', 'bottom:true:bottom copper'])
+      && /^top copper · inner 1 copper · inner 2 copper · bottom copper · dashed = not routed/.test((await page.locator('.pcb-legend').innerText()).replace(/\s+/g, ' ')),
+    'the legend now has four keys, in the order of the layers from the top down');
+    const looks = [];
+    for (const name of ['top', 'inner 1', 'inner 2', 'bottom']) looks.push(await strokeOf(key(page, name).locator('.pcb-key-stroke')));
+    ok(looks[0].dash === 'none' && looks[3].dash === 'none' && looks[1].dash !== 'none' && looks[2].dash !== 'none' && looks[1].dash !== looks[2].dash && new Set(looks.map((l) => l.stroke)).size === 4
+      && await key(page, 'inner 1').getAttribute('aria-label') === 'Show the inner 1 copper layer, drawn in long dashes' && await key(page, 'inner 2').getAttribute('aria-label') === 'Show the inner 2 copper layer, drawn in dots',
+    `each inner layer has a line pattern of its own besides its colour, and its key says which (inner 1 "${looks[1].dash}", inner 2 "${looks[2].dash}")`);
+    ok(/Copper layers, from the top down: top, inner 1, inner 2, bottom\.$/.test(await page.locator('.pcb-stage > .sr-only', { hasText: 'Copper layers' }).innerText()), 'the summary for a screen reader lists the four layers');
+
+    // ── the ground pour: the inner layer under the top, then the bottom as well ────────
+    ok(same(await page.locator('.pcb-board [data-pour-layer]').evaluateAll((els) => els.map((e) => `${e.getAttribute('data-pour-layer')}:${e.getAttribute('aria-pressed')}`)), ['inner 1:false', 'inner 2:false', 'bottom:false'])
+      && await page.locator('.pcb-board [data-field=plane]').count() === 1, 'the panel now offers the ground pour on inner 1, inner 2 or the bottom, and a supply plane');
+    await byText(page, 'Ground pour').click();
+    ok(await saved(h, 2) && same(h.saves[1].fab, { layers: 4, pour: true }) && await shows(page, h.saves[1]), 'the Ground pour switch saves once, and the pour is drawn');
+    const poured = M.fabOf(h.saves[1]);
+    ok(poured.routing.pours.length === 1 && poured.routing.pours[0].layer === 2 && await pourLayer(page, 'inner 1').getAttribute('aria-pressed') === 'true'
+      && (await page.locator('.pcb-pour').getAttribute('style') || '').includes('pcb-hatch-inner1')
+      && await status(page) === `3 of 3 connections routed · clearance check passed · ground pour ${Math.round(poured.routing.pours[0].area)} mm² on the inner 1 layer`,
+    `on a four-layer board it goes on the inner layer under the top, hatched, and the status says so (${await status(page)})`);
+    await pourLayer(page, 'bottom').click();
+    ok(await saved(h, 3) && same(h.saves[2].fab, { layers: 4, pour: { layers: [2, 1] } }) && await shows(page, h.saves[2]) && await page.locator('.pcb-pour').count() === 2
+      && await said(page) === 'Ground pour on the inner 1 layer and the bottom layer.', `pressing "bottom" pours there too, in one save (${await said(page)})`);
+
+    // ── hiding and showing a layer ──────────────────────────────────────────────────────
+    await key(page, 'inner 1').click();
+    ok(await until(async () => await attr(page, 'data-hidden') === 'inner 1') && await key(page, 'inner 1').getAttribute('aria-pressed') === 'false'
+      && same(await page.locator('.pcb-pour').evaluateAll((els) => els.map((e) => e.getAttribute('data-layer'))), ['bottom']) && h.saves.length === 3
+      && await layerSaid(page) === 'The inner 1 copper layer is hidden: 3 of 4 layers shown. Its tracks and its pour are not drawn; they are still on the board and in every file.',
+    `a press on a key hides that layer's copper, saves nothing and is announced (${await layerSaid(page)})`);
+    await key(page, 'bottom').focus();
+    await page.keyboard.press('Space');
+    ok(await until(async () => await attr(page, 'data-hidden') === 'inner 1,bottom') && await page.locator('.pcb-pour').count() === 0
+      && await page.locator('.pcb-routed .pcb-copper[data-track][data-layer="bottom"]').count() === 0 && await page.locator('.pcb-routed .pcb-copper[data-track][data-layer="top"]').count() > 0,
+    'from the keyboard too: the bottom layer\'s tracks and pour go, the top\'s stay');
+    await page.keyboard.press('Space');
+    await key(page, 'inner 1').click();
+    ok(await until(async () => await attr(page, 'data-hidden') === null) && await shows(page, h.saves[2]) && await layerSaid(page) === 'The inner 1 copper layer is shown again: 4 of 4 layers shown.' && h.saves.length === 3,
+      'pressing the keys again shows both layers again');
+
+    // ── by hand on an inner layer ───────────────────────────────────────────────────────
+    await byText(page, 'Route by hand').click();
+    await until(async () => await attr(page, 'data-mode') === 'route');
+    ok(same(await page.locator('.pcb-tool[data-layer-pick]').evaluateAll((els) => els.map((e) => `${e.getAttribute('data-layer-pick')}:${e.getAttribute('aria-pressed')}`)), ['top:true', 'inner 1:false', 'inner 2:false', 'bottom:false'])
+      && await page.locator('.pcb-tool[data-tool=layer]').count() === 0 && /V goes to the next layer down and Shift\+V to the next one up .* 1 to 4 pick a layer counted from the top/.test(await page.locator('#pcb-route-keys').innerText()),
+    'Route by hand offers a button for each of the four layers, the top pressed, and its keys are written out');
+    await page.keyboard.press('v');
+    const down1 = [await attr(page, 'data-layer'), await note(page)];
+    await page.keyboard.press('v');
+    await page.keyboard.press('v');
+    const down3 = await attr(page, 'data-layer');
+    await page.keyboard.press('v');
+    const round = await attr(page, 'data-layer');
+    await page.keyboard.press('Shift+V');
+    const up = await attr(page, 'data-layer');
+    await page.keyboard.press('3');
+    ok(same(down1, ['inner 1', 'Drawing on the inner 1 layer, drawn in long dashes.']) && down3 === 'bottom' && round === 'top' && up === 'bottom'
+      && await until(async () => await attr(page, 'data-layer') === 'inner 2') && await note(page) === 'Drawing on the inner 2 layer, drawn in dots.' && await pickLayer(page, 'inner 2').getAttribute('aria-pressed') === 'true',
+    `V goes down a layer and round to the top, Shift+V goes up, 3 picks the third from the top; each is announced (${await note(page)})`);
+    await key(page, 'inner 1').click();
+    await stage(page).focus();
+    await page.keyboard.press('2');
+    ok(await until(async () => await attr(page, 'data-layer') === 'inner 1') && await attr(page, 'data-hidden') === null, 'picking a hidden layer to draw on shows it again');
+    await page.keyboard.press('1');
+
+    await pad(page, 'R1', '1').click();
+    ok(await until(async () => await attr(page, 'data-draft') === '1') && /^D13 from R1 pad 1 on the top layer/.test(await note(page)), `a track starts on R1's pad, on the top (${await note(page)})`);
+    await pickLayer(page, 'inner 1').click();
+    ok(await until(async () => await note(page) === 'R1 pad 1 is a surface-mount pad on the top layer: a via cannot stand in it. Add a point first, then change layer.') && await attr(page, 'data-layer') === 'top'
+      && await page.locator('.pcb-draft-via').count() === 0, `a layer change on a surface-mount pad is refused: no via in a pad (${await note(page)})`);
+    const p1 = await at(page, 16.75, 4);
+    await page.mouse.click(p1.x, p1.y);
+    await pickLayer(page, 'inner 1').click();
+    ok(await until(async () => await attr(page, 'data-layer') === 'inner 1') && await page.locator('.pcb-draft-via').count() === 1 && /^Via at .* mm, through all four layers; now on the inner 1 layer\.$/.test(await note(page))
+      && await pickLayer(page, 'inner 1').getAttribute('aria-pressed') === 'true' && await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('pcb-stage')),
+    `the inner 1 button drops a via and goes on on that layer, and the board has the keyboard again (${await note(page)})`);
+    await page.keyboard.press('4');
+    ok(await until(async () => await note(page) === 'The via here now leads to the bottom layer.') && await page.locator('.pcb-draft-via').count() === 1, 'another layer picked at the same place re-aims the one via');
+    await page.keyboard.press('2');
+    const p2 = await at(page, 9, 4);
+    await page.mouse.click(p2.x, p2.y);
+    ok(await until(async () => await attr(page, 'data-draft') === '4') && await page.locator('.pcb-draft[data-layer="inner 1"]').count() === 1, 'a point on the inner layer is drawn as inner copper');
+    await pad(page, 'U1', '3').click();
+    ok(await saved(h, 4), 'ending on the header\'s through-hole pad, on the inner layer, saves once');
+    const drawn = h.saves[3].fab;
+    ok(drawn.layers === 4 && same(drawn.pour, { layers: [2, 1] }) && drawn.tracks.length === 2 && drawn.vias.length === 1
+      && same(drawn.tracks.map((t) => [t.net, t.layer, t.pts.length, t.route]), [['sig', 0, 2, 'r1'], ['sig', 2, 3, 'r1']])
+      && same(drawn.tracks[1].pts.map((q) => [r3(q.x), r3(q.y)]), [['16.75', '4'], ['9', '4'], ['6.6', '1.52']]) && same(drawn.tracks[1].ends, [null, { part: 'u1', pad: '3' }]),
+    'design.fab holds a top track, a via and a track on layer 2, the inner layer under the top, ending on U1 pad 3');
+    const want = M.fabOf(h.saves[3]);
+    const inner = want.routing.tracks.find((t) => t.layer === 2);
+    ok(await shows(page, h.saves[3]) && want.check.ok && want.routing.routed === 3 && inner.manual
+      && await page.locator('.pcb-routed .pcb-copper.pcb-l-inner1.pcb-manual').getAttribute('d') === pathOf(inner.pts), 'the board draws it: the track on inner 1 is the model\'s polyline, and the check passes');
+    const look = await strokeOf(page.locator('.pcb-routed .pcb-copper.pcb-l-inner1.pcb-manual'));
+    const topLook = await strokeOf(page.locator('.pcb-routed .pcb-copper.pcb-l-top').first());
+    ok(look.dash !== 'none' && topLook.dash === 'none' && look.stroke !== topLook.stroke, `drawn dashed in its own colour, where a top track is solid (${look.dash})`);
+    await page.keyboard.press('t');
+    let hops = 0;
+    while (hops < 12 && !/on the inner 1 layer/.test(await note(page))) { await page.keyboard.press('t'); hops += 1; }
+    ok(/^D13, a hand-drawn or locked track on the inner 1 layer\. Delete removes it\.$/.test(await note(page)), `T reaches it and says which layer it is on (${await note(page)})`);
+    await page.keyboard.press('Escape');
+
+    // ── Export ──────────────────────────────────────────────────────────────────────────
+    await openExport(page);
+    const rows = M.exporters.fabChecklist(want);
+    ok(await checkText(page, 'layers') === rows.find((c) => c.key === 'layers').text && /^Four copper layers, from the top down: top, inner 1, inner 2, bottom\./.test(await checkText(page, 'layers'))
+      && await checkText(page, 'routing') === rows.find((c) => c.key === 'routing').text && /routed on 4 layers \(.*1 of them on the inner layers/.test(await checkText(page, 'routing'))
+      && await checkText(page, 'pour') === rows.find((c) => c.key === 'pour').text && await checkText(page, 'pour-2') === rows.find((c) => c.key === 'pour-2').text,
+    `the checklist states the four layers, the inner track and both pours (${await checkText(page, 'routing')})`);
+    ok(/the two inner copper layers between them/.test(await page.locator('[data-format=gerber] .exp-note').innerText()) && /four copper layers, 1 oz on the outer two and 0\.5 oz on the inner two/.test(await page.locator('[data-format=ipc2581] .exp-note').innerText()),
+      'the dialog\'s notes say what a four-layer package and file hold');
+    const zip = await download(page, 'gerber');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zaplabs-p27-'));
+    const file = path.join(dir, zip.name);
+    fs.writeFileSync(file, zip.bytes);
+    const entry = (suffix) => spawnSync('unzip', ['-p', file, suffix === 'README.txt' ? suffix : `offline-harness-board-${suffix}`], { encoding: 'utf8' }).stdout;
+    const listing = spawnSync('unzip', ['-Z1', file], { encoding: 'utf8' }).stdout.trim().split('\n');
+    ok(zip.bytes.equals(Buffer.from(M.exporters.gerberZip(want, 'Offline harness board'))) && spawnSync('unzip', ['-t', file]).status === 0 && listing.length === 11
+      && same(listing.slice(0, 4), ['F_Cu.gtl', 'In1_Cu.g2', 'In2_Cu.g3', 'B_Cu.gbl'].map((n) => `offline-harness-board-${n}`)),
+    'the Gerber package is the exporter\'s bytes: eleven entries, the four copper layers first, in order from the top');
+    ok(/%TF\.FileFunction,Copper,L2,Inr\*%/.test(entry('In1_Cu.g2')) && /%TF\.FileFunction,Copper,L3,Inr\*%/.test(entry('In2_Cu.g3')) && /%TF\.FileFunction,Copper,L4,Bot\*%/.test(entry('B_Cu.gbl'))
+      && count(entry('In1_Cu.g2'), /D01\*$/gm) >= 2 && /G36\*/.test(entry('In1_Cu.g2')) && !/G36\*/.test(entry('In2_Cu.g3')) && /TF\.FileFunction,Plated,1,4,PTH/.test(entry('PTH.drl')),
+    'the inner files are numbered L2 and L3 and the bottom L4; inner 1 holds the drawn track and the pour, inner 2 only the lands of the holes');
+    ok(/\nBoard: 42\.42 x 15\.04 mm, 4 copper layers, 3 parts, 7 pads\.\n/.test(entry('README.txt')) && /\n {2}L2 inner 1 copper {2}In1_Cu\.g2 {2}0\.0152 mm \(0\.5 oz\)\n {5}core {2}1\.0788 mm\n/.test(entry('README.txt'))
+      && /A stack-up is the fabricator's to confirm/.test(entry('README.txt')) && /\nThe board is specified as 1\.6 mm, 4 layers, 1 oz copper on the outer layers and 0\.5 oz on the inner ones; choose the same when ordering\.\n/.test(entry('README.txt')),
+    'the README states four layers, lists them with the stack-up, and says the stack-up is the fabricator\'s to confirm');
+    fs.rmSync(dir, { recursive: true, force: true });
+    const xml = (await download(page, 'ipc2581')).bytes.toString('utf8');
+    const stamp = (/ origination="([^"]*)"/.exec(xml) || [])[1];
+    const rev = Number((/ fileRevisionId="(\d+)"/.exec(xml) || [])[1]);
+    ok(xml === M.exporters.boardIpc2581(want, 'Offline harness board', rev, stamp) && count(xml, /layerFunction="CONDUCTOR"/g) === 4 && count(xml, /layerFunction="DIELPREG"/g) === 2
+      && count(xml, /<StackupLayer /g) === 7 && /<LayerFeature layerRef="In1_Cu">/.test(xml), 'the IPC-2581 file is the exporter\'s: four conductor layers, two prepregs and a core in a stack-up of seven');
+    ok((await download(page, 'pnp')).bytes.equals(Buffer.from(M.exporters.pnpCsv(want.board))) && (await download(page, 'stl')).bytes.equals(Buffer.from(M.exporters.boardStl(want.board)))
+      && same(M.exporters.pnpCsv(want.board), M.exporters.pnpCsv(two.board)) && Buffer.from(M.exporters.boardStl(want.board)).equals(Buffer.from(M.exporters.boardStl(two.board))),
+    'pick and place and the STL are what the two-layer board gives: they do not depend on the layer count');
+    await page.keyboard.press('Escape');
+    await until(async () => await page.locator('.dialog[aria-label="Export"]').count() === 0);
+
+    // ── undo, redo ──────────────────────────────────────────────────────────────────────
+    await stage(page).focus();
+    await page.keyboard.press('Control+z');
+    ok(await saved(h, 5) && same(h.saves[4].fab, h.saves[2].fab) && await shows(page, h.saves[2]) && await page.locator('.pcb-l-inner1.pcb-manual').count() === 0, 'one undo takes the drawn connection back, via and both tracks, and nothing else');
+    await page.keyboard.press('Control+Shift+z');
+    ok(await saved(h, 6) && same(h.saves[5].fab, h.saves[3].fab) && await shows(page, h.saves[3]), 'redo brings it again');
+
+    // ── back to two layers ──────────────────────────────────────────────────────────────
+    await tool(page, 'board').click();
+    await until(async () => await attr(page, 'data-mode') === 'board');
+    await count2or4(page, 2).click();
+    ok(await until(async () => await tool(page, 'two-confirm').count() === 1) && h.saves.length === 6 && await attr(page, 'data-layers') === '4'
+      && /^Two layers leave no place for the track drawn by hand or locked on the inner layers\. It is not deleted: it stays in the design, drawn dashed in red, in no file, reported by the check, and the Gerbers are refused until the board has four layers again or you delete it/.test(await said(page)),
+    `Two layers is not done at once: the panel says what will happen to the inner track and asks (${(await said(page)).slice(0, 90)}…)`);
+    await tool(page, 'two-cancel').click();
+    ok(await until(async () => await tool(page, 'two-confirm').count() === 0) && h.saves.length === 6 && await said(page) === 'Kept as it is: four layers.', 'Stay on four layers changes nothing');
+    await count2or4(page, 2).click();
+    await tool(page, 'two-confirm').click();
+    ok(await saved(h, 7) && h.saves[6].fab.layers === undefined && same(h.saves[6].fab.tracks, h.saves[5].fab.tracks) && same(h.saves[6].fab.vias, h.saves[5].fab.vias) && same(h.saves[6].fab.pour, { layers: [2, 1] }),
+      'confirmed, one save takes the layer count away and keeps every stored track, the one on layer 2 included, and the pour\'s layers');
+    const back = M.fabOf(h.saves[6]);
+    ok(await shows(page, h.saves[6]) && back.board.layers.length === 2 && !back.check.ok && same(back.routing.offLayer, [h.saves[6].fab.tracks[1].id]) && await attr(page, 'data-off-layer') === '1'
+      && await page.locator('.pcb-orphan[data-stray=layer]').count() === 1 && same(await page.locator('.pcb-layer-key').evaluateAll((els) => els.map((e) => e.getAttribute('data-show-layer'))), ['top', 'bottom']),
+    'the board has two layers again; the inner track is drawn as stray copper and the check fails');
+    ok((await page.locator('[data-testid=pcb-faults] li').allInnerTexts()).some((t) => t === '1 hand-drawn piece of copper is on an inner layer, and the board has two layers: it is in no file. Set the board to four layers again, or delete it on the PCB tab')
+      && /^The board has two copper layers again: top and bottom\. One track on the inner layers is kept and reported until dealt with\. On two layers the ground pour chosen for an inner layer is not made; the choice is kept for when the board has four again\.$/.test(await said(page))
+      && await tool(page, 'orphans').innerText() === 'Delete 1 stray track' && back.routing.routed === 3,
+    `the check, the panel and the toolbar all say so, and the autorouter has made the connection again on two layers (${await said(page)})`);
+    await openExport(page);
+    ok(await button(page, 'gerber').isDisabled() && await button(page, 'ipc2581').isDisabled() && /on an inner layer, and the board has two layers/.test(await checkText(page, 'clearance')) && await button(page, 'stl').isEnabled(),
+      'the Gerbers and IPC-2581 are refused with that reason; the 3D files are not');
+    await page.keyboard.press('Escape');
+    await until(async () => await page.locator('.dialog[aria-label="Export"]').count() === 0);
+    await count2or4(page, 4).click();
+    ok(await saved(h, 8) && anyOrder(h.saves[7].fab) === anyOrder(h.saves[5].fab) && await shows(page, h.saves[5]) && await attr(page, 'data-off-layer') === '0' && await page.locator('.pcb-orphan').count() === 0
+      && /The track stored on the inner layers is copper again\./.test(await said(page)), `Four layers again makes the inner track copper again and the board passes (${await said(page)})`);
+    ok(h.errors.length === 0 && h.unhandled.length === 0, `no page error and no request the harness did not answer (${[...h.errors, ...h.unhandled].slice(0, 2).join('; ') || 'none'})`);
+  } finally {
+    await h.close();
+  }
+
+  // ── a supply plane, on a board with through-hole supply pins ──────────────────────────
+  const planes = { ...M.fixtures.mixed(), fab: { layers: 4, pour: true } };
+  const g = await open({ design: planes });
+  try {
+    await openPcb(g.page);
+    await tool(g.page, 'board').click();
+    await until(async () => await attr(g.page, 'data-mode') === 'board');
+    const select = g.page.locator('.pcb-board [data-field=plane]');
+    const options = await select.locator('option').allInnerTexts();
+    ok(await select.inputValue() === '' && options[0] === 'none' && options.includes('VCC') && !options.includes('GND') && await select.getAttribute('aria-label') === 'Net of the supply plane on an inner layer',
+      `the supply plane is a labelled choice among the board's nets other than ground (${options.length - 1} of them)`);
+    await select.selectOption({ label: 'VCC' });
+    const vcc = M.fixtures.mixed().nets.find((n) => n.name === 'VCC').id;
+    ok(await until(async () => g.saves.length === 1) && same(g.saves[0].fab, { layers: 4, pour: true, plane: { net: vcc } }), 'choosing VCC saves once: design.fab.plane names the net');
+    const made = M.fabOf(g.saves[0] || planes);
+    ok(await shows(g.page, g.saves[0]) && made.routing.pours.length === 2 && made.routing.pours[1].layer === 3 && made.board.nets[made.routing.pours[1].net].name === 'VCC' && made.check.ok
+      && await g.page.locator('[data-testid=pcb-plane-layer]').innerText() === 'on inner 2' && (await g.page.locator('.pcb-pour[data-layer="inner 2"]').getAttribute('style') || '').includes('pcb-hatch-inner2')
+      && new RegExp(` · ground pour ${Math.round(made.routing.pours[0].area)} mm² on the inner 1 layer · VCC plane ${Math.round(made.routing.pours[1].area)} mm² on the inner 2 layer$`).test(await status(g.page)),
+    `the VCC plane is made on inner 2, the layer the ground pour leaves free, hatched its own way, and the status names both (${await status(g.page)})`);
+    await openExport(g.page);
+    ok(await checkText(g.page, 'pour-2') === M.exporters.fabChecklist(made).find((c) => c.key === 'pour-2').text && /^VCC plane on the inner 2 layer, joined to VCC: /.test(await checkText(g.page, 'pour-2'))
+      && (await download(g.page, 'gerber')).bytes.equals(Buffer.from(M.exporters.gerberZip(made, 'Offline harness board'))), 'the checklist names the plane, and the Gerber package is the exporter\'s bytes for it');
+    await g.page.keyboard.press('Escape');
+    await until(async () => await g.page.locator('.dialog[aria-label="Export"]').count() === 0);
+    await select.selectOption({ label: 'none' });
+    ok(await until(async () => g.saves.length === 2) && same(g.saves[1].fab, { layers: 4, pour: true }) && await shows(g.page, g.saves[1]) && await said(g.page) === 'No supply plane.', 'choosing none takes the plane away again');
+    ok(g.errors.length === 0 && g.unhandled.length === 0, `no page error and no request the harness did not answer (${[...g.errors, ...g.unhandled].slice(0, 2).join('; ') || 'none'})`);
+  } finally {
+    await g.close();
+  }
+}
+
 // Run every part, or only the ones named: node scripts/studio-p18-fab-export-verify.js 2 3
 (async () => {
   const M = await model();
-  const all = [routedBoard, unroutedBoard, tooClose, rippedBoard, pouredBoard, byHandBoard, followedBoard, finePitch, sidesBoard, outlineBoard];
+  const all = [routedBoard, unroutedBoard, tooClose, rippedBoard, pouredBoard, byHandBoard, followedBoard, finePitch, sidesBoard, outlineBoard, fourLayers];
   const pick = process.argv.slice(2).map(Number);
   for (const [i, part] of all.entries()) if (!pick.length || pick.includes(i + 1)) await part(M);
   process.exit(done('P18 fabrication export') ? 0 : 1);

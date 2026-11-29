@@ -692,8 +692,36 @@
 .pcb-pad.pcb-pad-below { fill: color-mix(in srgb, var(--pcb-bottom-copper, #2F6FB5) 35%, transparent); stroke: var(--pcb-bottom-copper, #2F6FB5); stroke-width: 0.12; stroke-dasharray: 0.3 0.2; }
 .pcb-part.is-selected .pcb-body { stroke: var(--accent); stroke-width: 0.3; opacity: .6; }
 .pcb-part.is-selected .pcb-silk-outline { stroke: var(--accent); }
-.pcb-key { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; background: var(--pcb-top-copper); }
-.pcb-key-bottom { background: var(--pcb-bottom-copper, #2F6FB5); }
+/* P27 — four copper layers. The inner two have a colour and a line pattern each (long dashes, dots) and a hatching each where they are poured, so that no layer is told from another by colour alone. The legend's keys are buttons that hide and show a layer. */
+.pcb-copper.pcb-l-inner1, .pcb-copper.pcb-l-inner2 { opacity: .95; }
+.pcb-copper.pcb-l-inner1 { stroke: var(--pcb-inner1-copper, #58B88A); stroke-dasharray: 1.1 0.5; stroke-linecap: butt; }
+.pcb-copper.pcb-l-inner2 { stroke: var(--pcb-inner2-copper, #C58AE0); stroke-dasharray: 0.01 0.5; }
+.pcb-rubber.pcb-l-inner1 { stroke: var(--pcb-inner1-copper, #58B88A); stroke-dasharray: 1.1 0.5; }
+.pcb-rubber.pcb-l-inner2 { stroke: var(--pcb-inner2-copper, #C58AE0); stroke-dasharray: 0.12 0.4; stroke-linecap: round; }
+.pcb-pour.pcb-l-inner1, .pcb-pour.pcb-l-inner2 { opacity: .5; }
+.pcb-hatch-ground { stroke: none; opacity: .35; }
+.pcb-hatch-ground.pcb-l-inner1, .pcb-hatch-dot.pcb-l-inner1 { fill: var(--pcb-inner1-copper, #58B88A); }
+.pcb-hatch-ground.pcb-l-inner2, .pcb-hatch-dot.pcb-l-inner2 { fill: var(--pcb-inner2-copper, #C58AE0); }
+.pcb-hatch-line { stroke: var(--pcb-inner1-copper, #58B88A); stroke-width: 0.3; }
+.pcb-hatch-dot { stroke: none; }
+.pcb-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; max-width: calc(100% - 24px); }
+.pcb-layer-keys { display: inline-flex; flex-wrap: wrap; gap: 2px 0; pointer-events: auto; }
+.pcb-layer-slot { display: inline-flex; align-items: center; white-space: pre; }
+.pcb-layer-key { display: inline-flex; align-items: center; gap: 4px; font: inherit; color: var(--text-2); background: none; border: 1px solid transparent; border-radius: var(--r-pill); padding: 0 6px; cursor: pointer; }
+.pcb-layer-key:hover { border-color: var(--border-strong); color: var(--text); }
+.pcb-layer-key:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pcb-layer-key[aria-pressed="false"] { text-decoration: line-through; color: var(--text-3); }
+.pcb-layer-key[aria-pressed="false"] .pcb-key-line { opacity: .3; }
+.pcb-key-line { width: 22px; height: 6px; flex: none; overflow: visible; }
+.pcb-key-stroke { fill: none; stroke: var(--pcb-top-copper); stroke-width: 3px; stroke-linecap: round; }
+.pcb-key-stroke.pcb-l-bottom { stroke: var(--pcb-bottom-copper, #2F6FB5); }
+.pcb-key-stroke.pcb-l-inner1 { stroke: var(--pcb-inner1-copper, #58B88A); stroke-dasharray: 6 3; stroke-linecap: butt; }
+.pcb-key-stroke.pcb-l-inner2 { stroke: var(--pcb-inner2-copper, #C58AE0); stroke-dasharray: 0.01 5; }
+.pcb-layer-pick { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.pcb-layer-pick .pcb-tool { display: inline-flex; align-items: center; gap: 5px; }
+.pcb-row-name { font-size: 12px; color: var(--text-2); }
+.pcb-field select { font: inherit; font-size: 12px; padding: 2px 4px; color: var(--text); background: var(--sunken); border: 1px solid var(--border); border-radius: var(--r-control, 6px); }
+.pcb-field select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pcb-status { position: absolute; left: 12px; bottom: 38px; margin: 0; font-size: 11px; color: var(--text-2); background: color-mix(in srgb, var(--surface) 85%, transparent); border: 1px solid var(--border); border-radius: var(--r-pill); padding: 3px 10px; pointer-events: none; }
 .pcb-pour { fill: var(--pcb-bottom-copper, #2F6FB5); stroke: none; opacity: .38; pointer-events: none; }
 .pcb-top { position: absolute; left: 12px; top: 10px; right: 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; pointer-events: none; }

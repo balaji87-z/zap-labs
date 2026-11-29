@@ -7,7 +7,7 @@
 // only ever added: no connection the router made depends on it.
 //
 //   design.fab.pour  = true                              the ground pour, on its default layer
-//                    | { layers: [2, 1] }                the ground pour on these layers (numbers as in pcb.ts)
+//                    | { layers: [2, 1] }                the ground pour on these layers (numbers as in pcb.ts; not the top)
 //   design.fab.plane = { net: <design net id>, layer? }  a plane on that net; four layers only, an inner
 //                                                        layer, by default the one the ground pour leaves free
 //
@@ -50,7 +50,7 @@ export interface FabSettings { pour: boolean; pourLayers: number[] | null; plane
 export function fabSettingsOf(design: Design | undefined): FabSettings {
   const fab = (design as { fab?: { pour?: unknown; plane?: unknown } } | undefined)?.fab;
   const p = fab?.pour as { layers?: unknown } | true | undefined;
-  const listed = !!p && p !== true && Array.isArray(p.layers) ? [...new Set(p.layers.filter((l): l is number => Number.isInteger(l) && l >= 0 && l <= 3))] : null;
+  const listed = !!p && p !== true && Array.isArray(p.layers) ? [...new Set(p.layers.filter((l): l is number => Number.isInteger(l) && l >= 1 && l <= 3))] : null;
   const pl = fab?.plane as { net?: unknown; layer?: unknown } | undefined;
   const plane = pl && typeof pl.net === 'string' && pl.net ? { net: pl.net, layer: INNER_LAYERS.includes(pl.layer as number) ? pl.layer as number : null } : null;
   return { pour: !!fab && (p === true || !!listed?.length), pourLayers: listed?.length ? listed : null, plane };
