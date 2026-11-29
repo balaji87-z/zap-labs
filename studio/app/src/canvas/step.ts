@@ -1,14 +1,18 @@
 // STEP writer (P18): the solids of solid.ts as an ISO 10303-21 file, schema
 // AP214 (AUTOMOTIVE_DESIGN), one MANIFOLD_SOLID_BREP per solid in a single
 // product, millimetres. The geometry is exact: planes for flat faces, true
-// cylindrical surfaces and circles for the mounting holes and round bodies.
-// Nothing is faceted.
+// cylindrical surfaces and circles for the mounting holes and round bodies,
+// and for the arcs of a board whose outline has rounded corners or a round
+// edge: each arc of the outline is one cylindrical face between two arcs of
+// circle. Nothing is faceted.
 //
 // Topology rules this file keeps, because a B-rep reader rejects a shell that
 // breaks them: every face's loops run counter-clockwise seen from outside the
 // solid (holes in a face clockwise); every edge is used exactly twice in a
 // shell, once in each direction; a cylindrical face is one face whose loop
-// crosses its seam twice, up and down.
+// crosses its seam twice, up and down. The cylinder under an arc of the
+// outline has its seam put at one end of the arc, so that face lies on one
+// side of it.
 
 import type { Solid } from './solid.ts';
 
@@ -62,6 +66,13 @@ export function stepOf(solids: Solid[], name: string, timestamp = '1970-01-01T00
     return { bottom, top, wall };
   };
 
+  /** An arc of circle about +z from a to b. Returns the edge and whether it runs a to b (a clockwise arc is stored the other way round, as the circle runs). */
+  const arcEdge = (va: string, vb: string, pa: V3, pb: V3, c: V3, r: number, ccw: boolean): [string, boolean] => {
+    const from = ccw ? pa : pb;
+    const circle = add(`CIRCLE('',${axis(c, [0, 0, 1], [(from[0] - c[0]) / r, (from[1] - c[1]) / r, 0])},${num(r)})`);
+    return [add(`EDGE_CURVE('',${ccw ? va : vb},${ccw ? vb : va},${circle},.T.)`), ccw];
+  };
+
   const breps: string[] = [];
   for (const s of solids) {
     const faces: string[] = [];
@@ -72,6 +83,40 @@ export function stepOf(solids: Solid[], name: string, timestamp = '1970-01-01T00
         face(loop([[w.top, true]]), [], plane([s.x, s.y, s.z1], [0, 0, 1], [1, 0, 0]), true),
         face(loop([[w.bottom, false]]), [], plane([s.x, s.y, s.z0], [0, 0, -1], [1, 0, 0]), true),
       );
+    } else if (s.kind === 'slab') {
+      // A prism over a counter-clockwise loop of lines and arcs.
+      const n = s.loop.length;
+      const pb = s.loop.map((e): V3 => [e.x0, e.y0, s.z0]);
+      const pt = s.loop.map((e): V3 => [e.x0, e.y0, s.z1]);
+      const vb = pb.map(vertex);
+      const vt = pt.map(vertex);
+      const run = (v: string[], p: V3[], z: number) => s.loop.map((e, i): [string, boolean] => {
+        const j = (i + 1) % n;
+        return e.t === 'line' ? [lineEdge(v[i], v[j], p[i], p[j]), true] : arcEdge(v[i], v[j], p[i], p[j], [e.cx, e.cy, z], e.r, e.ccw);
+      });
+      const eb = run(vb, pb, s.z0);
+      const et = run(vt, pt, s.z1);
+      const ev = s.loop.map((_, i) => lineEdge(vb[i], vt[i], pb[i], pt[i]));
+      const holes = s.holes.map((h) => roundWall(h.x, h.y, h.r, s.z0, s.z1, true));
+      faces.push(
+        face(loop(et), holes.map((h) => loop([[h.top, false]])), plane(pt[0], [0, 0, 1], [1, 0, 0]), true),
+        face(loop([...eb].reverse().map(([e, fwd]): [string, boolean] => [e, !fwd])), holes.map((h) => loop([[h.bottom, true]])), plane(pb[0], [0, 0, -1], [1, 0, 0]), true),
+      );
+      s.loop.forEach((e, i) => {
+        const j = (i + 1) % n;
+        const side = loop([eb[i], [ev[j], true], [et[i][0], !et[i][1]], [ev[i], false]]);
+        if (e.t === 'line') {
+          const len = Math.hypot(e.x1 - e.x0, e.y1 - e.y0);
+          const along: V3 = [(e.x1 - e.x0) / len, (e.y1 - e.y0) / len, 0];
+          faces.push(face(side, [], plane(pb[i], [along[1], -along[0], 0], along), true));
+        } else {
+          // A corner that bulges out faces away from its axis; one that bulges into the board faces it.
+          const from = e.ccw ? pb[i] : pb[j];
+          const surface = add(`CYLINDRICAL_SURFACE('',${axis([e.cx, e.cy, s.z0], [0, 0, 1], [(from[0] - e.cx) / e.r, (from[1] - e.cy) / e.r, 0])},${num(e.r)})`);
+          faces.push(face(side, [], surface, e.ccw));
+        }
+      });
+      for (const h of holes) faces.push(h.wall);
     } else {
       const xy: Array<[number, number]> = [[s.x0, s.y0], [s.x1, s.y0], [s.x1, s.y1], [s.x0, s.y1]];
       const pb = xy.map(([x, y]): V3 => [x, y, s.z0]);

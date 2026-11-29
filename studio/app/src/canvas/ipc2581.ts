@@ -41,6 +41,7 @@ import { boardSize, COPPER_LAYERS, COPPER_THICKNESS, exportX, exportY, layerOfSi
 import type { FootprintDef, PadShape } from './footprints.ts';
 import { MASK_EXPANSION } from './gerber.ts';
 import { partSilk } from './silk.ts';
+import { reversed } from './outline.ts';
 
 export const IPC2581_LAYERS = {
   topCopper: 'F_Cu',
@@ -473,8 +474,19 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
         x.lines.push(...padstacks);
         x.leaf('Datum', { x: 0, y: 0 });
         x.within('Profile', {}, () => x.within('Polygon', {}, () => {
-          x.leaf('PolyBegin', { x: 0, y: 0 });
-          for (const [px, py] of [[size.w, 0], [size.w, size.h], [0, size.h], [0, 0]]) x.leaf('PolyStepSegment', { x: px, y: py });
+          if (board.shape.plain) {
+            x.leaf('PolyBegin', { x: 0, y: 0 });
+            for (const [px, py] of [[size.w, 0], [size.w, size.h], [0, size.h], [0, 0]]) x.leaf('PolyStepSegment', { x: px, y: py });
+            return;
+          }
+          // The true edge, counter-clockwise like the rectangle: a straight
+          // edge is a segment, an arc the standard's curve with its centre.
+          const loop = reversed(board.shape.edges);
+          x.leaf('PolyBegin', { x: X(loop[0].x0), y: Y(loop[0].y0) });
+          for (const e of loop) {
+            if (e.t === 'line') x.leaf('PolyStepSegment', { x: X(e.x1), y: Y(e.y1) });
+            else x.leaf('PolyStepCurve', { x: X(e.x1), y: Y(e.y1), centerX: X(e.cx), centerY: Y(e.cy), clockwise: e.cw });
+          }
         }));
         x.lines.push(...parts, ...features);
       });

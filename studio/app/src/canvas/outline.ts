@@ -406,12 +406,13 @@ export function boxInset(shape: Shape, b: Box): number {
 
 // ── the shape as others need it ───────────────────────────────────────────────
 
-/** How many flat sides stand for an arc: at least FACETS_A_TURN to a full turn, and none more than `tolerance` inside the arc. */
-export function facetsOf(e: ArcEdge, tolerance = FACET_TOLERANCE): number {
-  const byTurn = (e.sweep * FACETS_A_TURN) / TAU;
-  const byDepth = e.r > tolerance ? e.sweep / (2 * Math.acos(1 - tolerance / e.r)) : 1;
+/** How many flat sides stand for an arc of this radius and turn: at least FACETS_A_TURN to a full turn, and none more than `tolerance` inside the arc. */
+export function facetCount(r: number, sweep: number, tolerance = FACET_TOLERANCE): number {
+  const byTurn = (sweep * FACETS_A_TURN) / TAU;
+  const byDepth = r > tolerance ? sweep / (2 * Math.acos(1 - tolerance / r)) : 1;
   return Math.max(1, Math.ceil(Math.max(byTurn, byDepth) - 1e-9));
 }
+export const facetsOf = (e: ArcEdge, tolerance = FACET_TOLERANCE): number => facetCount(e.r, e.sweep, tolerance);
 
 /** The loop as a polygon, clockwise on screen, every arc cut into flat sides (facetsOf). */
 export function flatten(shape: Shape, tolerance = FACET_TOLERANCE): Pt[] {

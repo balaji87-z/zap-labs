@@ -8,8 +8,11 @@
 // other); tracks, silkscreen and the outline are drawn with
 // round pens. A copper pour is drawn as regions (G36/G37), one closed
 // rectangle each, carrying the X2 attributes that say what they are
-// (.AperFunction Conductor) and whose (.N, the net). Only standard apertures,
-// linear moves and one polarity are used.
+// (.AperFunction Conductor) and whose (.N, the net). Only standard apertures
+// and one polarity are used, and every move is linear but for the outline
+// of a board with a round edge or rounded corners, which is drawn with true
+// arcs (G02/G03, G75). The outline's origin is the lower-left corner of the
+// box round it.
 // Drills: Excellon, millimetres with explicit decimal points, one file for
 // plated holes (through-hole pads and vias) and one for the non-plated
 // mounting holes.
@@ -28,6 +31,7 @@ import { boardSize, COPPER_WEIGHT_OZ, exportX, exportY, padLayers } from './pcb.
 import type { Routing } from './pcbroute.ts';
 import type { CheckReport } from './pcbcheck.ts';
 import { silkOf } from './silk.ts';
+import type { Edge } from './outline.ts';
 
 export interface FabFile { name: string; text: string }
 
@@ -73,6 +77,26 @@ class Plot {
     this.select(`C,${dim(width)}`);
     this.body.push(`${this.at(pts[0].x, pts[0].y)}D02*`);
     for (let i = 1; i < pts.length; i++) this.body.push(`${this.at(pts[i].x, pts[i].y)}D01*`);
+  }
+  /**
+   * A closed loop of straight edges and arcs, drawn with a round pen. An arc
+   * is a true arc: G02 is clockwise and G03 counter-clockwise as the file is
+   * drawn (which is as the board is seen from above), with the centre given
+   * from the arc's start (I, J) and G75 saying an arc may span quadrants.
+   */
+  loop(width: number, edges: Edge[]) {
+    if (!edges.length) return;
+    this.select(`C,${dim(width)}`);
+    if (edges.some((e) => e.t === 'arc')) this.body.push('G75*');
+    this.body.push(`${this.at(edges[0].x0, edges[0].y0)}D02*`);
+    let mode = 'G01';
+    for (const e of edges) {
+      const code = e.t === 'line' ? 'G01' : e.cw ? 'G02' : 'G03';
+      if (code !== mode) { this.body.push(`${code}*`); mode = code; }
+      // The file's y runs up where the board's runs down: an offset in y changes sign.
+      this.body.push(e.t === 'line' ? `${this.at(e.x1, e.y1)}D01*` : `${this.at(e.x1, e.y1)}I${coord(e.cx - e.x0)}J${coord(e.y0 - e.cy)}D01*`);
+    }
+    if (mode !== 'G01') this.body.push('G01*');
   }
   /** Filled rectangles of one net: each its own region, so no contour touches or crosses another. */
   regions(net: string, rects: Array<{ x0: number; y0: number; x1: number; y1: number }>) {
@@ -147,9 +171,11 @@ export const bottomParts = (board: Board) => board.parts.filter((p) => p.side ==
 export function outlineGerber(board: Board): string {
   const g = new Plot(board);
   const o = board.outline;
-  g.line(OUTLINE_PEN, [
-    { x: o.minX, y: o.minY }, { x: o.maxX, y: o.minY }, { x: o.maxX, y: o.maxY }, { x: o.minX, y: o.maxY }, { x: o.minX, y: o.minY },
-  ]);
+  if (board.shape.plain) {
+    g.line(OUTLINE_PEN, [
+      { x: o.minX, y: o.minY }, { x: o.maxX, y: o.minY }, { x: o.maxX, y: o.maxY }, { x: o.minX, y: o.maxY }, { x: o.minX, y: o.minY },
+    ]);
+  } else g.loop(OUTLINE_PEN, board.shape.edges);
   return g.text('Board outline, centred on the board edge', ['%TF.FileFunction,Profile,NP*%', '%TF.FilePolarity,Positive*%']);
 }
 
@@ -216,6 +242,24 @@ function pourLines(board: Board, routing: Routing): string[] {
     + `${p.islands ? ` ${p.islands} area${p.islands === 1 ? '' : 's'} that reached no ${board.nets[p.net].name} copper ${p.islands === 1 ? 'was' : 'were'} left out.` : ''}`);
 }
 
+/** What the README says of the board's shape beside its size: nothing for the automatic rectangle, whose size is the whole of it. */
+export function shapeNote(board: Board): string {
+  const s = board.shape;
+  if (s.kind === 'auto') return '';
+  if (s.plain) return ' (a rectangle of a set size)';
+  const corners = s.text.match(/ with .* corners$/);
+  if (s.kind === 'rect') return ` (a rectangle${corners ? corners[0] : ''})`;
+  return ` (the box round ${s.text})`;
+}
+
+/** The mounting holes in words: how many, and of what sizes. */
+export function holesNote(board: Board): string {
+  const n = board.holes.length;
+  if (!n) return 'none: the board has no mounting hole';
+  const sizes = [...new Set(board.holes.map((h) => mm(h.d)))].sort((a, b) => Number(a) - Number(b));
+  return `${n} mounting hole${n === 1 ? '' : 's'} of ${sizes.length > 1 ? `${sizes.slice(0, -1).join(', ')} and ${sizes[sizes.length - 1]}` : sizes[0]} mm`;
+}
+
 /** What the package is, for whoever opens the zip. Every number comes from the board. */
 export function fabReadme(board: Board, routing: Routing, check: CheckReport, projectName: string): string {
   const size = boardSize(board);
@@ -227,7 +271,7 @@ export function fabReadme(board: Board, routing: Routing, check: CheckReport, pr
   const lines = [
     `${projectName || 'Board'}: fabrication files from ZapLabs Studio`,
     '',
-    `Board: ${mm(size.w)} x ${mm(size.h)} mm, 2 copper layers, ${board.parts.length} parts, ${board.pads.length} pads.`,
+    `Board: ${mm(size.w)} x ${mm(size.h)} mm${shapeNote(board)}, 2 copper layers, ${board.parts.length} parts, ${board.pads.length} pads.`,
     ...(below.length ? [`${below.length} of the parts ${below.length === 1 ? 'is' : 'are'} on the bottom side: ${below.map((p) => p.ref).sort(natural).join(', ')}.`] : []),
     'Units: millimetres. Origin: the lower-left corner of the outline seen from the top; x right, y up.',
     'Bottom-side files are drawn as seen from the top (not mirrored).',
@@ -240,9 +284,9 @@ export function fabReadme(board: Board, routing: Routing, check: CheckReport, pr
     `  ${GERBER_NAMES.bottomMask}       bottom soldermask openings`,
     `  ${GERBER_NAMES.topSilk} top silkscreen: part outlines, pin-1 dots, designators`,
     ...(below.length ? [`  ${GERBER_NAMES.bottomSilk} bottom silkscreen: the same for the parts on the bottom`] : []),
-    `  ${GERBER_NAMES.outline}    board outline, a ${mm(OUTLINE_PEN)} mm line centred on the edge`,
+    `  ${GERBER_NAMES.outline}    board outline, a ${mm(OUTLINE_PEN)} mm line centred on the edge${board.shape.edges.some((e) => e.t === 'arc') ? '; its curves are true arcs (G02/G03)' : ''}`,
     `  ${GERBER_NAMES.plated}          plated holes (Excellon): ${holesOf(board, routing, true).length}`,
-    `  ${GERBER_NAMES.nonPlated}         non-plated holes (Excellon): ${holesOf(board, routing, false).length} mounting holes of ${mm(board.holes[0]?.d || 0)} mm`,
+    `  ${GERBER_NAMES.nonPlated}         non-plated holes (Excellon): ${holesNote(board)}`,
     '',
     'Copper',
     `  ${routing.routed} of ${routing.connections} connections routed, ${routing.tracks.length} tracks${byHand ? ` (${byHand} drawn by hand or locked)` : ''}, ${routing.vias.length} vias.`,

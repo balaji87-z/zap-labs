@@ -11,9 +11,9 @@ import { bomGroups, missingGroups } from '../canvas/bom.ts';
 import type { Fab } from '../canvas/fab.ts';
 import type { Board, BoardPart } from '../canvas/pcb.ts';
 import { BOARD_THICKNESS, COPPER_WEIGHT_OZ, exportX, exportY } from '../canvas/pcb.ts';
-import { bottomParts, gerberFiles } from '../canvas/gerber.ts';
+import { bottomParts, gerberFiles, holesNote } from '../canvas/gerber.ts';
 import { zipText } from '../canvas/zip.ts';
-import { solidsOf, stlOf } from '../canvas/solid.ts';
+import { holesAdrift, solidsOf, stlOf } from '../canvas/solid.ts';
 import { stepOf } from '../canvas/step.ts';
 import { ipc2581Of } from '../canvas/ipc2581.ts';
 
@@ -131,6 +131,25 @@ export function fabChecklist(fab: Fab): ExportCheck[] {
     const name = (ref: string) => (below.length ? `${ref} (${sideOfRef.get(ref) === 'bottom' ? 'bottom' : 'top'})` : ref);
     out.push({ key: 'overlaps', level: 'warn', text: `${listed(board.overlaps.map(([a, b]) => `${name(a)} and ${name(b)}`))} overlap on the PCB: move them apart on the PCB tab${below.length ? '. Parts on opposite sides may share board, but not where a through-hole pad of one lies under the other' : ''}` });
   }
+  // A set outline does not grow with the parts, so each of these can be wrong and is said, not mended.
+  if (board.outlineRefused) {
+    out.push({ key: 'outline', level: 'fail', blocks: EVERY_FAB, text: `The outline stored for this board cannot be used: ${board.outlineRefused}. The board is shown and would be made as the automatic rectangle instead: set the outline again on the PCB tab (Board), or choose Automatic there` });
+  } else if (board.shape.kind !== 'auto') {
+    out.push({ key: 'outline', level: 'ok', text: `The outline is set by hand: ${board.shape.text}, ${mm(board.shape.area)} mm². Mounting holes: ${holesNote(board)}. It does not grow with the parts` });
+  }
+  if (board.overEdge.length) {
+    const beside = board.overEdge.filter((e) => board.noRoom.includes(e.ref)).map((e) => e.ref);
+    const placed = board.overEdge.filter((e) => !board.noRoom.includes(e.ref));
+    const said = [
+      ...(placed.length ? [`${listed(placed.map((e) => `${e.ref} ${e.how === 'outside' ? 'is outside the board' : 'lies across the board edge'}`))}: move ${placed.length === 1 ? 'it' : 'them'} onto the board on the PCB tab, or make the outline larger`] : []),
+      ...(beside.length ? [`${listed(beside)} found no room on the board and ${beside.length === 1 ? 'was' : 'were'} put beside it: make room, or make the outline larger`] : []),
+    ];
+    out.push({ key: 'overedge', level: 'warn', text: `${said.join('. ')}. Copper outside the edge fails the clearance check` });
+  }
+  const adrift = holesAdrift(board);
+  if (adrift.length) {
+    out.push({ key: 'holes', level: 'fail', blocks: ['stl', 'step'], text: `${plural(adrift.length, 'mounting hole')} ${adrift.length === 1 ? 'is' : 'are'} too near the board edge or another hole to be drilled as drawn: move ${adrift.length === 1 ? 'it' : 'them'} on the PCB tab (Board). The 3D files are not built until then` });
+  }
   if (!board.parts.length) return out;
 
   if (!routing.connections) {
@@ -211,8 +230,8 @@ export interface FabFormat { key: string; label: string; ready: boolean; note: s
 export const FAB_FORMATS: FabFormat[] = [
   { key: 'gerber', label: 'Gerber + drill (zip)', ready: true, note: 'RS-274X with X2 attributes: top and bottom copper, top and bottom soldermask, the silkscreen of each side that has parts and the outline, plus Excellon files for plated and non-plated holes and a README. Millimetres; origin at the lower-left corner of the outline.' },
   { key: 'pnp', label: 'Pick & place (CSV)', ready: true, note: 'Ref, Value, Package, X, Y, Rotation, Side, Mount for every part with a footprint. Millimetres from the lower-left corner of the outline seen from the top, Y up, for both sides. Rotation is counter-clockwise seen from the top, as a KiCad position file states it (for a bottom part, 0 is the footprint flipped top to bottom). Through-hole parts are listed with Mount = THT; a placement machine wants the SMD rows.' },
-  { key: 'stl', label: 'STL (3D print)', ready: true, note: 'Binary STL in millimetres: the 1.6 mm board with its mounting holes and one closed box or cylinder per part body, below the board for a part on the bottom. Pads, copper and pad holes are not modelled.' },
-  { key: 'step', label: 'STEP (3D board)', ready: true, note: 'AP214 B-rep solids in millimetres: the same board and part bodies as the STL, exact, with true round mounting holes. For checking the fit in mechanical CAD.' },
+  { key: 'stl', label: 'STL (3D print)', ready: true, note: 'Binary STL in millimetres: the 1.6 mm board in its outline with its mounting holes, and one closed box or cylinder per part body, below the board for a part on the bottom. Round edges are cut into flat sides, none more than 0.01 mm inside its arc. Pads, copper and pad holes are not modelled.' },
+  { key: 'step', label: 'STEP (3D board)', ready: true, note: 'AP214 B-rep solids in millimetres: the same board and part bodies as the STL, exact, with true round mounting holes and true arcs where the outline is curved. For checking the fit in mechanical CAD.' },
   { key: 'ipc2581', label: 'IPC-2581 (XML)', ready: true, note: `One IPC-2581 revision C file: the same copper, holes, soldermask and silkscreen as the Gerber package, with the parts, their packages and pins, the nets and a BOM with the part numbers and manufacturers the design has. Millimetres; origin at the lower-left corner of the outline. It specifies a ${BOARD_THICKNESS} mm board with ${COPPER_WEIGHT_OZ} oz copper on both layers. It states no material, finish or tolerance: choose those with the fabricator.` },
 ];
 
