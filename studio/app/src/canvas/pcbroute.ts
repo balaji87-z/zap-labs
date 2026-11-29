@@ -52,6 +52,7 @@
 import type { Design } from './model';
 import { padLayers } from './pcb.ts';
 import type { Board, BoardPad, Pt } from './pcb.ts';
+import { insetAt, segInset } from './outline.ts';
 import { minClearanceMm, minDrillMm, minTraceMm, parseSelector, rulesOf, selMatches, widthChain } from './rules.ts';
 import type { RuleRow } from './rules.ts';
 
@@ -436,12 +437,23 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
   };
   const clearIn = (f: Field, s: number, net: number, needA: number, needB: number): boolean =>
     (f.nA[s] === net ? f.a2[s] : f.a1[s]) >= needA && (f.nB[s] === net ? f.b2[s] : f.b1[s]) >= needB;
+  // The board edge. A rectangle is four limits. Any other outline is measured
+  // at every node: how far inside the true edge it is. Between two nodes a
+  // corner that points into the board can be nearer than at either of them,
+  // so a node on such a board must be clear by the same margin of half a
+  // step that needOf keeps from copper.
+  const edgeIn = board.shape.plain ? null : new Float32Array(N);
+  if (edgeIn) for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) edgeIn[iy * nx + ix] = insetAt(board.shape, X(ix), Y(iy));
+  const edgeNeed = (m: number): number => Math.sqrt(m * m + half * half);
   const inside = (ix: number, iy: number, hw: number): boolean => {
     const m = hw + rules.edge + SLACK;
+    if (edgeIn) return edgeIn[iy * nx + ix] >= edgeNeed(m);
     const px = offX + ix * g;
     const py = offY + iy * g;
     return px >= m && W - px >= m && py >= m && H - py >= m;
   };
+  /** Does a stub from p to q of half-width `hw` stay inside the edge? On a rectangle the two ends say so; elsewhere it is measured whole. */
+  const stubInside = (p: Pt, q: Pt, hw: number): boolean => !edgeIn || segInset(board.shape, p.x, p.y, q.x, q.y) >= hw + rules.edge + SLACK;
 
   // ── connections, shortest first ──────────────────────────────────────────────
   const jobs: Job[] = [];
@@ -602,6 +614,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
         for (const layer of layers) {
           const s = layer * N + i;
           if (out.has(s) || !clearIn(f, s, net, needA, needB)) continue;
+          if (!stubInside(p, q, hw)) continue;
           if (stubHits(near, layer, net, hw, p, q)) continue;
           if (!soft && stubHits(routedShapes, layer, net, hw, p, q)) continue;
           out.set(s, tag);
@@ -646,6 +659,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
           if (out.has(s) || !clearIn(f, s, net, needA, needB)) continue;
           const q = { x: X(ix), y: Y(iy) };
           const e = along ? { x: q.x, y: p.y } : { x: p.x, y: q.y };
+          if (!stubInside(p, e, hw) || !stubInside(e, q, hw)) continue;
           if (stubHits(near, layer, net, hw, p, e) || stubHits(near, layer, net, hw, e, q)) continue;
           if (!soft && (stubHits(routedShapes, layer, net, hw, p, e) || stubHits(routedShapes, layer, net, hw, e, q))) continue;
           out.set(s, pi);
@@ -705,6 +719,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     const viaB = viaR + SLACK;
     const mT = hw + rules.edge + SLACK;
     const mV = viaR + rules.edge + SLACK;
+    const nT = edgeNeed(mT);
     const hard = soft ? base! : cur;
     const tx = Math.round((target.x - x0) / g);
     const ty = Math.round((target.y - y0) / g);
@@ -747,9 +762,13 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
         let c = cost + DIRS[d][2] + (dirOf[s] >= 0 && dirOf[s] !== d ? TURN : 0);
         if (seen[t] === search && gCost[t] <= c) continue;
         if (soft || goal[t] !== search) {
-          const px = offX + jx * g;
-          const py = offY + jy * g;
-          if (px < mT || W - px < mT || py < mT || H - py < mT) continue;
+          if (edgeIn) {
+            if (edgeIn[j] < nT) continue;
+          } else {
+            const px = offX + jx * g;
+            const py = offY + jy * g;
+            if (px < mT || W - px < mT || py < mT || H - py < mT) continue;
+          }
           if (!clearIn(hard, t, net, needA, needB)) continue;
           if (soft && !clearIn(cur, t, net, needA, needB)) {
             c += ripCost;
@@ -770,9 +789,13 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
           if (soft && !clearIn(cur, t, net, needA, needB)) c += ripCost;
         } else {
           if (noViaFixed[i] || noViaRouted[i]) continue;
-          const px = offX + ix * g;
-          const py = offY + iy * g;
-          if (px < mV || W - px < mV || py < mV || H - py < mV) continue;
+          if (edgeIn) {
+            if (edgeIn[i] < mV) continue;
+          } else {
+            const px = offX + ix * g;
+            const py = offY + iy * g;
+            if (px < mV || W - px < mV || py < mV || H - py < mV) continue;
+          }
           if (!clearIn(hard, i, net, viaA, viaB) || !clearIn(hard, N + i, net, viaA, viaB)) continue;
           if (soft && !(clearIn(cur, i, net, viaA, viaB) && clearIn(cur, N + i, net, viaA, viaB))) c += 2 * ripCost;
         }

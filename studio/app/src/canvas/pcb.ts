@@ -24,6 +24,15 @@
 // is the top and the last the bottom. padLayers() is the one place that says
 // which of them a pad is on.
 //
+// The outline is the automatic rectangle round the parts unless the design
+// stores one (design.fab.outline, outline.ts): a rectangle, a circle or a
+// polygon, with or without rounded corners. `shape` is the true edge and
+// `outline` its bounding box, which is the frame of every export. With a set
+// outline the board no longer grows with the parts: a part that reaches the
+// edge or lies beyond it is named in `overEdge`, and is left where it is.
+// Mounting holes are the design's list (design.fab.holes) when it has one;
+// otherwise four at the corners of a rectangle and none on any other shape.
+//
 // Net labels are not parts. A ground symbol or a named rail (5V, VCC) gets no
 // footprint; the nets that touch ground symbols become one net, and so do the
 // nets that touch rails of the same name, because that is what the labels
@@ -35,6 +44,8 @@ import type { CComp, Design } from './model';
 import { roleOf } from './solver.ts';
 import { footprintFor } from './footprints.ts';
 import type { BodyDef, FootprintDef, PadShape } from './footprints.ts';
+import { autoShape, boxInset, insetAt, shapeOf, storedHoles, storedOutline } from './outline.ts';
+import type { Shape, StoredOutline } from './outline.ts';
 
 export interface Pt { x: number; y: number }
 export type Side = 'top' | 'bottom';
@@ -91,7 +102,11 @@ export interface Board {
   parts: BoardPart[];
   pads: BoardPad[];
   nets: BoardNet[];
-  outline: Box;
+  outline: Box;            // the bounding box of the edge: the frame of every export
+  shape: Shape;            // the edge itself: the automatic rectangle, or the outline the design stores
+  outlineRefused: string;  // why the outline the design stores is not the one in use; '' when it is, or none is stored
+  overEdge: Array<{ ref: string; how: 'across' | 'outside' }>;   // parts that are not wholly on a set outline
+  noRoom: string[];        // designators of parts with no stored place that found none on a set outline
   holes: BoardHole[];      // non-plated mounting holes
   thickness: number;
   labels: OffBoard[];      // ground symbols and named rails
@@ -209,6 +224,68 @@ export function autoPlace(sizes: Array<{ id: string; w: number; h: number }>, st
   return out;
 }
 
+/** How far in from both edges a corner hole of a rectangle sits: as far from a rounded corner's arc as from a straight edge. */
+export const cornerInset = (r = 0): number => Math.max(MOUNT_HOLE_INSET, r * (1 - Math.SQRT1_2) + MOUNT_HOLE_INSET * Math.SQRT1_2);
+
+/**
+ * The holes that go with an outline when the design lists none: four at the
+ * corners of a rectangle that has room for them, and none on a circle or a
+ * polygon, where no corner is the obvious place.
+ */
+export function defaultHoles(o: StoredOutline | Box): BoardHole[] {
+  const box: Box | null = 'kind' in o ? (o.kind === 'rect' ? { minX: o.x, minY: o.y, maxX: o.x + o.w, maxY: o.y + o.h } : null) : o;
+  if (!box) return [];
+  const inset = cornerInset('kind' in o && o.kind === 'rect' ? o.r : 0);
+  const least = 2 * inset + MOUNT_HOLE_D + 1;
+  if (box.maxX - box.minX < least || box.maxY - box.minY < least) return [];
+  return [
+    [box.minX + inset, box.minY + inset],
+    [box.maxX - inset, box.minY + inset],
+    [box.minX + inset, box.maxY - inset],
+    [box.maxX - inset, box.maxY - inset],
+  ].map(([x, y]) => ({ x, y, d: MOUNT_HOLE_D }));
+}
+
+const PLACE_EDGE = 1;                // a courtyard placed automatically keeps this far from a set edge and from a hole
+const PLACE_GAPS = [4, 2, 1];        // between courtyards placed automatically: the widest that still fits
+const PLACE_STEP = 0.5;              // the grid a dragged part sits on
+
+/**
+ * Places for parts with no stored position on a set outline: each takes the
+ * first free spot, row by row from the top left, that keeps its courtyard on
+ * the board and clear of the holes and of every part already placed. Those
+ * that find none come back in `left`.
+ */
+export function placeInside(shape: Shape, holes: BoardHole[], sizes: Array<{ id: string; w: number; h: number }>, taken: Box[]): { at: Map<string, Pt>; left: Array<{ id: string; w: number; h: number }> } {
+  const at = new Map<string, Pt>();
+  const left: Array<{ id: string; w: number; h: number }> = [];
+  const used = [...taken];
+  const b = shape.box;
+  const step = Math.max(PLACE_STEP, Math.ceil(Math.max(b.maxX - b.minX, b.maxY - b.minY) / 200 / PLACE_STEP) * PLACE_STEP);
+  const up = (v: number) => Math.ceil(v / PLACE_STEP - 1e-9) * PLACE_STEP;
+  for (const s of sizes) {
+    let found: Pt | null = null;
+    for (const gap of PLACE_GAPS) {
+      for (let y = up(b.minY + PLACE_EDGE + s.h / 2); !found && y <= b.maxY - PLACE_EDGE - s.h / 2 + 1e-9; y += step) {
+        for (let x = up(b.minX + PLACE_EDGE + s.w / 2); x <= b.maxX - PLACE_EDGE - s.w / 2 + 1e-9; x += step) {
+          const box: Box = { minX: x - s.w / 2, minY: y - s.h / 2, maxX: x + s.w / 2, maxY: y + s.h / 2 };
+          const hit = used.find((t) => box.minX < t.maxX + gap && t.minX < box.maxX + gap && box.minY < t.maxY + gap && t.minY < box.maxY + gap);
+          if (hit) { x = Math.max(x, up(hit.maxX + gap + s.w / 2) - step); continue; }
+          if (insetAt(shape, x, y) < PLACE_EDGE + Math.min(s.w, s.h) / 2) continue;
+          if (holes.some((h) => Math.hypot(Math.max(box.minX - h.x, 0, h.x - box.maxX), Math.max(box.minY - h.y, 0, h.y - box.maxY)) < h.d / 2 + PLACE_EDGE)) continue;
+          if (boxInset(shape, box) < PLACE_EDGE - 1e-9) continue;
+          found = { x, y };
+          used.push(box);
+          break;
+        }
+      }
+      if (found) break;
+    }
+    if (found) at.set(s.id, found); else left.push(s);
+  }
+  return { at, left };
+}
+
 const GROUND_NAME = /^(gnd|ground|vss|0v|earth)$/i;
 
 export function boardOf(design: Design | undefined, refs: Map<string, string>): Board {
@@ -289,21 +366,41 @@ export function boardOf(design: Design | undefined, refs: Map<string, string>): 
   }
 
   // ── placement ────────────────────────────────────────────────────────────────
+  const read = storedOutline(design);
+  const set = read.outline ? shapeOf(read.outline) : null;
+  const listed = storedHoles(design);
   const stored = storedPcb(design);
   const at = new Map<string, { x: number; y: number; rot: number; auto: boolean }>();
   const sideAt = (id: string): Side => sideOf(stored[id]?.side);
   const fresh: Array<{ id: string; w: number; h: number }> = [];
+  const taken: Box[] = [];
   let maxY = -Infinity;
   for (const { c, fp } of chosen) {
     const s = stored[c.id];
     const size = courtyardOf(fp);
     if (s && Number.isFinite(s.x) && Number.isFinite(s.y)) {
       const rot = quarter(s.rot);
-      at.set(c.id, { x: s.x as number, y: s.y as number, rot, auto: false });
-      maxY = Math.max(maxY, (s.y as number) + (rot % 180 ? size.w : size.h) / 2);
+      const x = s.x as number;
+      const y = s.y as number;
+      at.set(c.id, { x, y, rot, auto: false });
+      const w = rot % 180 ? size.h : size.w;
+      const h = rot % 180 ? size.w : size.h;
+      taken.push({ minX: x - w / 2, minY: y - h / 2, maxX: x + w / 2, maxY: y + h / 2 });
+      maxY = Math.max(maxY, y + h / 2);
     } else fresh.push({ id: c.id, ...size });
   }
-  for (const [id, p] of autoPlace(fresh, Number.isFinite(maxY) ? maxY + 10 : 0)) at.set(id, { ...p, rot: 0, auto: true });
+  const noRoomIds = new Set<string>();
+  if (set) {
+    // A set outline does not move for the parts: they are put on it where there is room.
+    const inside = placeInside(set, listed || defaultHoles(read.outline!), fresh, taken);
+    for (const [id, p] of inside.at) at.set(id, { ...p, rot: 0, auto: true });
+    for (const [id, p] of autoPlace(inside.left, Math.max(maxY, set.box.maxY) + 10)) {
+      at.set(id, { x: p.x + set.box.minX, y: p.y, rot: 0, auto: true });
+      noRoomIds.add(id);
+    }
+  } else {
+    for (const [id, p] of autoPlace(fresh, Number.isFinite(maxY) ? maxY + 10 : 0)) at.set(id, { ...p, rot: 0, auto: true });
+  }
 
   // ── parts and pads ───────────────────────────────────────────────────────────
   const parts: BoardPart[] = [];
@@ -359,18 +456,30 @@ export function boardOf(design: Design | undefined, refs: Map<string, string>): 
   for (const pad of pads) if (pad.net >= 0) nets[pad.net].pads.push(pad.index);
 
   // ── outline and mounting holes ───────────────────────────────────────────────
-  let b: Box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
-  for (const part of parts) {
-    b = { minX: Math.min(b.minX, part.box.minX), minY: Math.min(b.minY, part.box.minY), maxX: Math.max(b.maxX, part.box.maxX), maxY: Math.max(b.maxY, part.box.maxY) };
+  let shape: Shape;
+  if (set) shape = set;
+  else {
+    let b: Box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+    for (const part of parts) {
+      b = { minX: Math.min(b.minX, part.box.minX), minY: Math.min(b.minY, part.box.minY), maxX: Math.max(b.maxX, part.box.maxX), maxY: Math.max(b.maxY, part.box.maxY) };
+    }
+    if (!parts.length) b = { minX: 0, minY: 0, maxX: 60, maxY: 40 };
+    shape = autoShape({ minX: b.minX - OUTLINE_MARGIN, minY: b.minY - OUTLINE_MARGIN, maxX: b.maxX + OUTLINE_MARGIN, maxY: b.maxY + OUTLINE_MARGIN });
   }
-  if (!parts.length) b = { minX: 0, minY: 0, maxX: 60, maxY: 40 };
-  const outline: Box = { minX: b.minX - OUTLINE_MARGIN, minY: b.minY - OUTLINE_MARGIN, maxX: b.maxX + OUTLINE_MARGIN, maxY: b.maxY + OUTLINE_MARGIN };
-  const holes: BoardHole[] = [
-    [outline.minX + MOUNT_HOLE_INSET, outline.minY + MOUNT_HOLE_INSET],
-    [outline.maxX - MOUNT_HOLE_INSET, outline.minY + MOUNT_HOLE_INSET],
-    [outline.minX + MOUNT_HOLE_INSET, outline.maxY - MOUNT_HOLE_INSET],
-    [outline.maxX - MOUNT_HOLE_INSET, outline.maxY - MOUNT_HOLE_INSET],
-  ].map(([x, y]) => ({ x, y, d: MOUNT_HOLE_D }));
+  const outline = shape.box;
+  const holes: BoardHole[] = listed || defaultHoles(read.outline || outline);
+
+  // On a set outline a part can reach the edge or lie beyond it. Measured on
+  // its pads and body: the courtyard's margin may hang over.
+  const overEdge: Board['overEdge'] = [];
+  if (set) {
+    for (const part of parts) {
+      const insets = partAreas(part).map((a) => boxInset(set, { minX: a.minX + COURTYARD, minY: a.minY + COURTYARD, maxX: a.maxX - COURTYARD, maxY: a.maxY - COURTYARD }));
+      if (insets.every((d) => d > 1e-9)) continue;
+      overEdge.push({ ref: part.ref, how: insets.every((d) => d < 0) ? 'outside' : 'across' });
+    }
+  }
+  const noRoom = parts.filter((part) => noRoomIds.has(part.id)).map((part) => part.ref);
 
   // Two parts on one side overlap where their areas cross. Two parts on
   // opposite sides may share board, except where one goes through it: a
@@ -390,7 +499,7 @@ export function boardOf(design: Design | undefined, refs: Map<string, string>): 
     }
   }
 
-  return { parts, pads, nets, outline, holes, thickness: BOARD_THICKNESS, labels, noFootprint, conflicts, notes, overlaps };
+  return { parts, pads, nets, outline, shape, outlineRefused: read.refused, overEdge, noRoom, holes, thickness: BOARD_THICKNESS, labels, noFootprint, conflicts, notes, overlaps };
 }
 
 /** The pad-to-pad connections a finished board must make: Σ (pads − 1) over its nets. */

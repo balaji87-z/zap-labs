@@ -26,6 +26,7 @@ import type { Design } from './model';
 import { layerOfSide, padLayers } from './pcb.ts';
 import type { Board, BoardPad } from './pcb.ts';
 import type { Pour, PourRect, Routing } from './pcbroute.ts';
+import { insetAt } from './outline.ts';
 
 export const POUR_GRID = 0.25;
 export const THERMAL_GAP = 0.5;
@@ -131,10 +132,25 @@ export function pourOf(board: Board, routing: Routing): PourResult {
   // ── which cells may be copper ───────────────────────────────────────────────
   const fill = new Uint8Array(nx * ny);
   const edge = rules.edge + SLACK;
-  for (let j = 0; j < ny; j++) {
-    for (let i = 0; i < nx; i++) {
-      const c = cell(i, j);
-      if (c[0] - o.minX >= edge && c[1] - o.minY >= edge && o.maxX - c[2] >= edge && o.maxY - c[3] >= edge) fill[j * nx + i] = 1;
+  if (board.shape.plain) {
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        const c = cell(i, j);
+        if (c[0] - o.minX >= edge && c[1] - o.minY >= edge && o.maxX - c[2] >= edge && o.maxY - c[3] >= edge) fill[j * nx + i] = 1;
+      }
+    }
+  } else {
+    // Any other outline: a cell is copper when its four corners are far
+    // enough inside the true edge. Where the edge turns into the board the
+    // middle of a cell's side can be nearer it than both corners, by at most
+    // what half a side adds to the distance asked of them.
+    const need = Math.hypot(edge, p / 2);
+    const far = new Uint8Array((nx + 1) * (ny + 1));
+    for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) far[j * (nx + 1) + i] = insetAt(board.shape, o.minX + i * p, o.minY + j * p) >= need ? 1 : 0;
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        if (far[j * (nx + 1) + i] && far[j * (nx + 1) + i + 1] && far[(j + 1) * (nx + 1) + i] && far[(j + 1) * (nx + 1) + i + 1]) fill[j * nx + i] = 1;
+      }
     }
   }
   const eachCell = (box: Rect, reach: number, visit: (i: number, j: number, c: Rect) => void) => {

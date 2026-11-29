@@ -47,7 +47,7 @@ import { COPPER_LAYERS, padLayers, rotate } from './pcb.ts';
 import type { Board, BoardPad, Pt } from './pcb.ts';
 import { routeBoard, routeRulesOf } from './pcbroute.ts';
 import type { RouteEnd, RouteRules, Routing, Track, Via } from './pcbroute.ts';
-import { gapBetween } from './pcbcheck.ts';
+import { edgeFault, edgeGauge, edgeInset, gapBetween } from './pcbcheck.ts';
 
 /** A pad named so that it survives the part moving: the part's id and the pad's number on the footprint. */
 export interface PadRef { part: string; pad: string; nth?: number; side?: 'bottom' }
@@ -471,9 +471,8 @@ export function drawnFault(board: Board, rules: RouteRules, fixed: { tracks: Tra
   }
   const hit = worst as { gap: number; need: number; label: string } | null;
   if (hit) return hit.gap <= TOUCH ? `touches ${hit.label}` : `is ${mm(hit.gap)} mm from ${hit.label}; the rule is ${mm(hit.need)} mm`;
-  const o = board.outline;
-  const inset = Math.min(Math.min(piece.a.x, piece.b.x) - r - o.minX, Math.min(piece.a.y, piece.b.y) - r - o.minY, o.maxX - Math.max(piece.a.x, piece.b.x) - r, o.maxY - Math.max(piece.a.y, piece.b.y) - r);
-  if (inset < rules.edge - TOUCH) return `is ${mm(inset)} mm from the board edge; copper must stay ${mm(rules.edge)} mm inside`;
+  const inset = edgeInset(edgeGauge(board), shape);
+  if (inset < rules.edge - TOUCH) return edgeFault(inset, rules.edge);
   for (const h of board.holes) {
     const gap = gapBetween(shape, { t: 'c', x: h.x, y: h.y, r: h.d / 2 });
     if (gap < rules.hole - TOUCH) return `is ${mm(gap)} mm from a mounting hole; copper must stay ${mm(rules.hole)} mm clear`;

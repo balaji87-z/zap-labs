@@ -5,12 +5,17 @@
 // stadiums (a segment with a round pen), vias are circles, a pour is a set of
 // rectangles; every distance below is exact for those shapes. A rounded
 // rectangle is measured as what it is: the rectangle through its corner
-// centres, grown by the corner radius.
+// centres, grown by the corner radius. The board edge is the loop of straight
+// lines and arcs the model gives (board.shape); copper is measured against
+// each line and each arc as such, with the code in this file: it uses neither
+// the router's grid nor the measuring functions of outline.ts, which the
+// router, the pour and the placement use.
 //
 // It proves, or names the first places where it is not true, that
 //   - copper of different nets is at least the clearance apart on each layer,
 //   - copper stays the edge distance inside the outline and off the mounting
-//     holes, and drilled holes do not run into each other,
+//     holes, drilled holes do not run into each other, and a mounting hole
+//     has board all round it,
 //   - every connection the router says it made is made: the pads are joined
 //     through copper that actually touches,
 //   - no track is narrower and no via hole smaller than the fab minimum,
@@ -26,6 +31,7 @@
 
 import { COPPER_LAYERS, padLayers } from './pcb.ts';
 import type { Board } from './pcb.ts';
+import type { Edge } from './outline.ts';
 import type { Routing } from './pcbroute.ts';
 
 export interface Violation {
@@ -125,6 +131,106 @@ const boxOf = (s: Shape): [number, number, number, number] => {
   if (s.t === 'r') return [s.x0, s.y0, s.x1, s.y1];
   return [Math.min(s.ax, s.bx) - s.r, Math.min(s.ay, s.by) - s.r, Math.max(s.ax, s.bx) + s.r, Math.max(s.ay, s.by) + s.r];
 };
+
+// ── the board edge ────────────────────────────────────────────────────────────
+
+type Arc = Extract<Edge, { t: 'arc' }>;
+const TURN = 2 * Math.PI;
+/** How far round the arc, from its start and in its own direction, the point (x, y) is seen from the centre. */
+const along = (e: Arc, x: number, y: number): number => {
+  const a = Math.atan2(y - e.cy, x - e.cx) - Math.atan2(e.y0 - e.cy, e.x0 - e.cx);
+  return (((e.cw ? a : -a) % TURN) + TURN) % TURN;
+};
+const turnOf = (e: Arc): number => along(e, e.x1, e.y1) || TURN;
+
+const pointArc = (px: number, py: number, e: Arc): number =>
+  (along(e, px, py) <= turnOf(e)
+    ? Math.abs(Math.hypot(px - e.cx, py - e.cy) - e.r)
+    : Math.min(Math.hypot(px - e.x0, py - e.y0), Math.hypot(px - e.x1, py - e.y1)));
+
+/** Distance between a segment and an arc: 0 when they meet. */
+function segArc(s: [number, number, number, number], e: Arc): number {
+  const dx = s[2] - s[0];
+  const dy = s[3] - s[1];
+  const len2 = dx * dx + dy * dy;
+  const ox = s[0] - e.cx;
+  const oy = s[1] - e.cy;
+  let best = Math.min(pointArc(s[0], s[1], e), pointArc(s[2], s[3], e), pointSeg(e.x0, e.y0, s[0], s[1], s[2], s[3]), pointSeg(e.x1, e.y1, s[0], s[1], s[2], s[3]));
+  if (!(len2 > 0)) return best;
+  // Where the segment's line cuts the circle, and where it comes nearest the centre.
+  const b = ox * dx + oy * dy;
+  const disc = b * b - len2 * (ox * ox + oy * oy - e.r * e.r);
+  if (disc >= 0) {
+    for (const t of [(-b - Math.sqrt(disc)) / len2, (-b + Math.sqrt(disc)) / len2]) {
+      if (t >= 0 && t <= 1 && along(e, s[0] + t * dx, s[1] + t * dy) <= turnOf(e)) return 0;
+    }
+  }
+  const t = -b / len2;
+  if (t > 0 && t < 1) best = Math.min(best, pointArc(s[0] + t * dx, s[1] + t * dy, e));
+  return best;
+}
+
+const pointEdge = (px: number, py: number, e: Edge): number => (e.t === 'line' ? pointSeg(px, py, e.x0, e.y0, e.x1, e.y1) : pointArc(px, py, e));
+const segEdge = (s: [number, number, number, number], e: Edge): number => (e.t === 'line' ? segSeg(s, [e.x0, e.y0, e.x1, e.y1]) : segArc(s, e));
+
+/** Copper-to-edge gap between a shape and one line or arc of the outline; zero or less means the edge touches or cuts the copper. */
+function gapToEdge(a: Shape, e: Edge): number {
+  if (a.t === 'c') return pointEdge(a.x, a.y, e) - a.r;
+  if (a.t === 's') return segEdge([a.ax, a.ay, a.bx, a.by], e) - a.r;
+  const q = core(a);
+  if (pointRect(e.x0, e.y0, q) === 0) return -(a.k || 0);
+  return Math.min(segEdge([q.x0, q.y0, q.x1, q.y0], e), segEdge([q.x1, q.y0, q.x1, q.y1], e), segEdge([q.x1, q.y1, q.x0, q.y1], e), segEdge([q.x0, q.y1, q.x0, q.y0], e)) - (a.k || 0);
+}
+
+/** The loop as a chain of points, each arc in steps short enough to lie within a micron of it. */
+function chainOf(edges: Edge[]): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (const e of edges) {
+    out.push([e.x0, e.y0]);
+    if (e.t !== 'arc') continue;
+    const turn = turnOf(e);
+    const n = Math.max(2, Math.ceil(turn / (2 * Math.acos(Math.max(-1, 1 - 1e-3 / e.r)))));
+    const a0 = Math.atan2(e.y0 - e.cy, e.x0 - e.cx);
+    for (let k = 1; k < n; k++) {
+      const a = a0 + (e.cw ? 1 : -1) * (turn * k) / n;
+      out.push([e.cx + e.r * Math.cos(a), e.cy + e.r * Math.sin(a)]);
+    }
+  }
+  return out;
+}
+
+/** Does the chain go round the point? The angles it turns through, seen from there, add up to a full turn or to nothing. */
+function goesRound(chain: Array<[number, number]>, x: number, y: number): boolean {
+  let turn = 0;
+  for (let i = 0; i < chain.length; i++) {
+    const a = chain[i];
+    const b = chain[(i + 1) % chain.length];
+    turn += Math.atan2((a[0] - x) * (b[1] - y) - (a[1] - y) * (b[0] - x), (a[0] - x) * (b[0] - x) + (a[1] - y) * (b[1] - y));
+  }
+  return Math.abs(turn) > Math.PI;
+}
+
+/** The board edge prepared for measuring. */
+export interface EdgeGauge { edges: Edge[]; chain: Array<[number, number]> }
+export const edgeGauge = (board: Pick<Board, 'shape'>): EdgeGauge => ({ edges: board.shape.edges, chain: chainOf(board.shape.edges) });
+
+/**
+ * How far inside the board edge a piece of copper is, mm: the least distance
+ * from the copper to any line or arc of the outline. 0 when the edge touches
+ * or cuts it, negative (its distance from the edge) when it lies outside.
+ */
+export function edgeInset(gauge: EdgeGauge, a: Shape): number {
+  let gap = Infinity;
+  for (const e of gauge.edges) gap = Math.min(gap, gapToEdge(a, e));
+  if (gap <= 0) return 0;
+  const [x, y] = a.t === 'c' ? [a.x, a.y] : a.t === 's' ? [a.ax, a.ay] : [(a.x0 + a.x1) / 2, (a.y0 + a.y1) / 2];
+  return goesRound(gauge.chain, x, y) ? gap : -gap;
+}
+
+/** The rest of a sentence about copper that is too near the edge, across it or beyond it. */
+export const edgeFault = (inset: number, rule: number): string =>
+  (inset > 0 ? `is ${mm(inset)} mm from the board edge` : inset === 0 ? 'crosses the board edge' : 'lies outside the board edge')
+  + `; copper must stay ${mm(rule)} mm inside`;
 
 const mm = (v: number): string => String(Math.round(v * 1000) / 1000);
 const LAYER = ['top', 'bottom'];
@@ -236,10 +342,10 @@ export function checkBoard(board: Board, routing: Routing): CheckReport {
   }
 
   // ── outline, mounting holes, drilled holes ───────────────────────────────────
-  const o = board.outline;
+  const gauge = edgeGauge(board);
   for (const f of feats) {
-    const inset = Math.min(f.box[0] - o.minX, f.box[1] - o.minY, o.maxX - f.box[2], o.maxY - f.box[3]);
-    if (inset < rules.edge - EPS) report('edge', `${f.label} is ${mm(inset)} mm from the board edge; copper must stay ${mm(rules.edge)} mm inside (${where(f)})`, f);
+    const inset = edgeInset(gauge, f.shape);
+    if (inset < rules.edge - EPS) report('edge', `${f.label} ${edgeFault(inset, rules.edge)} (${where(f)})`, f);
     for (const h of board.holes) {
       const gap = gapBetween(f.shape, { t: 'c', x: h.x, y: h.y, r: h.d / 2 });
       if (gap < rules.hole - EPS) report('hole', `${f.label} is ${mm(gap)} mm from a mounting hole; copper must stay ${mm(rules.hole)} mm clear (${where(f)})`, f);
@@ -249,6 +355,19 @@ export function checkBoard(board: Board, routing: Routing): CheckReport {
   for (const p of board.pads) if (p.drill > 0) drills.push({ x: p.x, y: p.y, r: p.drill / 2, label: `${board.parts[p.part].ref} pad ${p.num}` });
   for (const v of routing.vias) drills.push({ x: v.x, y: v.y, r: v.drill / 2, label: `${board.nets[v.net].name} via` });
   for (const h of board.holes) drills.push({ x: h.x, y: h.y, r: h.d / 2, label: 'a mounting hole' });
+  // A mounting hole is drilled, not routed: it needs board all round it.
+  for (const h of board.holes) {
+    const inset = edgeInset(gauge, { t: 'c', x: h.x, y: h.y, r: h.d / 2 });
+    if (inset >= DRILL_GAP - EPS) continue;
+    const at = `x ${mm(h.x - board.outline.minX)}, y ${mm(board.outline.maxY - h.y)} mm`;
+    count += 1;
+    if (violations.length < MAX_LISTED) {
+      violations.push({
+        kind: 'drill', at: { x: h.x, y: h.y },
+        text: `the mounting hole at ${at} ${inset > 0 ? `is ${mm(inset)} mm from the board edge` : inset === 0 ? 'crosses the board edge' : 'lies outside the board edge'}; a hole needs ${mm(DRILL_GAP)} mm of board round it`,
+      });
+    }
+  }
   drills.sort((a, b) => a.x - b.x);
   for (let i = 0; i < drills.length; i++) {
     for (let j = i + 1; j < drills.length && drills[j].x - drills[i].x < drills[i].r + drills[j].r + DRILL_GAP; j++) {
