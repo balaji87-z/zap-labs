@@ -54,6 +54,7 @@ export function holesAdrift(board: Pick<Board, 'holes' | 'shape'>): number[] {
 }
 
 export function solidsOf(board: Board): Solid[] {
+  if (holesAdrift(board).length) throw new Error('solid: a mounting hole of the board is too close to its edge or to another hole');
   const size = boardSize(board);
   const t = board.thickness;
   const holes = board.holes.map((h) => ({ x: exportX(board, h.x), y: exportY(board, h.y), r: h.d / 2 }));
