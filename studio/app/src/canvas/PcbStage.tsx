@@ -171,7 +171,12 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [picked, setPicked] = useState<number | null>(null);      // index into routing.tracks
-  const [note, setNote] = useState('');
+  const [note, setNoteText] = useState('');
+  // Counts the notes the user's own actions wrote. The announcement of a fault
+  // under the cursor arrives a render later and must not replace such a note.
+  const said = useRef(0);
+  const heard = useRef(0);
+  const setNote = (text: string) => { said.current += 1; setNoteText(text); };
   // What the last move here did to the stored copper, and the board it left.
   const [lastMove, setLastMove] = useState<{ key: string; followed: Followed } | null>(null);
   const click = useRef<{ x: number; y: number; el: Element; moved: boolean } | null>(null);
@@ -853,7 +858,9 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
       const here = pads.findIndex((p) => Math.abs(p.x - at.x) < 1e-6 && Math.abs(p.y - at.y) < 1e-6);
       const next = pads[(here + (e.shiftKey ? -1 : 1) + pads.length) % pads.length] || pads[0];
       moveCursor({ x: next.x, y: next.y });
-      setNote(`${padLabel(next.index)}, ${board.nets[next.net].name}.`);
+      const last = draft && draft.points[draft.points.length - 1];
+      const bad = last && (last.x !== next.x || last.y !== next.y) ? faultOf(draft.net, last, next, [layer], draftWidth) : '';
+      setNote(`${padLabel(next.index)}, ${board.nets[next.net].name}.${bad ? ` From here the track ${bad}.` : ''}`);
     } else if (key === 'Enter' || key === ' ') {
       const pad = board.pads.find((p) => (p.shape === 'circle'
         ? Math.hypot(at.x - p.x, at.y - p.y) <= p.w / 2
@@ -927,9 +934,10 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   }
   const saidFault = useRef('');
   useEffect(() => {
-    if (rubberFault && !saidFault.current) setNote(`From here the track ${rubberFault}.`);
+    if (rubberFault && !saidFault.current && heard.current === said.current) setNoteText(`From here the track ${rubberFault}.`);
     saidFault.current = rubberFault;
   }, [rubberFault]);
+  useEffect(() => { heard.current = said.current; });
 
   const banner = mode !== 'route' ? ''
     : draft ? `Route by hand · ${board.nets[draft.net].name} from ${padLabel(draft.startPad)} · ${nameOf(layer)} layer · ${draft.points.length - 1} point${draft.points.length === 2 ? '' : 's'} · pick a ${board.nets[draft.net].name} pad to finish${rubberFault ? ` · from here the track ${rubberFault}` : ''}`

@@ -1432,7 +1432,11 @@ pads, the hand-drawn and locked copper of other nets, the board edge and the
 mounting holes, with the same distances the check uses, to the rounded corner
 of a pad that has one. A piece that would
 fail is drawn red, the banner says why ("from here the track is 0.1 mm from R1
-pad 2; the rule is 0.2 mm"), and it is announced once when it turns bad. The
+pad 2; the rule is 0.2 mm"), and it is announced once when it turns bad. When
+it turns bad because of something the user did that has a note of its own, the
+announcement does not replace that note: N to a pad says the pad and the
+reason together ("R1 pad 1, D13. From here the track touches R1 pad 2."), and
+a refused pad keeps its refusal. The
 point can still be placed: the note for it repeats the reason, and Backspace
 takes it back. The autorouter's own tracks are not measured, because they are
 routed again round whatever is drawn. A via too near another hole, a track
