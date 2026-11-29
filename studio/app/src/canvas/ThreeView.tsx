@@ -198,7 +198,7 @@ export default function ThreeView({ design, dirty }: { design: Design; dirty: nu
           <polygon key={`h${i}`} className="p3d-hole" points={poly(ring(h.x, h.y, h.d / 2, 20).map((q) => project(q.x, q.y, near)))} fill="#061A15" />
         ))}
         {/* pads on the board surface, then each body: walls back to front, then its top */}
-        {items.flatMap((it) => it.pads).filter((pad) => padLayers(pad).includes(layerOfSide(nearSide))).map((pad) => {
+        {items.flatMap((it) => it.pads).filter((pad) => padLayers(pad, board.layers).includes(layerOfSide(nearSide))).map((pad) => {
           const [px, py] = project(pad.x, pad.y, near);
           return <circle key={`p${pad.index}`} className="p3d-pad" cx={px} cy={py} r={Math.max(0.9, 0.4 * Math.min(pad.w, pad.h) * zoom)} fill="#E8C87A" stroke="#8a6d2f" strokeWidth="0.15" />;
         })}

@@ -1,11 +1,14 @@
-// Two-layer autorouter (P18; rip-up and retry P20). Deterministic: the same
+// The autorouter (P18; rip-up and retry P20; four layers P27). It routes on
+// every copper layer the board has (board.layers: two, or four), and every
+// layer is a signal layer. A via goes through the whole board, so it takes
+// its place on every layer. Deterministic: the same
 // board always routes the same way. It turns the board's nets into real copper
 // (tracks and vias) or says which connections it could not make; it never
 // draws copper it did not find a legal path for.
 //
 // Method: each net's pads are joined by a minimum spanning tree; the tree's
-// connections are routed shortest first over a square grid (8 directions, two
-// layers, vias at a cost) with A*. A connection may start from and end on any
+// connections are routed shortest first over a square grid (8 directions, the
+// board's layers, vias at a cost) with A*. A connection may start from and end on any
 // copper its two sides already have, so nets branch.
 //
 // Clearance is kept by distance, not by counting cells. Every grid node
@@ -71,7 +74,7 @@ export interface RouteRules {
 }
 
 // `manual`: stored in the design (hand-drawn or locked), not the router's to move; `id` is its stored id.
-export interface Track { net: number; layer: 0 | 1; width: number; pts: Pt[]; manual?: boolean; id?: string }   // layer 0 = top
+export interface Track { net: number; layer: number; width: number; pts: Pt[]; manual?: boolean; id?: string }   // layer: 0 top, 1 bottom, 2 and 3 inner (pcb.ts)
 export interface Via { net: number; x: number; y: number; d: number; drill: number; manual?: boolean; id?: string }
 export interface Unrouted { net: number; a: number; b: number; reason: 'blocked' | 'no-path' | 'budget' }
 
@@ -81,7 +84,7 @@ export interface PourRect { x0: number; y0: number; x1: number; y1: number }
 /** A copper pour: the union of its rectangles, all on one layer and one net. */
 export interface Pour {
   net: number;
-  layer: 0 | 1;
+  layer: number;
   rects: PourRect[];
   minWidth: number;         // no strip of it is narrower
   area: number;             // mm²
@@ -105,6 +108,7 @@ export interface Routing {
   pours?: Pour[];           // present when the board asks for a pour; empty when none could be made
   pourNote?: string;        // why no pour was made
   orphans?: string[];       // ids of stored copper whose net the board no longer has
+  offLayer?: string[];      // ids of stored tracks on a layer the board does not have (an inner layer of a board that is back to two)
   followed?: { moved: number; rerouted: number; stretched: number };   // stored connections re-shaped to reach a pad that moved (pcbmanual.ts)
 }
 
@@ -206,14 +210,15 @@ export interface RouteEnd { x: number; y: number; layers: readonly number[] }
 /** One connection between two given ends, at the net's width; `layers` are the ones its path may use (absent: all). */
 export interface Connect { net: number; a: RouteEnd; b: RouteEnd; layers?: readonly number[] }
 
-const MAX_NODES = 1_200_000;      // per layer; also keeps layer*N + node under 2^22 for the heap key
+const MAX_NODES = 1_200_000;      // per layer; two layers of them stay under 2^22 for the heap key, four under 2^23
 const SLACK = 0.005;              // mm kept beyond every rule, against rounding
 const STRAIGHT = 1000;
 const DIAGONAL = 1414;
 const TURN = 300;
 const VIA_COST_MM = 4;            // a via costs as much as this much track
 const GREED = 1.05;
-const HEAP_SHIFT = 4194304;       // 2^22
+const HEAP_SHIFT_2 = 4194304;     // 2^22: the heap key's room for a state on two layers,
+const HEAP_SHIFT_4 = 8388608;     // 2^23: and on four
 const RIP_ATTEMPTS = 40;          // rip-up attempts per board
 const RIP_ROUNDS = 3;             // passes over the connections still unrouted
 const RIP_BUDGET = 1_500_000;     // A* expansions the rip-up pass may add at most,
@@ -232,7 +237,7 @@ const DIRS: Array<[number, number, number]> = [
   [1, 1, DIAGONAL], [1, -1, DIAGONAL], [-1, 1, DIAGONAL], [-1, -1, DIAGONAL],
 ];
 
-/** Min-heap of numbers (f · 2^22 + state): ties break on the state, so order is fixed. */
+/** Min-heap of numbers (f · shift + state): ties break on the state, so order is fixed. */
 class Heap {
   a: number[] = [];
   push(v: number) {
@@ -317,6 +322,10 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
   const nx = Math.floor((W - offX) / g) + 1;
   const ny = Math.floor((H - offY) / g) + 1;
   const N = nx * ny;
+  const layers = board.layers;
+  const L = layers.length;                         // states are layer number * N + node; the numbers are 0 … L − 1
+  const HEAP_SHIFT = L > 2 ? HEAP_SHIFT_4 : HEAP_SHIFT_2;
+  const layerAt = (s: number): number => (s >= N ? Math.floor(s / N) : 0);
   const X = (ix: number) => x0 + ix * g;
   const Y = (iy: number) => y0 + iy * g;
 
@@ -340,8 +349,8 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
   // own clearance, which is what is left for a track's half-width when the
   // other net's rule is the larger one.
   const newField = (): Field => ({
-    nA: new Int32Array(2 * N).fill(-1), a1: new Float32Array(2 * N).fill(Infinity), a2: new Float32Array(2 * N).fill(Infinity),
-    nB: new Int32Array(2 * N).fill(-1), b1: new Float32Array(2 * N).fill(Infinity), b2: new Float32Array(2 * N).fill(Infinity),
+    nA: new Int32Array(L * N).fill(-1), a1: new Float32Array(L * N).fill(Infinity), a2: new Float32Array(L * N).fill(Infinity),
+    nB: new Int32Array(L * N).fill(-1), b1: new Float32Array(L * N).fill(Infinity), b2: new Float32Array(L * N).fill(Infinity),
   });
   const cur = newField();                          // every piece of copper on the board
   let base: Field | null = null;                   // pads and holes only: what a rip-up cannot move
@@ -395,7 +404,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
   for (const p of pads) {
     const box: Rect = [p.x - p.w / 2, p.y - p.h / 2, p.x + p.w / 2, p.y + p.h / 2];
     const dist = padDist(p);
-    for (const layer of padLayers(p)) fixedShapes.push({ id: idOf(p), layer, box, dist, alive: true });
+    for (const layer of padLayers(p, layers)) fixedShapes.push({ id: idOf(p), layer, box, dist, alive: true });
     // No via in or against a pad, whoever's it is: solder wicks into one, and
     // its hole must not meet the pad's.
     eachNear(box, dist, viaR + 0.2, (i) => { noViaFixed[i] = 1; });
@@ -403,7 +412,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
   for (const h of board.holes) {
     const box: Rect = [h.x - h.d / 2, h.y - h.d / 2, h.x + h.d / 2, h.y + h.d / 2];
     const dist = circleDist(h.x, h.y, h.d / 2);
-    fixedShapes.push({ id: HOLE, layer: 0, box, dist, alive: true }, { id: HOLE, layer: 1, box, dist, alive: true });
+    for (const layer of layers) fixedShapes.push({ id: HOLE, layer, box, dist, alive: true });
   }
   const strokeDist = (a: Pt, b: Pt, hw: number): Dist => {
     const dx = b.x - a.x;
@@ -415,7 +424,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     };
   };
   const strokeBox = (a: Pt, b: Pt, hw: number): Rect => [Math.min(a.x, b.x) - hw, Math.min(a.y, b.y) - hw, Math.max(a.x, b.x) + hw, Math.max(a.y, b.y) + hw];
-  const fixedTracks = (opts.fixed?.tracks || []).filter((t) => t.net >= 0 && t.net < K && (t.layer === 0 || t.layer === 1) && t.pts.length >= 2 && t.width > 0);
+  const fixedTracks = (opts.fixed?.tracks || []).filter((t) => t.net >= 0 && t.net < K && layers.includes(t.layer) && t.pts.length >= 2 && t.width > 0);
   const fixedVias = (opts.fixed?.vias || []).filter((v) => v.net >= 0 && v.net < K && v.d > 0);
   for (const t of fixedTracks) {
     for (let k = 1; k < t.pts.length; k++) {
@@ -425,7 +434,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
   for (const v of fixedVias) {
     const box: Rect = [v.x - v.d / 2, v.y - v.d / 2, v.x + v.d / 2, v.y + v.d / 2];
     const dist = circleDist(v.x, v.y, v.d / 2);
-    fixedShapes.push({ id: v.net, layer: 0, box, dist, alive: true }, { id: v.net, layer: 1, box, dist, alive: true });
+    for (const layer of layers) fixedShapes.push({ id: v.net, layer, box, dist, alive: true });
     eachNear(box, dist, viaR + 0.25, (i) => { noViaFixed[i] = 1; });
   }
   for (const sh of fixedShapes) mark(cur, sh);
@@ -490,7 +499,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
       };
       ts.forEach((t, ti) => {
         for (const q of t.pts) {
-          net.pads.forEach((pi, k) => { if (padLayers(pads[pi]).includes(t.layer) && padDist(pads[pi])(q.x, q.y) <= TOUCH) join(P + ti, k); });
+          net.pads.forEach((pi, k) => { if (padLayers(pads[pi], layers).includes(t.layer) && padDist(pads[pi])(q.x, q.y) <= TOUCH) join(P + ti, k); });
           vs.forEach((v, vi) => { if (Math.hypot(q.x - v.x, q.y - v.y) <= v.d / 2 + TOUCH) join(P + ti, P + ts.length + vi); });
           ts.forEach((u, ui) => { if (ui !== ti && u.layer === t.layer && onTrack(u, q.x, q.y)) join(P + ti, P + ui); });
         }
@@ -513,12 +522,12 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
   const groupPads0 = new Map([...groupPads].map(([r, list]) => [r, list.slice()]));
   let routedShapes: Shape[] = [];
 
-  const gCost = new Int32Array(2 * N);
-  const seen = new Int32Array(2 * N);        // search id that wrote gCost
-  const done = new Int32Array(2 * N);        // search id that settled the state
-  const goal = new Int32Array(2 * N);        // search id for which the state is a target
-  const from = new Int32Array(2 * N);
-  const dirOf = new Int8Array(2 * N);
+  const gCost = new Int32Array(L * N);
+  const seen = new Int32Array(L * N);        // search id that wrote gCost
+  const done = new Int32Array(L * N);        // search id that settled the state
+  const goal = new Int32Array(L * N);        // search id for which the state is a target
+  const from = new Int32Array(L * N);
+  const dirOf = new Int8Array(L * N);
 
   const budget = opts.budget ?? 4_000_000;
   const perConnection = opts.perConnection ?? 400_000;
@@ -680,7 +689,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     const before = out.size;
     stubStates(out, pi, p, layers, fixedNear(pi), net, hw, soft);
     if (out.size === before && p.drill === 0 && p.shape === 'rect' && p.w !== p.h) {
-      for (const layer of padLayers(p)) if (layers.includes(layer)) escapes(out, pi, layer, net, hw, soft);
+      for (const layer of padLayers(p, board.layers)) if (layers.includes(layer)) escapes(out, pi, layer, net, hw, soft);
     }
   };
 
@@ -693,7 +702,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     const f = soft ? base! : cur;
     const needA = needOf(net, hw);
     const needB = hw + SLACK;
-    for (const pi of groupPads.get(r) || []) padStates(out, pi, padLayers(pads[pi]), net, hw, soft);
+    for (const pi of groupPads.get(r) || []) padStates(out, pi, padLayers(pads[pi], layers), net, hw, soft);
     // A point on the group's own track is a junction only while a new run
     // leaving it would still be clear of what was routed since.
     for (const s of groupStates.get(r) || []) {
@@ -705,7 +714,12 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
   };
 
   // ── the search ────────────────────────────────────────────────────────────────
-  const layerOpen = [0, 1].map((l) => !opts.connect?.layers || opts.connect.layers.includes(l));
+  const layerOpen = Array.from({ length: L }, (_, l) => !opts.connect?.layers || opts.connect.layers.includes(l));
+  /** Is a via of this net clear of everything in the field at node i, on every layer it goes through? */
+  const viaClear = (f: Field, i: number, net: number, viaA: number, viaB: number): boolean => {
+    for (let l = 0; l < L; l++) if (!clearIn(f, l * N + i, net, viaA, viaB)) return false;
+    return true;
+  };
   // `soft`: other nets' tracks and vias may be crossed at ripCost a node; pads,
   // holes, the edge and other vias' keep-outs stay solid. Returns the state it
   // reached, or -1 with lastReason set. `cap` bounds this one search.
@@ -747,7 +761,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
       if (goal[s] === search) { expansions += used; lastUsed = used; return s; }
       used += 1;
       if (used > cap || expansions + used > limit) { lastReason = 'budget'; break; }
-      const layer = s >= N ? 1 : 0;
+      const layer = layerAt(s);
       const i = s - layer * N;
       const ix = i % nx;
       const iy = (i - ix) / nx;
@@ -778,9 +792,13 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
         gCost[t] = c; seen[t] = search; from[t] = s; dirOf[t] = d;
         heap.push((c + estimate(j)) * HEAP_SHIFT + t);
       }
-      // Change layer: free through this net's own via, otherwise a new via if one fits.
-      const t = (1 - layer) * N + i;
-      if (done[t] !== search && layerOpen[1 - layer]) {
+      // Change layer: free through this net's own via, otherwise a new via if
+      // one fits. A via goes through the board, so it reaches every layer and
+      // must be clear on every layer.
+      for (let other = 0; other < L; other++) {
+        if (other === layer || !layerOpen[other]) continue;
+        const t = other * N + i;
+        if (done[t] === search) continue;
         const reuse = viaNet[i] === net;
         let c = cost + (reuse ? 0 : viaCost);
         if (seen[t] === search && gCost[t] <= c) continue;
@@ -788,16 +806,16 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
           if (!clearIn(hard, t, net, needA, needB)) continue;
           if (soft && !clearIn(cur, t, net, needA, needB)) c += ripCost;
         } else {
-          if (noViaFixed[i] || noViaRouted[i]) continue;
+          if (noViaFixed[i] || noViaRouted[i]) break;
           if (edgeIn) {
-            if (edgeIn[i] < mV) continue;
+            if (edgeIn[i] < mV) break;
           } else {
             const px = offX + ix * g;
             const py = offY + iy * g;
-            if (px < mV || W - px < mV || py < mV || H - py < mV) continue;
+            if (px < mV || W - px < mV || py < mV || H - py < mV) break;
           }
-          if (!clearIn(hard, i, net, viaA, viaB) || !clearIn(hard, N + i, net, viaA, viaB)) continue;
-          if (soft && !(clearIn(cur, i, net, viaA, viaB) && clearIn(cur, N + i, net, viaA, viaB))) c += 2 * ripCost;
+          if (!viaClear(hard, i, net, viaA, viaB)) break;
+          if (soft && !viaClear(cur, i, net, viaA, viaB)) c += 2 * ripCost;
         }
         if (seen[t] === search && gCost[t] <= c) continue;
         gCost[t] = c; seen[t] = search; from[t] = s; dirOf[t] = -1;
@@ -834,7 +852,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
       clean.push({ x: p.x, y: p.y });
     }
     if (clean.length < 2) return;
-    job.tracks.push({ net: job.net, layer: layer as 0 | 1, width, pts: clean });
+    job.tracks.push({ net: job.net, layer, width, pts: clean });
     const hw = width / 2;
     for (let k = 1; k < clean.length; k++) {
       const a = clean[k - 1];
@@ -863,8 +881,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     job.viaNodes.push(i);
     viaNet[i] = job.net;
     const dist = circleDist(c.x, c.y, viaR);
-    lay({ id: job.net, layer: 0, box: viaBox(c), dist, alive: true }, job);
-    lay({ id: job.net, layer: 1, box: viaBox(c), dist, alive: true }, job);
+    for (const layer of layers) lay({ id: job.net, layer, box: viaBox(c), dist, alive: true }, job);
     viaKeepOut(i, 1);
   };
 
@@ -887,9 +904,9 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     const startPad = starts.get(path[0])!;
     const endPad = ends.get(hit)!;
     let run: Pt[] = startPad >= 0 ? stubRun(startPad, path[0]).slice(0, -1).map((q) => ({ x: q.x, y: q.y })) : [];
-    let runLayer = path[0] >= N ? 1 : 0;
+    let runLayer = layerAt(path[0]);
     for (const s of path) {
-      const layer = s >= N ? 1 : 0;
+      const layer = layerAt(s);
       if (layer !== runLayer) {
         addTrack(job, runLayer, rule.width, run);
         if (viaNet[s % N] !== job.net) addVia(job, s % N);
@@ -922,14 +939,14 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     // autorouter reaches that pad, along its axis when it is a fine-pitch one.
     const [starts, ends] = [c.a, c.b].map((e) => {
       const out = new Map<number, number>();
-      const layers = e.layers.filter((l) => l === 0 || l === 1);
+      const open = e.layers.filter((l) => layers.includes(l));
       const pi = pads.findIndex((p) => p.net === c.net && Math.abs(p.x - e.x) <= 1e-6 && Math.abs(p.y - e.y) <= 1e-6);
       if (pi >= 0) {
-        padStates(out, pi, layers, c.net, width / 2, false);
+        padStates(out, pi, open, c.net, width / 2, false);
       } else {
         const r = REACH + g;
         const near = fixedShapes.filter((sh) => e.x >= sh.box[0] - r && e.x <= sh.box[2] + r && e.y >= sh.box[1] - r && e.y <= sh.box[3] + r);
-        stubStates(out, -1, e, layers, near, c.net, width / 2, false);
+        stubStates(out, -1, e, open, near, c.net, width / 2, false);
       }
       return out;
     });
@@ -941,7 +958,7 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
       let run: Pt[] = lead(c.a, starts.get(path[0])!, path[0]);
       let runLayer = -1;
       for (const s of path) {
-        const layer = s >= N ? 1 : 0;
+        const layer = layerAt(s);
         if (runLayer >= 0 && layer !== runLayer) {
           addTrack(job, runLayer, width, run);
           addVia(job, s % N);
@@ -1048,15 +1065,15 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     };
     for (let k = 0; k < path.length; k++) {
       const s = path[k];
-      const layer = s >= N ? 1 : 0;
+      const layer = layerAt(s);
       scan(layer, s, hw);
-      if (k > 0 && (path[k - 1] >= N ? 1 : 0) !== layer && viaNet[s % N] !== net) { scan(0, s, viaR); scan(1, s, viaR); }
+      if (k > 0 && layerAt(path[k - 1]) !== layer && viaNet[s % N] !== net) for (const l of layers) scan(l, s, viaR);
     }
     const last = path[path.length - 1];
     for (const [pad, s] of [[startPad, path[0]], [endPad, last]]) {
       if (pad < 0) continue;
       const run = stubRun(pad, s);
-      for (let k = 1; k < run.length; k++) stubHits(routedShapes, s >= N ? 1 : 0, net, hw, run[k - 1], run[k], found);
+      for (let k = 1; k < run.length; k++) stubHits(routedShapes, layerAt(s), net, hw, run[k - 1], run[k], found);
     }
     return [...found].sort((p, q) => p - q);
   };

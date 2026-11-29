@@ -12,7 +12,9 @@
 // router, the pour and the placement use.
 //
 // It proves, or names the first places where it is not true, that
-//   - copper of different nets is at least the clearance apart on each layer,
+//   - copper of different nets is at least the clearance apart on each layer
+//     the board has, inner ones included: a through-hole pad and a via are
+//     measured on every layer, a surface-mount pad on its own,
 //   - copper stays the edge distance inside the outline and off the mounting
 //     holes, drilled holes do not run into each other, and a mounting hole
 //     has board all round it,
@@ -27,9 +29,10 @@
 //     a corner touching a pad is not a connection,
 //   - copper stored in the design (hand-drawn or locked) is measured exactly
 //     like the router's, is named as hand-drawn where it is at fault, must
-//     reach a pad of its net, and must belong to a net the board still has.
+//     reach a pad of its net, and must belong to a net and lie on a layer
+//     the board still has.
 
-import { COPPER_LAYERS, padLayers } from './pcb.ts';
+import { layerName, padLayers } from './pcb.ts';
 import type { Board } from './pcb.ts';
 import type { Edge } from './outline.ts';
 import type { Routing } from './pcbroute.ts';
@@ -233,12 +236,11 @@ export const edgeFault = (inset: number, rule: number): string =>
   + `; copper must stay ${mm(rule)} mm inside`;
 
 const mm = (v: number): string => String(Math.round(v * 1000) / 1000);
-const LAYER = ['top', 'bottom'];
 const bits = (layers: readonly number[]): number => layers.reduce((m, l) => m | (1 << l), 0);
-const EVERY_LAYER = bits(COPPER_LAYERS);
 
 export function checkBoard(board: Board, routing: Routing): CheckReport {
   const rules = routing.rules;
+  const EVERY_LAYER = bits(board.layers);
   const feats: Feature[] = [];
   const add = (shape: Shape, owner: number, layers: number, clearance: number, label: string, pad: number, pour = false, manual = false) => {
     feats.push({ shape, owner, layers, clearance, label, pad, pour, manual, box: boxOf(shape) });
@@ -249,10 +251,12 @@ export function checkBoard(board: Board, routing: Routing): CheckReport {
     const shape: Shape = p.shape === 'circle'
       ? { t: 'c', x: p.x, y: p.y, r: p.w / 2 }
       : { t: 'r', x0: p.x - p.w / 2, y0: p.y - p.h / 2, x1: p.x + p.w / 2, y1: p.y + p.h / 2, ...(p.r ? { k: p.r } : {}) };
-    add(shape, p.net >= 0 ? p.net : -1 - p.index, bits(padLayers(p)),
+    add(shape, p.net >= 0 ? p.net : -1 - p.index, bits(padLayers(p, board.layers)),
       p.net >= 0 ? rules.nets[p.net].clearance : rules.clearance, `${part.ref} pad ${p.num}`, p.index);
   }
+  let strays = 0;
   for (const t of routing.tracks) {
+    if (!board.layers.includes(t.layer)) { strays += 1; continue; }
     for (let k = 1; k < t.pts.length; k++) {
       const a = t.pts[k - 1];
       const b = t.pts[k];
@@ -272,7 +276,7 @@ export function checkBoard(board: Board, routing: Routing): CheckReport {
   };
   for (const pour of routing.pours || []) {
     const net = board.nets[pour.net];
-    if (!net || !COPPER_LAYERS.includes(pour.layer)) { report('pour', 'a pour names a net or a layer the board does not have'); continue; }
+    if (!net || !board.layers.includes(pour.layer)) { report('pour', 'a pour names a net or a layer the board does not have'); continue; }
     for (const r of pour.rects) {
       if (!(r.x1 > r.x0 && r.y1 > r.y0)) { report('pour', `the ${net.name} pour has a piece with no area`); continue; }
       add({ t: 'r', x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1 }, pour.net, 1 << pour.layer,
@@ -330,7 +334,7 @@ export function checkBoard(board: Board, routing: Routing): CheckReport {
       const need = Math.max(a.clearance, b.clearance);
       if (minGap === null || gap < minGap) { minGap = gap; minGapRule = need; }
       if (gap < need - EPS) {
-        const layer = LAYER[COPPER_LAYERS.find((l) => a.layers & b.layers & (1 << l))!];
+        const layer = layerName(board.layers.find((l) => a.layers & b.layers & (1 << l))!, board.layers);
         // A pour rectangle can span the board: say where the other shape is.
         const place = a.pour && !b.pour ? b : a;
         const at = where(place);
@@ -411,6 +415,12 @@ export function checkBoard(board: Board, routing: Routing): CheckReport {
   const orphans = routing.orphans?.length || 0;
   if (orphans) {
     report('manual', `${orphans} hand-drawn piece${orphans === 1 ? '' : 's'} of copper ${orphans === 1 ? 'belongs' : 'belong'} to a net the board no longer has: delete ${orphans === 1 ? 'it' : 'them'} on the PCB tab`);
+  }
+
+  if (strays) report('manual', `${strays} track${strays === 1 ? ' is' : 's are'} on a copper layer this board does not have`);
+  const offLayer = routing.offLayer?.length || 0;
+  if (offLayer) {
+    report('manual', `${offLayer} hand-drawn piece${offLayer === 1 ? '' : 's'} of copper ${offLayer === 1 ? 'is' : 'are'} on an inner layer, and the board has two layers: ${offLayer === 1 ? 'it is' : 'they are'} in no file. Set the board to four layers again, or delete ${offLayer === 1 ? 'it' : 'them'} on the PCB tab`);
   }
 
   // ── fab minimums ───────────────────────────────────────────────────────────

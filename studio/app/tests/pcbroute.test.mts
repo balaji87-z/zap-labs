@@ -539,7 +539,7 @@ test('by hand: a drawn connection is stored as tracks and vias, and deleting one
   assert.equal(deleteTrack(two, 'nope'), two);
   assert.deepEqual((deleteTrack(d, 't1') as { fab?: unknown }).fab, {});
   // Whatever is malformed in the design is not copper.
-  const junk = { fab: { pour: true, tracks: [null, { id: 't', net: 'sig', layer: 2, width: 0.25, pts: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }, { id: 't', net: 'sig', layer: 0, width: 0.25, pts: [{ x: 0, y: 0 }] },
+  const junk = { fab: { pour: true, tracks: [null, { id: 't', net: 'sig', layer: 4, width: 0.25, pts: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }, { id: 't', net: 'sig', layer: 0, width: 0.25, pts: [{ x: 0, y: 0 }] },
     { id: 't', net: 'sig', layer: 0, width: -1, pts: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }, { id: 'ok', net: 'sig', layer: 1, width: 0.3, pts: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }], vias: [{ id: 'v', net: 'sig', x: 0, y: 0, d: 0.4, drill: 0.4 }, 'x'] } } as unknown as Design;
   assert.deepEqual(storedCopper(junk), { tracks: [{ id: 'ok', net: 'sig', layer: 1, width: 0.3, pts: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }], vias: [] });
   assert.deepEqual(storedCopper(undefined), { tracks: [], vias: [] });

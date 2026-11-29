@@ -20,9 +20,17 @@
 // about its vertical axis and looks at the part. Every exporter converts from
 // this one definition.
 //
-// Copper layers are numbered from the top: COPPER_LAYERS lists them, the first
-// is the top and the last the bottom. padLayers() is the one place that says
-// which of them a pad is on.
+// Copper layers. A board has two of them, or four when the design says so
+// (design.fab.layers = 4; anything else is two). A layer is named by a number
+// that never changes meaning: 0 is the top, 1 is the bottom, 2 is the inner
+// layer next under the top and 3 the inner layer next above the bottom. So
+// copper stored on layer 1 is on the bottom whatever the layer count, and the
+// order from the top down is 0, 1 on two layers and 0, 2, 3, 1 on four.
+// board.layers lists the board's layers in that order. copperLayer() is the
+// one place that says where a layer lies in the board and what it is called
+// on screen and in each export; padLayers() is the one place that says which
+// layers a pad is on. Vias and through-hole pads go through every layer:
+// there are no blind or buried vias.
 //
 // The outline is the automatic rectangle round the parts unless the design
 // stores one (design.fab.outline, outline.ts): a rectangle, a circle or a
@@ -109,6 +117,7 @@ export interface Board {
   noRoom: string[];        // designators of parts with no stored place that found none on a set outline
   holes: BoardHole[];      // non-plated mounting holes
   thickness: number;
+  layers: readonly number[];   // its copper layers by number, from the top down: [0, 1] or [0, 2, 3, 1]
   labels: OffBoard[];      // ground symbols and named rails
   noFootprint: OffBoard[]; // parts whose pins are unknown
   conflicts: string[];     // one pin wired to two different nets
@@ -120,28 +129,140 @@ export const OUTLINE_MARGIN = 6;     // board edge to the nearest courtyard
 export const MOUNT_HOLE_D = 3.2;     // M3 clearance
 export const MOUNT_HOLE_INSET = 3.5; // hole centre from each edge
 export const BOARD_THICKNESS = 1.6;
-// Finished copper on each of the two layers: 1 oz/ft². An ounce of copper over
+// Finished copper on each outer layer: 1 oz/ft². An ounce of copper over
 // a square foot is 28.35 g / (929.03 cm² x 8.96 g/cm³) = 34.1 µm thick, and
 // fabricators quote it as 35 µm (JLCPCB, "Copper Weight (Thickness) Guide":
-// "1oz copper = copper thickness of 35 µm"). BOARD_THICKNESS includes both layers.
+// "1oz copper = copper thickness of 35 µm"). BOARD_THICKNESS includes the copper.
 export const COPPER_THICKNESS = 0.035;
 export const COPPER_WEIGHT_OZ = 1;
 export const COURTYARD = 0.25;
 
-/** The copper layers, numbered from the top: the first is the top layer, the last the bottom. */
-export const COPPER_LAYERS: readonly number[] = [0, 1];
-const OUTER: Record<Side, readonly number[]> = { top: [COPPER_LAYERS[0]], bottom: [COPPER_LAYERS[COPPER_LAYERS.length - 1]] };
+// A four-layer board is specified as one fabricator's published standard
+// build of that thickness: JLCPCB's JLC04161H-7628 ("4-Layer Impedance Control
+// Stackup", 1.6 mm, 1 oz outer and 0.5 oz inner copper, jlcpcb.com/impedance,
+// read 28 November 2026): top copper 0.035 mm, prepreg 7628 x 1 0.2104 mm,
+// inner copper 0.0152 mm, core 1.065 mm, inner copper 0.0152 mm, prepreg
+// 0.2104 mm, bottom copper 0.035 mm. Those seven add up to 1.5862 mm and the
+// build is sold as 1.6 mm, so the core is written here as what is left of
+// BOARD_THICKNESS once the copper and the prepreg are taken off (1.0788 mm):
+// the layers then add up to the thickness every other file states. A stack-up
+// is the fabricator's to confirm.
+export const INNER_COPPER_THICKNESS = 0.0152;
+export const INNER_COPPER_WEIGHT_OZ = 0.5;
+export const PREPREG_THICKNESS = 0.2104;
+export const PREPREG_STYLE = '7628';
+export const FOUR_LAYER_CORE_PUBLISHED = 1.065;
+export const FOUR_LAYER_BUILD = 'JLC04161H-7628';
 
-/** The outer copper layer of a side of the board. */
-export const layerOfSide = (side: Side | undefined): number => OUTER[side === 'bottom' ? 'bottom' : 'top'][0];
+export const TOP_LAYER = 0;
+export const BOTTOM_LAYER = 1;
+export const INNER_LAYERS: readonly number[] = [2, 3];
+const TWO_LAYERS: readonly number[] = [TOP_LAYER, BOTTOM_LAYER];
+const FOUR_LAYERS: readonly number[] = [TOP_LAYER, INNER_LAYERS[0], INNER_LAYERS[1], BOTTOM_LAYER];
+
+/** The copper layers of a board with this many, by number, from the top down. Anything but 4 is two layers. */
+export const copperLayers = (count: unknown): readonly number[] => (count === 4 ? FOUR_LAYERS : TWO_LAYERS);
+
+/** How many copper layers the design asks for: 4 when design.fab.layers is 4, otherwise 2. */
+export const layerCountOf = (design: Design | undefined): 2 | 4 =>
+  ((design as { fab?: { layers?: unknown } } | undefined)?.fab?.layers === 4 ? 4 : 2);
+
+/** One copper layer of a board: where it lies and what every reader calls it. */
+export interface CopperLayer {
+  layer: number;           // its number, as stored
+  position: number;        // 1 = the top layer, counting down to the bottom
+  count: number;           // how many copper layers the board has
+  name: string;            // on screen and in sentences: top, inner 1, inner 2, bottom
+  title: string;           // the same, capitalised
+  inner: boolean;
+  side: Side | null;       // the side of the board an outer layer is; null for an inner one
+  thickness: number;       // finished copper, mm
+  weightOz: number;
+  gerber: string;          // file name suffix in the Gerber package
+  gerberFunction: string;  // the X2 file function
+  ipc: string;             // layer name in IPC-2581
+  ipcSide: 'TOP' | 'INTERNAL' | 'BOTTOM';
+}
 
 /**
- * The copper layers a pad is on: every layer for a drilled pad, the outer
- * layer of its part's side for a surface-mount one. A pad with no side stated
- * is on the top.
+ * The one place a layer number becomes a position in the board and a name.
+ * `layers` is the board's list (board.layers), or a layer count. null when
+ * the board has no such layer.
  */
-export const padLayers = (pad: Pick<BoardPad, 'drill'> & { side?: Side }): readonly number[] =>
-  (pad.drill > 0 ? COPPER_LAYERS : OUTER[pad.side === 'bottom' ? 'bottom' : 'top']);
+export function copperLayer(layer: number, layers: readonly number[] | number): CopperLayer | null {
+  const order = typeof layers === 'number' ? copperLayers(layers) : layers;
+  const at = order.indexOf(layer);
+  if (at < 0) return null;
+  const count = order.length;
+  const position = at + 1;
+  if (at === 0) {
+    return { layer, position, count, name: 'top', title: 'Top', inner: false, side: 'top', thickness: COPPER_THICKNESS, weightOz: COPPER_WEIGHT_OZ, gerber: 'F_Cu.gtl', gerberFunction: `Copper,L${position},Top`, ipc: 'F_Cu', ipcSide: 'TOP' };
+  }
+  if (at === count - 1) {
+    return { layer, position, count, name: 'bottom', title: 'Bottom', inner: false, side: 'bottom', thickness: COPPER_THICKNESS, weightOz: COPPER_WEIGHT_OZ, gerber: 'B_Cu.gbl', gerberFunction: `Copper,L${position},Bot`, ipc: 'B_Cu', ipcSide: 'BOTTOM' };
+  }
+  return { layer, position, count, name: `inner ${at}`, title: `Inner ${at}`, inner: true, side: null, thickness: INNER_COPPER_THICKNESS, weightOz: INNER_COPPER_WEIGHT_OZ, gerber: `In${at}_Cu.g${position}`, gerberFunction: `Copper,L${position},Inr`, ipc: `In${at}_Cu`, ipcSide: 'INTERNAL' };
+}
+
+/** A layer's name in a sentence ("top", "inner 1"); a layer the board does not have is named by its number. */
+export const layerName = (layer: number, layers: readonly number[] | number): string => copperLayer(layer, layers)?.name ?? `missing (number ${layer})`;
+
+/** One sheet of the board, from the top down: copper, or the dielectric between two copper layers. */
+export interface StackSheet { kind: 'copper' | 'prepreg' | 'core'; layer?: number; name: string; thickness: number; note: string }
+
+/**
+ * What the board is specified as, from the top down. The sheets add up to
+ * BOARD_THICKNESS. Two layers: copper on each side of a core. Four: the
+ * published build named above, its core taking up the difference.
+ */
+export function stackupOf(layers: readonly number[] | number): StackSheet[] {
+  const order = typeof layers === 'number' ? copperLayers(layers) : layers;
+  const copper = (layer: number): StackSheet => {
+    const c = copperLayer(layer, order)!;
+    return { kind: 'copper', layer, name: c.ipc, thickness: c.thickness, note: `${c.weightOz} oz copper` };
+  };
+  if (order.length !== 4) {
+    return [copper(order[0]), { kind: 'core', name: 'Core', thickness: BOARD_THICKNESS - 2 * COPPER_THICKNESS, note: 'core' }, copper(order[order.length - 1])];
+  }
+  const core = BOARD_THICKNESS - 2 * COPPER_THICKNESS - 2 * PREPREG_THICKNESS - 2 * INNER_COPPER_THICKNESS;
+  return [
+    copper(order[0]),
+    { kind: 'prepreg', name: 'Prepreg_1', thickness: PREPREG_THICKNESS, note: `prepreg ${PREPREG_STYLE}` },
+    copper(order[1]),
+    { kind: 'core', name: 'Core', thickness: core, note: 'core' },
+    copper(order[2]),
+    { kind: 'prepreg', name: 'Prepreg_2', thickness: PREPREG_THICKNESS, note: `prepreg ${PREPREG_STYLE}` },
+    copper(order[3]),
+  ];
+}
+
+/** The board's specification in a few words, as the README and the Export dialog state it. */
+export function specText(layers: readonly number[] | number): string {
+  const order = typeof layers === 'number' ? copperLayers(layers) : layers;
+  return order.length === 4
+    ? `${BOARD_THICKNESS} mm, 4 layers, ${COPPER_WEIGHT_OZ} oz copper on the outer layers and ${INNER_COPPER_WEIGHT_OZ} oz on the inner ones`
+    : `${BOARD_THICKNESS} mm, 2 layers, ${COPPER_WEIGHT_OZ} oz copper`;
+}
+
+const ONLY_TOP: readonly number[] = [TOP_LAYER];
+const ONLY_BOTTOM: readonly number[] = [BOTTOM_LAYER];
+
+/** The outer copper layer of a side of the board. */
+export const layerOfSide = (side: Side | undefined): number => (side === 'bottom' ? BOTTOM_LAYER : TOP_LAYER);
+
+/**
+ * The copper layers a pad is on, of the board's `layers`: every layer for a
+ * drilled pad, the outer layer of its part's side for a surface-mount one. A
+ * pad with no side stated is on the top.
+ */
+export const padLayers = (pad: Pick<BoardPad, 'drill'> & { side?: Side }, layers: readonly number[]): readonly number[] =>
+  (pad.drill > 0 ? layers : pad.side === 'bottom' ? ONLY_BOTTOM : ONLY_TOP);
+
+/** The layer a piece of copper is on once the part that carries it is turned over: as far from the bottom as it was from the top. */
+export const mirroredLayer = (layer: number, layers: readonly number[]): number => {
+  const at = layers.indexOf(layer);
+  return at < 0 ? layer : layers[layers.length - 1 - at];
+};
 
 type Stored = Record<string, { x?: number; y?: number; rot?: number; side?: unknown } | undefined>;
 
@@ -499,7 +620,7 @@ export function boardOf(design: Design | undefined, refs: Map<string, string>): 
     }
   }
 
-  return { parts, pads, nets, outline, shape, outlineRefused: read.refused, overEdge, noRoom, holes, thickness: BOARD_THICKNESS, labels, noFootprint, conflicts, notes, overlaps };
+  return { parts, pads, nets, outline, shape, outlineRefused: read.refused, overEdge, noRoom, holes, thickness: BOARD_THICKNESS, layers: copperLayers(layerCountOf(design)), labels, noFootprint, conflicts, notes, overlaps };
 }
 
 /** The pad-to-pad connections a finished board must make: Σ (pads − 1) over its nets. */

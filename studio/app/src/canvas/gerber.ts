@@ -24,10 +24,14 @@
 // reads the right way round on the board once it is turned over.
 //
 // A board with every part on the top has no bottom silkscreen file: there is
-// nothing to print there.
+// nothing to print there. A four-layer board has a copper file for each inner
+// layer between the top's and the bottom's; a layer's file name and its X2
+// file function (L1 is the top, the highest number the bottom) come from
+// copperLayer() in pcb.ts. Vias and through-hole pads are on every layer.
 
 import type { Board, Side } from './pcb.ts';
-import { boardSize, COPPER_WEIGHT_OZ, exportX, exportY, padLayers } from './pcb.ts';
+import { BOTTOM_LAYER, boardSize, copperLayer, exportX, exportY, FOUR_LAYER_BUILD, FOUR_LAYER_CORE_PUBLISHED, layerName, padLayers, specText, stackupOf, TOP_LAYER } from './pcb.ts';
+import { groundNetOf } from './pcbpour.ts';
 import type { Routing } from './pcbroute.ts';
 import type { CheckReport } from './pcbcheck.ts';
 import { silkOf } from './silk.ts';
@@ -125,31 +129,33 @@ class Plot {
   }
 }
 
-/** Copper for one layer: 0 = top, 1 = bottom. */
-export function copperGerber(board: Board, routing: Routing, layer: 0 | 1): string {
+/** Copper for one layer of the board, by its number (pcb.ts): 0 = top, 1 = bottom, 2 and 3 the inner ones. */
+export function copperGerber(board: Board, routing: Routing, layer: number): string {
+  const info = copperLayer(layer, board.layers);
+  if (!info) throw new Error(`the board has no copper layer ${layer}`);
   const g = new Plot(board);
   for (const pour of routing.pours || []) if (pour.layer === layer) g.regions(board.nets[pour.net].name, pour.rects);
   for (const t of routing.tracks) if (t.layer === layer) g.line(t.width, t.pts);
   for (const p of board.pads) {
-    if (!padLayers(p).includes(layer)) continue;
+    if (!padLayers(p, board.layers).includes(layer)) continue;
     g.pad(p);
   }
   for (const v of routing.vias) g.circle(v.x, v.y, v.d);
-  return g.text(layer === 0 ? 'Top copper' : 'Bottom copper', [
-    `%TF.FileFunction,Copper,L${layer + 1},${layer === 0 ? 'Top' : 'Bot'}*%`,
+  return g.text(info.inner ? `${info.title} copper, layer ${info.position} of ${info.count} from the top, seen from the top` : `${info.title} copper`, [
+    `%TF.FileFunction,${info.gerberFunction}*%`,
     '%TF.FilePolarity,Positive*%',
   ]);
 }
 
 /** Soldermask openings: every pad on the layer, grown by the expansion. Vias stay covered. */
-export function maskGerber(board: Board, layer: 0 | 1): string {
+export function maskGerber(board: Board, layer: number): string {
   const g = new Plot(board);
   for (const p of board.pads) {
-    if (!padLayers(p).includes(layer)) continue;
+    if (!padLayers(p, board.layers).includes(layer)) continue;
     g.pad(p, MASK_EXPANSION);
   }
-  return g.text(layer === 0 ? 'Top soldermask openings' : 'Bottom soldermask openings', [
-    `%TF.FileFunction,Soldermask,${layer === 0 ? 'Top' : 'Bot'}*%`,
+  return g.text(layer === TOP_LAYER ? 'Top soldermask openings' : 'Bottom soldermask openings', [
+    `%TF.FileFunction,Soldermask,${layer === TOP_LAYER ? 'Top' : 'Bot'}*%`,
     '%TF.FilePolarity,Negative*%',
   ]);
 }
@@ -202,7 +208,7 @@ export function drillFile(board: Board, routing: Routing, plated: boolean): stri
     '; FORMAT={-:-/ absolute / metric / decimal}',
     '; #@! TF.GenerationSoftware,ZapLabs,Studio,P18',
     '; #@! TF.SameCoordinates,Original',
-    `; #@! TF.FileFunction,${plated ? 'Plated,1,2,PTH' : 'NonPlated,1,2,NPTH'}`,
+    `; #@! TF.FileFunction,${plated ? 'Plated' : 'NonPlated'},1,${board.layers.length},${plated ? 'PTH' : 'NPTH'}`,
     `;TYPE=${plated ? 'PLATED' : 'NON_PLATED'}`,
     'FMAT,2',
     'METRIC',
@@ -233,13 +239,39 @@ export const GERBER_NAMES = {
 } as const;
 
 const mm = (v: number): string => String(Math.round(v * 1000) / 1000);
+const mm4 = (v: number): string => String(Math.round(v * 10000) / 10000);
 
 function pourLines(board: Board, routing: Routing): string[] {
   if (!routing.pours) return [];
   if (!routing.pours.length) return [`  Ground pour: asked for, not made: ${routing.pourNote || 'no reason given'}.`];
-  return routing.pours.map((p) => `  Ground pour: ${p.layer === 0 ? 'top' : 'bottom'} layer, joined to ${board.nets[p.net].name}, ${mm(p.area)} mm2 in ${p.rects.length} rectangles, no strip under ${mm(p.minWidth)} mm. `
+  const ground = groundNetOf(board);
+  return [...routing.pours.map((p) => `  ${p.net === ground ? 'Ground pour' : `${board.nets[p.net].name} plane`}: ${layerName(p.layer, board.layers)} layer, joined to ${board.nets[p.net].name}, ${mm(p.area)} mm2 in ${p.rects.length} rectangles, no strip under ${mm(p.minWidth)} mm. `
     + `${p.relievedSmd ? `${p.relieved} pad${p.relieved === 1 ? '' : 's'} (${p.relievedSmd} of them surface-mount)` : `${p.relieved} through-hole pad${p.relieved === 1 ? '' : 's'}`} on thermal spokes (${mm(p.thermalGap)} mm gap, ${mm(p.spoke)} mm spokes); vias and tracks joined solid.`
-    + `${p.islands ? ` ${p.islands} area${p.islands === 1 ? '' : 's'} that reached no ${board.nets[p.net].name} copper ${p.islands === 1 ? 'was' : 'were'} left out.` : ''}`);
+    + `${p.islands ? ` ${p.islands} area${p.islands === 1 ? '' : 's'} that reached no ${board.nets[p.net].name} copper ${p.islands === 1 ? 'was' : 'were'} left out.` : ''}`),
+  ...(routing.pourNote ? [`  Also asked for, not made: ${routing.pourNote}.`] : [])];
+}
+
+/** The inner copper layers of the board, from the top down. */
+export const innerLayers = (board: Board): number[] => board.layers.filter((l) => copperLayer(l, board.layers)!.inner);
+
+/** What a four-layer board is, layer by layer, for whoever orders it. Nothing for a two-layer one. */
+function stackLines(board: Board): string[] {
+  if (board.layers.length !== 4) return [];
+  const sheets = stackupOf(board.layers);
+  return [
+    'Layers and stack-up, from the top down',
+    ...sheets.map((sh) => {
+      const c = sh.layer !== undefined ? copperLayer(sh.layer, board.layers)! : null;
+      return c
+        ? `  L${c.position} ${c.name} copper  ${c.gerber}  ${mm4(sh.thickness)} mm (${c.weightOz} oz)`
+        : `     ${sh.note}  ${mm4(sh.thickness)} mm`;
+    }),
+    `  Together ${mm(board.thickness)} mm. These are the nominal figures of one fabricator's standard build (JLCPCB ${FOUR_LAYER_BUILD},`,
+    `  as published), except the core: it is published as ${FOUR_LAYER_CORE_PUBLISHED} mm, which adds up to ${mm4(sheets.reduce((n, sh) => n + sh.thickness, 0) - sheets.find((sh) => sh.kind === 'core')!.thickness + FOUR_LAYER_CORE_PUBLISHED)} mm, and is written here`,
+    `  as what brings the total to ${mm(board.thickness)} mm. A stack-up is the fabricator's to confirm: ask for theirs.`,
+    '  Vias and through-hole pads go through all four layers. There are no blind or buried vias.',
+    '',
+  ];
 }
 
 /** What the README says of the board's shape beside its size: nothing for the automatic rectangle, whose size is the whole of it. */
@@ -271,7 +303,7 @@ export function fabReadme(board: Board, routing: Routing, check: CheckReport, pr
   const lines = [
     `${projectName || 'Board'}: fabrication files from ZapLabs Studio`,
     '',
-    `Board: ${mm(size.w)} x ${mm(size.h)} mm${shapeNote(board)}, 2 copper layers, ${board.parts.length} parts, ${board.pads.length} pads.`,
+    `Board: ${mm(size.w)} x ${mm(size.h)} mm${shapeNote(board)}, ${board.layers.length} copper layers, ${board.parts.length} parts, ${board.pads.length} pads.`,
     ...(below.length ? [`${below.length} of the parts ${below.length === 1 ? 'is' : 'are'} on the bottom side: ${below.map((p) => p.ref).sort(natural).join(', ')}.`] : []),
     'Units: millimetres. Origin: the lower-left corner of the outline seen from the top; x right, y up.',
     'Bottom-side files are drawn as seen from the top (not mirrored).',
@@ -279,6 +311,7 @@ export function fabReadme(board: Board, routing: Routing, check: CheckReport, pr
     '',
     'Files',
     `  ${GERBER_NAMES.topCopper}         top copper`,
+    ...innerLayers(board).map((l) => { const c = copperLayer(l, board.layers)!; return `  ${c.gerber}        ${c.name} copper (layer ${c.position} from the top), seen from the top`; }),
     `  ${GERBER_NAMES.bottomCopper}         bottom copper`,
     `  ${GERBER_NAMES.topMask}       top soldermask openings (pads + ${mm(MASK_EXPANSION)} mm each side; vias are covered)`,
     `  ${GERBER_NAMES.bottomMask}       bottom soldermask openings`,
@@ -288,6 +321,7 @@ export function fabReadme(board: Board, routing: Routing, check: CheckReport, pr
     `  ${GERBER_NAMES.plated}          plated holes (Excellon): ${holesOf(board, routing, true).length}`,
     `  ${GERBER_NAMES.nonPlated}         non-plated holes (Excellon): ${holesNote(board)}`,
     '',
+    ...stackLines(board),
     'Copper',
     `  ${routing.routed} of ${routing.connections} connections routed, ${routing.tracks.length} tracks${byHand ? ` (${byHand} drawn by hand or locked)` : ''}, ${routing.vias.length} vias.`,
     `  Track widths: ${widths.length ? widths.join(', ') : 'none'} mm. Via: ${mm(routing.rules.viaDia)} mm pad, ${mm(routing.rules.viaDrill)} mm hole.`,
@@ -315,7 +349,7 @@ export function fabReadme(board: Board, routing: Routing, check: CheckReport, pr
   }
   lines.push(
     below.length ? 'Not in this package: solder paste for either side, a fabrication drawing.' : 'Not in this package: solder paste, bottom silkscreen, a fabrication drawing.',
-    `The board is specified as ${mm(board.thickness)} mm, 2 layers, ${COPPER_WEIGHT_OZ} oz copper; choose the same when ordering.`,
+    `The board is specified as ${specText(board.layers)}; choose the same when ordering.`,
     'Material, finish and colours are chosen when ordering.',
     `The copper was placed by an autorouter${byHand ? ', apart from the tracks drawn by hand or locked' : ''}. Look at it in a Gerber viewer before ordering.`,
     '',
@@ -327,10 +361,11 @@ export function fabReadme(board: Board, routing: Routing, check: CheckReport, pr
 export function gerberFiles(board: Board, routing: Routing, check: CheckReport, projectName: string, slug: string): FabFile[] {
   const n = (suffix: string) => `${slug}-${suffix}`;
   return [
-    { name: n(GERBER_NAMES.topCopper), text: copperGerber(board, routing, 0) },
-    { name: n(GERBER_NAMES.bottomCopper), text: copperGerber(board, routing, 1) },
-    { name: n(GERBER_NAMES.topMask), text: maskGerber(board, 0) },
-    { name: n(GERBER_NAMES.bottomMask), text: maskGerber(board, 1) },
+    { name: n(GERBER_NAMES.topCopper), text: copperGerber(board, routing, TOP_LAYER) },
+    ...innerLayers(board).map((l) => ({ name: n(copperLayer(l, board.layers)!.gerber), text: copperGerber(board, routing, l) })),
+    { name: n(GERBER_NAMES.bottomCopper), text: copperGerber(board, routing, BOTTOM_LAYER) },
+    { name: n(GERBER_NAMES.topMask), text: maskGerber(board, TOP_LAYER) },
+    { name: n(GERBER_NAMES.bottomMask), text: maskGerber(board, BOTTOM_LAYER) },
     { name: n(GERBER_NAMES.topSilk), text: silkGerber(board) },
     ...(bottomParts(board).length ? [{ name: n(GERBER_NAMES.bottomSilk), text: silkGerber(board, 'bottom') }] : []),
     { name: n(GERBER_NAMES.outline), text: outlineGerber(board) },

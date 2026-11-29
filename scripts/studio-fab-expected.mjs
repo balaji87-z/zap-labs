@@ -32,7 +32,7 @@ export function expectations(fab) {
     ];
   };
   const layer = (l) => {
-    const pads = board.pads.filter((p) => padLayers(p).includes(l));
+    const pads = board.pads.filter((p) => padLayers(p, board.layers).includes(l));
     const tracks = routing.tracks.filter((t) => t.layer === l);
     return {
       flashes: [
@@ -75,7 +75,7 @@ export function expectations(fab) {
     },
     holeWall: HOLE_WALL,
     // Each pad: where, its net, whether it is drilled, and the copper layers it is on (0 = top).
-    pads: board.pads.map((p) => [...at(p.x, p.y), netKey(p), p.drill > 0, [...padLayers(p)]]),
+    pads: board.pads.map((p) => [...at(p.x, p.y), netKey(p), p.drill > 0, [...padLayers(p, board.layers)]]),
     clearance: Object.fromEntries(board.pads.map((p) => [netKey(p), p.net >= 0 ? routing.rules.nets[p.net].clearance : routing.rules.clearance])),
     defaultClearance: routing.rules.clearance,
     minTrace: routing.rules.minTrace,

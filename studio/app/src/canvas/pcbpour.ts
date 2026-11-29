@@ -1,6 +1,15 @@
-// Ground pour (P20): copper that fills the free bottom layer and is tied to
-// the ground net. It is made after routing, from the finished copper, and it
-// is only ever added: no connection the router made depends on it.
+// Pours (P20; any layer and a supply plane P27): copper that fills what is
+// free of one layer and is tied to one net. The ground pour is on the bottom
+// layer of a two-layer board and, unless the design says otherwise, on the
+// inner layer under the top of a four-layer one; a four-layer board can also
+// carry a plane on a named supply net on an inner layer the ground pour does
+// not use. A pour is made after routing, from the finished copper, and it is
+// only ever added: no connection the router made depends on it.
+//
+//   design.fab.pour  = true                              the ground pour, on its default layer
+//                    | { layers: [2, 1] }                the ground pour on these layers (numbers as in pcb.ts)
+//   design.fab.plane = { net: <design net id>, layer? }  a plane on that net; four layers only, an inner
+//                                                        layer, by default the one the ground pour leaves free
 //
 // The pour is a set of axis-aligned rectangles on its own 0.25 mm raster (not
 // the router's grid). A raster cell is copper when the whole cell keeps the
@@ -23,7 +32,7 @@
 // were made.
 
 import type { Design } from './model';
-import { layerOfSide, padLayers } from './pcb.ts';
+import { BOTTOM_LAYER, INNER_LAYERS, layerName, padLayers } from './pcb.ts';
 import type { Board, BoardPad } from './pcb.ts';
 import type { Pour, PourRect, Routing } from './pcbroute.ts';
 import { insetAt } from './outline.ts';
@@ -34,12 +43,59 @@ export const THERMAL_SPOKE = 0.5;
 const SLACK = 0.005;                 // mm kept beyond every rule, against rounding
 const GROUND_NAME = /^(gnd|ground|vss|0v|earth)$/i;
 
-export interface FabSettings { pour: boolean }
+/** What the design asks for: the layers of the ground pour as stored (null: the default layer), and a plane on another net. */
+export interface FabSettings { pour: boolean; pourLayers: number[] | null; plane: { net: string; layer: number | null } | null }
 
 /** The per-board fabrication switches, stored in design.fab. */
 export function fabSettingsOf(design: Design | undefined): FabSettings {
-  const fab = (design as { fab?: { pour?: unknown } } | undefined)?.fab;
-  return { pour: !!fab && fab.pour === true };
+  const fab = (design as { fab?: { pour?: unknown; plane?: unknown } } | undefined)?.fab;
+  const p = fab?.pour as { layers?: unknown } | true | undefined;
+  const listed = !!p && p !== true && Array.isArray(p.layers) ? [...new Set(p.layers.filter((l): l is number => Number.isInteger(l) && l >= 0 && l <= 3))] : null;
+  const pl = fab?.plane as { net?: unknown; layer?: unknown } | undefined;
+  const plane = pl && typeof pl.net === 'string' && pl.net ? { net: pl.net, layer: INNER_LAYERS.includes(pl.layer as number) ? pl.layer as number : null } : null;
+  return { pour: !!fab && (p === true || !!listed?.length), pourLayers: listed?.length ? listed : null, plane };
+}
+
+/** The layer a ground pour goes on when the design names none: the bottom of a two-layer board, the inner layer under the top of a four-layer one. */
+export const defaultPourLayer = (layers: readonly number[]): number => (layers.length === 4 ? layers[1] : BOTTOM_LAYER);
+
+/** One pour to make: the layer and the board net. */
+export interface PourAsk { layer: number; net: number }
+
+/**
+ * The pours the design asks for on this board, in the order of the board's
+ * layers, and what was asked for and cannot be made, in words. The ground
+ * pour comes first on a layer both would take.
+ */
+export function poursAsked(design: Design | undefined, board: Board): { asks: PourAsk[]; notes: string[] } {
+  const set = fabSettingsOf(design);
+  const asks: PourAsk[] = [];
+  const notes: string[] = [];
+  if (set.pour) {
+    const net = groundNetOf(board);
+    if (net < 0) {
+      const named = board.nets.filter((n) => GROUND_NAME.test(n.name)).length;
+      notes.push(named > 1 ? 'more than one net is named as ground: nothing was poured' : 'the board has no ground net: nothing was poured');
+    } else {
+      const wanted = set.pourLayers || [defaultPourLayer(board.layers)];
+      const here = board.layers.filter((l) => wanted.includes(l));
+      for (const layer of here) asks.push({ layer, net });
+      const missing = wanted.filter((l) => !board.layers.includes(l)).length;
+      if (missing) notes.push(`the ground pour is asked for on ${missing === 1 ? 'an inner layer' : 'inner layers'} and the board has two layers: ${here.length ? 'that part of it was not made' : 'nothing was poured'}`);
+    }
+  }
+  if (set.plane) {
+    const net = board.nets.findIndex((n) => n.ids.includes(set.plane!.net));
+    const free = INNER_LAYERS.filter((l) => board.layers.includes(l) && !asks.some((a) => a.layer === l));
+    const layer = set.plane.layer ?? free[free.length - 1];
+    if (board.layers.length !== 4) notes.push('a supply plane is asked for and the board has two layers: no plane was made');
+    else if (net < 0) notes.push('the net the supply plane names is not on the board: no plane was made');
+    else if (asks.some((a) => a.net === net)) notes.push(`the supply plane names ${board.nets[net].name}, which is the ground pour's net: no second plane was made`);
+    else if (layer === undefined || asks.some((a) => a.layer === layer)) notes.push(`the ground pour is on ${layer === undefined ? 'both inner layers' : `the ${layerName(layer, board.layers)} layer`}: no ${board.nets[net].name} plane was made there`);
+    else asks.push({ layer, net });
+  }
+  asks.sort((a, b) => board.layers.indexOf(a.layer) - board.layers.indexOf(b.layer));
+  return { asks, notes };
 }
 
 /** The board's ground net: the one net called GND (or ground, VSS, 0V, earth); -1 when there is none or several. */
@@ -92,14 +148,19 @@ interface Copper { net: number; box: Rect; gap: Gap; clearance: number; pad?: Bo
 /** Why nothing was poured, or the pour. */
 export type PourResult = { pour: Pour; note: '' } | { pour: null; note: string };
 
-export function pourOf(board: Board, routing: Routing): PourResult {
+/**
+ * One pour: `ask` names its layer and its net. With none it is the ground
+ * pour on the bottom layer.
+ */
+export function pourOf(board: Board, routing: Routing, ask?: PourAsk): PourResult {
   const rules = routing.rules;
-  const net = groundNetOf(board);
-  if (net < 0) {
+  const net = ask ? ask.net : groundNetOf(board);
+  if (net < 0 || !board.nets[net]) {
     const named = board.nets.filter((n) => GROUND_NAME.test(n.name)).length;
     return { pour: null, note: named > 1 ? 'more than one net is named as ground: nothing was poured' : 'the board has no ground net: nothing was poured' };
   }
-  const layer = layerOfSide('bottom');
+  const layer = ask ? ask.layer : BOTTOM_LAYER;
+  if (!board.layers.includes(layer)) return { pour: null, note: 'the board has no such layer: nothing was poured' };
   const p = POUR_GRID;
   const o = board.outline;
   const nx = Math.floor((o.maxX - o.minX) / p + 1e-9);
@@ -112,7 +173,7 @@ export function pourOf(board: Board, routing: Routing): PourResult {
   const ground: Copper[] = [];
   const put = (n: number, box: Rect, gap: Gap, clearance: number, pad?: BoardPad) => (n === net ? ground : others).push({ net: n, box, gap, clearance, pad });
   for (const pad of board.pads) {
-    if (!padLayers(pad).includes(layer)) continue;
+    if (!padLayers(pad, board.layers).includes(layer)) continue;
     put(pad.net, [pad.x - pad.w / 2, pad.y - pad.h / 2, pad.x + pad.w / 2, pad.y + pad.h / 2], padGap(pad),
       pad.net >= 0 ? rules.nets[pad.net].clearance : rules.clearance, pad);
   }
@@ -266,10 +327,10 @@ export function pourOf(board: Board, routing: Routing): PourResult {
   const relieved = onSpokes.length;
   const relievedSmd = onSpokes.filter((pad) => !(pad.drill > 0)).length;
   if (!rects.length) {
-    return { pour: null, note: `${board.nets[net].name} has no pad, via or track on the bottom layer for a pour to join: nothing was poured` };
+    return { pour: null, note: `${board.nets[net].name} has no pad, via or track on the ${layerName(layer, board.layers)} layer for a pour to join: nothing was poured` };
   }
   return {
-    pour: { net, layer: layer as Pour['layer'], rects, minWidth: k * p, area, islands: islands.size, relieved, relievedSmd, thermalGap: THERMAL_GAP, spoke: spokeCells * p },
+    pour: { net, layer, rects, minWidth: k * p, area, islands: islands.size, relieved, relievedSmd, thermalGap: THERMAL_GAP, spoke: spokeCells * p },
     note: '',
   };
 }

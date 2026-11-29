@@ -149,7 +149,7 @@ function netFacts(fab) {
       tracks[name(t.net)] = (tracks[name(t.net)] || 0) + t.pts.slice(1).reduce((s, p, i) => s + Math.hypot(p.x - t.pts[i].x, p.y - t.pts[i].y), 0);
     }
     return {
-      pads: board.pads.filter((p) => padLayers(p).includes(l)).map((p) => [exportX(board, p.x), exportY(board, p.y), board.parts[p.part].ref, p.num, name(p.net)]),
+      pads: board.pads.filter((p) => padLayers(p, board.layers).includes(l)).map((p) => [exportX(board, p.x), exportY(board, p.y), board.parts[p.part].ref, p.num, name(p.net)]),
       vias: routing.vias.map((v) => [exportX(board, v.x), exportY(board, v.y), name(v.net)]),
       tracks,
     };

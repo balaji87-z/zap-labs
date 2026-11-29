@@ -51,7 +51,7 @@ import type { KeyboardEvent as RKeyboardEvent, PointerEvent as RPointerEvent } f
 import { listComps, listNets, refdesMap } from './model';
 import type { Design } from './model';
 import { chainCost, totalPts } from './netart';
-import { boardOf, COPPER_LAYERS, padLayers, storedPcb } from './pcb';
+import { boardOf, padLayers, storedPcb } from './pcb';
 import type { BoardPart, Side } from './pcb';
 import { MAX_HOLE, MIN_HOLE, outlineFault, pathOf, storedHoles, storedOutline } from './outline';
 import type { StoredHole, StoredOutline } from './outline';
@@ -148,7 +148,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   // Route-by-hand mode.
   const [mode, setModeState] = useState<Mode>('move');
   const modeRef = useRef(mode);
-  const [layer, setLayer] = useState<0 | 1>(0);
+  const [layer, setLayer] = useState<number>(0);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [picked, setPicked] = useState<number | null>(null);      // index into routing.tracks
@@ -454,13 +454,13 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   useEffect(() => { setPicked(null); }, [design]);
 
   const switchLayer = () => {
-    const other: 0 | 1 = layer === 0 ? 1 : 0;
-    const sideName = (pi: number) => LAYER_NAME[padLayers(board.pads[pi])[0]];
+    const other = layer === 0 ? 1 : 0;
+    const sideName = (pi: number) => LAYER_NAME[padLayers(board.pads[pi], board.layers)[0]];
     if (!draft) { setLayer(other); setNote(`Drawing on the ${LAYER_NAME[other]} layer.`); return; }
     const last = draft.points[draft.points.length - 1];
     if (draft.points.length === 1) {
       // Still on the starting pad: a through-hole pad is on both layers already.
-      if (!padLayers(board.pads[draft.startPad]).includes(other)) { setNote(`${padLabel(draft.startPad)} is a surface-mount pad on the ${sideName(draft.startPad)} layer: a via cannot stand in it. Add a point first, then change layer.`); return; }
+      if (!padLayers(board.pads[draft.startPad], board.layers).includes(other)) { setNote(`${padLabel(draft.startPad)} is a surface-mount pad on the ${sideName(draft.startPad)} layer: a via cannot stand in it. Add a point first, then change layer.`); return; }
       setDraft({ ...draft, points: [{ ...last, layer: other }] });
       setLayer(other);
       setNote(`Leaving ${padLabel(draft.startPad)} on the ${LAYER_NAME[other]} layer.`);
@@ -484,7 +484,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     if (!routing) { setNote('The board is still being routed.'); return; }
     if (pad.net < 0) { setNote(`${padLabel(pi)} is not on a net.`); return; }
     if (!draft) {
-      const start = (padLayers(pad).includes(layer) ? layer : padLayers(pad)[0]) as 0 | 1;
+      const start = (padLayers(pad, board.layers).includes(layer) ? layer : padLayers(pad, board.layers)[0]);
       setLayer(start);
       setPicked(null);
       setDraft({ net: pad.net, startPad: pi, points: [{ x: pad.x, y: pad.y, layer: start }] });
@@ -493,7 +493,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     }
     if (pad.net !== draft.net) { setNote(`${padLabel(pi)} is on ${board.nets[pad.net].name}; this track is on ${board.nets[draft.net].name}.`); return; }
     if (pi === draft.startPad) { setNote('That is the pad the track started from.'); return; }
-    if (!padLayers(pad).includes(layer)) { setNote(`${padLabel(pi)} is a surface-mount pad on the ${LAYER_NAME[padLayers(pad)[0]]} layer: change layer (V) before ending on it.`); return; }
+    if (!padLayers(pad, board.layers).includes(layer)) { setNote(`${padLabel(pi)} is a surface-mount pad on the ${LAYER_NAME[padLayers(pad, board.layers)[0]]} layer: change layer (V) before ending on it.`); return; }
     const points = [...draft.points, { x: pad.x, y: pad.y, layer }];
     const rules = routing.rules;
     const next = addRoute(settled(), board.nets[draft.net].ids[0], rules.nets[draft.net].width, points, { d: rules.viaDia, drill: rules.viaDrill });
@@ -954,7 +954,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
                   const pad = board.pads[pi];
                   const net = pad.net >= 0 ? board.nets[pad.net].name : 'not connected';
                   const title = <title>{`${p.ref} · pad ${pad.num}${pad.pin ? ` · ${pad.pin}` : ''} · ${net}${onBottom ? ' · bottom side' : ''}`}</title>;
-                  const through = padLayers(pad).length === COPPER_LAYERS.length;
+                  const through = padLayers(pad, board.layers).length === board.layers.length;
                   const cls = `pcb-pad ${through ? 'pcb-pad-tht' : 'pcb-pad-smd'}${!through && onBottom ? ' pcb-pad-below' : ''}`;
                   return (
                     <g key={pi}>

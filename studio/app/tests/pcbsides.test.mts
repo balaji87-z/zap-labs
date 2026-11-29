@@ -15,7 +15,11 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Design } from '../src/canvas/model.ts';
 import { listComps, refdesMap } from '../src/canvas/model.ts';
-import { boardOf, COPPER_LAYERS, exportX, exportY, layerOfSide, padLayers, partAreas, placed, rotate, throughAreas } from '../src/canvas/pcb.ts';
+import { boardOf, copperLayers, exportX, exportY, layerOfSide, padLayers as layersOfPad, partAreas, placed, rotate, throughAreas } from '../src/canvas/pcb.ts';
+
+// Every board in this file has two copper layers.
+const COPPER_LAYERS = copperLayers(2);
+const padLayers = (pad: Parameters<typeof layersOfPad>[0]) => layersOfPad(pad, COPPER_LAYERS);
 import type { Board, BoardPad, BoardPart } from '../src/canvas/pcb.ts';
 import { fabOf } from '../src/canvas/fab.ts';
 import type { Fab } from '../src/canvas/fab.ts';

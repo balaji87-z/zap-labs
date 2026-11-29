@@ -3,13 +3,15 @@
 // draws, or locks, is stored in the design and is fixed: the router routes the
 // rest around it, and the copper check measures it like everything else.
 //
-//   design.fab.tracks = [{ id, net, layer, width, pts: [{ x, y }, …], route?, ends? }]
+//   design.fab.tracks = [{ id, net, layer, width, pts: [{ x, y }, …], route?, ends? }]   layer: 0 top, 1 bottom, 2 and 3 inner (pcb.ts)
 //   design.fab.vias   = [{ id, net, x, y, d, drill, route? }]
 //
 // Board coordinates (mm, y down), the frame design.pcb uses. `net` is a design
 // net id, so stored copper survives the board's nets being renumbered; copper
 // whose net is gone is kept, drawn, and reported as a fault until it is
-// deleted. `route` ties together the pieces of one hand-drawn connection (its
+// deleted. So is a track on an inner layer of a board that has gone back to
+// two layers: it is in no file, it is not altered, it is reported until the
+// board has four layers again or it is deleted. `route` ties together the pieces of one hand-drawn connection (its
 // tracks on each layer and the vias between them): deleting one deletes all.
 //
 // Stored copper is attached to the pads it ends on. `ends` names, for the
@@ -43,7 +45,7 @@
 // derived, and is whole again if its part goes back.
 
 import type { Design } from './model';
-import { COPPER_LAYERS, padLayers, rotate } from './pcb.ts';
+import { INNER_LAYERS, mirroredLayer, padLayers, rotate } from './pcb.ts';
 import type { Board, BoardPad, Pt } from './pcb.ts';
 import { routeBoard, routeRulesOf } from './pcbroute.ts';
 import type { RouteEnd, RouteRules, Routing, Track, Via } from './pcbroute.ts';
@@ -53,7 +55,7 @@ import { edgeFault, edgeGauge, edgeInset, gapBetween } from './pcbcheck.ts';
 export interface PadRef { part: string; pad: string; nth?: number; side?: 'bottom' }
 export type TrackEnds = [PadRef | null, PadRef | null];
 
-export interface StoredTrack { id: string; net: string; layer: 0 | 1; width: number; pts: Pt[]; route?: string; ends?: TrackEnds }
+export interface StoredTrack { id: string; net: string; layer: number; width: number; pts: Pt[]; route?: string; ends?: TrackEnds }
 export interface StoredVia { id: string; net: string; x: number; y: number; d: number; drill: number; route?: string }
 export interface StoredCopper { tracks: StoredTrack[]; vias: StoredVia[] }
 
@@ -66,16 +68,18 @@ const padRef = (v: unknown): PadRef | null => {
   return { part: r.part, pad: r.pad, ...(Number.isInteger(r.nth) && (r.nth as number) > 0 ? { nth: r.nth } : {}), ...(r.side === 'bottom' ? { side: 'bottom' } : {}) };
 };
 
-/** What the design stores, with anything malformed dropped. */
+const STORED_LAYERS: readonly number[] = [0, 1, ...INNER_LAYERS];
+
+/** What the design stores, with anything malformed dropped. A track on an inner layer is kept whatever the board's layer count. */
 export function storedCopper(design: Design | undefined): StoredCopper {
   const fab = fabOf(design);
   const tracks: StoredTrack[] = [];
   for (const t of Array.isArray(fab.tracks) ? fab.tracks as Array<Partial<StoredTrack> | null> : []) {
-    if (!t || typeof t.id !== 'string' || typeof t.net !== 'string' || (t.layer !== 0 && t.layer !== 1) || !num(t.width) || !(t.width > 0) || !Array.isArray(t.pts)) continue;
+    if (!t || typeof t.id !== 'string' || typeof t.net !== 'string' || !STORED_LAYERS.includes(t.layer as number) || !num(t.width) || !(t.width > 0) || !Array.isArray(t.pts)) continue;
     const pts = t.pts.filter((p) => p && num(p.x) && num(p.y)).map((p) => ({ x: p.x, y: p.y }));
     if (pts.length < 2 || pts.length !== t.pts.length) continue;
     tracks.push({
-      id: t.id, net: t.net, layer: t.layer, width: t.width, pts,
+      id: t.id, net: t.net, layer: t.layer as number, width: t.width, pts,
       ...(typeof t.route === 'string' ? { route: t.route } : {}),
       ...(Array.isArray(t.ends) && t.ends.length === 2 ? { ends: [padRef(t.ends[0]), padRef(t.ends[1])] as TrackEnds } : {}),
     });
@@ -106,9 +110,6 @@ const FOLLOW_STEPS = 200_000;       // search steps one connection may use to re
 const same = (a: Pt, b: Pt): boolean => Math.abs(a.x - b.x) <= TOUCH && Math.abs(a.y - b.y) <= TOUCH;
 const micron = (v: number): number => Math.round(v * 1e6) / 1e6 + 0;
 
-/** The layer a piece of copper is on once the part that carries it is turned over. */
-const opposite = (layer: number): number => COPPER_LAYERS[COPPER_LAYERS.length - 1 - COPPER_LAYERS.indexOf(layer)];
-
 /** How many stored connections were re-shaped to reach a pad that had moved, by what was done to them. */
 export interface Followed { moved: number; rerouted: number; stretched: number }
 
@@ -116,6 +117,7 @@ export interface ManualCopper {
   tracks: Track[];
   vias: Via[];
   orphans: string[];       // ids of the pieces whose net the board no longer has
+  offLayer: string[];      // ids of the tracks on a layer the board does not have
   followed: Followed;
 }
 
@@ -143,8 +145,11 @@ interface Follow extends ManualCopper { stored: StoredCopper }
 function follow(design: Design | undefined, board: Board, given?: RouteRules): Follow {
   const stored = storedCopper(design);
   const T = stored.tracks;
+  const layers = board.layers;
   const netOf = new Map<string, number>();
+  // A track on a layer the board does not have is left exactly as it is, like one whose net is gone.
   board.nets.forEach((n, i) => { for (const id of n.ids) netOf.set(id, i); });
+  const trackNet = (t: StoredTrack): number | undefined => (layers.includes(t.layer) ? netOf.get(t.net) : undefined);
   const partOf = new Map(board.parts.map((p) => [p.id, p]));
   const refOf = (pad: BoardPad): PadRef => {
     const nth = board.parts[pad.part].pads.filter((i) => board.pads[i].num === pad.num).indexOf(pad.index);
@@ -161,12 +166,12 @@ function follow(design: Design | undefined, board: Board, given?: RouteRules): F
   const tip = (t: StoredTrack, k: number): Pt => (k ? t.pts[t.pts.length - 1] : t.pts[0]);
 
   // Each track's net, its attachments (stored, or read off the board), and the pads those name today.
-  const nets = T.map((t) => netOf.get(t.net));
+  const nets = T.map(trackNet);
   const ends = T.map((t, i): TrackEnds => {
     const n = nets[i];
     if (t.ends || n === undefined) return t.ends || [null, null];
     const on = (k: number) => {
-      const pad = board.nets[n].pads.map((pi) => board.pads[pi]).find((q) => same(q, tip(t, k)) && padLayers(q).includes(t.layer));
+      const pad = board.nets[n].pads.map((pi) => board.pads[pi]).find((q) => same(q, tip(t, k)) && padLayers(q, layers).includes(t.layer));
       return pad ? refOf(pad) : null;
     };
     return [on(0), on(1)];
@@ -174,7 +179,7 @@ function follow(design: Design | undefined, board: Board, given?: RouteRules): F
   const pads = T.map((_, i) => [0, 1].map((k) => (nets[i] === undefined ? undefined : padOf(ends[i][k], nets[i]!))));
   const off = (i: number, k: number): boolean => {
     const pad = pads[i][k];
-    return !!pad && !(same(tip(T[i], k), pad) && padLayers(pad).includes(T[i].layer));
+    return !!pad && !(same(tip(T[i], k), pad) && padLayers(pad, layers).includes(T[i].layer));
   };
   const now = (i: number): TrackEnds => [current(ends[i][0], pads[i][0]), current(ends[i][1], pads[i][1])];
   /** The part this end is on was turned over since the end was attached. */
@@ -233,15 +238,15 @@ function follow(design: Design | undefined, board: Board, given?: RouteRules): F
     // both were shifted alike and neither was turned over.
     const over = turnedOver(first, 0) || turnedOver(last, 1);
     const onePart = !!p0 && !!p1 && p0.part === p1.part;
-    const layerOf = (i: number): number => (over ? opposite(T[i].layer) : T[i].layer);
-    const whole = chain && p0 && p1 && (!over || onePart) && padLayers(p0).includes(layerOf(first)) && padLayers(p1).includes(layerOf(last))
+    const layerOf = (i: number): number => (over ? mirroredLayer(T[i].layer, layers) : T[i].layer);
+    const whole = chain && p0 && p1 && (!over || onePart) && padLayers(p0, layers).includes(layerOf(first)) && padLayers(p1, layers).includes(layerOf(last))
       ? rigid(tip(T[first], 0), tip(T[last], 1), p0, p1, onePart, over) : null;
     if (whole) {
       g.forEach((i) => {
         const pts = T[i].pts.map(whole);
         if (i === first) pts[0] = { x: p0!.x, y: p0!.y };
         if (i === last) pts[pts.length - 1] = { x: p1!.x, y: p1!.y };
-        kept[i] = shown[i] = [{ ...kept[i][0], layer: layerOf(i) as StoredTrack['layer'], pts, ends: now(i) }];
+        kept[i] = shown[i] = [{ ...kept[i][0], layer: layerOf(i), pts, ends: now(i) }];
       });
       for (const i of own) vias[i] = [{ ...stored.vias[i], ...whole(stored.vias[i]) }];
       followed.moved += 1;
@@ -258,17 +263,17 @@ function follow(design: Design | undefined, board: Board, given?: RouteRules): F
       const end = (i: number, k: number, any: boolean): RouteEnd => {
         const pad = pads[i][k];
         const at = pad || tip(T[i], k);
-        return { x: at.x, y: at.y, layers: !pad ? [T[i].layer] : any || !padLayers(pad).includes(T[i].layer) ? padLayers(pad) : [T[i].layer] };
+        return { x: at.x, y: at.y, layers: !pad ? [T[i].layer] : any || !padLayers(pad, layers).includes(T[i].layer) ? padLayers(pad, layers) : [T[i].layer] };
       };
       const tried = new Set<string>();
       for (const any of [false, true]) {
         const a = end(first, 0, any);
         const b = end(last, 1, any);
-        const layers = any ? COPPER_LAYERS : COPPER_LAYERS.filter((l) => g.some((i) => T[i].layer === l) || a.layers.includes(l) || b.layers.includes(l));
-        const ask = JSON.stringify([a, b, layers]);
+        const open = any ? layers : layers.filter((l) => g.some((i) => T[i].layer === l) || a.layers.includes(l) || b.layers.includes(l));
+        const ask = JSON.stringify([a, b, open]);
         if (found || tried.has(ask)) continue;
         tried.add(ask);
-        const r = routeBoard(board, sized, { fixed, connect: { net, a, b, layers }, perConnection: FOLLOW_STEPS });
+        const r = routeBoard(board, sized, { fixed, connect: { net, a, b, layers: open }, perConnection: FOLLOW_STEPS });
         const laid = r.tracks.filter((t) => !t.manual);
         if (r.routed && laid.length) found = { tracks: laid, vias: r.vias.filter((v) => !v.manual) };
       }
@@ -299,10 +304,11 @@ function follow(design: Design | undefined, board: Board, given?: RouteRules): F
     waiting.delete(key);
   }
 
-  const out: Follow = { tracks: [], vias: [], orphans: [], followed, stored: { tracks: kept.flat(), vias: [...vias.flat(), ...moreVias] } };
+  const out: Follow = { tracks: [], vias: [], orphans: [], offLayer: [], followed, stored: { tracks: kept.flat(), vias: [...vias.flat(), ...moreVias] } };
   for (const t of shown.flat()) {
     const net = netOf.get(t.net);
     if (net === undefined) { out.orphans.push(t.id); continue; }
+    if (!layers.includes(t.layer)) { out.offLayer.push(t.id); continue; }
     out.tracks.push({ net, layer: t.layer, width: t.width, pts: t.pts, manual: true, id: t.id });
   }
   for (const v of out.stored.vias) {
@@ -318,8 +324,8 @@ function follow(design: Design | undefined, board: Board, given?: RouteRules): F
  * is attached to, and the ids of the pieces whose net the board no longer has.
  */
 export function manualCopperOf(design: Design | undefined, board: Board, rules?: RouteRules): ManualCopper {
-  const { tracks, vias, orphans, followed } = follow(design, board, rules);
-  return { tracks, vias, orphans, followed };
+  const { tracks, vias, orphans, offLayer, followed } = follow(design, board, rules);
+  return { tracks, vias, orphans, offLayer, followed };
 }
 
 const withCopper = (design: Design, copper: StoredCopper): Design => {
@@ -330,7 +336,7 @@ const withCopper = (design: Design, copper: StoredCopper): Design => {
 };
 
 /** One point of a connection being drawn: where, and on which layer the track arrives there. */
-export interface RoutePoint { x: number; y: number; layer: 0 | 1 }
+export interface RoutePoint { x: number; y: number; layer: number }
 
 /**
  * Store a hand-drawn connection: its points in order, a track for each run on
@@ -342,7 +348,7 @@ export function addRoute(design: Design, netId: string, width: number, points: R
   const id = freshIds(copper);
   const route = id('r');
   let run: Pt[] = [];
-  const flush = (layer: 0 | 1) => {
+  const flush = (layer: number) => {
     if (run.length >= 2) copper.tracks.push({ id: id('t'), net: netId, layer, width, pts: run, route });
     run = [];
   };
@@ -431,7 +437,7 @@ export function followText(f: Followed): string {
 
 // ── a piece being drawn ───────────────────────────────────────────────────────
 
-/** Copper not stored yet: a stroke from a to b of this width on these layers (a via: a and b the same place, its diameter, both layers). */
+/** Copper not stored yet: a stroke from a to b of this width on these layers (a via: a and b the same place, its diameter, every layer). */
 export interface Drawn { net: number; layers: number[]; a: Pt; b: Pt; width: number }
 
 const mm = (v: number): string => String(Math.round(v * 1000) / 1000);
@@ -454,7 +460,7 @@ export function drawnFault(board: Board, rules: RouteRules, fixed: { tracks: Tra
     if (gap < need - TOUCH && (!worst || gap < worst.gap)) worst = { gap, need, label };
   };
   for (const p of board.pads) {
-    if (p.net === piece.net || !padLayers(p).some((l) => piece.layers.includes(l))) continue;
+    if (p.net === piece.net || !padLayers(p, board.layers).some((l) => piece.layers.includes(l))) continue;
     const pad = p.shape === 'circle'
       ? { t: 'c' as const, x: p.x, y: p.y, r: p.w / 2 }
       : { t: 'r' as const, x0: p.x - p.w / 2, y0: p.y - p.h / 2, x1: p.x + p.w / 2, y1: p.y + p.h / 2, ...(p.r ? { k: p.r } : {}) };

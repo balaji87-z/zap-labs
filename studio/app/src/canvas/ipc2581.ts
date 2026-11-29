@@ -16,8 +16,12 @@
 // silkscreen layer; a board with none is written as it was before parts had
 // sides.
 //
-// The stackup is the board the Studio designs for: BOARD_THICKNESS overall,
-// COPPER_THICKNESS on each outer layer, the dielectric the rest.
+// The stackup is the board the Studio designs for (stackupOf in pcb.ts):
+// every copper layer the board has, from the top down, with the dielectric
+// between each two, adding up to BOARD_THICKNESS. A four-layer board has two
+// inner conductor layers; vias and through-hole pads have a land on each, and
+// the drill layer spans from the top copper to the bottom. A layer's name
+// comes from copperLayer() in pcb.ts.
 //
 // A part number goes where the schema puts one: the BOM item names the part by
 // the Studio's own key (OEMDesignNumberRef), and the approved-vendor list (Avl)
@@ -37,7 +41,7 @@
 
 import type { Fab } from './fab.ts';
 import type { BoardPad, BoardPart, Side } from './pcb.ts';
-import { boardSize, COPPER_LAYERS, COPPER_THICKNESS, exportX, exportY, layerOfSide, padLayers } from './pcb.ts';
+import { boardSize, copperLayer, exportX, exportY, layerOfSide, padLayers, stackupOf } from './pcb.ts';
 import type { FootprintDef, PadShape } from './footprints.ts';
 import { MASK_EXPANSION } from './gerber.ts';
 import { partSilk } from './silk.ts';
@@ -156,7 +160,8 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
   const { board, routing } = fab;
   if (!DATE_TIME.test(meta.timestamp)) throw new Error(`IPC-2581 needs an ISO 8601 date and time, got "${meta.timestamp}"`);
   const L = IPC2581_LAYERS;
-  const copperName = (layer: number): string => (layer === layerOfSide('top') ? L.topCopper : L.bottomCopper);
+  const copperName = (layer: number): string => copperLayer(layer, board.layers)!.ipc;
+  const sheets = stackupOf(board.layers);
   const maskName = (layer: number): string => (layer === layerOfSide('top') ? L.topMask : L.bottomMask);
   const twoSided = board.parts.some((p) => p.side === 'bottom');
   const X = (x: number) => exportX(board, x);
@@ -216,12 +221,12 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
   const stacks = new Map<string, Stack>();
   const padStack = (p: BoardPad): string => {
     const name = padStackName(p.shape, p.w, p.h, p.r || 0, p.drill, p.side);
-    if (!stacks.has(name)) stacks.set(name, { name, shape: p.shape, w: p.w, h: p.h, r: p.r || 0, drill: p.drill, via: false, layers: padLayers(p) });
+    if (!stacks.has(name)) stacks.set(name, { name, shape: p.shape, w: p.w, h: p.h, r: p.r || 0, drill: p.drill, via: false, layers: padLayers(p, board.layers) });
     return name;
   };
   const viaStack = (d: number, drill: number): string => {
     const name = viaStackName(d, drill);
-    if (!stacks.has(name)) stacks.set(name, { name, shape: 'circle', w: d, h: d, r: 0, drill, via: true, layers: COPPER_LAYERS });
+    if (!stacks.has(name)) stacks.set(name, { name, shape: 'circle', w: d, h: d, r: 0, drill, via: true, layers: board.layers });
     return name;
   };
 
@@ -243,8 +248,8 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
     for (const [net, list] of groups) step.within('Set', { net: withNet ? netOf(net) : undefined, ...attrs }, () => { for (const p of list) padOf(p, shape(p)); });
   };
 
-  const copperLayer = (layer: number) => {
-    const pads = board.pads.filter((p) => padLayers(p).includes(layer));
+  const copperFeatures = (layer: number) => {
+    const pads = board.pads.filter((p) => padLayers(p, board.layers).includes(layer));
     const tracks = routing.tracks.filter((t) => t.layer === layer);
     const pours = (routing.pours || []).filter((p) => p.layer === layer && p.rects.length);
     if (!pads.length && !tracks.length && !pours.length && !routing.vias.length) return;
@@ -279,7 +284,7 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
   };
 
   const maskLayer = (layer: number) => {
-    const pads = board.pads.filter((p) => padLayers(p).includes(layer));
+    const pads = board.pads.filter((p) => padLayers(p, board.layers).includes(layer));
     if (!pads.length) return;
     step.within('LayerFeature', { layerRef: maskName(layer) }, () => {
       padSets(pads, { padUsage: 'MASK' }, (p) => maskShape(p.shape, p.w, p.h, p.r), false);
@@ -319,7 +324,7 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
     });
   };
 
-  for (const layer of COPPER_LAYERS) copperLayer(layer);
+  for (const layer of board.layers) copperFeatures(layer);
   for (const side of ['top', 'bottom'] as Side[]) maskLayer(layerOfSide(side));
   silkLayer('top');
   if (twoSided) silkLayer('bottom');
@@ -399,7 +404,7 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
   x.within('Content', { roleRef: ROLE }, () => {
     x.leaf('FunctionMode', { mode: 'ASSEMBLY' });
     x.leaf('StepRef', { name: IPC2581_STEP });
-    for (const name of [L.topCopper, L.core, L.bottomCopper, L.topMask, L.bottomMask, L.topSilk, ...(twoSided ? [L.bottomSilk] : []), L.drill]) x.leaf('LayerRef', { name });
+    for (const name of [...sheets.map((sh) => sh.name), L.topMask, L.bottomMask, L.topSilk, ...(twoSided ? [L.bottomSilk] : []), L.drill]) x.leaf('LayerRef', { name });
     if (board.parts.length) x.leaf('BomRef', { name: IPC2581_BOM });
     if (avl.length) x.leaf('AvlRef', { name: IPC2581_AVL });
     x.within('DictionaryStandard', { units: 'MILLIMETER' }, () => {
@@ -455,9 +460,11 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
   x.within('Ecad', { name: ipcName(project, 'board') }, () => {
     x.leaf('CadHeader', { units: 'MILLIMETER' });
     x.within('CadData', {}, () => {
-      x.leaf('Layer', { name: L.topCopper, layerFunction: 'CONDUCTOR', side: 'TOP', polarity: 'POSITIVE' });
-      x.leaf('Layer', { name: L.core, layerFunction: 'DIELCORE', side: 'INTERNAL', polarity: 'POSITIVE' });
-      x.leaf('Layer', { name: L.bottomCopper, layerFunction: 'CONDUCTOR', side: 'BOTTOM', polarity: 'POSITIVE' });
+      for (const sh of sheets) {
+        x.leaf('Layer', sh.layer !== undefined
+          ? { name: sh.name, layerFunction: 'CONDUCTOR', side: copperLayer(sh.layer, board.layers)!.ipcSide, polarity: 'POSITIVE' }
+          : { name: sh.name, layerFunction: sh.kind === 'prepreg' ? 'DIELPREG' : 'DIELCORE', side: 'INTERNAL', polarity: 'POSITIVE' });
+      }
       x.leaf('Layer', { name: L.topMask, layerFunction: 'SOLDERMASK', side: 'TOP', polarity: 'POSITIVE' });
       x.leaf('Layer', { name: L.bottomMask, layerFunction: 'SOLDERMASK', side: 'BOTTOM', polarity: 'POSITIVE' });
       x.leaf('Layer', { name: L.topSilk, layerFunction: 'SILKSCREEN', side: 'TOP', polarity: 'POSITIVE' });
@@ -465,9 +472,7 @@ export function ipc2581Of(fab: Fab, meta: Ipc2581Meta): string {
       x.within('Layer', { name: L.drill, layerFunction: 'DRILL', side: 'ALL', polarity: 'POSITIVE' }, () => x.leaf('Span', { fromLayer: L.topCopper, toLayer: L.bottomCopper }));
       x.within('Stackup', { name: IPC2581_STACKUP, overallThickness: board.thickness, tolPlus: 0, tolMinus: 0, whereMeasured: 'OTHER', stackupStatus: 'PROPOSED' }, () => {
         x.within('StackupGroup', { name: `${IPC2581_STACKUP}_group`, thickness: board.thickness, tolPlus: 0, tolMinus: 0 }, () => {
-          x.leaf('StackupLayer', { layerOrGroupRef: L.topCopper, thickness: COPPER_THICKNESS, tolPlus: 0, tolMinus: 0, sequence: 1 });
-          x.leaf('StackupLayer', { layerOrGroupRef: L.core, thickness: board.thickness - 2 * COPPER_THICKNESS, tolPlus: 0, tolMinus: 0, sequence: 2 });
-          x.leaf('StackupLayer', { layerOrGroupRef: L.bottomCopper, thickness: COPPER_THICKNESS, tolPlus: 0, tolMinus: 0, sequence: 3 });
+          sheets.forEach((sh, i) => x.leaf('StackupLayer', { layerOrGroupRef: sh.name, thickness: sh.thickness, tolPlus: 0, tolMinus: 0, sequence: i + 1 }));
         });
       });
       x.within('Step', { name: IPC2581_STEP, type: 'BOARD', stackupRef: IPC2581_STACKUP }, () => {
