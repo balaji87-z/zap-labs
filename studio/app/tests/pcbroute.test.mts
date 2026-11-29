@@ -838,7 +838,9 @@ function settled(d: Design): Design {
  * the same rectangle given as a polygon (measured edge by edge, not by its
  * four limits), the rectangle with 6 mm corners, the rectangle with 4 mm cut
  * off each corner, and the smallest circle that holds the parts with 1.5 mm
- * to spare. The first and the third keep the automatic holes.
+ * to spare. The first and the third keep the automatic holes. Then three with
+ * the edge 2 mm from the parts instead of 6, and no holes: the rectangle, the
+ * same as a polygon, and with 3 mm corners.
  */
 function outlinesFor(b: ReturnType<typeof boardOf>): Record<string, Record<string, unknown>> {
   const o = b.outline;
@@ -856,6 +858,9 @@ function outlinesFor(b: ReturnType<typeof boardOf>): Record<string, Record<strin
       holes: b.holes,
     },
     circle: { outline: { kind: 'circle', cx: (o.minX + o.maxX) / 2, cy: (o.minY + o.maxY) / 2, d: Math.hypot(w - 12, h - 12) + 3 }, holes: [] },
+    tight: { outline: { kind: 'rect', x: o.minX + 4, y: o.minY + 4, w: w - 8, h: h - 8 }, holes: [] },
+    tightPolygon: { outline: { kind: 'polygon', pts: [{ x: o.minX + 4, y: o.minY + 4 }, { x: o.maxX - 4, y: o.minY + 4 }, { x: o.maxX - 4, y: o.maxY - 4 }, { x: o.minX + 4, y: o.maxY - 4 }] }, holes: [] },
+    tightRounded: { outline: { kind: 'rect', x: o.minX + 4, y: o.minY + 4, w: w - 8, h: h - 8, r: 3 }, holes: [] },
   };
 }
 
@@ -882,7 +887,7 @@ test('random boards on set outlines: whatever the router draws inside a rounded,
       const f = fab(shaped);
       add(key, f, performance.now() - t0);
       assert.equal(f.board.outlineRefused, '', `board ${seed} ${key}`);
-      assert.equal(f.board.shape.plain, false);
+      assert.equal(f.board.shape.plain, key === 'tight');
       assert.deepEqual(f.board.overEdge, [], `board ${seed} ${key}`);
       assert.equal(f.routing.routed + f.routing.unrouted.length, f.routing.connections, `board ${seed} ${key}`);
       assert.deepEqual(routerFaults(f), [], `board ${seed} ${key}`);
@@ -890,12 +895,14 @@ test('random boards on set outlines: whatever the router draws inside a rounded,
       if (seed % 2) assert.equal(f.check.ok, true, `board ${seed} ${key}: ${f.check.violations[0]?.text}`);
     }
   }
-  const base = tally.automatic;
+  // Each shape is held against the rectangle of its own size: the automatic one, or the tight one.
   for (const [key, row] of Object.entries(tally)) {
+    const base = /^tight./.test(key) ? tally.tight : tally.automatic;
+    const against = /^tight./.test(key) ? 'the tight rectangle' : 'the automatic rectangle';
     t.diagnostic(`${key}: ${boards} boards, ${row.connections} connections, ${row.unrouted} unrouted (${(100 * row.unrouted / row.connections).toFixed(3)} %)`
-      + `${key === 'automatic' ? '' : `, ${row.unrouted - base.unrouted >= 0 ? '+' : ''}${row.unrouted - base.unrouted} against the automatic rectangle`}; ${(row.ms / boards).toFixed(1)} ms a board, slowest ${row.slowest.toFixed(0)} ms`);
+      + `${key === 'automatic' ? '' : `, ${row.unrouted - base.unrouted >= 0 ? '+' : ''}${row.unrouted - base.unrouted} against ${against}`}; ${(row.ms / boards).toFixed(1)} ms a board, slowest ${row.slowest.toFixed(0)} ms`);
+    assert.ok(row.connections === base.connections && row.unrouted <= base.unrouted + Math.max(3, 0.01 * base.connections), `${key}: ${row.unrouted} unrouted against ${base.unrouted}`);
   }
-  for (const row of Object.values(tally)) assert.ok(row.connections === base.connections && row.unrouted <= base.unrouted + Math.max(3, 0.01 * base.connections));
 });
 
 test('packed boards that one pass cannot finish: rip-up finishes them, and the check finds no fault in it', () => {
