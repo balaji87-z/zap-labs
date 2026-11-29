@@ -53,6 +53,16 @@
 //   undo takes each flip back with its copper. A header turned over carries
 //   the loop between its own pins to the bottom layer. The 3D tab hangs the
 //   bodies below the board and can show them from below.
+// Part 10 — the board's outline and holes (P26): the Board control sets a
+//   rectangle (the parts stay where they are), its width, height and corner
+//   radius are typed, a corner is dragged and an edge moved with the keyboard;
+//   holes are added, moved, resized and deleted; a circle and a polygon are
+//   set, sized and reshaped, a corner added and removed. Each change is one
+//   saved design that the board then draws, each is announced, an outline
+//   that cannot be a board is refused with the reason, a part left over the
+//   edge is named and refuses the copper files, the downloads of a rounded
+//   board are the exporters' bytes with arcs in them, one undo takes back one
+//   change, and Automatic removes what was set after saying so.
 //
 // The boards are the shared fixtures (studio/app/tests/fab-fixtures.mts). The
 // files' contents are read back by independent tools in
@@ -77,14 +87,14 @@ async function until(cond, ms = 15000) {
 // The Studio's own modules, for what the board model says the page must show.
 async function model() {
   const load = (p) => import(path.join(APP, p));
-  const [fixtures, m, fab, pcb, solid, exporters, gerber, manual, silk] = await Promise.all([
+  const [fixtures, m, fab, pcb, solid, exporters, gerber, manual, silk, outline] = await Promise.all([
     load('tests/fab-fixtures.mts'), load('src/canvas/model.ts'), load('src/canvas/fab.ts'),
     load('src/canvas/pcb.ts'), load('src/canvas/solid.ts'), load('src/panels/exporters.ts'), load('src/canvas/gerber.ts'),
-    load('src/canvas/pcbmanual.ts'), load('src/canvas/silk.ts'),
+    load('src/canvas/pcbmanual.ts'), load('src/canvas/silk.ts'), load('src/canvas/outline.ts'),
   ]);
   const fabOf = (design) => fab.fabOf(design, m.refdesMap(m.listComps(design)));
   const fabOnce = (design) => fab.fabOf(design, m.refdesMap(m.listComps(design)), { ripup: 0 });
-  return { fixtures, fabOf, fabOnce, pcb, solid, exporters, gerber, manual, silk };
+  return { fixtures, fabOf, fabOnce, pcb, solid, exporters, gerber, manual, silk, outline };
 }
 
 const stage = (page) => page.locator('.pcb-stage[data-routed]');
@@ -410,7 +420,8 @@ async function pouredBoard(M) {
     await page.keyboard.press('Space');
     ok(await until(async () => h.saves.length === 2) && !(h.saves[1].fab && h.saves[1].fab.pour) && await until(async () => await stage(page).getAttribute('data-pour') === 'off')
       && await page.locator('.pcb-pour').count() === 0, 'Space on the focused switch turns the pour off again; the design no longer asks for it and none is drawn');
-    await page.locator('.pcb-outline').click({ position: { x: 5, y: 5 } });
+    // Well inside the board: the outline is a path, and the box Chromium reports for a path allows for mitred corners beyond its edge.
+    await page.locator('.pcb-outline').click({ position: { x: 16, y: 16 } });
     await page.keyboard.press('Control+z');
     ok(await until(async () => await stage(page).getAttribute('data-pour') === 'on') && await tool.getAttribute('aria-pressed') === 'true', 'undo brings the pour back');
     ok(h.errors.length === 0 && h.unhandled.length === 0, `no console errors, no unanswered requests (${[...h.errors, ...h.unhandled].join(' | ') || 'clean'})`);
@@ -1087,10 +1098,315 @@ async function sidesBoard(M) {
   }
 }
 
+async function outlineBoard(M) {
+  console.log('\n▸ Part 10 — the board\'s outline and its holes');
+  const attr = (page, name) => stage(page).getAttribute(name);
+  const said = (page) => page.locator('[data-testid=pcb-board-note]').innerText();
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const mm = (v) => String(Math.round(v * 1000) / 1000);
+  const r3 = (v) => Math.round(v * 1000) / 1000 + 0;
+  const tool = (page, name) => page.locator(`.pcb-tool[data-tool=${name}]`);
+  const shapeButton = (page, kind) => page.locator(`.pcb-board .pcb-tool[data-shape=${kind}]`);
+  const field = (page, name) => page.locator(`.pcb-board [data-field=${name}]`);
+  const type = async (page, name, text, key = 'Enter') => { await field(page, name).fill(text); await page.keyboard.press(key); };
+  const at = async (page, x, y) => {
+    const t = await page.locator('.pcb-svg > g').getAttribute('transform');
+    const [, tx, ty, k] = /translate\(([-\d.]+) ([-\d.]+)\) scale\(([-\d.]+)\)/.exec(t).map(Number);
+    const box = await stage(page).boundingBox();
+    return { x: box.x + tx + x * k, y: box.y + ty + y * k };
+  };
+  /** Presses at one board point, moves to another, and hands back what `during` reads before letting go. */
+  const drag = async (page, from, to, during) => {
+    const a = await at(page, from.x, from.y);
+    const b = await at(page, to.x, to.y);
+    await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    await page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2, { steps: 4 });
+    await page.mouse.move(b.x, b.y, { steps: 4 });
+    const seen = during ? await during() : null;
+    await page.mouse.up();
+    return seen;
+  };
+  const handleAt = (page, id) => page.locator(`.pcb-handle[data-handle="${id}"]`).evaluate((el) => (el.tagName === 'circle'
+    ? { x: Number(el.getAttribute('cx')), y: Number(el.getAttribute('cy')) }
+    : { x: Number(el.getAttribute('x')) + Number(el.getAttribute('width')) / 2, y: Number(el.getAttribute('y')) + Number(el.getAttribute('height')) / 2 }));
+  // The page draws the board the model derives from this design: its outline, its holes, its copper and the check.
+  const shows = async (page, design) => {
+    const want = M.fabOf(design);
+    const holes = want.board.holes.map((q) => `${mm(q.x)},${mm(q.y)},${mm(q.d / 2)}`).sort();
+    return until(async () => await routedAttr(page) === `${want.routing.routed}/${want.routing.connections}` && await attr(page, 'data-check') === (want.check.ok ? 'pass' : 'fail')
+      && await page.locator('.pcb-outline').getAttribute('d') === M.outline.pathOf(want.board.shape)
+      && await attr(page, 'data-outline') === want.board.shape.kind && await attr(page, 'data-holes') === String(want.board.holes.length)
+      && same(await page.locator('.pcb-hole').evaluateAll((els) => els.map((e) => [e.getAttribute('cx'), e.getAttribute('cy'), e.getAttribute('r')].map((v) => String(Math.round(Number(v) * 1000) / 1000)).join(',')).sort()), holes)
+      && await attr(page, 'data-over-edge') === String(want.board.overEdge.length));
+  };
+  const saved = async (h, n) => { await until(async () => h.saves.length >= n, 8000); return h.saves.length === n; };
+
+  const start = M.fixtures.blink();
+  const h = await open({ design: start });
+  const { page } = h;
+  try {
+    await openPcb(page);
+    const auto = M.fabOf(start);
+    const box = auto.board.outline;
+    ok(await shows(page, start) && await page.locator('.pcb-outline').getAttribute('d') === 'M-6,-6L36.42,-6L36.42,9.04L-6,9.04L-6,-6Z' && await page.locator('.pcb-hole').count() === 4
+      && await tool(page, 'board').getAttribute('aria-pressed') === 'false' && await page.locator('.pcb-handle').count() === 0,
+    'the board opens on its automatic rectangle with four corner holes; the Board button is there, not pressed, and no handle is drawn');
+    ok(/Board outline: automatic: a rectangle round the parts, 4 mounting holes\.$/.test(await page.locator('.pcb-stage > .sr-only', { hasText: 'Board outline' }).innerText()), 'the summary for a screen reader says the outline is automatic');
+
+    // ── Board mode, and a rectangle ─────────────────────────────────────────────────────
+    await tool(page, 'board').click();
+    ok(await until(async () => await attr(page, 'data-mode') === 'board') && await tool(page, 'board').getAttribute('aria-pressed') === 'true'
+      && await shapeButton(page, 'auto').getAttribute('aria-pressed') === 'true' && await shapeButton(page, 'rect').getAttribute('aria-pressed') === 'false'
+      && await page.locator('.pcb-board [data-field]').count() === 0 && h.saves.length === 0, 'Board is a mode: its panel offers Automatic (pressed), Rectangle, Circle and Polygon, and nothing is saved');
+    ok(await said(page) === 'Board: automatic: a rectangle round the parts, 4 mounting holes. Choose a shape, type its size, or pick a handle on the board.'
+      && await page.locator('[data-testid=pcb-board-note]').getAttribute('role') === 'status' && await page.locator('[data-testid=pcb-board-note]').getAttribute('aria-live') === 'polite'
+      && await attr(page, 'aria-describedby') === 'pcb-board-keys' && /N picks the next handle .* arrow keys move it by 0\.5 mm .* A adds a corner .* H adds a hole, Delete removes/.test(await page.locator('#pcb-board-keys').innerText())
+      && (await attr(page, 'aria-label')).includes('setting the board outline and its mounting holes'), `the mode is announced and its keys described (${await said(page)})`);
+
+    await shapeButton(page, 'rect').click();
+    ok(await saved(h, 1), 'choosing Rectangle saves the design once');
+    const places = Object.fromEntries(auto.board.parts.map((q) => [q.id, { x: q.x, y: q.y }]));
+    ok(same(h.saves[0].fab, { outline: { kind: 'rect', x: -6, y: -6, w: 42.42, h: 15.04 } }) && same(h.saves[0].pcb, places),
+      `that save holds the rectangle the board had, ${mm(box.maxX - box.minX)} by ${mm(box.maxY - box.minY)} mm, and the place of every part, which had none stored`);
+    const first = M.fabOf(h.saves[0]);
+    ok(same(first.board.parts.map((q) => [q.x, q.y]), auto.board.parts.map((q) => [q.x, q.y])) && same(first.board.holes, auto.board.holes) && same(first.routing.tracks, auto.routing.tracks)
+      && await shows(page, h.saves[0]), 'no part, hole or track moved: it is the same board, now with a set outline');
+    ok(await said(page) === 'Outline set: rectangle 42.42 by 15.04 mm. The board no longer grows with the parts, and every part stays where it is. It has a mounting hole at each corner where there is room.'
+      && await shapeButton(page, 'rect').getAttribute('aria-pressed') === 'true' && await shapeButton(page, 'auto').getAttribute('aria-pressed') === 'false', `what that did is announced (${await said(page)})`);
+    ok(await field(page, 'w').inputValue() === '42.42' && await field(page, 'h').inputValue() === '15.04' && await field(page, 'r').inputValue() === '0'
+      && await field(page, 'w').getAttribute('aria-label') === 'Width in millimetres' && await page.locator('.pcb-handle').count() === 13
+      && same(await page.locator('.pcb-handle').evaluateAll((els) => els.map((e) => e.getAttribute('data-handle'))), ['move', 'nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w', 'h0', 'h1', 'h2', 'h3']),
+    'the panel has fields for width, height and corner radius, labelled, and the board shows a handle for the outline, each corner, each edge and each hole');
+
+    // ── sizes typed as numbers ──────────────────────────────────────────────────────────
+    await type(page, 'w', '50');
+    ok(await saved(h, 2) && same(h.saves[1].fab.outline, { kind: 'rect', x: -6, y: -6, w: 50, h: 15.04 }) && await shows(page, h.saves[1])
+      && await said(page) === 'Outline: rectangle 50 by 15.04 mm.', 'typing a width and Enter stores it: 50 mm, the left edge where it was, the corner holes moved with the corners');
+    await type(page, 'h', '24', 'Tab');
+    ok(await saved(h, 3) && same(h.saves[2].fab.outline, { kind: 'rect', x: -6, y: -6, w: 50, h: 24 }) && await shows(page, h.saves[2]), 'typing a height and leaving the field stores it: 24 mm');
+    await type(page, 'r', '4');
+    const round = M.fabOf(h.saves[3] || start);
+    ok(await saved(h, 4) && same(h.saves[3].fab.outline, { kind: 'rect', x: -6, y: -6, w: 50, h: 24, r: 4 }) && await shows(page, h.saves[3])
+      && count(await page.locator('.pcb-outline').getAttribute('d'), /A4 4 0 0 1 /g) === 4, 'a corner radius of 4 mm is stored, and the outline is drawn with four arcs');
+    ok(round.board.holes.length === 4 && round.board.holes.every((q) => Math.abs(M.outline.insetAt(round.board.shape, q.x, q.y) - 3.5) < 1e-9) && h.saves[3].fab.holes === undefined
+      && Math.abs(round.board.holes[0].x - (-6 + 3.5)) > 0.1, `its four holes are pulled in past the arcs (to ${mm(round.board.holes[0].x + 6)} mm from each edge), still not a list of the user's`);
+    await type(page, 'r', '20');
+    ok(await until(async () => await said(page) === 'Not stored: a 20 mm corner radius does not fit a 50 x 24 mm rectangle; the most is 12 mm.') && h.saves.length === 4
+      && await field(page, 'r').inputValue() === '4', `a radius that does not fit is refused with the reason, nothing is saved and the field goes back (${await said(page)})`);
+    await type(page, 'w', 'wide');
+    ok(h.saves.length === 4 && await field(page, 'w').inputValue() === '50', 'a width that is not a number is put back');
+
+    // ── dragging a corner, moving an edge with the keyboard ─────────────────────────────
+    const seen = await drag(page, { x: 44, y: 18 }, { x: 50.2, y: 21.8 }, async () => ({
+      draft: await page.locator('.pcb-outline-draft').count(), now: await page.locator('[data-testid=pcb-board-now]').innerText(), saves: h.saves.length,
+    }));
+    ok(seen.draft === 1 && /^Board · rectangle 56 by 28 mm, corners rounded to 4 mm · 4 mounting holes · the bottom right corner picked$/.test(seen.now) && seen.saves === 4,
+      `while the bottom right corner is dragged the new outline is drawn dashed and its size shown, and nothing is saved (${seen.now})`);
+    ok(await saved(h, 5) && same(h.saves[4].fab.outline, { kind: 'rect', x: -6, y: -6, w: 56, h: 28, r: 4 }) && await shows(page, h.saves[4]) && await page.locator('.pcb-outline-draft').count() === 0
+      && /^Outline: rectangle 56 by 28 mm, corners rounded to 4 mm\. The bottom right corner at /.test(await said(page)), `dropping it saves once, on the 0.5 mm grid: 56 by 28 mm (${await said(page)})`);
+    await page.keyboard.press('Control+z');
+    ok(await saved(h, 6) && same(h.saves[5].fab, h.saves[3].fab) && await shows(page, h.saves[3]), 'one undo takes the drag back and nothing else');
+    await page.keyboard.press('Control+Shift+z');
+    ok(await saved(h, 7) && same(h.saves[6].fab, h.saves[4].fab) && await shows(page, h.saves[4]), 'redo brings it again');
+
+    await stage(page).focus();
+    await page.keyboard.press('Escape');
+    ok(await until(async () => await attr(page, 'data-handle') === null) && await said(page) === 'Nothing picked.' && await attr(page, 'data-mode') === 'board', 'Escape lets go of the corner that was dragged, and stays in Board mode');
+    for (let i = 0; i < 5; i++) await page.keyboard.press('n');
+    ok(await until(async () => await attr(page, 'data-handle') === 'e') && /^Picked the right edge, at .* mm\. The arrow keys move it\.$/.test(await said(page))
+      && await page.locator('.pcb-handle.is-picked').getAttribute('data-handle') === 'e' && h.saves.length === 7, `N goes from handle to handle; the fifth is the right edge, and it is announced (${await said(page)})`);
+    await page.keyboard.press('ArrowRight');
+    ok(await saved(h, 8) && same(h.saves[7].fab.outline, { kind: 'rect', x: -6, y: -6, w: 56.5, h: 28, r: 4 }) && await shows(page, h.saves[7]), 'the right arrow moves it 0.5 mm out and saves once: 56.5 mm wide');
+    await page.keyboard.press('ArrowUp');
+    ok(await until(async () => await said(page) === 'The right edge moves left and right only.') && h.saves.length === 8, 'the up arrow does nothing to a side edge, and says why');
+    await page.keyboard.press('Shift+ArrowLeft');
+    ok(await saved(h, 9) && same(h.saves[8].fab.outline, { kind: 'rect', x: -6, y: -6, w: 54, h: 28, r: 4 }) && await shows(page, h.saves[8]), 'Shift and the left arrow move it 2.5 mm in: 54 mm wide');
+
+    // ── holes ───────────────────────────────────────────────────────────────────────────
+    const corner = M.fabOf(h.saves[8]).board.holes.map((q) => ({ x: r3(q.x), y: r3(q.y), d: q.d }));
+    await page.keyboard.press('h');
+    ok(await saved(h, 10) && same(h.saves[9].fab.holes, [...corner, { x: 21, y: 8, d: 3.2 }]) && await shows(page, h.saves[9]) && await attr(page, 'data-handle') === 'h4'
+      && await said(page) === 'Hole 5 added, 3.2 mm across, at 27, 14 mm. It is picked; the arrow keys move it.', `H adds a 3.2 mm hole in the middle of the board, picked; the four corner holes are now a list too (${await said(page)})`);
+    await page.keyboard.press('ArrowDown');
+    ok(await saved(h, 11) && same(h.saves[10].fab.holes[4], { x: 21, y: 8.5, d: 3.2 }) && await shows(page, h.saves[10]), 'the down arrow moves the picked hole 0.5 mm');
+    ok(await field(page, 'hole').inputValue() === '3.2' && await field(page, 'hole').getAttribute('aria-label') === 'Hole 5 diameter in millimetres', 'the panel has a field for the picked hole\'s diameter');
+    await type(page, 'hole', '2.5');
+    ok(await saved(h, 12) && same(h.saves[11].fab.holes[4], { x: 21, y: 8.5, d: 2.5 }) && await shows(page, h.saves[11]) && await said(page) === 'Hole 5 is 2.5 mm across.', 'typing 2.5 makes it a 2.5 mm hole');
+    await type(page, 'hole', '40');
+    ok(await until(async () => await said(page) === 'Not stored: a mounting hole is 0.5 to 20 mm across.') && h.saves.length === 12, 'a 40 mm hole is refused');
+    await stage(page).focus();
+    await page.keyboard.press('Delete');
+    ok(await saved(h, 13) && same(h.saves[12].fab.holes, corner) && await shows(page, h.saves[12]) && await said(page) === 'Hole 5 removed: 4 mounting holes left.' && await attr(page, 'data-handle') === null,
+      'Delete removes the picked hole');
+    const h0 = await handleAt(page, 'h0');
+    await drag(page, h0, { x: h0.x + 1, y: h0.y + 0.4 });
+    ok(await saved(h, 14) && same(h.saves[13].fab.holes[0], { x: -1.5, y: -2, d: 3.2 }) && same(h.saves[13].fab.holes.slice(1), corner.slice(1)) && await shows(page, h.saves[13])
+      && /^Hole moved\. Hole 1 of 4, 3\.2 mm at /.test(await said(page)), `a hole is dragged with the mouse to the grid (${await said(page)})`);
+
+    // ── Export: the rounded board's files ───────────────────────────────────────────────
+    const rounded = M.fabOf(h.saves[13]);
+    await openExport(page);
+    const row = M.exporters.fabChecklist(rounded).find((c) => c.key === 'outline').text;
+    ok(await checkText(page, 'outline') === row && /^The outline is set by hand: a rectangle 54 x 28 mm with 4 mm corners, /.test(row), `the checklist says the outline was set (${row})`);
+    const zip = await download(page, 'gerber');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zaplabs-p26-'));
+    const file = path.join(dir, zip.name);
+    fs.writeFileSync(file, zip.bytes);
+    const entry = (suffix) => spawnSync('unzip', ['-p', file, suffix === 'README.txt' ? suffix : `offline-harness-board-${suffix}`], { encoding: 'utf8' }).stdout;
+    ok(zip.bytes.equals(Buffer.from(M.exporters.gerberZip(rounded, 'Offline harness board'))) && spawnSync('unzip', ['-t', file]).status === 0, 'the Gerber package is the bytes the exporter builds for this board, and unzip finds no errors');
+    const edge = entry('Edge_Cuts.gm1');
+    ok(count(edge, /^G75\*$/gm) === 1 && count(edge, /^G02\*$/gm) === 4 && count(edge, /I-?\d+J-?\d+D01\*/g) === 4 && count(edge, /^X\d+Y\d+D01\*$/gm) === 4 && !/G03/.test(edge),
+      'its outline file draws four straight edges and four clockwise arcs (G75, G02 with I and J), not short lines');
+    ok(/\nBoard: 54 x 28 mm \(a rectangle with 4 mm corners\), 2 copper layers, 3 parts, 7 pads\.\n/.test(entry('README.txt')) && /non-plated holes \(Excellon\): 4 mounting holes of 3\.2 mm\n/.test(entry('README.txt'))
+      && count(entry('NPTH.drl'), /^X/gm) === 4 && entry('NPTH.drl').includes('X4.5000Y24.0000'), 'the README gives the box and names the shape, and the drill file has the hole where it was dragged');
+    fs.rmSync(dir, { recursive: true, force: true });
+    const xml = (await download(page, 'ipc2581')).bytes.toString('utf8');
+    const stamp = (/ origination="([^"]*)"/.exec(xml) || [])[1];
+    const rev = Number((/ fileRevisionId="(\d+)"/.exec(xml) || [])[1]);
+    ok(xml === M.exporters.boardIpc2581(rounded, 'Offline harness board', rev, stamp) && count(/<Profile>[\s\S]*?<\/Profile>/.exec(xml)[0], /<PolyStepCurve [^>]*clockwise="false"\/>/g) === 4,
+      'the IPC-2581 file is the exporter\'s, its profile four segments and four curve steps');
+    const stl = await download(page, 'stl');
+    const slab = M.solid.solidsOf(rounded.board)[0];
+    ok(stl.bytes.equals(Buffer.from(M.exporters.boardStl(rounded.board))) && slab.kind === 'slab', 'the STL is the exporter\'s, the board a slab with the rounded edge');
+    const step = (await download(page, 'step')).bytes.toString('utf8');
+    ok(step === M.exporters.boardStep(rounded.board, 'Offline harness board', /FILE_NAME\('[^']*','([^']*)'/.exec(step)[1]) && count(step, /=CYLINDRICAL_SURFACE\(/g) >= 8,
+      `and so is the STEP file, with a cylindrical face for each arc and each hole (${count(step, /=CYLINDRICAL_SURFACE\(/g)} in the file)`);
+    await page.keyboard.press('Escape');
+    await until(async () => await page.locator('.dialog[aria-label="Export"]').count() === 0);
+
+    // ── a circle ────────────────────────────────────────────────────────────────────────
+    await shapeButton(page, 'circle').click();
+    ok(await saved(h, 15) && same(h.saves[14].fab.outline, { kind: 'circle', cx: 21, cy: 8, d: 61 }) && same(h.saves[14].fab.holes, h.saves[13].fab.holes) && await shows(page, h.saves[14])
+      && await said(page) === 'Outline set: circle 61 mm across. The 4 holes you placed are kept.' && count(await page.locator('.pcb-outline').getAttribute('d'), /A30\.5 30\.5 0 0 1 /g) === 2,
+    `choosing Circle stores the circle through the rectangle's corners, keeps the holes, and draws two half circles (${await said(page)})`);
+    ok(await field(page, 'd').inputValue() === '61' && await page.locator('.pcb-board [data-field]').count() === 1
+      && same(await page.locator('.pcb-handle').evaluateAll((els) => els.map((e) => e.getAttribute('data-handle'))), ['move', 'rim', 'h0', 'h1', 'h2', 'h3']), 'a circle has one field, its diameter, and handles for its centre, its rim and the holes');
+    await type(page, 'd', '70');
+    ok(await saved(h, 16) && same(h.saves[15].fab.outline, { kind: 'circle', cx: 21, cy: 8, d: 70 }) && await shows(page, h.saves[15]), 'typing a diameter stores it: 70 mm');
+    await drag(page, { x: 56, y: 8 }, { x: 51.7, y: 8 });
+    ok(await saved(h, 17) && same(h.saves[16].fab.outline, { kind: 'circle', cx: 21, cy: 8, d: 61 }) && await shows(page, h.saves[16]), 'dragging the rim in changes the diameter: 61 mm again');
+    await drag(page, { x: 21, y: 8 }, { x: 18.8, y: 6.9 });
+    ok(await saved(h, 18) && same(h.saves[17].fab.outline, { kind: 'circle', cx: 19, cy: 7, d: 61 }) && same(h.saves[17].fab.holes[0], { x: -3.5, y: -3, d: 3.2 }) && await shows(page, h.saves[17]),
+      'dragging the middle handle moves the whole outline, and the holes with it');
+
+    // The 3D tab shows the round board; the mode is left on the way.
+    await page.locator('.view-tab', { hasText: '3D' }).click();
+    await page.waitForSelector('.three-stage', { timeout: 10000 });
+    const top = page.locator('.three-stage .p3d-top');
+    ok(await top.getAttribute('data-shape') === 'circle' && Number(await top.getAttribute('data-corners')) === M.outline.flatten(M.fabOf(h.saves[17]).board.shape).length
+      && Number(await top.getAttribute('data-corners')) >= 96 && await page.locator('.three-stage .p3d-face').count() === Number(await top.getAttribute('data-corners'))
+      && await page.locator('.three-stage .p3d-hole').count() === 4, `the 3D tab draws the board round, as a ${await top.getAttribute('data-corners')}-sided prism with its four holes`);
+    await openPcb(page);
+    ok(await attr(page, 'data-mode') === 'move' && await shows(page, h.saves[17]) && await page.locator('.pcb-handle').count() === 0, 'back on the PCB tab the round board is drawn, out of Board mode');
+    await tool(page, 'board').click();
+    await until(async () => await attr(page, 'data-mode') === 'board');
+
+    // A circle too small for the parts: said, not mended.
+    await type(page, 'd', '24');
+    const small = M.fabOf(h.saves[18] || start);
+    ok(await saved(h, 19) && small.board.overEdge.length > 0 && small.check.ok === false && same(small.board.parts.map((q) => [q.x, q.y]), auto.board.parts.map((q) => [q.x, q.y]))
+      && await shows(page, h.saves[18]), `a 24 mm circle is stored as asked: no part moves, ${small.board.overEdge.map((e) => `${e.ref} is ${e.how}`).join(', ')}, and the check fails`);
+    const notes = await page.locator('[data-testid=pcb-board-notes] li').allInnerTexts();
+    ok(same(notes, small.board.overEdge.map((e) => `${e.ref} ${e.how === 'outside' ? 'is outside the board' : 'lies across the board edge'}: move it onto the board, or make the outline larger.`))
+      && /is outside the board|lies across the board edge/.test(await page.locator('.pcb-stage > .sr-only', { hasText: 'Board outline' }).innerText())
+      && small.check.violations.some((v) => /lies outside the board edge|crosses the board edge/.test(v.text)), `the PCB tab names the part: ${notes.join(' ')}`);
+    await openExport(page);
+    const overRow = M.exporters.fabChecklist(small).find((c) => c.key === 'overedge').text;
+    ok(await checkText(page, 'overedge') === overRow && await button(page, 'gerber').isDisabled() && await button(page, 'ipc2581').isDisabled() && await button(page, 'stl').isDisabled(),
+      `the checklist names it too, and the Gerbers, IPC-2581 and the 3D files are refused (${overRow.slice(0, 70)}…)`);
+    await page.keyboard.press('Escape');
+    await until(async () => await page.locator('.dialog[aria-label="Export"]').count() === 0);
+    await page.keyboard.press('Control+z');
+    ok(await saved(h, 20) && same(h.saves[19].fab, h.saves[17].fab) && await shows(page, h.saves[17]) && await page.locator('[data-testid=pcb-board-notes]').count() === 0, 'one undo brings the 61 mm circle back, and the note goes');
+
+    // ── a polygon ───────────────────────────────────────────────────────────────────────
+    await shapeButton(page, 'polygon').click();
+    const square = [{ x: -11.5, y: -23.5 }, { x: 49.5, y: -23.5 }, { x: 49.5, y: 37.5 }, { x: -11.5, y: 37.5 }];
+    ok(await saved(h, 21) && same(h.saves[20].fab.outline, { kind: 'polygon', pts: square }) && await shows(page, h.saves[20]) && await page.locator('.pcb-handle-add').count() === 4
+      && same(await page.locator('.pcb-handle').evaluateAll((els) => els.map((e) => e.getAttribute('data-handle'))), ['move', 'v0', 'v1', 'v2', 'v3', 'h0', 'h1', 'h2', 'h3']),
+    'choosing Polygon stores the four corners of the box round the circle, with a handle on each and a place to add a corner in the middle of each side');
+    const mid = await at(page, 19, -23.5);
+    await page.mouse.click(mid.x, mid.y);
+    ok(await saved(h, 22) && h.saves[21].fab.outline.pts.length === 5 && same(h.saves[21].fab.outline.pts[1], { x: 19, y: -23.5 }) && await attr(page, 'data-handle') === 'v1'
+      && await said(page) === 'Corner added: the polygon has 5 corners. Corner 2 is picked; the arrow keys move it.', `a press in the middle of the top side adds a corner there and picks it (${await said(page)})`);
+    await drag(page, { x: 19, y: -23.5 }, { x: 19, y: -13.3 });
+    ok(await saved(h, 23) && same(h.saves[22].fab.outline.pts[1], { x: 19, y: -13.5 }) && await shows(page, h.saves[22]), 'dragged down 10 mm it makes a notch in the top of the board');
+    await stage(page).focus();
+    await page.keyboard.press('a');
+    ok(await saved(h, 24) && h.saves[23].fab.outline.pts.length === 6 && same(h.saves[23].fab.outline.pts[2], { x: 34.25, y: -18.5 }) && await attr(page, 'data-handle') === 'v2', 'A adds a corner after the picked one, and picks it');
+    await page.keyboard.press('Delete');
+    ok(await saved(h, 25) && same(h.saves[24].fab.outline, h.saves[22].fab.outline) && await said(page) === 'Corner 3 removed: the polygon has 5 corners.' && await shows(page, h.saves[24]), 'Delete removes it again');
+    const crossing = await drag(page, { x: -11.5, y: -23.5 }, { x: 58, y: 28 }, async () => ({
+      fault: await page.locator('.pcb-outline-draft.is-fault').count(), now: await page.locator('[data-testid=pcb-board-now]').innerText(),
+    }));
+    ok(crossing.fault === 1 && /this cannot be stored: the outline crosses itself/.test(crossing.now), 'a corner dragged across the far side: the draft turns red and the banner says the outline would cross itself');
+    await sleep(400);
+    ok(h.saves.length === 25 && /^Not stored: the outline crosses itself: the side from corner \d to corner \d meets the side from corner \d to corner \d\.$/.test(await said(page)) && await shows(page, h.saves[24]),
+      `dropped there it is refused with the reason, nothing is saved, and the board is as it was (${await said(page)})`);
+    await type(page, 'r', '3');
+    const d = await page.locator('.pcb-outline').getAttribute('d');
+    ok(await saved(h, 26) && h.saves[25].fab.outline.r === 3 && await shows(page, h.saves[25]) && count(d, /A3 3 0 0 1 /g) === 4 && count(d, /A3 3 0 0 0 /g) === 1,
+      'a corner radius of 3 mm rounds every corner: four arcs turn one way, and the one in the notch, which points into the board, the other');
+    const poly = M.fabOf(h.saves[25]);
+    ok(poly.check.ok && poly.routing.unrouted.length === 0 && Math.abs(poly.board.shape.area - (61 * 61 - 0.5 * 61 * 10 - 4 * (1 - Math.PI / 4) * 9)) < 12, `the board is routed whole inside it and passes the check (${mm(poly.board.shape.area)} mm²)`);
+
+    // ── back to Automatic ───────────────────────────────────────────────────────────────
+    await shapeButton(page, 'auto').click();
+    ok(await until(async () => await tool(page, 'auto-confirm').count() === 1) && await tool(page, 'auto-cancel').count() === 1 && h.saves.length === 26
+      && await said(page) === 'Automatic sizes the board to the parts again, 6 mm beyond them, with four corner holes. The polygon of 5 corners, corners rounded to 3 mm you set and the 4 holes you placed will be removed; the parts stay where they are. Remove, or keep?',
+    `Automatic says what it will remove and asks first; nothing is saved yet (${await said(page)})`);
+    await tool(page, 'auto-cancel').click();
+    ok(await until(async () => await tool(page, 'auto-confirm').count() === 0) && h.saves.length === 26 && await said(page) === 'Kept as it is.' && await attr(page, 'data-outline') === 'polygon', '"Keep them" leaves everything as it is');
+    await shapeButton(page, 'auto').focus();
+    await page.keyboard.press('Enter');
+    await until(async () => await tool(page, 'auto-confirm').count() === 1);
+    await tool(page, 'auto-confirm').focus();
+    await page.keyboard.press('Enter');
+    ok(await saved(h, 27) && h.saves[26].fab.outline === undefined && h.saves[26].fab.holes === undefined && same(h.saves[26].pcb, places) && await shows(page, h.saves[26])
+      && await page.locator('.pcb-outline').getAttribute('d') === 'M-6,-6L36.42,-6L36.42,9.04L-6,9.04L-6,-6Z' && await shapeButton(page, 'auto').getAttribute('aria-pressed') === 'true'
+      && await said(page) === 'The outline is automatic again: a rectangle 6 mm beyond the parts, with four corner holes.',
+    'confirmed from the keyboard, the stored outline and holes are gone in one save, the parts stay, and the board is the automatic rectangle again');
+    await page.keyboard.press('Control+z');
+    ok(await saved(h, 28) && same(h.saves[27].fab, h.saves[25].fab) && await shows(page, h.saves[25]), 'and one undo brings the rounded polygon and its holes back');
+    await stage(page).focus();
+    await page.keyboard.press('Escape');
+    ok(await until(async () => await attr(page, 'data-mode') === 'move') && await page.locator('.pcb-handle').count() === 0 && await tool(page, 'board').getAttribute('aria-pressed') === 'false', 'Escape leaves Board mode');
+    ok(h.errors.length === 0 && h.unhandled.length === 0, `no page error and no request the harness did not answer (${[...h.errors, ...h.unhandled].slice(0, 2).join('; ') || 'none'})`);
+  } finally {
+    await h.close();
+  }
+
+  // ── an outline in the design that cannot be a board ───────────────────────────────────
+  const bowTie = { ...M.fixtures.blink(), fab: { outline: { kind: 'polygon', pts: [{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 0, y: 30 }, { x: 40, y: 30 }] } } };
+  const g = await open({ design: bowTie });
+  try {
+    await openPcb(g.page);
+    const refusedFab = M.fabOf(bowTie);
+    ok(await attr(g.page, 'data-outline') === 'refused' && await g.page.locator('.pcb-outline').getAttribute('d') === 'M-6,-6L36.42,-6L36.42,9.04L-6,9.04L-6,-6Z'
+      && same(await g.page.locator('[data-testid=pcb-board-notes] li').allInnerTexts(), [`The stored outline is not used: ${refusedFab.board.outlineRefused}. The board is shown as the automatic rectangle; set the outline again under Board, or choose Automatic there.`])
+      && /crosses itself/.test(refusedFab.board.outlineRefused), `a stored outline that crosses itself is not used: the board is the automatic rectangle and the PCB tab says why (${refusedFab.board.outlineRefused})`);
+    await openExport(g.page);
+    const row = M.exporters.fabChecklist(refusedFab).find((c) => c.key === 'outline').text;
+    ok(await checkText(g.page, 'outline') === row && /^The outline stored for this board cannot be used: /.test(row)
+      && (await Promise.all(['gerber', 'pnp', 'stl', 'step', 'ipc2581'].map((k) => button(g.page, k).isDisabled()))).every(Boolean), 'the checklist says so, and every fabrication download is refused');
+    await g.page.keyboard.press('Escape');
+    await until(async () => await g.page.locator('.dialog[aria-label="Export"]').count() === 0);
+    await tool(g.page, 'board').click();
+    await until(async () => await attr(g.page, 'data-mode') === 'board');
+    ok(await g.page.locator('.pcb-board .pcb-tool[data-shape][aria-pressed=true]').count() === 0, 'in Board mode no shape is shown as the one in use');
+    await shapeButton(g.page, 'rect').click();
+    ok(await until(async () => g.saves.length === 1) && same(g.saves[0].fab.outline, { kind: 'rect', x: -6, y: -6, w: 42.42, h: 15.04 }) && await attr(g.page, 'data-outline') === 'rect'
+      && await g.page.locator('[data-testid=pcb-board-notes]').count() === 0, 'choosing Rectangle replaces it with one that can be used, and the note goes');
+  } finally {
+    await g.close();
+  }
+}
+
 // Run every part, or only the ones named: node scripts/studio-p18-fab-export-verify.js 2 3
 (async () => {
   const M = await model();
-  const all = [routedBoard, unroutedBoard, tooClose, rippedBoard, pouredBoard, byHandBoard, followedBoard, finePitch, sidesBoard];
+  const all = [routedBoard, unroutedBoard, tooClose, rippedBoard, pouredBoard, byHandBoard, followedBoard, finePitch, sidesBoard, outlineBoard];
   const pick = process.argv.slice(2).map(Number);
   for (const [i, part] of all.entries()) if (!pick.length || pick.includes(i + 1)) await part(M);
   process.exit(done('P18 fabrication export') ? 0 : 1);

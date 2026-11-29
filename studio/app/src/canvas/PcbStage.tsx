@@ -161,6 +161,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   const [boardNote, setBoardNote] = useState('');
   const [askAuto, setAskAuto] = useState(false);
   const edgeRef = useRef<{ id: string; sx: number; sy: number; moved: boolean } | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const [edgeDraft, setEdgeDraft] = useState<{ outline: StoredOutline | null; holes: StoredHole[] } | null>(null);
 
   const comps = useMemo(() => listComps(design), [design]);
@@ -187,22 +188,50 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   const copper = routed && routed.design === design ? routed.result : null;
 
   const bounds = board.outline;
+  /** In Board mode: how much of the view's top the toolbar covers, and how much of its bottom the panel. */
+  const clearOf = (height: number): [number, number] => [44, Math.min(height / 2, (panelRef.current?.offsetHeight || 190) + 80)];
   const fit = useCallback(() => {
     const el = hostRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
+    // In Board mode the toolbar lies over the top of the view and the panel over the bottom: the board is fitted into what is left between them, where every handle can be reached.
+    const [over, under] = modeRef.current === 'board' ? clearOf(r.height) : [0, 0];
     const w = Math.max(1, bounds.maxX - bounds.minX + 4);
     const h = Math.max(1, bounds.maxY - bounds.minY + 4);
-    const k = clamp(Math.min(r.width / w, r.height / h), 0.5, 40);
+    const k = clamp(Math.min(r.width / w, (r.height - over - under) / h), 0.5, 40);
     const cx = (bounds.minX + bounds.maxX) / 2;
     const cy = (bounds.minY + bounds.maxY) / 2;
-    setView({ k, x: r.width / 2 - cx * k, y: r.height / 2 - cy * k });
+    const next = { k, x: r.width / 2 - cx * k, y: over + (r.height - over - under) / 2 - cy * k };
+    const now = viewRef.current;
+    // The same view again is no change: a board too large for the view at the least zoom is fitted once, not for ever.
+    if (Math.abs(next.k - now.k) < 1e-6 && Math.abs(next.x - now.x) < 0.5 && Math.abs(next.y - now.y) < 0.5) return;
+    setView(next);
   }, [bounds, setView]);
 
   // Refit on tab entry and big edits; not while drawing, where every stored
   // track is an edit and the view must stay where the user put it.
   // Nor while the outline is being set, where the board must not jump under the handle in hand.
   useEffect(() => { if (modeRef.current === 'move') fit(); }, [dirty, fit]);
+  // Entering Board mode fits the board once, clear of the panel; leaving it gives the whole view back.
+  const fitRef = useRef(fit);
+  fitRef.current = fit;
+  const lastMode = useRef<Mode>('move');
+  useEffect(() => {
+    if (mode === 'board' || lastMode.current === 'board') fitRef.current();
+    lastMode.current = mode;
+  }, [mode]);
+  // While the outline is being set the view stays put, unless the board has
+  // grown or moved out of it, or the panel has grown over it. Looked at after
+  // every render in that mode, and never with a handle in hand.
+  useEffect(() => {
+    const el = hostRef.current;
+    if (modeRef.current !== 'board' || !el || edgeRef.current || panRef.current) return;
+    const r = el.getBoundingClientRect();
+    const [over, under] = clearOf(r.height);
+    const v = viewRef.current;
+    const seen = (x: number, y: number) => x * v.k + v.x >= 0 && x * v.k + v.x <= r.width && y * v.k + v.y >= over - 1 && y * v.k + v.y <= r.height - under + 1;
+    if (!seen(bounds.minX, bounds.minY) || !seen(bounds.maxX, bounds.maxY)) fitRef.current();
+  });
 
   const toWorld = (e: { clientX: number; clientY: number }): Pt => {
     const r = hostRef.current!.getBoundingClientRect();
@@ -1074,44 +1103,6 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
               <p className="pcb-mode-keys">{MOVE_KEYS}</p>
             </div>
           )}
-          {mode === 'board' && (
-            <div className="pcb-mode pcb-board" data-testid="pcb-board">
-              <p className="pcb-mode-now mono" data-testid="pcb-board-now">{boardBanner}</p>
-              <div className="pcb-board-row" role="group" aria-label="Board outline">
-                {(['auto', 'rect', 'circle', 'polygon'] as ShapeKind[]).map((k) => (
-                  <button key={k} type="button" className="pcb-tool" data-shape={k} aria-pressed={!outlineRead.refused && shapeKind === k} disabled={readOnly} onClick={() => chooseShape(k)}>
-                    {SHAPE_NAME[k]}
-                  </button>
-                ))}
-              </div>
-              {askAuto && (
-                <div className="pcb-board-row" role="group" aria-label="Go back to the automatic outline">
-                  <button type="button" className="pcb-tool" data-tool="auto-confirm" onClick={backToAutomatic}>Remove the outline and holes I set</button>
-                  <button type="button" className="pcb-tool" data-tool="auto-cancel" onClick={() => { setAskAuto(false); setBoardNote('Kept as it is.'); }}>Keep them</button>
-                </div>
-              )}
-              {outlineSet && (
-                <div className="pcb-board-row" role="group" aria-label="Size of the outline">
-                  {outlineSet.kind === 'rect' && <MmField label="Width" field="w" value={outlineSet.w} disabled={readOnly} onSet={(v) => setSize('w', v)} />}
-                  {outlineSet.kind === 'rect' && <MmField label="Height" field="h" value={outlineSet.h} disabled={readOnly} onSet={(v) => setSize('h', v)} />}
-                  {outlineSet.kind === 'circle' && <MmField label="Diameter" field="d" value={outlineSet.d} disabled={readOnly} onSet={(v) => setSize('d', v)} />}
-                  {outlineSet.kind !== 'circle' && <MmField label="Corner radius" field="r" value={outlineSet.r || 0} disabled={readOnly} onSet={(v) => setSize('r', v)} />}
-                </div>
-              )}
-              <div className="pcb-board-row" role="group" aria-label="Mounting holes and corners">
-                <button type="button" className="pcb-tool" data-tool="add-hole" disabled={readOnly} onClick={addHole} title="Add a 3.2 mm mounting hole in the middle of the board, then move it (H)">Add hole</button>
-                {pickedHole >= 0 && <MmField label={`Hole ${pickedHole + 1} diameter`} field="hole" value={holesNow[pickedHole].d} disabled={readOnly} onSet={setHoleSize} />}
-                {handleNow?.kind === 'vertex' && (
-                  <button type="button" className="pcb-tool" data-tool="add-corner" disabled={readOnly} onClick={() => { backToBoard(); addCornerAfter(Number(handleNow.id.slice(1))); }} title="Add a corner in the middle of the side after the picked corner (A)">Add corner</button>
-                )}
-                {(handleNow?.kind === 'vertex' || handleNow?.kind === 'hole') && (
-                  <button type="button" className="pcb-tool" data-tool="remove-handle" disabled={readOnly} onClick={removePickedHandle} title="Remove the picked corner or hole (Delete)">{handleNow.kind === 'hole' ? 'Delete hole' : 'Delete corner'}</button>
-                )}
-              </div>
-              <p className="pcb-mode-note" role="status" aria-live="polite" data-testid="pcb-board-note">{boardNote}</p>
-              <p id="pcb-board-keys" className="pcb-mode-keys">{BOARD_KEYS}</p>
-            </div>
-          )}
           {mode === 'route' && (
             <div className="pcb-mode" data-testid="pcb-mode">
               <p className="pcb-mode-now mono">{banner}</p>
@@ -1121,8 +1112,46 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
           )}
         </div>
       )}
+      {mode === 'board' && board.parts.length > 0 && (
+        <div className="pcb-mode pcb-board" data-testid="pcb-board" ref={panelRef}>
+          <p className="pcb-mode-now mono" data-testid="pcb-board-now">{boardBanner}</p>
+          <div className="pcb-board-row" role="group" aria-label="Board outline">
+            {(['auto', 'rect', 'circle', 'polygon'] as ShapeKind[]).map((k) => (
+              <button key={k} type="button" className="pcb-tool" data-shape={k} aria-pressed={!outlineRead.refused && shapeKind === k} disabled={readOnly} onClick={() => chooseShape(k)}>
+                {SHAPE_NAME[k]}
+              </button>
+            ))}
+          </div>
+          {askAuto && (
+            <div className="pcb-board-row" role="group" aria-label="Go back to the automatic outline">
+              <button type="button" className="pcb-tool" data-tool="auto-confirm" onClick={backToAutomatic}>Remove the outline and holes I set</button>
+              <button type="button" className="pcb-tool" data-tool="auto-cancel" onClick={() => { setAskAuto(false); setBoardNote('Kept as it is.'); }}>Keep them</button>
+            </div>
+          )}
+          {outlineSet && (
+            <div className="pcb-board-row" role="group" aria-label="Size of the outline">
+              {outlineSet.kind === 'rect' && <MmField label="Width" field="w" value={outlineSet.w} disabled={readOnly} onSet={(v) => setSize('w', v)} />}
+              {outlineSet.kind === 'rect' && <MmField label="Height" field="h" value={outlineSet.h} disabled={readOnly} onSet={(v) => setSize('h', v)} />}
+              {outlineSet.kind === 'circle' && <MmField label="Diameter" field="d" value={outlineSet.d} disabled={readOnly} onSet={(v) => setSize('d', v)} />}
+              {outlineSet.kind !== 'circle' && <MmField label="Corner radius" field="r" value={outlineSet.r || 0} disabled={readOnly} onSet={(v) => setSize('r', v)} />}
+            </div>
+          )}
+          <div className="pcb-board-row" role="group" aria-label="Mounting holes and corners">
+            <button type="button" className="pcb-tool" data-tool="add-hole" disabled={readOnly} onClick={addHole} title="Add a 3.2 mm mounting hole in the middle of the board, then move it (H)">Add hole</button>
+            {pickedHole >= 0 && <MmField label={`Hole ${pickedHole + 1} diameter`} field="hole" value={holesNow[pickedHole].d} disabled={readOnly} onSet={setHoleSize} />}
+            {handleNow?.kind === 'vertex' && (
+              <button type="button" className="pcb-tool" data-tool="add-corner" disabled={readOnly} onClick={() => { backToBoard(); addCornerAfter(Number(handleNow.id.slice(1))); }} title="Add a corner in the middle of the side after the picked corner (A)">Add corner</button>
+            )}
+            {(handleNow?.kind === 'vertex' || handleNow?.kind === 'hole') && (
+              <button type="button" className="pcb-tool" data-tool="remove-handle" disabled={readOnly} onClick={removePickedHandle} title="Remove the picked corner or hole (Delete)">{handleNow.kind === 'hole' ? 'Delete hole' : 'Delete corner'}</button>
+            )}
+          </div>
+          <p className="pcb-mode-note" role="status" aria-live="polite" data-testid="pcb-board-note">{boardNote}</p>
+          <p id="pcb-board-keys" className="pcb-mode-keys">{BOARD_KEYS}</p>
+        </div>
+      )}
       <p className="pcb-legend mono" aria-hidden="true">
-        <span className="pcb-key pcb-key-top" /> top copper · <span className="pcb-key pcb-key-bottom" /> bottom copper · dashed = not routed · {mode === 'route' ? 'pick a pad to draw a track, drag to pan' : mode === 'board' ? 'drag a handle to reshape the board, drag the board to pan' : below.length > 0 ? 'dashed outline = part on the bottom' : 'drag a part to move it, double-click to turn it'}
+        <span className="pcb-key pcb-key-top" /> top copper · <span className="pcb-key pcb-key-bottom" /> bottom copper · dashed = not routed · {mode === 'route' ? 'pick a pad to draw a track, drag to pan' : mode === 'board' ? 'drag a handle to reshape the board' : below.length > 0 ? 'dashed outline = part on the bottom' : 'drag a part to move it, double-click to turn it'}
       </p>
       {status && <p className="pcb-status mono" role="status" data-testid="pcb-status">{status}{pourStatus}{followStatus}</p>}
       {(boardNotes.length > 0 || (check && !check.ok)) && (
