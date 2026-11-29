@@ -825,6 +825,79 @@ test('random boards with parts on both sides: whatever the router draws, the che
   assert.ok(below > 0 && smdBelow > 0 && connections > 300 && routed / connections > 0.9, `${routed} of ${connections} routed`);
 });
 
+/** The same board with every part's place stored, so that a set outline moves nothing. */
+function settled(d: Design): Design {
+  const b = boardOf(d, refdesMap(listComps(d)));
+  const stored = (d as { pcb?: Record<string, object> }).pcb || {};
+  const pcb = Object.fromEntries(b.parts.map((p) => [p.id, { ...(stored[p.id] || {}), x: p.x, y: p.y, rot: p.rot }]));
+  return { ...d, pcb } as Design;
+}
+
+/**
+ * Outlines set round the parts of a board whose automatic rectangle is `o`:
+ * the same rectangle given as a polygon (measured edge by edge, not by its
+ * four limits), the rectangle with 6 mm corners, the rectangle with 4 mm cut
+ * off each corner, and the smallest circle that holds the parts with 1.5 mm
+ * to spare. The first and the third keep the automatic holes.
+ */
+function outlinesFor(b: ReturnType<typeof boardOf>): Record<string, Record<string, unknown>> {
+  const o = b.outline;
+  const w = o.maxX - o.minX;
+  const h = o.maxY - o.minY;
+  const c = 4;
+  return {
+    polygon: { outline: { kind: 'polygon', pts: [{ x: o.minX, y: o.minY }, { x: o.maxX, y: o.minY }, { x: o.maxX, y: o.maxY }, { x: o.minX, y: o.maxY }] }, holes: b.holes },
+    rounded: { outline: { kind: 'rect', x: o.minX, y: o.minY, w, h, r: 6 } },
+    octagon: {
+      outline: { kind: 'polygon', pts: [
+        { x: o.minX + c, y: o.minY }, { x: o.maxX - c, y: o.minY }, { x: o.maxX, y: o.minY + c }, { x: o.maxX, y: o.maxY - c },
+        { x: o.maxX - c, y: o.maxY }, { x: o.minX + c, y: o.maxY }, { x: o.minX, y: o.maxY - c }, { x: o.minX, y: o.minY + c },
+      ] },
+      holes: b.holes,
+    },
+    circle: { outline: { kind: 'circle', cx: (o.minX + o.maxX) / 2, cy: (o.minY + o.maxY) / 2, d: Math.hypot(w - 12, h - 12) + 3 }, holes: [] },
+  };
+}
+
+// What a shaped edge costs the router, on the boards of the random run:
+//   ROUTE_BOARDS=3000 node --test studio/app/tests/pcbroute.test.mts
+test('random boards on set outlines: whatever the router draws inside a rounded, cut or round edge, the check finds no fault in it', (t) => {
+  const boards = Number(process.env.ROUTE_BOARDS) || 40;
+  const tally: Record<string, { connections: number; unrouted: number; ms: number; slowest: number }> = {};
+  const add = (key: string, f: ReturnType<typeof fab>, took: number) => {
+    const row = tally[key] || (tally[key] = { connections: 0, unrouted: 0, ms: 0, slowest: 0 });
+    row.connections += f.routing.connections;
+    row.unrouted += f.routing.unrouted.length;
+    row.ms += took;
+    row.slowest = Math.max(row.slowest, took);
+  };
+  for (let seed = 1; seed <= boards; seed++) {
+    const d = settled(randomBoard(seed));
+    let t0 = performance.now();
+    const auto = fab(d);
+    add('automatic', auto, performance.now() - t0);
+    for (const [key, set] of Object.entries(outlinesFor(auto.board))) {
+      const shaped = { ...d, fab: set } as Design;
+      t0 = performance.now();
+      const f = fab(shaped);
+      add(key, f, performance.now() - t0);
+      assert.equal(f.board.outlineRefused, '', `board ${seed} ${key}`);
+      assert.equal(f.board.shape.plain, false);
+      assert.deepEqual(f.board.overEdge, [], `board ${seed} ${key}`);
+      assert.equal(f.routing.routed + f.routing.unrouted.length, f.routing.connections, `board ${seed} ${key}`);
+      assert.deepEqual(routerFaults(f), [], `board ${seed} ${key}`);
+      assert.ok(!f.check.violations.some((v) => v.kind === 'edge'), `board ${seed} ${key}: ${f.check.violations.find((v) => v.kind === 'edge')?.text}`);
+      if (seed % 2) assert.equal(f.check.ok, true, `board ${seed} ${key}: ${f.check.violations[0]?.text}`);
+    }
+  }
+  const base = tally.automatic;
+  for (const [key, row] of Object.entries(tally)) {
+    t.diagnostic(`${key}: ${boards} boards, ${row.connections} connections, ${row.unrouted} unrouted (${(100 * row.unrouted / row.connections).toFixed(3)} %)`
+      + `${key === 'automatic' ? '' : `, ${row.unrouted - base.unrouted >= 0 ? '+' : ''}${row.unrouted - base.unrouted} against the automatic rectangle`}; ${(row.ms / boards).toFixed(1)} ms a board, slowest ${row.slowest.toFixed(0)} ms`);
+  }
+  for (const row of Object.values(tally)) assert.ok(row.connections === base.connections && row.unrouted <= base.unrouted + Math.max(3, 0.01 * base.connections));
+});
+
 test('packed boards that one pass cannot finish: rip-up finishes them, and the check finds no fault in it', () => {
   // Seeds whose boards, packed 0.51 mm apart, leave a connection with no path after one pass.
   for (const seed of [53, 921, 2981, 3449, 4291, 4629, 5107, 5515]) {
