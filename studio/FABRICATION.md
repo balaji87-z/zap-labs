@@ -14,15 +14,16 @@ looking at it first; see [Before you order](#before-you-order).
 
 | Export | State | Holds |
 | --- | --- | --- |
-| Gerber + drill (zip) | offered | Six RS-274X layers, two Excellon drill files, a README |
-| Pick & place (CSV) | offered | One row per part with a footprint |
-| STL | offered | The board and part bodies as closed meshes |
+| Gerber + drill (zip) | offered | Six RS-274X layers (seven when a part is on the bottom), two Excellon drill files, a README |
+| Pick & place (CSV) | offered | One row per part with a footprint, with its side |
+| STL | offered | The board and part bodies, above and below it, as closed meshes |
 | STEP | offered | The same solids as exact B-rep (AP214) |
 | IPC-2581 (XML) | offered | One revision C file: the Gerbers' copper, holes, mask and silkscreen, with parts, packages, nets and a BOM that carries the design's part numbers |
 
 Every file uses one frame: **millimetres, origin at the lower-left corner of
 the board outline seen from the top, X to the right, Y up.** Bottom-side files
-are drawn as seen from the top (not mirrored).
+are drawn as seen from the top (not mirrored), parts on the bottom included:
+see [Parts on the bottom side](#parts-on-the-bottom-side).
 
 ### Gerber + drill package
 
@@ -31,10 +32,11 @@ are drawn as seen from the top (not mirrored).
 | File | Layer |
 | --- | --- |
 | `<project>-F_Cu.gtl` | Top copper: tracks, every pad, vias |
-| `<project>-B_Cu.gbl` | Bottom copper: tracks, through-hole pads, vias, and the ground pour when the board has one |
-| `<project>-F_Mask.gts` | Top soldermask openings: each pad grown 0.05 mm a side |
-| `<project>-B_Mask.gbs` | Bottom soldermask openings: through-hole pads |
-| `<project>-F_Silkscreen.gto` | Top silkscreen: part outlines, pin-1 dots, designators |
+| `<project>-B_Cu.gbl` | Bottom copper: tracks, through-hole pads, the pads of surface-mount parts on the bottom, vias, and the ground pour when the board has one |
+| `<project>-F_Mask.gts` | Top soldermask openings: each pad on the top layer grown 0.05 mm a side |
+| `<project>-B_Mask.gbs` | Bottom soldermask openings: through-hole pads and the pads of surface-mount parts on the bottom |
+| `<project>-F_Silkscreen.gto` | Top silkscreen: outlines, pin-1 dots and designators of the parts on the top |
+| `<project>-B_Silkscreen.gbo` | Bottom silkscreen: the same for the parts on the bottom. **Only in the package when a part is on the bottom** |
 | `<project>-Edge_Cuts.gm1` | Board outline, a 0.1 mm line centred on the edge |
 | `<project>-PTH.drl` | Plated holes: through-hole pads and vias |
 | `<project>-NPTH.drl` | Non-plated holes: the four 3.2 mm mounting holes |
@@ -47,7 +49,12 @@ no aperture macros. A pad with rounded corners (the fine-pitch packages have
 them) is flashed as the two rectangles and four circles that together are
 exactly its shape: six flashes on the copper layer and six on the mask, not
 one. A ground pour is the only thing drawn as regions
-(`G36`/`G37`, one closed rectangle each); a board without one has none. Vias are covered by soldermask. Drill files are
+(`G36`/`G37`, one closed rectangle each); a board without one has none. Vias are covered by soldermask. The bottom
+silkscreen's file function is `Legend,Bot`; like the other bottom layers it is
+drawn as seen from the top, so its lettering is mirrored in the file and reads
+the right way round on the board turned over. A board with every part on the
+top gets the nine files it always got, byte for byte. There are no solder
+paste layers, for either side. Drill files are
 Excellon with explicit decimal points; plating is stated by the X2 file
 function, by each tool's `TA.AperFunction` and by a `;TYPE=` comment, because
 readers differ in which they honour.
@@ -63,9 +70,17 @@ refused by the same rows, in the same words.
 `Ref, Value, Package, X(mm), Y(mm), Rotation(deg), Side, Mount, Note`.
 
 - X and Y are the centre of the part's pad pattern.
-- Rotation is counter-clockwise seen from the top; 0 is the footprint as drawn
-  in the table below (pad 1 at the left).
-- Every part is on the top side.
+- X and Y are in the one frame, seen from the top, for both sides: a bottom
+  part's X is not negated.
+- `Side` is `top` or `bottom`.
+- Rotation is **the orientation a KiCad position file gives the footprint**,
+  counter-clockwise seen from the top. For a top part 0 is the footprint as
+  drawn in the table below (pad 1 at the left). For a bottom part 0 is that
+  footprint flipped top to bottom, as KiCad flips one (pad 1 still at the
+  left, seen from the top), which is half a turn from the PCB tab's own
+  `rot`: a bottom part stored with `rot` 90 is listed at 270. Conventions for
+  bottom parts differ between tools and assembly houses; this is the one
+  `pcbc` writes from the IPC-2581 file, and the two files agree row for row.
 - **All parts with a footprint are listed, through-hole included**, with
   `Mount` = `SMD` or `THT`. A placement machine wants only the SMD rows.
 - `Note` says `generic pin header` for a part that has no real footprint.
@@ -73,9 +88,10 @@ refused by the same rows, in the same words.
 ### STL and STEP
 
 Both hold the same solids: the 1.6 mm board with its four mounting holes, and
-one body per part standing on the top face, as a box or an upright cylinder of
-the package's nominal size. A dev-board pattern is only its header rows and
-has no body.
+one body per part, as a box or an upright cylinder of the package's nominal
+size. A part on the top stands on the top face (z from 1.6 mm up); a part on
+the bottom hangs from the bottom face (z from 0 down to minus its height). A
+dev-board pattern is only its header rows and has no body.
 
 - STL is binary, with round faces cut into 48 flat sides.
 - STEP is AP214 with exact planes, cylinders and circles, one
@@ -94,17 +110,18 @@ the Gerber package, and describes the same copper shape for shape.
 
 | In the file | Holds |
 | --- | --- |
-| `Content` | The step, the seven layers and the BOM it refers to; a dictionary of the circles, rectangles and rounded rectangles (`RectRound`) the pads, vias, mask openings and pin-1 dots use |
+| `Content` | The step, the seven layers (eight when a part is on the bottom) and the BOM it refers to; a dictionary of the circles, rectangles and rounded rectangles (`RectRound`) the pads, vias, mask openings and pin-1 dots use |
 | `LogisticHeader`, `HistoryRecord` | Who sent it (see neutral values below); the time of the download, the project's name and revision, and "ZapLabs Studio" as the software, certification status `SELFTEST` |
 | `Bom` | One item per group of parts with the same type, name, value, package, part number and manufacturer; each part's designator, package and `populate="true"`; the value, the package and "generic pin header" where that applies |
 | `Avl` | The part number and manufacturer of each BOM item that has a part number in the design. Left out when no part has one |
-| Layers | `F_Cu` and `B_Cu` (conductor), `Core` (dielectric), `F_Mask` and `B_Mask` (soldermask), `F_Silkscreen`, `Drill` (spanning `F_Cu` to `B_Cu`) |
+| Layers | `F_Cu` and `B_Cu` (conductor), `Core` (dielectric), `F_Mask` and `B_Mask` (soldermask), `F_Silkscreen`, `B_Silkscreen` when a part is on the bottom, `Drill` (spanning `F_Cu` to `B_Cu`) |
 | `Stackup` | 0.035 mm of copper (1 oz) on each side of a 1.53 mm core: 1.6 mm overall |
 | `Step` `board` | The outline as the step's `Profile`, which is where the standard puts it (there is no separate outline layer); a `PadStackDef` per kind of pad and via; a `Package` per footprint with its pins; a `Component` per part; a `LogicalNet` per net; the features of each layer |
 
 What is on each layer:
 
-- **Copper.** Every pad, with its net, its part and its pad number (and the
+- **Copper.** Every pad on the layers it is on (a surface-mount pad on its
+  part's side only), with its net, its part and its pad number (and the
   schematic's pin name as the pin's title). Every track as a polyline with
   round ends at its own width, on its net. Tracks drawn or locked by hand are
   ordinary copper here, as they are in the Gerbers. Vias as pads on both
@@ -113,13 +130,22 @@ What is on each layer:
 - **Drill.** Through-hole pads as `PLATED` holes and vias as `VIA` holes, each
   with its net and the padstack it belongs to; the four mounting holes as
   `NONPLATED`.
-- **Soldermask.** One opening per pad, 0.05 mm larger a side. Vias have none.
+- **Soldermask.** One opening per pad on each outer layer the pad is on,
+  0.05 mm larger a side. Vias have none.
   The layers are written `POSITIVE` with the openings as their features, and
   the reader used below takes them that way.
-- **Silkscreen.** The strokes and dots of the Gerber legend, grouped by part.
+- **Silkscreen.** The strokes and dots of the Gerber legend, grouped by part,
+  each side on its own layer.
 - **Parts.** A component's position is the centre of its pad pattern, its
-  rotation is counter-clockwise seen from the top, every part is on `F_Cu`,
-  and `mountType` is `SMT` or `THMT`. A package's pins are at the footprint's
+  rotation is counter-clockwise seen from the top, and `mountType` is `SMT` or
+  `THMT`. A part on the top is on `F_Cu`. A part on the bottom is on `B_Cu`
+  (in the `Component` and in its BOM `RefDes`) with `mirror="true"` in its
+  `Xform`, and its surface-mount pads use a padstack of their own
+  (`SMD_BOTTOM_…`) with a land on `B_Cu` and an opening on `B_Mask`. A reader
+  turns the package by the rotation first and mirrors it left to right
+  second, so the rotation written for a bottom part is the PCB tab's `rot`
+  taken the other way (`rot` 90 is written 270); see
+  [Parts on the bottom side](#parts-on-the-bottom-side). A package's pins are at the footprint's
   own positions; its outline is the part body as the 3D exports have it (a
   rectangle or a circle), or the box round the pads for a dev-board pattern,
   which has no body.
@@ -181,8 +207,8 @@ specification:
 
 Not in the file, because the Studio does not know them or does not have them:
 laminate, surface finish, soldermask and silkscreen colour, impedance, any
-`Spec`, alternate or supplier part numbers, part heights, solder paste, bottom
-silkscreen, test points, and anything on the bottom side.
+`Spec`, alternate or supplier part numbers, part heights, solder paste for
+either side, and test points.
 
 Names: an IPC-2581 name may hold one colon and may not be empty, and nets,
 packages and designators must be unique. A further colon in a name becomes
@@ -199,7 +225,8 @@ The PCB tab, the 3D tab and every export read one model
   appears. Dragging it stores its centre (`design.pcb[id] = { x, y }`, mm,
   0.5 mm grid); a double-click turns it a quarter turn (`rot`, degrees
   counter-clockwise, stored beside x and y). The schematic's own rotation is not
-  applied to the board.
+  applied to the board. A part is on the top unless it is turned over; see
+  [Parts on the bottom side](#parts-on-the-bottom-side).
 - **Outline.** A rectangle 6 mm beyond the outermost courtyard, with a 3.2 mm
   mounting hole 3.5 mm in from each corner. The outline cannot be edited.
 - **Designators** are the ones used everywhere else in the Studio (R1, C1, D1,
@@ -214,7 +241,79 @@ The PCB tab, the 3D tab and every export read one model
   it is wired.
 
 The pre-export checklist says each of these for the board in hand: which parts
-are labels, which have a generic header, which were left off.
+are labels, which have a generic header, which were left off, which are on the
+bottom.
+
+### Parts on the bottom side
+
+Any part can be on the bottom of the board. It is stored beside the part's
+place as `design.pcb[id].side = "bottom"`; no `side`, or any other value, is
+the top.
+
+**One frame.** The board model, the PCB tab and every file keep the one frame:
+the board seen from above. Nothing is ever described "as seen from below".
+
+- A bottom part is its footprint **mirrored left to right** (footprint x
+  becomes −x) **and then turned** by `rot`.
+- `rot` means for a bottom part what it means for a top part: degrees
+  counter-clockwise **as seen from above**, through the board, in steps of 90.
+  At `rot` 0 pad 1 of a bottom part is at the right in the top view; turn the
+  board over about its vertical axis and it is at the left, where the
+  footprint table draws it.
+- The courtyard and the body are the same size on either side; only the
+  handedness of the pads changes. A dev-board pattern's header rows are
+  mirrored with it.
+- A surface-mount pad is on the outer copper layer of its part's side, and has
+  its soldermask opening there. A through-hole pad is on both layers whichever
+  side its part is on; the part's body is on its own side and is soldered on
+  the other. One function, `padLayers()` in `studio/app/src/canvas/pcb.ts`,
+  says which copper layers a pad is on, and the router, the check, the pour,
+  stored copper and every exporter ask it.
+
+Each export converts from that one definition:
+
+| Export | A bottom part |
+| --- | --- |
+| Gerbers | Its surface-mount pads on `B_Cu` and `B_Mask` only, where the model has them; its print on `B_Silkscreen`, drawn as seen from the top, so the designator is lettered backwards in the file |
+| Pick & place | `Side` = `bottom`, X and Y unchanged, rotation `(rot + 180) mod 360`: the orientation KiCad reports for a footprint flipped top to bottom |
+| IPC-2581 | `layerRef="B_Cu"`, `mirror="true"`, rotation `(360 − rot) mod 360`: the reader turns first and mirrors second |
+| STL, STEP | Its body from z = 0 down |
+
+**What may overlap.**
+
+- Two parts on the same side overlap where their courtyards cross, as before.
+- Two parts on opposite sides **may share board**. They overlap only where
+  one of them goes through it: a drilled pad of either part, with 0.25 mm
+  round it (the courtyard's margin), may not lie in the other part's
+  courtyard. So two surface-mount parts can sit back to back; a chip part can
+  sit on the bottom under the body of an axial resistor on the top, between
+  its leads; it cannot sit under one of the leads, which come out there.
+- An overlap is a warning in the checklist, with each part's side when the
+  board is two-sided. It does not refuse a download; what does is copper too
+  close, which the clearance check measures layer by layer.
+- The automatic placement gives each new part its own patch of board and never
+  puts two parts back to back; that is done by dragging.
+- Nothing knows how high a part is against what is on the other side of the
+  board or beyond it. The Studio does not judge whether a board can be
+  assembled: parts on both sides usually mean two soldering passes.
+
+**On the PCB tab.** Press a part to pick it (N and Shift+N pick the next and
+the one before from the keyboard; Escape lets go). The "Flip … to the bottom"
+button, or F, turns the picked part over, and again to turn it back. Where two
+parts are back to back a press picks the one on the top; N reaches the other.
+The flip and whatever stored copper followed it are one step of history. A part on the
+bottom is drawn as it lies seen from above: mirrored, its outline dashed, its
+surface-mount pads hollow, dashed and in the bottom copper's colour, its
+designator lettered backwards as the bottom silkscreen has it; the legend says
+what the dashed outline means. What was picked and which side it is on, and
+what a flip did, are announced ("R1 turned over: it is now on the bottom
+side"), and the summary for a screen reader names the parts on the bottom.
+In "Route by hand" parts do not move and F is not a key.
+
+**On the 3D tab** a bottom part's body hangs below the board, where the board
+hides it. When the board has one, "View from below" turns the board over
+about its vertical axis, so the bottom face, its pads and its parts are the
+ones in sight.
 
 ## Footprints
 
@@ -822,6 +921,10 @@ back to a pad that has moved.
   The search that lays stored copper again to a pad that has moved (see
   [Copper follows its part](#copper-follows-its-part)) is on the same grid
   and leaves a fine-pitch pad the same way.
+- A track leaves a surface-mount pad on the layer of the side its part is on:
+  the top for a top part, the bottom for a bottom part. Reaching the other
+  layer takes a via, which never stands in a pad of either side. A
+  fine-pitch pad of a bottom part is left along its axis on the bottom layer.
 - Track width is the net's width rule or its own width, otherwise 0.25 mm;
   clearance is the net's clearance rule, otherwise 0.2 mm. Neither goes under
   the minimums set in Design rules.
@@ -947,13 +1050,22 @@ vias drawn as one connection, or a single locked track):
 - **Both ends on one part**, and the part moved or turned as a whole: the
   connection moves and turns with it, unchanged, vias included. The same holds
   for two parts shifted by the same amount.
+- **Both ends on one part that was turned over** to the other side: the
+  connection goes with it as its mirror image, each track on the layer
+  opposite the one it was on, vias in their mirrored places. That is exactly
+  the copper as it was, seen from the other side, so it meets the part's pads
+  as before. To know a part was turned over, each attachment stores the side
+  the part was on (`"side": "bottom"`; none for the top).
 - **Otherwise the connection is laid again** between its two ends by the
   router's own search, round every pad, the holes, the edge and the other
   stored copper, at the width it was drawn with. It is tried first on the
   layers the connection used, leaving each pad on the layer it left it on
   before; if that finds nothing, on any layer. The result keeps the
   connection's ids, stays fixed, and is still deleted as one connection. The
-  points drawn by hand in between are not kept.
+  points drawn by hand in between are not kept. A connection to a
+  surface-mount pad whose part was turned over is laid again this way too,
+  starting on the pad's new layer; when its other end is a surface-mount pad
+  on the old side it now needs a via.
 - **If there is no legal path**, the end is stretched straight to the pad. The
   check then reports what the stretched track crosses, and the Gerbers are
   refused as for any other fault.
@@ -1033,6 +1145,18 @@ copper joined to the ground net (`studio/app/src/canvas/pcbpour.ts`). It is
   is in the way). These boards are soldered by hand, and a pad sitting solid in
   a plane will not come up to temperature under an iron. Ground vias and
   ground tracks are not soldered and are joined solid.
+- **Surface-mount pads of bottom parts are on the pour's layer.** The pour
+  keeps the clearance from one that is on another net, like from any copper.
+  A ground one is joined **by thermal spokes, the same as a through-hole
+  pad**, not solid: under an iron it heats like the other pads, and in an
+  oven the two ends of a small chip part heat alike, which is the usual
+  reason given for relieving surface-mount pads in a plane (a pad sunk solid
+  in copper lags its neighbour and the part can stand up on one end). The
+  README and the checklist then count the pads on spokes and say how many of
+  them are surface-mount. Between the pins of a fine-pitch package no spoke
+  fits: the pour stops short of such a ground pin, which is joined by its
+  track alone and is not counted. Surface-mount pads of top parts are not on
+  the pour's layer; it runs under them.
 - No strip of pour is narrower than the minimum track width, or 0.25 mm if
   that is larger; areas that meet over less count as separate.
 - An area that reaches no ground pad, via or track would float. It is left
@@ -1048,7 +1172,10 @@ circles, rectangles (to the arc of the corner where a pad has rounded ones)
 and round-ended strokes. It shares no code path with the
 router's grid. It reports, by pad name and distance:
 
-- copper of two nets closer than their clearance, on either layer,
+- copper of two nets closer than their clearance, on either layer; a pad is
+  measured on the layers it is on, so a surface-mount pad of a bottom part
+  meets bottom copper only, and two surface-mount parts back to back are not
+  a short,
 - copper closer than 0.5 mm to the edge or 0.3 mm to a mounting hole,
 - two drilled holes less than 0.25 mm apart,
 - a net whose pads are not actually joined by touching copper where the router
@@ -1129,16 +1256,40 @@ reader checks passed.** What the readers found on the new boards:
 - Every net of each board is one piece of copper and no piece carries two,
   the exposed pad's ground among them.
 
+P25 added seven boards with parts on the bottom:
+`smdBelow` (`soicTimer` with the SOIC-8, a capacitor and the LED below, each
+at another turn, the capacitor exactly under a resistor on the top),
+`thtBelow` (`dipTimer` with the DIP-8, an axial resistor, the TO-220 and the
+SOT-23 below), `twoSidedPour` (`mixed` with six parts below, chip and
+through-hole, a chip capacitor under the body of an axial resistor, and the
+ground pour on), `byHandBelow` (`blink` with the resistor below and both its
+nets drawn by hand, one through a via to the top), `qfnBelow` (`megaQfn` with
+the QFN-32 below at a quarter turn, a chip capacitor below beside it, and the
+ground pour on: 32 rounded fine-pitch pads and the 3.1 mm exposed ground pad
+on the pour's layer), `flippedAfter` (`byHand` with the resistor turned over
+after its copper was drawn: the connection is laid again from the bottom
+layer) and `carriedOver` (the header of `carried`
+turned over: its loop goes with it, mirrored, to the bottom layer). The parts
+below include every kind whose pads tell left from right: a SOT-23, a SOIC-8,
+a DIP-8 and a QFN-32 with their pin 1, a polarised LED. Result on
+28 November 2026 for all thirty-four: **60 of 60 zip checks and 1,198 of
+1,198 reader checks passed.** The rows of the table below that name the
+two-sided boards are about these seven; the other rows keep the numbers of
+the boards they were measured on.
+
 | Tool | What it checked | Result |
 | --- | --- | --- |
-| `unzip -t`, `unzip -Z1` | The zip opens, every CRC holds, nine entries | 18 packages, no errors |
+| `unzip -t`, `unzip -Z1` | The zip opens, every CRC holds; nine entries, or ten with the bottom silkscreen when a part is on the bottom and only then | 18 packages, no errors; the seven two-sided packages have ten entries each |
 | gerbonara 1.6.3 | All 108 Gerber and 36 Excellon files parse; units and X2 file function of each; every flash has the model's shape, size and position; stroke counts and total track length; mask openings; silkscreen inside the outline; outline is the closed rectangle; holes at the model's positions and sizes, plated or not | `mixed`: 47 top and 37 bottom flashes, 96 and 43 strokes, 290.911 and 239.641 mm of track, 37 plated and 4 non-plated holes, all as the model. With the pour on, the bottom layer also holds the model's regions and nothing else: 426 for `mixed` |
 | shapely 2.2.0 on gerbonara's parse | Rebuilt the copper with no knowledge of nets, joined layers at the plated holes, and extracted the netlist: no piece of copper carries two nets, none floats, every net is one piece. Then measured the smallest gap between nets and the distance to the edge | `blink` 4 nets, gap 0.295 mm; `mixed` 13 nets, gap 0.255 mm; `crossed` 12 nets, gap 0.241 mm; `soicTimer` 0.244 mm; `dipTimer` 0.227 mm; `unoShield` 0.312 mm; `carrier` 0.265 mm; `catalogKit` 37 nets and unused pads, 0.250 mm (rule 0.2 mm); `boxed` 0.434 mm between the pair that must keep 0.4 mm; `byHand` 4 nets, the hand-drawn one a single piece through its via, gap 0.295 mm; `followed` 4 nets, the connection that was laid again a single piece through its via, gap 0.295 mm; `carried` 3 nets, gap 0.266 mm. Smallest annular ring 0.2 mm. Copper at least 4.6 mm inside the edge on the boards without a pour |
 | shapely, on the poured boards | The pour's regions are closed rectangles that do not overlap and have the model's area. Joined into areas, the pour is counted as connected to other copper only where it laps it by half the minimum track width, and the netlist is extracted again: no short, no open, no floating area. Opening the pour by a square just under the minimum track width removes nothing, so it has no thinner strip. In the ring 0.25 mm outside each through-hole ground pad the pour is only spokes | `blink` 80 regions, 495.06 mm², gap to other nets 0.209 mm; `mixed` 426, 2,876.88 mm², 0.206 mm; `soicTimer` 151, 0.229 mm; `dipTimer` 332, 0.206 mm; `unoShield` 471, 0.205 mm; `carrier` 637, 0.206 mm (rule 0.2 mm). 19 ground pads, 2 to 4 spokes each, the pour filling at most 33 % of the ring. Pour at least 0.54 mm inside the edge |
-| pygerber 2.4.3 | A second Gerber parser accepts all six layers of each package and reports the same extents. Its tokenizer reads the pour's regions: `.AperFunction` Conductor and `.N` with the net's name are set before the first region and deleted after the last, before any track or pad | agreed; attributes as stated on all six poured boards |
-| Python `csv` | The pick & place file parses; each part at the model's centre, inside the board | 3 to 14 parts a board |
+| pygerber 2.4.3 | A second Gerber parser accepts all six layers of each package (seven of a two-sided one) and reports the same extents. Its tokenizer reads the pour's regions: `.AperFunction` Conductor and `.N` with the net's name are set before the first region and deleted after the last, before any track or pad | agreed; attributes as stated on all six poured boards, and on `twoSidedPour` and `qfnBelow` |
+| gerbonara and shapely, on the seven boards with parts below | Each surface-mount pad is flashed on the copper and the mask of its own side and on no other; the bottom silkscreen parses with file function `Legend,Bot` and holds the strokes and pin-1 dots of the bottom parts and no others; no file is there when no part is below. The lettering: each character of each bottom designator is cut out of the bottom file and compared, as a shape, with the same character as the **top** file letters it. Read with left and right swapped, as someone holding the board bottom up reads it, it must be the top's character stroke for stroke; read as the file stands it must not be | `smdBelow`: 12 bottom and 8 top surface-mount pads, each on its side only; 3 designators, the characters `1`, `2`, `C` compared and all of them the top's when read from below, all backwards as the file stands. `thtBelow`: `1`, `2`, `3`, `R`, `U` (`U` is its own mirror image and says nothing). Gap between nets 0.246 mm (`smdBelow`), 0.227 (`thtBelow`), 0.206 (`twoSidedPour`), 0.255 (`byHandBelow`), 0.205 (`qfnBelow`), 0.246 (`flippedAfter`), 0.306 (`carriedOver`). `qfnBelow`: 35 bottom and 14 top surface-mount pads, each on its side only, a rounded one as its six flashes |
+| shapely, on `twoSidedPour` and `qfnBelow` | The pour as on the other poured boards, and in the ring round each ground pad on the bottom layer, surface-mount ones included, only spokes | `twoSidedPour`: 496 regions, 2,889.69 mm², one area; 9 ground pads, 2 of them surface-mount, 3 to 4 spokes each, at most 33 % of the ring. `qfnBelow`: 147 regions, 1,282.94 mm², three areas; 6 ground pads on the layer, 5 of them surface-mount, 0 to 4 spokes each and at most 29 % of the ring: the exposed pad and the capacitor's pad are on spokes, the QFN's three ground pins have none, because the pour does not reach in between the pins |
+| Python `csv` | The pick & place file parses; each part at the model's centre, inside the board, with the model's side and rotation | 3 to 14 parts a board; 1 to 6 marked bottom on the seven two-sided boards |
 | trimesh 5.2.2 | The STL is watertight and consistently wound; one closed, outward-facing body per solid; each body has its analytic (faceted) volume | worst relative error 2.1 × 10⁻⁶ (STL stores 32-bit floats); `mixed`: 15 bodies, 1,452 triangles, 6,630.391 mm³ |
 | numpy-stl 4.1.4 | A second STL reader: triangle count, closed, same volume | agreed |
+| trimesh and OpenCASCADE, on the seven boards with parts below | Each body's extent in z: the bodies of bottom parts lie wholly below the board (nothing above z = 0), the others wholly above it, and the lowest point of the file is the tallest bottom part's height | `thtBelow`: 4 bodies below, down to z = −19 mm (the TO-220), 5 above; `twoSidedPour`: 6 below, 8 above |
 | OpenCASCADE 8.0 (cadquery-ocp) | The STEP file loads; one valid closed solid per body; each solid's volume against the exact formula | worst relative error 1.2 × 10⁻¹⁴; `mixed` board 5,446.4302 mm³ |
 
 The faceted STL board is 0.003 % larger than the exact one (5,446.577 against
@@ -1146,7 +1297,8 @@ The faceted STL board is 0.003 % larger than the exact one (5,446.577 against
 round one.
 
 The unit tests add: the router against the check on those boards and on 40
-seeded random ones; the check against deliberately broken copper (a deleted
+seeded random ones, and on the same 40 with 35 % of their parts turned
+over; the check against deliberately broken copper (a deleted
 track, a track pulled off its pad, a track laid across another net, copper
 nudged 0.05 mm inside the rule, off the board, onto a mounting hole); rip-up
 on boards one pass cannot finish, on a board where a retry is taken back (the
@@ -1188,7 +1340,42 @@ short), one 0.1 mm from it (reported as a 0.1 mm gap against the 0.2 mm rule)
 and a lone region (reported as floating copper). That run is not part of the
 script.
 
-The browser harness (183 checks; 22 of them are P23's, on `megaQfn` and the
+For parts on the bottom (`pcbsides.test.mts`): every pad of a SOT-23, a
+SOIC-8, a DIP-8 and a TO-220 on the bottom at each quarter turn against the
+definition, and that its three first pads run the other way round than on the
+top; that only `"bottom"` is the bottom and that a side with no stored place
+leaves the automatic placement as it was; `padLayers()` for each kind of pad;
+the overlap rule case by case, to 0.01 mm either side of the margin, and a
+dev-board pattern's mirrored rows; the bottom designator's strokes against the
+top's mirrored; that every track on the seven boards meets a pad on a layer the
+pad has, that no via stands in a pad of either side, and that two parts back
+to back on four nets are routed and pass, and fail when put on one side; the
+check against a track laid over a bottom pad on the bottom layer (reported,
+"on the bottom layer") and on the top (not), and against a track moved to
+the wrong layer (the net is reported open); the pour's distance to each
+bottom pad of another net, its spokes on the two surface-mount ground pads
+cell by cell, and what the README and the checklist say; stored copper on a
+part turned over (laid again from the new layer; carried mirrored, with its
+vias, on the opposite layer; put back exactly when the part is turned back);
+each exporter's bytes read back by small readers written in the test (Gerber
+flashes per layer, the bottom silkscreen, the README, pick & place rotation
+read the way KiCad places a flipped footprint, IPC-2581 components with a
+reader that turns first and mirrors second, the padstacks, the schema); the
+solids; and that the Gerber zip, the pick & place file, the STL, the STEP
+file, the IPC-2581 file and the checklist of each of the 29 boards that have
+no bottom part are, by SHA-256, what the code before this step produced.
+On `qfnBelow`: each of the QFN-32's 33 pads against the same pad of the part
+on the top, mirrored, with its rounded corners, on the bottom layer only;
+every track that ends on one of its fine-pitch pads on the bottom layer and
+along the pad's long axis; six flashes a rounded pad on the bottom copper and
+mask and none on the top ones; the mirrored component, its `RectRound` pads
+and its bottom padstacks in the IPC-2581 file; the pour's distance to every
+pad of another net, a spoke reaching the exposed pad, none reaching the three
+fine-pitch ground pins, and the count of 3 pads on spokes, 2 of them
+surface-mount, in the model and in the README.
+
+The browser harness (237 checks; 54 of them are P25's, on parts turned over,
+described at the end of this paragraph; 22 are P23's, on `megaQfn` and the
 two `rp2040` boards: rounded pads on the PCB tab, the exposed pad on ground,
 six flashes a rounded pad in the downloaded Gerber, `RectRound` in the
 downloaded IPC-2581, and the refusal of the RP2040 at the default track with
@@ -1215,7 +1402,21 @@ finds the loop moved and turned with it point for point. It drags a resistor
 into a cage and finds the connection stretched, the check failing by name and
 the stored copper unchanged. And while drawing, with the mouse and with the
 arrow keys, it finds a piece that would fail the check marked, named in the
-banner and announced before the point is placed.
+banner and announced before the point is placed. For parts on the bottom it
+picks a resistor with the mouse and turns it over with the Flip button, then
+picks the LED with N and turns it over and back with F: each flip is one saved
+design holding the side and the copper re-shaped to follow, equal to what the
+model derives; the pick, its side and what the flip did are read from the
+live region; the part is drawn mirrored, with the dashed outline, the hollow
+dashed pads and the backwards designator, where a top part's outline is
+solid; the Gerber zip, the pick & place file, the STL, the STEP file and the
+IPC-2581 file downloaded for the two-sided board are the exporters' bytes,
+with ten files in the zip; one undo takes a flip and its copper back, redo
+brings both again; F does nothing with no part picked (and says so) or while
+routing by hand. It turns a header over and finds the loop between its own
+pins mirrored point for point on the bottom layer. On the 3D tab it finds the
+bottom body drawn under the board, switches "View from below" on from the
+keyboard, and finds the bottom pads and that body in sight.
 
 ### IPC-2581, read back
 
@@ -1243,13 +1444,22 @@ passed** (466 on the files, 743 on pcbc's Gerbers). 23 boards were exported
 and three refused, `rp2040` among them, with the sentence about the track
 width. The numbers in the table are those of the first eighteen.
 
+With the seven boards with parts on the bottom (P25), on 28 November 2026:
+**1,643 of 1,643 checks passed** (645 on the files, 998 on pcbc's Gerbers).
+30 boards were exported and the same three refused. What the table says of
+bottom parts was read on those seven. pcbc draws a pad with rounded corners
+as an outline, a region, and the pour is regions too: on the bottom layer of
+`qfnBelow` the readers take the 147 rectangles as the pour and the 32 other
+regions as the QFN's pads, and pygerber's tokenizer finds the pour's regions
+marked `Conductor` with the net and the others marked as pads.
+
 | Tool | What it checked | Result |
 | --- | --- | --- |
 | xmllint (libxml2 2.9.13) against `IPC-2581C.xsd` | Every exported file is valid revision C, the schema's key and key-reference rules included (every pin names a part of the BOM, every pad a padstack, every feature a layer) | 18 files valid. A file with one pin moved to a part the BOM lacks is rejected |
-| `pcbc ipc2581 info` | Revision, mode and units; 7 layers, 2 of them copper; the stackup's three layers (0.035, 1.53 and 0.035 mm) and 1.6 mm overall, and that pcbc names the outer copper 1 oz; the board size; component, net and hole counts, holes by kind and size; every designator's package, pin count, mount type and side; which parts share a BOM item | agreed on every board. `mixed`: 14 components (5 SMT, 9 through-hole), 9 nets, 9 via, 28 plated and 4 non-plated holes |
-| `pcbc ipc2581 bom`, `cpl` | Each designator's value, package and name, generic headers noted; its part number and manufacturer where the design has them, and neither where it has not; each part's centre to 0.000001 mm, its rotation and side | agreed; `turned` has 10 parts at 90°, 180° and 270°. `sourced`: 5 of 7 parts come back with their part number, 4 with their manufacturer, the other 2 with neither. `catalogKit`: 8 of 8 with the catalog's part number, none with a manufacturer (the test board gives none). On the other 16 boards no part has a part number and none comes back |
-| `pcbc ipc2581 assembly` | Reported ready with no diagnostics; a termination per pad; and, from pcbc's own reading of each package's pins and each part's position and rotation, that every pin lands on the pad the model has for it | all pads of all boards, worst difference 1.4 × 10⁻¹⁴ mm |
-| `pcbc ipc2581 gerber`, then gerbonara 1.6.3, shapely 2.2.0 and pygerber 2.4.3 | pcbc writes six Gerber layers and two drill files from the IPC-2581 file alone. They are put through the checks the Studio's own Gerbers get above: every flash's shape, size and position, the tracks, mask openings, silkscreen, outline, holes plated and not, the pour's regions and thermal reliefs, and the netlist extracted from the copper with no knowledge of nets | every check passes on all 18 boards, with the numbers of the first table: `mixed` 47 top and 37 bottom flashes, 290.911 and 239.641 mm of track, gap 0.255 mm; `mixedPour` 426 regions, 2,876.88 mm², gap 0.206 mm |
+| `pcbc ipc2581 info` | Revision, mode and units; 7 layers (8 on a board with parts below: the bottom silkscreen), 2 of them copper; the stackup's three layers (0.035, 1.53 and 0.035 mm) and 1.6 mm overall, and that pcbc names the outer copper 1 oz; the board size; component, net and hole counts, holes by kind and size; every designator's package, pin count, mount type, side and layer; which parts share a BOM item | agreed on every board. `thtBelow`: 4 parts read back on the bottom side, on `B_Cu`, 5 on the top. `mixed`: 14 components (5 SMT, 9 through-hole), 9 nets, 9 via, 28 plated and 4 non-plated holes |
+| `pcbc ipc2581 bom`, `cpl` | Each designator's value, package and name, generic headers noted; its part number and manufacturer where the design has them, and neither where it has not; each part's centre to 0.000001 mm, its rotation and side. pcbc writes its placement list in KiCad's position-file convention; it is also compared row for row with the Studio's own pick & place file: position, rotation, side | agreed; `turned` has 10 parts at 90°, 180° and 270°. On the seven two-sided boards the two files agree for every part, 1 to 6 of them on the bottom. `sourced`: 5 of 7 parts come back with their part number, 4 with their manufacturer, the other 2 with neither. `catalogKit`: 8 of 8 with the catalog's part number, none with a manufacturer (the test board gives none). On the other 16 boards no part has a part number and none comes back |
+| `pcbc ipc2581 assembly` | Reported ready with no diagnostics; a termination per pad; and, from pcbc's own reading of each package's pins and each part's position and rotation, that every pin lands on the pad the model has for it; and that the placement of a bottom part is a reflection (its matrix has determinant −1) and that of a top part a rotation | all pads of all boards, worst difference 1.4 × 10⁻¹⁴ mm. This is what says the mirror is the right way round: pcbc takes each package as the footprint is drawn, places it mirrored by its own reading of `rotation` and `mirror`, and arrives at the pads the Studio drew, for a SOT-23, a SOIC-8, a DIP-8, a QFN-32, a TO-220 and the polarised LED among others |
+| `pcbc ipc2581 gerber`, then gerbonara 1.6.3, shapely 2.2.0 and pygerber 2.4.3 | pcbc writes six Gerber layers (seven, with `Legend,Bot`, for a board with parts below) and two drill files from the IPC-2581 file alone. They are put through the checks the Studio's own Gerbers get above: every flash's shape, size and position, the tracks, mask openings, silkscreen, outline, holes plated and not, the pour's regions and thermal reliefs, and the netlist extracted from the copper with no knowledge of nets | every check passes on all 18 boards, and on the seven two-sided ones with the lettering of the bottom silkscreen against the top's included, with the numbers of the first table: `mixed` 47 top and 37 bottom flashes, 290.911 and 239.641 mm of track, gap 0.255 mm; `mixedPour` 426 regions, 2,876.88 mm², gap 0.206 mm |
 | the same Gerbers, their X2 attributes | pcbc labels each pad with its part, pin and net, and each via and stroke with its net, from the IPC-2581 file. Compared pad by pad, via by via, and by length of track per net | agreed on every board |
 
 Four differences from how the Studio's own Gerbers are read, each because the
@@ -1285,9 +1495,10 @@ files are pcbc's:
 - pcbc's file names differ (`F_SilkS.gto`); layers are found by file function
   in the job file it writes.
 
-**Faults put in on purpose.** The file of `mixedPour`, of `turned` and of
-`sourced` is broken in ten ways and read again; every one of the 24 broken
-files was noticed. Nine of the faults leave the file valid against the schema,
+**Faults put in on purpose.** The file of `mixedPour`, of `turned`, of
+`sourced` and of `smdBelow` is broken in twelve ways and read again; every one
+of the 33 broken files was noticed. Eleven of the faults leave the file valid
+against the schema,
 so only a reader that understands the board can see them:
 
 | Fault | Noticed by |
@@ -1298,6 +1509,8 @@ so only a reader that understands the board can see them:
 | a track is put on another net | length of track per net |
 | a track starts 1 mm off | the area the strokes cover, length of track per net |
 | a part is turned a quarter turn | `cpl` rotation; package pins no longer land on the pads |
+| a bottom part is no longer mirrored | package pins no longer land on the pads; its placement is no longer a reflection |
+| a bottom part is put on the top layer | `cpl` side; the two placement files no longer agree |
 | a plated hole is marked non-plated | `info` hole counts, both drill files, the netlist from the copper |
 | a net names a part the BOM does not have | the schema (key reference) |
 | two BOM items trade part numbers | `bom`: part number by designator |
@@ -1328,6 +1541,10 @@ fabricator's checker these boards have been put through, and it is not one.
   `rp2040Thin`, and the via beside the RP2040's exposed pad. pcbc has no rule
   about solder paste and was given no paste layer, so it says nothing about
   the one thing these boards lack.
+- **The boards with parts on the bottom.** All seven pass both kits the same
+  way: 0 errors, 0 warnings, nothing unevaluated. With them, 30 of the 30
+  exported boards pass. pcbc has no rule about what is on the other side of
+  the board from a part, and none was asked of it.
 
 The unit tests (`studio/app/tests/ipc2581.test.mts`) read the document with a
 small XML reader of their own and compare it with the board model and with
@@ -1358,9 +1575,21 @@ after.
 | Random run, seeds 1 to 3,000 | 34,685 | 1,337 (3.86 %) | 1,088 (3.14 %) | mean 7.1 ms, 99th percentile 35 ms, slowest 85 ms | 6.9 ms, 34 ms, 134 ms |
 | of it, the 1,500 placed automatically | 17,217 | 37 (0.21 %) | 7 (0.04 %) | | |
 | The same 1,500, packed 0.51 mm apart | 17,217 | 52 (0.30 %) | 5 (0.03 %) | mean 4.0 ms, slowest 42 ms | 3.7 ms, 48 ms |
+| The same 3,000 with 35 % of the parts turned over (6,664 of 18,970; 4,232 surface-mount pads on the bottom) | 34,685 | not applicable | 1,075 (3.10 %) | | mean 6.9 ms, slowest 76 ms |
 | 150 large packed boards (43 to 52 parts) | 13,065 | 468 (3.58 %) | 65 (0.50 %) | mean 481 ms, slowest 1.44 s | 516 ms, 1.30 s |
 | SOT-23-5 and SOT-23-6 escapes, 96 boards | 528 | 60 routed fully | all 96 | | |
 | SOIC-8, -14, -16 and SOT-23 escapes, 192 boards | 1,968 | all routed | all routed | | |
+
+The row with parts turned over was measured on 28 November 2026 on the same
+machine, with the all-top run repeated beside it on this step's code and on
+the code before it: both leave 1,086 of 34,685 unrouted (two fewer than the
+1,088 of the first row, which was measured before P23). Which parts go below
+is drawn from the seed (`ROUTE_FLIP` sets the share). Eleven fewer
+connections are left unrouted than with every part on the top (1,073 refused
+for a pad on a pad or fenced in, against 1,083). The likely reason, not examined board by board, is pads
+thrown onto another net's pad that are now on different layers. The check
+found no fault in any track or via, and every track met a surface-mount pad
+on its own side's layer.
 
 Of the 1,088 still unrouted in the random run, about 1,070 have a pad lying on
 another net's pad (those boards fail the clearance check whatever is routed),
@@ -1382,6 +1611,35 @@ was 6.7 ms.
 
 - No board has been made from these files, and no fabricator's own checker
   (for example a JLCPCB or OSH Park upload) has been run on them.
+- **Nobody has ordered, or assembled, a board with parts on both sides.** That
+  a bottom part is mirrored the right way round rests on three things: the
+  definition, the unit tests against it, and `pcbc` placing each package by
+  its own reading of the IPC-2581 file and landing on the Studio's pads. It
+  does not rest on a part soldered to the bottom of a board.
+- What `rotation` and `mirror` mean together in IPC-2581 (turn first, mirror
+  left to right second) is `pcbc`'s reading; its source cites section 3.3 of
+  revision C for it, and notes that KiCad 9.0.8 to 10.0.4 wrote flipped parts
+  another way. The standard's text was not read here (it is not freely
+  available), and no second reader was tried on a file with bottom parts.
+- The pick & place rotation of a bottom part follows KiCad's position file,
+  checked against KiCad's source for how it flips a footprint
+  (`FOOTPRINT::Flip`, 9.0 branch) and against `pcbc`'s placement list.
+  Assembly houses differ here and often correct rotations part by part; no
+  file was sent to one, and no placement machine has read one.
+- The bottom silkscreen was compared with the top's lettering by a script. No
+  person has looked at it in a Gerber viewer, from either side.
+- Thermal spokes on the surface-mount ground pads of bottom parts are a
+  choice, measured only as geometry. Whether such a pad solders better or
+  worse than one joined solid was not tried, by iron or in an oven.
+- Whether a two-sided board can be assembled at all (which side is soldered
+  first, whether a heavy part hangs through a second pass, what is under a
+  part on the other side, how high things stand) is not judged anywhere.
+- Flipping parts was driven by a script in Chromium, with mouse and keyboard.
+  No person used it, no screen reader was run on it (the announcements were
+  read from the live region's text), and no touch screen was tried.
+- The 3D tab's view from below was checked for what it draws and in what
+  order, and looked at once in a screenshot. It is the board turned over about
+  its vertical axis, not a camera that can go under the board.
 - No Gerber viewer was used by a person to look at the result apart from
   pygerber's rendering during development. In particular, how a fabricator's
   CAM shows a pour made of several hundred abutting rectangles was not looked
@@ -1397,7 +1655,8 @@ was 6.7 ms.
   tried. That the warning for a piece being drawn is announced was checked by
   reading the live region's text, not by listening to it.
 - The three boards moved after routing were read back as Gerbers only. Their
-  IPC-2581 files were not built or read.
+  IPC-2581 files were not built or read. The two boards turned over after
+  routing (`flippedAfter`, `carriedOver`) were read back both ways.
 - Copper following a footprint change or a shift of auto-placed parts is
   covered by unit tests, not by the browser harness, which only drags and
   turns. So is stored copper on a fine-pitch package that is moved: the
@@ -1448,13 +1707,21 @@ was 6.7 ms.
   part numbers, part heights. See [IPC-2581](#ipc-2581).
 - Any board other than 1.6 mm, two layers, 1 oz copper. The three are fixed;
   no setting changes them.
-- Solder paste layers (which the fine-pitch packages need for a stencil),
-  bottom silkscreen, a fabrication drawing, a drill map.
-- Parts on the bottom side.
+- Solder paste layers for either side (the fine-pitch packages need them for
+  a stencil), a fabrication drawing, a drill map,
+  glue dots or anything else an assembly line wants beyond the pick & place
+  file.
+- Placing parts on the bottom automatically: a part goes below only when it
+  is turned over by hand, and the automatic placement never puts two parts
+  back to back.
+- A height check between a part and what is on the other side of the board,
+  and any judgement of whether a two-sided board can be assembled.
 - Board shapes other than the rectangle, cut-outs, slots, panels.
 - Dragging or re-shaping a track by hand, tracks that end on another track,
   keeping the drawn shape of a connection whose part moved (it is laid again),
-  pours other than ground on the bottom layer, 4- and 6-layer routing.
+  pours other than ground on the bottom layer (a board whose ground pads are
+  all surface-mount on the top has nothing on the bottom for the pour to
+  join, unless a track or a via of the net is there), 4- and 6-layer routing.
 - Footprints beyond the tables: QFN-64 and larger, DFN, BGA, gull-wing
   packages with an exposed pad, anything at 0.4 mm pitch with pads 0.15 mm
   apart, SOT-223, wide SOIC, connectors, and boards other than the seven
@@ -1468,7 +1735,12 @@ was 6.7 ms.
    the board; none is a default.
 2. If a part has a generic header, decide how the real part will reach it.
 3. Open the Gerbers in a viewer (for example the fabricator's own preview) and
-   look at both copper layers, the drill hits and the outline.
+   look at both copper layers, the drill hits and the outline. If parts are on
+   the bottom, look at one whose pads tell left from right (an IC with its
+   pin 1, a SOT-23) on the bottom copper, and check against the part's
+   datasheet, seen from below, that pin 1 is where it should be; and tell the
+   assembler how the rotations in the pick & place file are meant (see
+   [Pick & place](#pick--place)).
 4. Compare the board size in `README.txt` with what you expect. Order the
    board as it is specified there and in the IPC-2581 file: 1.6 mm, 2 layers,
    1 oz copper. The Gerber layers themselves do not say those three, so they
