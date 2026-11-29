@@ -210,6 +210,215 @@ test('a diode or inductor wired under its older pin names keeps its ends', () =>
   assert.notDeepEqual(pinLayout('led', ['A']).A, SYMBOLS.led.pins.Anode);
 });
 
+test('symbolFor: NPN and PNP transistors by type, by part number and by name (P28 A-02)', () => {
+  const npn = [
+    { type: 'npn' },
+    { type: 'NPN', name: 'Q1' },
+    { type: 'npn-transistor' },
+    { type: 'transistor-npn' },
+    { symbol: 'npn', type: 'generic' },
+    // the bare family name is an NPN when nothing says otherwise
+    { type: 'transistor' },
+    { type: 'Transistor', name: 'Q1' },
+    { type: 'transistor', name: 'Transistor' },
+    { type: 'transistor', name: 'Q3', value: '' },
+    { type: 'bjt' },
+    { type: 'BJT', name: 'Q2' },
+    { symbol: 'transistor', type: 'generic' },
+    // each NPN part number, as a type, a name and a value
+    ...['2N2222', '2N3904', 'BC547', 'BC337'].flatMap((pn) => [
+      { type: pn.toLowerCase() },
+      { type: 'generic', name: pn },
+      { name: pn },
+      { type: 'transistor', name: pn },
+      { type: 'transistor', name: 'Q1', value: pn },
+      { type: 'bjt', value: pn },
+      { type: 'generic', name: 'Transistor', value: pn },
+    ]),
+    // suffixes and descriptions round a part number
+    { type: 'generic', name: '2N2222A' },
+    { type: 'generic', name: 'BC547B' },
+    { type: 'generic', name: 'BC337-40' },
+    { type: 'generic', name: 'P2N2222A' },
+    { type: 'generic', name: '2N3904 NPN transistor' },
+    { type: 'generic', name: 'NPN transistor' },
+    { type: 'generic', name: 'Transistor (NPN)' },
+    { type: 'generic', name: 'Transistor' },
+    { type: 'generic', name: 'BJT' },
+    { type: 'transistor', name: 'NPN' },
+    // "switching" must not make it a button
+    { type: 'generic', name: 'NPN switching transistor' },
+    { type: 'generic', name: 'Switching transistor' },
+    { type: 'transistor', name: 'Relay switch' },
+  ];
+  for (const c of npn) assert.equal(symbolFor(c), 'npn', JSON.stringify(c));
+
+  const pnp = [
+    { type: 'pnp' },
+    { type: 'PNP', name: 'Q1' },
+    { type: 'pnp-transistor' },
+    { type: 'transistor-pnp' },
+    { symbol: 'pnp', type: 'generic' },
+    ...['2N3906', 'BC557', 'BC327'].flatMap((pn) => [
+      { type: pn.toLowerCase() },
+      { type: 'generic', name: pn },
+      { name: pn },
+      { type: 'transistor', name: pn },
+      { type: 'transistor', name: 'Q1', value: pn },
+      { type: 'bjt', value: pn },
+      { type: 'generic', name: 'Transistor', value: pn },
+    ]),
+    { type: 'generic', name: 'BC557C' },
+    { type: 'generic', name: 'BC327-25' },
+    { type: 'generic', name: '2N3906 PNP transistor' },
+    { type: 'generic', name: 'PNP transistor' },
+    { type: 'generic', name: 'Transistor (PNP)' },
+    { type: 'transistor', name: 'PNP' },
+    { type: 'bjt', name: 'PNP high-side switch' },
+    { type: 'generic', name: 'PNP switching transistor' },
+  ];
+  for (const c of pnp) assert.equal(symbolFor(c), 'pnp', JSON.stringify(c));
+
+  // The type decides before the name; the name before the value.
+  assert.equal(symbolFor({ type: 'npn', name: 'PNP', value: '2N3906' }), 'npn');
+  assert.equal(symbolFor({ type: 'pnp', name: 'NPN', value: '2N2222' }), 'pnp');
+  assert.equal(symbolFor({ type: 'transistor', name: 'BC547', value: '2N3906' }), 'npn');
+  assert.equal(symbolFor({ type: 'transistor', name: 'BC557', value: '2N2222' }), 'pnp');
+  assert.equal(symbolFor({ type: 'resistor', name: 'NPN base', value: '2N2222' }), 'resistor');
+  // A value names the transistor only for a part that is one.
+  assert.equal(symbolFor({ type: 'generic', name: 'Mystery part', value: '2N2222' }), 'generic');
+  assert.equal(symbolFor({ type: 'led', name: 'D1', value: 'BC557' }), 'led');
+
+  // Transistors that are not bipolar ones do not get the NPN symbol.
+  for (const c of [
+    { type: 'transistor', name: 'N-MOSFET' },
+    { type: 'transistor', name: 'Q1', value: 'IRF540 MOSFET' },
+    { type: 'mosfet', name: 'Transistor' },
+    { type: 'generic', name: 'MOSFET transistor' },
+    { type: 'generic', name: 'JFET transistor' },
+    { type: 'generic', name: 'IGBT transistor' },
+    { type: 'generic', name: 'Phototransistor' },
+    { type: 'generic', name: 'Photo transistor' },
+    { type: 'transistor', name: 'FET' },
+  ]) assert.equal(symbolFor(c), 'generic', JSON.stringify(c));
+  // A number that only looks like one of the parts.
+  assert.equal(symbolFor({ type: 'generic', name: '2N222' }), 'generic');
+  assert.equal(symbolFor({ type: 'generic', name: 'BC54' }), 'generic');
+});
+
+// The points of a path made of M, L, H, V and Z only.
+const pathPoints = (d: string) => {
+  const out: Array<{ x: number; y: number }> = [];
+  let x = 0; let y = 0;
+  for (const m of d.matchAll(/([MLHV])\s*(-?[\d.]+)(?:,(-?[\d.]+))?/g)) {
+    if (m[1] === 'H') x = Number(m[2]);
+    else if (m[1] === 'V') y = Number(m[2]);
+    else { x = Number(m[2]); y = Number(m[3]); }
+    out.push({ x, y });
+  }
+  return out;
+};
+
+test('npn and pnp symbols: circle, base bar, pins B, C and E, and the emitter arrow the right way round', () => {
+  for (const id of ['npn', 'pnp']) {
+    const def = SYMBOLS[id];
+    assert.ok(def, id);
+    assert.ok(def.w <= PART_W && def.h <= PART_H, `${id} fits the part box`);
+    assert.deepEqual(Object.keys(def.pins), ['B', 'C', 'E'], `${id} pins`);
+    assert.equal(def.names, undefined, `${id}: B, C and E are the only names of its pins`);
+
+    // Every pin has a position, inside the symbol's size, and the sheet agrees.
+    const map = pinLayout(id, ['B', 'C', 'E']);
+    assert.deepEqual(Object.keys(map).sort(), ['B', 'C', 'E'], `${id}: three pins and no others`);
+    for (const n of ['B', 'C', 'E']) {
+      const p = map[n];
+      assert.ok(p && Number.isFinite(p.x) && Number.isFinite(p.y), `${id}.${n} has a position`);
+      assert.ok(Math.abs(p.x) <= def.w / 2 && Math.abs(p.y) <= def.h / 2, `${id}.${n} is inside the symbol`);
+      assert.equal(p.id, n, `${id}.${n} is labelled`);
+      assert.deepEqual(pinWorld({ type: id, x: 300, y: 200, rotation: 0 }, n, ['B', 'C', 'E']), { x: 300 + p.x, y: 200 + p.y, side: p.side }, `${id}.${n} on the sheet`);
+    }
+    assert.deepEqual(map.B, { x: -26, y: 0, side: 'left', id: 'B', pos: 'top' });
+    assert.deepEqual(map.C, { x: 14, y: -20, side: 'top', id: 'C', pos: 'right' });
+    assert.deepEqual(map.E, { x: 14, y: 20, side: 'bottom', id: 'E', pos: 'right' });
+    // No two pins share a place, and a wire leaves each pin away from the body.
+    assert.equal(new Set(Object.values(map).map((p) => `${p.x},${p.y}`)).size, 3);
+    assert.equal(Math.abs(map.B.x), def.w / 2, 'the base is at the left edge');
+    assert.equal(map.C.y, -def.h / 2, 'the collector is at the top edge');
+    assert.equal(map.E.y, def.h / 2, 'the emitter is at the bottom edge');
+
+    assert.deepEqual(def.paths.map((p) => !!p.fill), [false, false, false, true], `${id}: circle, base, legs, filled arrow`);
+    const [circle, base, legs, arrow] = def.paths.map((p) => p.d);
+
+    // The circle: two half arcs of one radius that close on themselves.
+    const arcs = [...circle.matchAll(/a([\d.]+),([\d.]+) 0 1 0 (-?[\d.]+),0/g)];
+    const start = /^M(-?[\d.]+),(-?[\d.]+) a/.exec(circle);
+    assert.ok(start && arcs.length === 2, circle);
+    const r = Number(arcs[0][1]);
+    assert.ok(arcs.every((a) => Number(a[1]) === r && Number(a[2]) === r), 'round');
+    assert.deepEqual(arcs.map((a) => Number(a[3])), [2 * r, -2 * r], 'a full circle');
+    const cx = Number(start![1]) + r; const cy = Number(start![2]);
+    assert.equal(cy, 0);
+    assert.ok(Math.abs(cx) + r <= def.w / 2 && r <= def.h / 2, 'the circle is inside the symbol');
+    const inside = (p: { x: number; y: number }) => Math.hypot(p.x - cx, p.y - cy) < r;
+
+    // The base: a lead from pin B to a vertical bar inside the circle.
+    const b = pathPoints(base);
+    assert.deepEqual(b[0], { x: map.B.x, y: map.B.y }, 'the base lead starts on pin B');
+    const barX = b[1].x;
+    assert.equal(b[1].y, 0);
+    assert.deepEqual(b.slice(2).map((p) => p.x), [barX, barX], 'the bar is vertical');
+    assert.equal(b[2].y, -b[3].y, 'the bar is centred on the base lead');
+    assert.ok(b.slice(1).every(inside), 'the bar is inside the circle');
+    assert.ok(!inside(b[0]), 'pin B is outside the circle');
+
+    // The legs: bar to the collector pin above, bar to the emitter pin below.
+    const l = pathPoints(legs);
+    assert.equal(l.length, 6, legs);
+    const [c0, c1, c2, e0, e1, e2] = l;
+    assert.deepEqual(c2, { x: map.C.x, y: map.C.y }, 'the collector leg ends on pin C');
+    assert.deepEqual(e2, { x: map.E.x, y: map.E.y }, 'the emitter leg ends on pin E');
+    assert.ok(c0.x === barX && e0.x === barX && Math.abs(c0.y) < b[3].y && Math.abs(e0.y) < b[3].y, 'both legs start on the bar');
+    assert.ok(c0.y < 0 && e0.y > 0, 'collector above, emitter below');
+    assert.deepEqual([c0.y, c1.x, c1.y], [-e0.y, e1.x, -e1.y], 'the two legs mirror each other');
+    assert.ok(inside(c1) && inside(e1) && !inside(c2) && !inside(e2), 'the legs bend inside the circle and leave it');
+
+    // The arrow: a triangle on the slanted part of the emitter leg, nowhere near the collector.
+    assert.match(arrow, /Z$/);
+    const [tip, w1, w2] = pathPoints(arrow);
+    const back = { x: (w1.x + w2.x) / 2, y: (w1.y + w2.y) / 2 };
+    const along = { x: e1.x - e0.x, y: e1.y - e0.y };
+    const len = Math.hypot(along.x, along.y);
+    const off = (p: { x: number; y: number }) => Math.abs((p.x - e0.x) * along.y - (p.y - e0.y) * along.x) / len;
+    const at = (p: { x: number; y: number }) => ((p.x - e0.x) * along.x + (p.y - e0.y) * along.y) / (len * len);
+    assert.ok(off(tip) < 0.15 && off(back) < 0.15, `${id}: the arrow lies on the emitter leg (${off(tip).toFixed(2)}, ${off(back).toFixed(2)})`);
+    assert.ok(at(tip) > -1e-9 && at(tip) < 1 + 1e-9 && at(back) > 0 && at(back) < 1, `${id}: between the bar and the bend`);
+    assert.ok(Math.abs(off(w1) - off(w2)) < 0.15 && off(w1) > 2, `${id}: the arrow head is symmetric about the leg`);
+    assert.ok([tip, w1, w2].every((p) => p.y > 0 && inside(p)), `${id}: on the emitter's half, inside the circle`);
+    // Conventional current: out of an NPN's emitter, into a PNP's.
+    const outwards = (tip.x - back.x) * along.x + (tip.y - back.y) * along.y;
+    if (id === 'npn') assert.ok(outwards > 0 && at(tip) > at(back), 'NPN: the arrow points out, towards pin E');
+    else assert.ok(outwards < 0 && at(tip) < at(back), 'PNP: the arrow points in, towards the base');
+  }
+
+  // The two differ in the arrow and nothing else, so one can replace the other on a wired board.
+  assert.deepEqual(SYMBOLS.pnp.pins, SYMBOLS.npn.pins);
+  assert.deepEqual(SYMBOLS.pnp.paths.slice(0, 3), SYMBOLS.npn.paths.slice(0, 3));
+  assert.notEqual(SYMBOLS.pnp.paths[3].d, SYMBOLS.npn.paths[3].d);
+  assert.deepEqual([SYMBOLS.pnp.w, SYMBOLS.pnp.h], [SYMBOLS.npn.w, SYMBOLS.npn.h]);
+
+  // Turned a quarter, the base comes in from the top and the collector leaves to the right.
+  const q = { type: 'npn', x: 0, y: 0, rotation: 90 };
+  const tb = pinWorld(q, 'B'); const tc = pinWorld(q, 'C'); const te = pinWorld(q, 'E');
+  assert.ok(Math.abs(tb.x) < 1e-6 && Math.abs(tb.y + 26) < 1e-6 && tb.side === 'top', JSON.stringify(tb));
+  assert.ok(Math.abs(tc.x - 20) < 1e-6 && Math.abs(tc.y - 14) < 1e-6 && tc.side === 'right', JSON.stringify(tc));
+  assert.ok(Math.abs(te.x + 20) < 1e-6 && Math.abs(te.y - 14) < 1e-6 && te.side === 'left', JSON.stringify(te));
+
+  // A name that is no pin of a transistor is still placed, apart from B, C and E.
+  const odd = pinLayout('npn', ['B', 'C', 'E', 'Base']);
+  assert.equal(Object.keys(odd).length, 4);
+  assert.ok(!['B', 'C', 'E'].some((n) => odd[n].x === odd.Base.x && odd[n].y === odd.Base.y), JSON.stringify(odd.Base));
+});
+
 test('known pins come from the symbol def; unknown pins auto-place deterministically', () => {
   const led = pinLayout('led', ['Anode', 'Cathode']);
   assert.deepEqual(led.Anode, { x: -26, y: 0, side: 'left', id: 'A', pos: 'top' });

@@ -86,6 +86,38 @@ export const SYMBOLS = {
     },
     names: { pin1: '1', pin2: '2' },
   },
+  // Bipolar transistors: base in from the left, collector up, emitter down.
+  // The two differ only in the arrow on the emitter, so turning one into the
+  // other moves no wire. The arrow shows conventional current: out of an NPN's
+  // emitter, into a PNP's.
+  npn: {
+    w: 52, h: 40,
+    paths: [
+      { d: 'M-7,0 a15,15 0 1 0 30,0 a15,15 0 1 0 -30,0' },
+      { d: 'M-26,0 H0 M0,-9 V9' },
+      { d: 'M0,-4 L14,-12 V-20 M0,4 L14,12 V20' },
+      { d: 'M14,12 L6.4,11.1 L9.4,5.9 Z', fill: true },
+    ],
+    pins: {
+      B: { x: -26, y: 0, side: 'left', id: 'B', pos: 'top' },
+      C: { x: 14, y: -20, side: 'top', id: 'C', pos: 'right' },
+      E: { x: 14, y: 20, side: 'bottom', id: 'E', pos: 'right' },
+    },
+  },
+  pnp: {
+    w: 52, h: 40,
+    paths: [
+      { d: 'M-7,0 a15,15 0 1 0 30,0 a15,15 0 1 0 -30,0' },
+      { d: 'M-26,0 H0 M0,-9 V9' },
+      { d: 'M0,-4 L14,-12 V-20 M0,4 L14,12 V20' },
+      { d: 'M1.7,5 L6.3,11.1 L9.3,5.9 Z', fill: true },
+    ],
+    pins: {
+      B: { x: -26, y: 0, side: 'left', id: 'B', pos: 'top' },
+      C: { x: 14, y: -20, side: 'top', id: 'C', pos: 'right' },
+      E: { x: 14, y: 20, side: 'bottom', id: 'E', pos: 'right' },
+    },
+  },
   power: {
     w: 36, h: 44,
     paths: [
@@ -204,6 +236,14 @@ export const SYMBOLS = {
   },
 };
 
+// A bipolar transistor's polarity, said in words or by a part number.
+const PNP_RE = /pnp|2n3906|bc557|bc327/;
+const NPN_RE = /npn|2n2222|2n3904|bc547|bc337/;
+// "Transistor" or "BJT" alone says neither. A MOSFET, a JFET, an IGBT and a
+// phototransistor are transistors too, and none of them has this symbol.
+const OTHER_TRANSISTOR_RE = /mosfet|\bj?fet\b|igbt|photo/;
+const BJT_RE = new RegExp(`^(?!.*(${OTHER_TRANSISTOR_RE.source})).*(\\btransistor|\\bbjt\\b)`);
+
 const SYMBOL_ALIASES = [
   [/^(gnd|ground|earth|vss)$/, 'ground'],
   [/^(vcc|vdd|power|supply|5v|3v3|3\.3v|12v|vin|battery-holder|lipo|battery)$/, 'power'],
@@ -219,10 +259,33 @@ const SYMBOL_ALIASES = [
   // rule above did not take is never drawn as a plain diode.
   [/^(?!.*(\bleds?\b|light[- ]?emitting)).*(diode|zener|schottky|\b1n\d{4})/, 'diode'],
   [/inductor|^(inductance|coil)$/, 'inductor'],
+  // Ahead of 'button': a "switching transistor" is a transistor.
+  [PNP_RE, 'pnp'],
+  [NPN_RE, 'npn'],
+  [BJT_RE, 'npn'],
   [/button|switch|tact/, 'button'],
   [/buzzer|speaker|beeper|piezo/, 'speaker'],
   [/potentiometer|trimmer|dial/, 'dial'],
 ];
+
+/** Which transistor a part is when its type or name says only "transistor":
+    the rest of what it carries (its type, its name, then its value, where a
+    part number usually is) may give the polarity, or say it is not a bipolar
+    one. With no hint it is an NPN. */
+function transistorOf(comp) {
+  for (const key of ['symbol', 'type', 'name', 'value']) {
+    const text = String((comp && comp[key]) || '').toLowerCase();
+    if (PNP_RE.test(text)) return 'pnp';
+    if (NPN_RE.test(text)) return 'npn';
+    if (OTHER_TRANSISTOR_RE.test(text)) return 'generic';
+  }
+  return 'npn';
+}
+
+function aliasOf(text, comp) {
+  for (const [re, id] of SYMBOL_ALIASES) if (re.test(text)) return re === BJT_RE ? transistorOf(comp) : id;
+  return 'generic';
+}
 
 /** Map a component (type and/or symbol field, then its name) to a symbol id.
     Catalog parts often land typed 'generic' with the real identity in the
@@ -232,12 +295,13 @@ export function symbolFor(comp) {
   const raw = String((comp && (comp.symbol || comp.type)) || '').toLowerCase().trim();
   if (raw && raw !== 'generic') {
     if (SYMBOLS[raw]) return raw;
-    for (const [re, id] of SYMBOL_ALIASES) if (re.test(raw)) return id;
+    const id = aliasOf(raw, comp);
+    if (id !== 'generic') return id;
   }
   const name = String((comp && comp.name) || '').toLowerCase().trim();
   if (name && name !== raw) {
     if (SYMBOLS[name] && name !== 'generic') return name;
-    for (const [re, id] of SYMBOL_ALIASES) if (re.test(name)) return id;
+    return aliasOf(name, comp);
   }
   return 'generic';
 }
