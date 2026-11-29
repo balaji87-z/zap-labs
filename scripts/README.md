@@ -16,6 +16,8 @@ No server, database or credentials. About five minutes. CI runs it as the `studi
 
 One harness, or a few: `node scripts/studio-e2e.js p7 p18` (after a build), or run the file itself. `-v` prints every line.
 
+`STUDIO_E2E_SLOW=6` gives the page a sixth of the processor (Chromium only). A check that passes only because it reads the page before it has settled fails under it; use it on a new harness before trusting it on CI, whose runner is slower than a laptop.
+
 ## Offline harnesses
 
 `studio-e2e.js` runs every `studio-*-verify.js` that uses one of the two support modules, so a new harness written on either is picked up without being listed.

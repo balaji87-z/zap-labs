@@ -467,7 +467,9 @@ async function byHandBoard(M) {
   const attr = (page, name) => stage(page).getAttribute(name);
   const note = (page) => page.locator('[data-testid=pcb-note]').innerText();
   const tool = (page, text) => page.locator('.pcb-tool', { hasText: text });
-  const routed = async (page) => { await until(async () => /^\d+\/\d+$/.test(await routedAttr(page))); };
+  // A save answers with the stored board, which replaces the one on the page and is routed a second time.
+  // The page shows what was saved once the chip names the stored revision and the copper is back.
+  const routed = async (page) => { await until(async () => await page.locator('.chip-save').innerText() === `Saved · rev ${h.project.revision}` && /^\d+\/\d+$/.test(await routedAttr(page))); };
   // Board millimetres to a point on the page, through the view the stage is showing.
   const at = async (page, x, y) => {
     const t = await page.locator('.pcb-svg > g').getAttribute('transform');
@@ -585,8 +587,12 @@ async function byHandBoard(M) {
     ok(cur[0] === 21.5 && cur[1] === 1.5, `the arrow keys move the cursor on the 0.25 mm grid (${cur.join(', ')} mm)`);
     await page.keyboard.press('Enter');
     await page.keyboard.press('n');
-    // The point placed by Enter and the note for N land a render apart: read them once both are there.
-    ok(await until(async () => /^R1 pad 1, D13\.$/.test(await note(page)) && await attr(page, 'data-draft') === '2', 5000), 'while drawing, N goes to the pads of the net being drawn');
+    // The track from the last point to that pad crosses R1 pad 2. The note names the pad and the fault
+    // together, and the announcement of the fault, which lands a render later, leaves it as it is.
+    const onPad = 'R1 pad 1, D13. From here the track touches R1 pad 2.';
+    const there = await until(async () => await note(page) === onPad && await attr(page, 'data-draft') === '2' && await attr(page, 'data-draft-fault') === 'touches R1 pad 2', 5000);
+    await sleep(400);
+    ok(there && await note(page) === onPad, `while drawing, N goes to the pads of the net being drawn and says what the track to it would touch (${await note(page)})`);
     const n0 = h.saves.length;
     await page.keyboard.press('Enter');
     ok(await until(async () => h.saves.length === n0 + 1), 'Enter on that pad ends the track and saves it');

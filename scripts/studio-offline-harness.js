@@ -306,6 +306,13 @@ async function open({
   const page = await context.newPage();
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e && e.message ? e.message : e)));
+  // STUDIO_E2E_SLOW=6 runs the page on a sixth of the processor: a check that only passes by
+  // reading the page before it has settled fails here before it fails on a slower machine.
+  const slow = Number(process.env.STUDIO_E2E_SLOW || 0);
+  if (slow > 1 && browserName === 'chromium') {
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: slow });
+  }
 
   if (server) {
     // the page's own requests reach the server untouched; nothing else leaves the machine
