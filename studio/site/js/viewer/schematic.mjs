@@ -118,6 +118,38 @@ export const SYMBOLS = {
       E: { x: 14, y: 20, side: 'bottom', id: 'E', pos: 'right' },
     },
   },
+  // MOSFETs: the gate plate on the left, apart from the channel it controls;
+  // drain up, source down, on the places a bipolar transistor's collector and
+  // emitter have. The two differ only in the arrow on the source, which shows
+  // conventional current: out of an N-channel's source, into a P-channel's.
+  nmos: {
+    w: 52, h: 40,
+    paths: [
+      { d: 'M-26,0 H-6 M-6,-9 V9' },
+      { d: 'M0,-12 V12' },
+      { d: 'M0,-8 H14 V-20 M0,8 H14 V20' },
+      { d: 'M12,8 L5,5 L5,11 Z', fill: true },
+    ],
+    pins: {
+      G: { x: -26, y: 0, side: 'left', id: 'G', pos: 'top' },
+      D: { x: 14, y: -20, side: 'top', id: 'D', pos: 'right' },
+      S: { x: 14, y: 20, side: 'bottom', id: 'S', pos: 'right' },
+    },
+  },
+  pmos: {
+    w: 52, h: 40,
+    paths: [
+      { d: 'M-26,0 H-6 M-6,-9 V9' },
+      { d: 'M0,-12 V12' },
+      { d: 'M0,-8 H14 V-20 M0,8 H14 V20' },
+      { d: 'M2,8 L9,5 L9,11 Z', fill: true },
+    ],
+    pins: {
+      G: { x: -26, y: 0, side: 'left', id: 'G', pos: 'top' },
+      D: { x: 14, y: -20, side: 'top', id: 'D', pos: 'right' },
+      S: { x: 14, y: 20, side: 'bottom', id: 'S', pos: 'right' },
+    },
+  },
   power: {
     w: 36, h: 44,
     paths: [
@@ -239,10 +271,45 @@ export const SYMBOLS = {
 // A bipolar transistor's polarity, said in words or by a part number.
 const PNP_RE = /pnp|2n3906|bc557|bc327/;
 const NPN_RE = /npn|2n2222|2n3904|bc547|bc337/;
-// "Transistor" or "BJT" alone says neither. A MOSFET, a JFET, an IGBT and a
-// phototransistor are transistors too, and none of them has this symbol.
-const OTHER_TRANSISTOR_RE = /mosfet|\bj?fet\b|igbt|photo/;
+// A MOSFET's channel, said the same two ways. "MOSFET" alone says neither,
+// and a channel alone ("N-channel") does not say MOSFET: a JFET has one too.
+const PMOS_RE = /\bp-?mos|bs250|irf9540|ao3401/;
+const NMOS_RE = /\bn-?mos|2n7000|2n7002|bs170|irlz44n|irf540/;
+const MOSFET_RE = /mosfet/;
+const P_CHANNEL_RE = /\bp[- ]?ch(an(nel)?)?\b/;
+const N_CHANNEL_RE = /\bn[- ]?ch(an(nel)?)?\b/;
+// "Transistor" or "BJT" alone says no polarity. A JFET, an IGBT and a
+// phototransistor are transistors too, and none of them has a symbol here.
+const OTHER_TRANSISTOR_RE = /\bj?fet\b|igbt|photo|\b[np][- ]?ch(an(nel)?)?\b/;
 const BJT_RE = new RegExp(`^(?!.*(${OTHER_TRANSISTOR_RE.source})).*(\\btransistor|\\bbjt\\b)`);
+
+// Where a part may say more than its type does: its name, then its value,
+// which is where a part number usually is.
+const hintsOf = (comp) => ['symbol', 'type', 'name', 'value'].map((key) => String((comp && comp[key]) || '').toLowerCase());
+
+/** Which MOSFET a part is when its type or name says only "MOSFET". With no
+    hint it is an N-channel one. */
+function mosfetOf(comp) {
+  for (const text of hintsOf(comp)) {
+    if (PMOS_RE.test(text) || P_CHANNEL_RE.test(text)) return 'pmos';
+    if (NMOS_RE.test(text) || N_CHANNEL_RE.test(text)) return 'nmos';
+  }
+  return 'nmos';
+}
+
+/** Which transistor a part is when its type or name says only "transistor":
+    a polarity or a part number makes it that one, a MOSFET is drawn as one,
+    and a transistor of a kind with no symbol here keeps the box. With no
+    hint it is an NPN. */
+function transistorOf(comp) {
+  const texts = hintsOf(comp);
+  for (const text of texts) {
+    if (PNP_RE.test(text)) return 'pnp';
+    if (NPN_RE.test(text)) return 'npn';
+    if (PMOS_RE.test(text) || NMOS_RE.test(text) || MOSFET_RE.test(text)) return mosfetOf(comp);
+  }
+  return texts.some((text) => OTHER_TRANSISTOR_RE.test(text)) ? 'generic' : 'npn';
+}
 
 const SYMBOL_ALIASES = [
   [/^(gnd|ground|earth|vss)$/, 'ground'],
@@ -259,31 +326,21 @@ const SYMBOL_ALIASES = [
   // rule above did not take is never drawn as a plain diode.
   [/^(?!.*(\bleds?\b|light[- ]?emitting)).*(diode|zener|schottky|\b1n\d{4})/, 'diode'],
   [/inductor|^(inductance|coil)$/, 'inductor'],
-  // Ahead of 'button': a "switching transistor" is a transistor.
+  // Ahead of 'button': a "switching transistor" is a transistor. An id that
+  // is a function reads the rest of the part.
+  [PMOS_RE, 'pmos'],
+  [NMOS_RE, 'nmos'],
+  [MOSFET_RE, mosfetOf],
   [PNP_RE, 'pnp'],
   [NPN_RE, 'npn'],
-  [BJT_RE, 'npn'],
+  [BJT_RE, transistorOf],
   [/button|switch|tact/, 'button'],
   [/buzzer|speaker|beeper|piezo/, 'speaker'],
   [/potentiometer|trimmer|dial/, 'dial'],
 ];
 
-/** Which transistor a part is when its type or name says only "transistor":
-    the rest of what it carries (its type, its name, then its value, where a
-    part number usually is) may give the polarity, or say it is not a bipolar
-    one. With no hint it is an NPN. */
-function transistorOf(comp) {
-  for (const key of ['symbol', 'type', 'name', 'value']) {
-    const text = String((comp && comp[key]) || '').toLowerCase();
-    if (PNP_RE.test(text)) return 'pnp';
-    if (NPN_RE.test(text)) return 'npn';
-    if (OTHER_TRANSISTOR_RE.test(text)) return 'generic';
-  }
-  return 'npn';
-}
-
 function aliasOf(text, comp) {
-  for (const [re, id] of SYMBOL_ALIASES) if (re.test(text)) return re === BJT_RE ? transistorOf(comp) : id;
+  for (const [re, id] of SYMBOL_ALIASES) if (re.test(text)) return typeof id === 'function' ? id(comp) : id;
   return 'generic';
 }
 

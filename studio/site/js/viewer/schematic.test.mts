@@ -295,6 +295,8 @@ test('symbolFor: NPN and PNP transistors by type, by part number and by name (P2
     { type: 'transistor', name: 'Q1', value: 'IRF540 MOSFET' },
     { type: 'mosfet', name: 'Transistor' },
     { type: 'generic', name: 'MOSFET transistor' },
+  ]) assert.ok(!['npn', 'pnp'].includes(symbolFor(c)), JSON.stringify(c));
+  for (const c of [
     { type: 'generic', name: 'JFET transistor' },
     { type: 'generic', name: 'IGBT transistor' },
     { type: 'generic', name: 'Phototransistor' },
@@ -417,6 +419,220 @@ test('npn and pnp symbols: circle, base bar, pins B, C and E, and the emitter ar
   const odd = pinLayout('npn', ['B', 'C', 'E', 'Base']);
   assert.equal(Object.keys(odd).length, 4);
   assert.ok(!['B', 'C', 'E'].some((n) => odd[n].x === odd.Base.x && odd[n].y === odd.Base.y), JSON.stringify(odd.Base));
+});
+
+test('symbolFor: N-channel and P-channel MOSFETs by type, by part number and by name (P28 A-03)', () => {
+  const nmos = [
+    { type: 'nmos' },
+    { type: 'NMOS', name: 'Q1' },
+    { type: 'n-mosfet' },
+    { type: 'nmosfet' },
+    { type: 'mosfet-nmos' },
+    { symbol: 'nmos', type: 'generic' },
+    // the bare family name is an N-channel one when nothing says otherwise
+    { type: 'mosfet' },
+    { type: 'MOSFET', name: 'Q1' },
+    { type: 'mosfet', name: 'MOSFET' },
+    { type: 'mosfet', name: 'Q3', value: '' },
+    { type: 'power-mosfet' },
+    { symbol: 'mosfet', type: 'generic' },
+    // each N-channel part number, as a type, a name and a value
+    ...['2N7000', '2N7002', 'BS170', 'IRLZ44N', 'IRF540'].flatMap((pn) => [
+      { type: pn.toLowerCase() },
+      { type: 'generic', name: pn },
+      { name: pn },
+      { type: 'mosfet', name: pn },
+      { type: 'mosfet', name: 'Q1', value: pn },
+      { type: 'transistor', name: 'Q1', value: pn },
+      { type: 'generic', name: 'MOSFET', value: pn },
+    ]),
+    // suffixes and descriptions round a part number
+    { type: 'generic', name: '2N7000G' },
+    { type: 'generic', name: '2N7002K' },
+    { type: 'generic', name: 'BS170-D26Z' },
+    { type: 'generic', name: 'IRLZ44NPBF' },
+    { type: 'generic', name: 'IRF540N' },
+    { type: 'generic', name: 'IRF540 N-channel MOSFET' },
+    { type: 'generic', name: 'N-channel MOSFET' },
+    { type: 'generic', name: 'MOSFET (N-channel)' },
+    { type: 'generic', name: 'MOSFET N-ch' },
+    { type: 'generic', name: 'N-MOSFET' },
+    { type: 'generic', name: 'NMOS' },
+    { type: 'generic', name: 'MOSFET' },
+    { type: 'mosfet', name: 'N-channel' },
+    // "switch" must not make it a button
+    { type: 'generic', name: 'Logic-level MOSFET switch' },
+    { type: 'mosfet', name: 'Load switch' },
+    // the library panel types a MOSFET as a transistor
+    { type: 'transistor', name: 'MOSFET' },
+    { type: 'transistor', name: 'N-MOSFET' },
+    { type: 'transistor', name: 'N-channel MOSFET' },
+    { type: 'transistor', name: 'Q1', value: 'IRF540 MOSFET' },
+    { type: 'generic', name: 'MOSFET transistor' },
+    { type: 'mosfet', name: 'Transistor' },
+  ];
+  for (const c of nmos) assert.equal(symbolFor(c), 'nmos', JSON.stringify(c));
+
+  const pmos = [
+    { type: 'pmos' },
+    { type: 'PMOS', name: 'Q1' },
+    { type: 'p-mosfet' },
+    { type: 'pmosfet' },
+    { type: 'mosfet-pmos' },
+    { symbol: 'pmos', type: 'generic' },
+    ...['BS250', 'IRF9540', 'AO3401'].flatMap((pn) => [
+      { type: pn.toLowerCase() },
+      { type: 'generic', name: pn },
+      { name: pn },
+      { type: 'mosfet', name: pn },
+      { type: 'mosfet', name: 'Q1', value: pn },
+      { type: 'transistor', name: 'Q1', value: pn },
+      { type: 'generic', name: 'MOSFET', value: pn },
+    ]),
+    { type: 'generic', name: 'BS250P' },
+    { type: 'generic', name: 'IRF9540N' },
+    { type: 'generic', name: 'AO3401A' },
+    { type: 'generic', name: 'IRF9540 P-channel MOSFET' },
+    { type: 'generic', name: 'P-channel MOSFET' },
+    { type: 'generic', name: 'MOSFET (P-channel)' },
+    { type: 'generic', name: 'MOSFET P-ch' },
+    { type: 'generic', name: 'P-MOSFET' },
+    { type: 'generic', name: 'PMOS' },
+    { type: 'mosfet', name: 'P-channel' },
+    { type: 'mosfet', name: 'P-channel high-side switch' },
+    { type: 'transistor', name: 'P-MOSFET' },
+    { type: 'transistor', name: 'P-channel MOSFET' },
+    { type: 'transistor', name: 'MOSFET', value: 'P-channel' },
+  ];
+  for (const c of pmos) assert.equal(symbolFor(c), 'pmos', JSON.stringify(c));
+
+  // The type decides before the name; the name before the value.
+  assert.equal(symbolFor({ type: 'nmos', name: 'P-channel', value: 'BS250' }), 'nmos');
+  assert.equal(symbolFor({ type: 'pmos', name: 'N-channel', value: '2N7000' }), 'pmos');
+  assert.equal(symbolFor({ type: 'mosfet', name: 'BS170', value: 'BS250' }), 'nmos');
+  assert.equal(symbolFor({ type: 'mosfet', name: 'IRF9540', value: 'IRF540' }), 'pmos');
+  assert.equal(symbolFor({ type: 'resistor', name: 'MOSFET gate', value: '2N7000' }), 'resistor');
+  assert.equal(symbolFor({ type: 'npn', name: 'MOSFET driver' }), 'npn');
+  // A value names the MOSFET only for a part that is one.
+  assert.equal(symbolFor({ type: 'generic', name: 'Mystery part', value: '2N7000' }), 'generic');
+  assert.equal(symbolFor({ type: 'led', name: 'D1', value: 'BS250' }), 'led');
+  // The bipolar transistors are read as they were.
+  assert.equal(symbolFor({ type: 'transistor' }), 'npn');
+  assert.equal(symbolFor({ type: 'transistor', name: 'Q1', value: '2N2222' }), 'npn');
+  assert.equal(symbolFor({ type: 'transistor', name: 'Q1', value: 'BC557' }), 'pnp');
+
+  // A channel alone does not say MOSFET, and a JFET is not one.
+  for (const c of [
+    { type: 'generic', name: 'N-channel' },
+    { type: 'generic', name: 'N-channel JFET' },
+    { type: 'transistor', name: 'N-channel JFET' },
+    { type: 'transistor', name: 'P-channel' },
+    { type: 'generic', name: 'P-channel transistor' },
+    { type: 'generic', name: 'CMOS logic' },
+    // a number that only looks like one of the parts
+    { type: 'generic', name: '2N700' },
+    { type: 'generic', name: 'IRF54' },
+    { type: 'generic', name: 'BS17' },
+    { type: 'generic', name: 'AO340' },
+  ]) assert.equal(symbolFor(c), 'generic', JSON.stringify(c));
+});
+
+test('nmos and pmos symbols: gate plate, channel, pins G, D and S, and the source arrow the right way round', () => {
+  for (const id of ['nmos', 'pmos']) {
+    const def = SYMBOLS[id];
+    assert.ok(def, id);
+    assert.ok(def.w <= PART_W && def.h <= PART_H, `${id} fits the part box`);
+    assert.deepEqual(Object.keys(def.pins), ['G', 'D', 'S'], `${id} pins`);
+    assert.equal(def.names, undefined, `${id}: G, D and S are the only names of its pins`);
+
+    // Every pin has a position, inside the symbol's size, and the sheet agrees.
+    const map = pinLayout(id, ['G', 'D', 'S']);
+    assert.deepEqual(Object.keys(map).sort(), ['D', 'G', 'S'], `${id}: three pins and no others`);
+    for (const n of ['G', 'D', 'S']) {
+      const p = map[n];
+      assert.ok(p && Number.isFinite(p.x) && Number.isFinite(p.y), `${id}.${n} has a position`);
+      assert.ok(Math.abs(p.x) <= def.w / 2 && Math.abs(p.y) <= def.h / 2, `${id}.${n} is inside the symbol`);
+      assert.equal(p.id, n, `${id}.${n} is labelled`);
+      assert.deepEqual(pinWorld({ type: id, x: 300, y: 200, rotation: 0 }, n, ['G', 'D', 'S']), { x: 300 + p.x, y: 200 + p.y, side: p.side }, `${id}.${n} on the sheet`);
+    }
+    assert.deepEqual(map.G, { x: -26, y: 0, side: 'left', id: 'G', pos: 'top' });
+    assert.deepEqual(map.D, { x: 14, y: -20, side: 'top', id: 'D', pos: 'right' });
+    assert.deepEqual(map.S, { x: 14, y: 20, side: 'bottom', id: 'S', pos: 'right' });
+    assert.equal(new Set(Object.values(map).map((p) => `${p.x},${p.y}`)).size, 3, 'no two pins share a place');
+    assert.equal(Math.abs(map.G.x), def.w / 2, 'the gate is at the left edge');
+    assert.equal(map.D.y, -def.h / 2, 'the drain is at the top edge');
+    assert.equal(map.S.y, def.h / 2, 'the source is at the bottom edge');
+
+    assert.deepEqual(def.paths.map((p) => !!p.fill), [false, false, false, true], `${id}: gate, channel, legs, filled arrow`);
+    assert.ok(def.paths.every((p) => !/[aAcCqQ]/.test(p.d)), `${id}: straight strokes only, no circle round it`);
+    const [gate, channel, legs, arrow] = def.paths.map((p) => p.d);
+
+    // The gate: a lead from pin G to a vertical plate.
+    const g = pathPoints(gate);
+    assert.equal(g.length, 4, gate);
+    assert.deepEqual(g[0], { x: map.G.x, y: map.G.y }, 'the gate lead starts on pin G');
+    const plateX = g[1].x;
+    assert.equal(g[1].y, 0);
+    assert.deepEqual(g.slice(2).map((p) => p.x), [plateX, plateX], 'the plate is vertical');
+    assert.ok(g[2].y < 0 && g[2].y === -g[3].y, 'the plate is centred on the gate lead');
+
+    // The channel: a vertical line beside the plate that the plate does not touch.
+    const ch = pathPoints(channel);
+    assert.equal(ch.length, 2, channel);
+    const chanX = ch[0].x;
+    assert.equal(ch[1].x, chanX, 'the channel is vertical');
+    assert.ok(ch[0].y < 0 && ch[0].y === -ch[1].y, 'the channel is centred');
+    assert.ok(chanX - plateX >= 4, `the gate is insulated from the channel (gap ${chanX - plateX})`);
+    assert.ok(ch[1].y >= g[3].y, 'the channel runs the length of the plate');
+    assert.ok(ch[1].y <= def.h / 2, 'the channel is inside the symbol');
+
+    // The legs: channel to the drain pin above, channel to the source pin below.
+    const l = pathPoints(legs);
+    assert.equal(l.length, 6, legs);
+    const [d0, d1, d2, s0, s1, s2] = l;
+    assert.deepEqual(d2, { x: map.D.x, y: map.D.y }, 'the drain leg ends on pin D');
+    assert.deepEqual(s2, { x: map.S.x, y: map.S.y }, 'the source leg ends on pin S');
+    assert.ok(d0.x === chanX && s0.x === chanX && Math.abs(d0.y) < ch[1].y && Math.abs(s0.y) < ch[1].y, 'both legs start on the channel');
+    assert.ok(d0.y < 0 && s0.y > 0, 'drain above, source below');
+    assert.deepEqual([d0.y, d1.x, d1.y], [-s0.y, s1.x, -s1.y], 'the two legs mirror each other');
+    assert.ok(d1.y === d0.y && s1.y === s0.y && d1.x === d2.x && s1.x === s2.x, 'each leg leaves the channel level and turns to its pin');
+    assert.ok(g.every((p) => p.x < chanX) && l.every((p) => p.x >= chanX), 'gate on one side of the channel, drain and source on the other');
+
+    // The arrow: a triangle on the level part of the source leg, nowhere near the drain.
+    assert.match(arrow, /Z$/);
+    const [tip, w1, w2] = pathPoints(arrow);
+    const back = { x: (w1.x + w2.x) / 2, y: (w1.y + w2.y) / 2 };
+    assert.ok(tip.y === s0.y && back.y === s0.y, `${id}: the arrow lies on the source leg`);
+    assert.ok([tip, back].every((p) => p.x > chanX && p.x < s1.x), `${id}: between the channel and the bend`);
+    assert.ok(w1.x === w2.x && Math.abs(w1.y - s0.y) === Math.abs(w2.y - s0.y) && Math.abs(w1.y - s0.y) >= 2, `${id}: the arrow head is symmetric about the leg`);
+    assert.ok([tip, w1, w2].every((p) => p.y > 0), `${id}: on the source's half`);
+    assert.ok(Math.abs(tip.x - back.x) >= 4, `${id}: an arrow, not a bar`);
+    // Conventional current: out of an N-channel's source, into a P-channel's.
+    if (id === 'nmos') assert.ok(tip.x > back.x, 'N-channel: the arrow points out, away from the channel');
+    else assert.ok(tip.x < back.x, 'P-channel: the arrow points in, at the channel');
+  }
+
+  // The two differ in the arrow and nothing else, so one can replace the other on a wired board.
+  assert.deepEqual(SYMBOLS.pmos.pins, SYMBOLS.nmos.pins);
+  assert.deepEqual(SYMBOLS.pmos.paths.slice(0, 3), SYMBOLS.nmos.paths.slice(0, 3));
+  assert.notEqual(SYMBOLS.pmos.paths[3].d, SYMBOLS.nmos.paths[3].d);
+  assert.deepEqual([SYMBOLS.pmos.w, SYMBOLS.pmos.h], [SYMBOLS.nmos.w, SYMBOLS.nmos.h]);
+  // Gate, drain and source sit where a bipolar transistor's base, collector and emitter do.
+  const place = (p: { x: number; y: number; side: string }) => [p.x, p.y, p.side];
+  assert.deepEqual(['G', 'D', 'S'].map((n) => place(SYMBOLS.nmos.pins[n])), ['B', 'C', 'E'].map((n) => place(SYMBOLS.npn.pins[n])));
+  assert.deepEqual([SYMBOLS.nmos.w, SYMBOLS.nmos.h], [SYMBOLS.npn.w, SYMBOLS.npn.h]);
+
+  // Turned half round (a P-channel on the high side), the gate is on the right and the source on top.
+  const q = { type: 'pmos', x: 0, y: 0, rotation: 180 };
+  const tg = pinWorld(q, 'G'); const td = pinWorld(q, 'D'); const ts = pinWorld(q, 'S');
+  assert.ok(Math.abs(tg.x - 26) < 1e-6 && Math.abs(tg.y) < 1e-6 && tg.side === 'right', JSON.stringify(tg));
+  assert.ok(Math.abs(ts.x + 14) < 1e-6 && Math.abs(ts.y + 20) < 1e-6 && ts.side === 'top', JSON.stringify(ts));
+  assert.ok(Math.abs(td.x + 14) < 1e-6 && Math.abs(td.y - 20) < 1e-6 && td.side === 'bottom', JSON.stringify(td));
+
+  // A name that is no pin of a MOSFET is still placed, apart from G, D and S.
+  const odd = pinLayout('nmos', ['G', 'D', 'S', 'Gate']);
+  assert.equal(Object.keys(odd).length, 4);
+  assert.ok(!['G', 'D', 'S'].some((n) => odd[n].x === odd.Gate.x && odd[n].y === odd.Gate.y), JSON.stringify(odd.Gate));
 });
 
 test('known pins come from the symbol def; unknown pins auto-place deterministically', () => {
