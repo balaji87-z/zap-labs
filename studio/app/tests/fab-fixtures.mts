@@ -678,3 +678,50 @@ export const P26_FIXTURES: Record<string, () => Design> = {
   // A rectangle too narrow for the parts: D2 lies across its right edge, and the Gerbers are refused.
   overEdge: fabWith(twoSidedPour, { outline: { kind: 'rect', x: -3, y: -4, w: 70, h: 38 }, holes: [] }),
 };
+
+// ── P27: four copper layers ──────────────────────────────────────────────────
+// Kept out of the sets above: every board there has two layers. Layer numbers
+// are the model's: 0 top, 1 bottom, 2 the inner layer under the top, 3 the
+// inner layer above the bottom.
+
+/**
+ * Two sixteen-pin headers 5 mm apart, wired in reverse, on a rectangle set
+ * close round them (1.5 mm at the sides and below, and room for the upper
+ * designator above): every net crosses every other and there is no board to
+ * go round on. `layers` is the layer count; on two, two connections stay open.
+ */
+export const crossedTight = (layers: 2 | 4 = 4) => (): Design => ({
+  ...crossed(16),
+  pcb: { a: { x: 20, y: 10 }, b: { x: 20, y: 15 } },
+  fab: { outline: { kind: 'rect', x: -1.82, y: 6.75, w: 43.64, h: 10.75 }, holes: [], ...(layers === 4 ? { layers: 4 } : {}) },
+} as Design);
+
+/** byHandPlaced on four layers, with D13 drawn from R1 on the top, through a via, and on the inner layer under the top to the header's pin. */
+export const byHandInner = (): Design => {
+  const d = byHandPlaced() as Design & { fab: { tracks: Array<Record<string, unknown>>; vias: object[] } };
+  return {
+    ...d,
+    fab: {
+      layers: 4,
+      tracks: [d.fab.tracks[0], { ...d.fab.tracks[1], layer: 2, pts: [{ x: 16.75, y: 4 }, { x: 9.08, y: 4 }, { x: 6.6, y: 1.52 }] }],
+      vias: d.fab.vias,
+    },
+  } as Design;
+};
+
+const supply = (make: () => Design, name: string): string => (make().nets || []).find((n) => n.name === name)!.id;
+
+export const P27_FIXTURES: Record<string, () => Design> = {
+  // Finished only with the inner layers, on a set outline.
+  fourCrossed: crossedTight(4),
+  // An inner ground plane under the top and a VCC plane above the bottom, through-hole and surface-mount parts.
+  fourPlanes: fabWith(mixed, { layers: 4, pour: true, plane: { net: supply(mixed, 'VCC') } }),
+  // Parts on both sides and a QFN-32 below, the ground pour on the inner layer under the top and on the bottom as well.
+  fourFine: fabWith(qfnBelow, { layers: 4, pour: { layers: [2, 1] } }),
+  // Copper drawn by hand on an inner layer.
+  fourByHand: byHandInner,
+  // The rounded L with parts on both sides and a hand-drawn track, on four layers with both planes.
+  fourEll: fabWith(P26_FIXTURES.shapedEllRound, { layers: 4, plane: { net: supply(mixed, 'VCC') } }),
+  // fourByHand set back to two layers: the inner track is in no file, and the board is refused until it is dealt with.
+  fourBack: () => { const d = byHandInner() as Design & { fab: Record<string, unknown> }; const { layers: _, ...fab } = d.fab; return { ...d, fab } as Design; },
+};

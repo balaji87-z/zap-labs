@@ -10,7 +10,8 @@ import type { Design } from '../canvas/model.ts';
 import { bomGroups, missingGroups } from '../canvas/bom.ts';
 import type { Fab } from '../canvas/fab.ts';
 import type { Board, BoardPart } from '../canvas/pcb.ts';
-import { BOARD_THICKNESS, COPPER_WEIGHT_OZ, exportX, exportY } from '../canvas/pcb.ts';
+import { BOARD_THICKNESS, copperLayer, COPPER_WEIGHT_OZ, exportX, exportY, FOUR_LAYER_BUILD, INNER_COPPER_WEIGHT_OZ, layerName } from '../canvas/pcb.ts';
+import { groundNetOf } from '../canvas/pcbpour.ts';
 import { bottomParts, gerberFiles, holesNote } from '../canvas/gerber.ts';
 import { zipText } from '../canvas/zip.ts';
 import { holesAdrift, solidsOf, stlOf } from '../canvas/solid.ts';
@@ -152,6 +153,10 @@ export function fabChecklist(fab: Fab): ExportCheck[] {
   }
   if (!board.parts.length) return out;
 
+  const four = board.layers.length === 4;
+  if (four) {
+    out.push({ key: 'layers', level: 'ok', text: `Four copper layers, from the top down: ${board.layers.map((l) => layerName(l, board.layers)).join(', ')}. Vias and through-hole pads go through all four. The files specify ${BOARD_THICKNESS} mm with ${COPPER_WEIGHT_OZ} oz copper outside and ${INNER_COPPER_WEIGHT_OZ} oz inside, the nominal figures of one fabricator's standard build (JLCPCB ${FOUR_LAYER_BUILD}): the stack-up is the fabricator's to confirm` });
+  }
   if (!routing.connections) {
     out.push({ key: 'routing', level: 'warn', text: 'No net joins two pads, so the copper layers hold pads only' });
   } else if (routing.unrouted.length) {
@@ -169,12 +174,19 @@ export function fabChecklist(fab: Fab): ExportCheck[] {
       text: `${routing.routed} of ${routing.connections} connections routed; ${routing.unrouted.length} ${routing.unrouted.length === 1 ? 'is' : 'are'} not: ${listed(names, 3)}. ${advice}`,
     });
   } else {
-    out.push({ key: 'routing', level: 'ok', text: `${routing.routed} of ${plural(routing.connections, 'connection')} routed on 2 layers (${plural(routing.tracks.length, 'track')}, ${plural(routing.vias.length, 'via')})` });
+    out.push({ key: 'routing', level: 'ok', text: `${routing.routed} of ${plural(routing.connections, 'connection')} routed on ${board.layers.length} layers (${plural(routing.tracks.length, 'track')}${four ? `, ${routing.tracks.filter((t) => copperLayer(t.layer, board.layers)?.inner).length} of them on the inner layers` : ''}, ${plural(routing.vias.length, 'via')})` });
   }
   if (routing.pours) {
-    out.push(routing.pours.length
-      ? { key: 'pour', level: 'ok', text: `Ground pour on the bottom layer, joined to ${board.nets[routing.pours[0].net].name}: ${mm(routing.pours[0].area)} mm², ${routing.pours[0].relievedSmd ? `${plural(routing.pours[0].relieved, 'pad')} (${routing.pours[0].relievedSmd} of them surface-mount)` : plural(routing.pours[0].relieved, 'through-hole pad')} on thermal spokes` }
-      : { key: 'pour', level: 'warn', text: `Ground pour asked for, not made: ${routing.pourNote || 'no reason given'}` });
+    const ground = groundNetOf(board);
+    routing.pours.forEach((pour, i) => {
+      const name = board.nets[pour.net].name;
+      out.push({
+        key: i ? `pour-${i + 1}` : 'pour', level: 'ok',
+        text: `${pour.net === ground ? 'Ground pour' : `${name} plane`} on the ${layerName(pour.layer, board.layers)} layer, joined to ${name}: ${mm(pour.area)} mm², ${pour.relievedSmd ? `${plural(pour.relieved, 'pad')} (${pour.relievedSmd} of them surface-mount)` : plural(pour.relieved, 'through-hole pad')} on thermal spokes`,
+      });
+    });
+    if (!routing.pours.length) out.push({ key: 'pour', level: 'warn', text: `Ground pour asked for, not made: ${routing.pourNote || 'no reason given'}` });
+    else if (routing.pourNote) out.push({ key: 'pour-note', level: 'warn', text: `Asked for and not made: ${routing.pourNote}` });
   }
   out.push(check.ok
     ? {
@@ -227,13 +239,19 @@ export function fabBlocked(checks: ExportCheck[], key: FabKey): string | null {
 
 export interface FabFormat { key: string; label: string; ready: boolean; note: string }
 
-export const FAB_FORMATS: FabFormat[] = [
-  { key: 'gerber', label: 'Gerber + drill (zip)', ready: true, note: 'RS-274X with X2 attributes: top and bottom copper, top and bottom soldermask, the silkscreen of each side that has parts and the outline, plus Excellon files for plated and non-plated holes and a README. Millimetres; origin at the lower-left corner of the outline.' },
-  { key: 'pnp', label: 'Pick & place (CSV)', ready: true, note: 'Ref, Value, Package, X, Y, Rotation, Side, Mount for every part with a footprint. Millimetres from the lower-left corner of the outline seen from the top, Y up, for both sides. Rotation is counter-clockwise seen from the top, as a KiCad position file states it (for a bottom part, 0 is the footprint flipped top to bottom). Through-hole parts are listed with Mount = THT; a placement machine wants the SMD rows.' },
-  { key: 'stl', label: 'STL (3D print)', ready: true, note: 'Binary STL in millimetres: the 1.6 mm board in its outline with its mounting holes, and one closed box or cylinder per part body, below the board for a part on the bottom. Round edges are cut into flat sides, none more than 0.01 mm inside its arc. Pads, copper and pad holes are not modelled.' },
-  { key: 'step', label: 'STEP (3D board)', ready: true, note: 'AP214 B-rep solids in millimetres: the same board and part bodies as the STL, exact, with true round mounting holes and true arcs where the outline is curved. For checking the fit in mechanical CAD.' },
-  { key: 'ipc2581', label: 'IPC-2581 (XML)', ready: true, note: `One IPC-2581 revision C file: the same copper, holes, soldermask and silkscreen as the Gerber package, with the parts, their packages and pins, the nets and a BOM with the part numbers and manufacturers the design has. Millimetres; origin at the lower-left corner of the outline. It specifies a ${BOARD_THICKNESS} mm board with ${COPPER_WEIGHT_OZ} oz copper on both layers. It states no material, finish or tolerance: choose those with the fabricator.` },
-];
+/** The fabrication formats, each with what it holds for a board of this many copper layers. */
+export function fabFormats(layers = 2): FabFormat[] {
+  const four = layers === 4;
+  return [
+    { key: 'gerber', label: 'Gerber + drill (zip)', ready: true, note: `RS-274X with X2 attributes: top and bottom copper${four ? ' and the two inner copper layers between them' : ''}, top and bottom soldermask, the silkscreen of each side that has parts and the outline, plus Excellon files for plated and non-plated holes and a README${four ? ' that lists the four layers in order with the stack-up' : ''}. Millimetres; origin at the lower-left corner of the outline.` },
+    { key: 'pnp', label: 'Pick & place (CSV)', ready: true, note: 'Ref, Value, Package, X, Y, Rotation, Side, Mount for every part with a footprint. Millimetres from the lower-left corner of the outline seen from the top, Y up, for both sides. Rotation is counter-clockwise seen from the top, as a KiCad position file states it (for a bottom part, 0 is the footprint flipped top to bottom). Through-hole parts are listed with Mount = THT; a placement machine wants the SMD rows.' },
+    { key: 'stl', label: 'STL (3D print)', ready: true, note: 'Binary STL in millimetres: the 1.6 mm board in its outline with its mounting holes, and one closed box or cylinder per part body, below the board for a part on the bottom. Round edges are cut into flat sides, none more than 0.01 mm inside its arc. Pads, copper and pad holes are not modelled.' },
+    { key: 'step', label: 'STEP (3D board)', ready: true, note: 'AP214 B-rep solids in millimetres: the same board and part bodies as the STL, exact, with true round mounting holes and true arcs where the outline is curved. For checking the fit in mechanical CAD.' },
+    { key: 'ipc2581', label: 'IPC-2581 (XML)', ready: true, note: `One IPC-2581 revision C file: the same copper, holes, soldermask and silkscreen as the Gerber package, with the parts, their packages and pins, the nets and a BOM with the part numbers and manufacturers the design has. Millimetres; origin at the lower-left corner of the outline. It specifies a ${BOARD_THICKNESS} mm board with ${four ? `four copper layers, ${COPPER_WEIGHT_OZ} oz on the outer two and ${INNER_COPPER_WEIGHT_OZ} oz on the inner two, with the prepreg and core between them (the nominal figures of JLCPCB's ${FOUR_LAYER_BUILD} build; a stack-up is the fabricator's to confirm)` : `${COPPER_WEIGHT_OZ} oz copper on both layers`}. It states no material, finish or tolerance: choose those with the fabricator.` },
+  ];
+}
+
+export const FAB_FORMATS: FabFormat[] = fabFormats(2);
 
 // ── Pick and place ──────────────────────────────────────────────────────────
 

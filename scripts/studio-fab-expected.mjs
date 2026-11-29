@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = (p) => path.join(ROOT, 'studio', 'app', p);
-const { boardSize, exportX, exportY, padLayers } = await import(src('src/canvas/pcb.ts'));
+const { boardSize, copperLayer, exportX, exportY, padLayers, stackupOf } = await import(src('src/canvas/pcb.ts'));
 const { GERBER_NAMES, MASK_EXPANSION, holesOf } = await import(src('src/canvas/gerber.ts'));
 const { silkOf, TEXT_GAP, TEXT_HEIGHT } = await import(src('src/canvas/silk.ts'));
 const { FACETS, HOLE_WALL, meshOf, solidsOf, volumeOf } = await import(src('src/canvas/solid.ts'));
@@ -62,6 +62,11 @@ export function expectations(fab) {
     };
   };
   const below = board.parts.filter((p) => p.side === 'bottom');
+  const coppers = board.layers.map((l) => {
+    const c = copperLayer(l, board.layers);
+    return { layer: l, side: c.name, key: c.inner ? `inner${c.position - 1}Copper` : c.side === 'top' ? 'topCopper' : 'bottomCopper', file: c.gerber, function: c.gerberFunction.split(','), inner: c.inner, position: c.position, ipc: c.ipc, thickness: c.thickness };
+  });
+  const inner = coppers.filter((c) => c.inner);
   const solids = solidsOf(board);
   // A pad's net by name; a pad on no net is its own net.
   const netKey = (p) => (p.net >= 0 ? `net:${p.net}:${board.nets[p.net].name}` : `pad:${p.index}`);
@@ -79,14 +84,21 @@ export function expectations(fab) {
     clearance: Object.fromEntries(board.pads.map((p) => [netKey(p), p.net >= 0 ? routing.rules.nets[p.net].clearance : routing.rules.clearance])),
     defaultClearance: routing.rules.clearance,
     minTrace: routing.rules.minTrace,
-    pour: Object.fromEntries((routing.pours || []).map((p) => [p.layer === 0 ? 'top' : 'bottom', {
+    pour: Object.fromEntries((routing.pours || []).map((p) => [copperLayer(p.layer, board.layers).name, {
       net: netKey({ net: p.net }), name: board.nets[p.net].name, rects: p.rects.length, area: p.area, thermalGap: p.thermalGap, relieved: p.relieved, relievedSmd: p.relievedSmd,
     }])),
     edge: routing.rules.edge,
     overlaps: board.overlaps.length,
-    names: GERBER_NAMES,
+    names: { ...GERBER_NAMES, ...Object.fromEntries(inner.map((c) => [c.key, c.file])) },
+    // The copper layers from the top down: the number each has in the model, the name the
+    // readers call it by (which is also the key of its data here), its file and its X2 function.
+    copper: coppers,
+    stackup: stackupOf(board.layers).map((sh) => ({ kind: sh.kind, name: sh.name, thickness: sh.thickness })),
+    // Whether any net is joined by copper on an inner layer: without those layers the netlist must then come apart, and otherwise must not.
+    ...(inner.length ? { innerNeeded: routing.tracks.some((t) => inner.some((c) => c.layer === t.layer)) } : {}),
     top: layer(0),
     bottom: layer(1),
+    ...Object.fromEntries(inner.map((c) => [c.side, layer(c.layer)])),
     silk: silkSide('top'),
     // Present only when a part is on the bottom: such a board has a bottom silkscreen file.
     ...(below.length ? { silkBottom: silkSide('bottom') } : {}),

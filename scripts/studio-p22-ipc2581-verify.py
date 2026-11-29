@@ -183,15 +183,19 @@ def check_nets(exp, side, path):
             xs, ys = [p[0] for p in o['pts']], [p[1] for p in o['pts']]
             flashes.append({'kind': 'flash', 'x': (min(xs) + max(xs)) / 2, 'y': (min(ys) + max(ys)) / 2, 'function': [], 'attrs': o['attrs']})
     at = lambda x, y: [f for f in flashes if abs(f['x'] - x) < TOL and abs(f['y'] - y) < TOL]
+    # On an inner layer pcbc marks a through-hole pad as a component pad of its part (.C) on its net, and names no pin (.P).
+    inner = any(c['side'] == side and c.get('inner') for c in p18.coppers_of(exp))
+    is_pad = (lambda f: 'ComponentPad' in f['function']) if inner else (lambda f: '.P' in f['attrs'])
     wrong = []
     for x, y, ref, num, net in want['pads']:
-        hit = [f for f in at(x, y) if f['attrs'].get('.P', [None, None])[:2] == [ref, num]]
+        hit = [f for f in at(x, y) if (f['attrs'].get('.C', [None])[:1] == [ref] and is_pad(f) if inner else f['attrs'].get('.P', [None, None])[:2] == [ref, num])]
         if len(hit) != 1 or net_of(hit[0]) != net:
             wrong.append(f"{ref} pad {num} ({'no pad found' if len(hit) != 1 else net_of(hit[0])}, model {net})")
-    ok(not wrong, f"{side} copper, X2 attributes: {len(want['pads'])} pads, each naming its part, its pin and the model's net"
+    ok(not wrong, f"{side} copper, X2 attributes: {len(want['pads'])} pads, each naming its part, {'' if inner else 'its pin '}and the model's net"
+       + (' (pcbc names the part of a through-hole pad on an inner layer, not the pin)' if inner else '')
        + (f": wrong {', '.join(wrong[:3])}" if wrong else ''))
-    vias = [f for f in flashes if '.P' not in f['attrs']]
-    bad = [v for v in want['vias'] if not any(net_of(f) == v[2] for f in at(v[0], v[1]) if '.P' not in f['attrs'])]
+    vias = [f for f in flashes if not is_pad(f)]
+    bad = [v for v in want['vias'] if not any(net_of(f) == v[2] for f in at(v[0], v[1]) if not is_pad(f))]
     ok(len(vias) == len(want['vias']) and not bad and all('ViaPad' in f['function'] for f in vias),
        f"{side} copper, X2 attributes: {len(vias)} via pads, each on the model's net (model: {len(want['vias'])})")
     lengths = {}
@@ -214,7 +218,8 @@ def check_board(d, exp):
     path = lambda key: os.path.join(d, 'gerbers', names[key])
     w, h = exp['size']['w'], exp['size']['h']
     parsed = {}
-    for key, function in (('topCopper', ('Copper', 'L1', 'Top')), ('bottomCopper', ('Copper', 'L2', 'Bot')),
+    coppers = p18.coppers_of(exp)
+    for key, function in (*((c['key'], tuple(c['function'])) for c in coppers),
                           ('topMask', ('Soldermask', 'Top')), ('bottomMask', ('Soldermask', 'Bot')),
                           ('topSilk', ('Legend', 'Top')), ('outline', ('Profile', 'NP'))):
         gf = GerberFile.open(path(key))
@@ -222,7 +227,7 @@ def check_board(d, exp):
         ok(gf.unit == MM and tuple(gf.file_attrs.get('.FileFunction', ())) == function,
            f"gerbonara parses pcbc's {names[key]}: millimetres, file function {','.join(function)}, {len(gf.objects)} objects")
 
-    for key, side in (('topCopper', 'top'), ('bottomCopper', 'bottom')):
+    for key, side in ((c['key'], c['side']) for c in coppers):
         gf = parsed[key]
         e = exp[side]
         lines = p18.lines_of(gf)
@@ -256,11 +261,11 @@ def check_board(d, exp):
        f"silkscreen: {len(p18.lines_of(silk))} strokes covering what the model's {exp['silk']['segments']} cover (the two differ by {diff:.1e} mm\u00b2), and {len(exp['silk']['dots'])} pin-1 dots")
     (sx0, sy0), (sx1, sy1) = silk.bounding_box(MM)
     ok(sx0 >= 0 and sy0 >= 0 and sx1 <= w and sy1 <= h, 'silkscreen lies inside the outline')
-    layers = ['topCopper', 'bottomCopper', 'topMask', 'bottomMask', 'topSilk', 'outline']
+    layers = [c['key'] for c in coppers] + ['topMask', 'bottomMask', 'topSilk', 'outline']
     if exp.get('silkBottom'):
         below = GerberFile.open(path('bottomSilk'))
         parsed['bottomSilk'] = below
-        layers.insert(5, 'bottomSilk')
+        layers.insert(len(layers) - 1, 'bottomSilk')
         ok(below.unit == MM and tuple(below.file_attrs.get('.FileFunction', ())) == ('Legend', 'Bot'),
            f"gerbonara parses pcbc's {names['bottomSilk']}: millimetres, file function Legend,Bot, {len(below.objects)} objects")
         same, length, diff = same_strokes(p18.lines_of(below), exp['silkBottom']['strokes'])
@@ -289,13 +294,13 @@ def check_board(d, exp):
 
     ring = None
     for hl in pth.objects:
-        for key in ('topCopper', 'bottomCopper'):
+        for key in (c['key'] for c in coppers):
             around = [f for f in p18.flashes_of(parsed[key]) if abs(f[0] - hl.x) < TOL and abs(f[1] - hl.y) < TOL]
             r = (min(around[0][3], around[0][4]) - hl.aperture.diameter) / 2 if around else -1
             ring = r if ring is None else min(ring, r)
-    ok(ring is None or ring >= 0.15, 'every plated hole is centred in a pad or via on both layers' + ('' if ring is None else f' (smallest annular ring {ring:.3f} mm)'))
+    ok(ring is None or ring >= 0.15, 'every plated hole is centred in a pad or via on ' + ('both layers' if len(coppers) == 2 else f'all {len(coppers)} copper layers') + ('' if ring is None else f' (smallest annular ring {ring:.3f} mm)'))
 
-    c = p18.copper_check(exp, parsed['topCopper'], parsed['bottomCopper'], pth, board)
+    c = p18.copper_check(exp, parsed, pth, board)
     ok(c['lost'] == 0 and c['shorts'] == 0 and c['stray'] == 0,
        f"shapely, netlist from the copper: {c['pieces']} separate pieces, none carrying two nets, none floating")
     ok(c['opens'] == 0, f"shapely: every net of the design is one piece of copper ({len(set(p[2] for p in exp['pads']))} nets and unused pads)")
@@ -304,10 +309,12 @@ def check_board(d, exp):
     else:
         ok(c['worst'][0] >= c['worst'][1] - 1e-3, f"shapely: smallest gap between different nets {c['worst'][0]:.4f} mm (rule {c['worst'][1]:.3f} mm)")
     ok(c['edge'] >= exp['edge'] - 1e-3, f"shapely: copper stays {c['edge']:.3f} mm inside the outline (rule {exp['edge']:.2f} mm)")
-    for layer, (key, side) in enumerate((('topCopper', 'top'), ('bottomCopper', 'bottom'))):
+    for layer, key, side in ((k['layer'], k['key'], k['side']) for k in coppers):
         if (exp.get('pour') or {}).get(side):
             if ok(layer in c['pours'], f'{side} copper holds the pour the model made'):
-                p18.pour_check(exp, side, parsed[key], path(key), c['pours'][layer])
+                p18.pour_check(exp, side, parsed[key], path(key), c['pours'][layer], layer)
+    if len(coppers) > 2:
+        p18.inner_checks(exp, parsed, pth, c)
 
     try:
         from pygerber.gerberx3.api.v2 import GerberFile as PyGerber
@@ -323,7 +330,7 @@ def check_board(d, exp):
             continue
         (x0, y0), (x1, y1) = parsed[key].bounding_box(MM)
         # With pads drawn as regions pygerber's extent may run half an aperture past the copper (see the top of this file).
-        side = {'topCopper': 'top', 'topMask': 'top', 'bottomCopper': 'bottom', 'bottomMask': 'bottom'}.get(key)
+        side = {'topCopper': 'top', 'topMask': 'top', 'bottomCopper': 'bottom', 'bottomMask': 'bottom', **{c['key']: c['side'] for c in coppers}}.get(key)
         outlines = side is not None and any(l[5] > 0 for l in exp[side]['lands'])
         over = max([max(f[3], f[4]) for f in p18.flashes_of(parsed[key])] + [0]) / 2 if outlines else 0
         # And it puts the whole pen, not half of it, round an arc of the outline.
@@ -332,7 +339,7 @@ def check_board(d, exp):
         curved = curved or bool(arcs)
         loose = loose or over > 0
         agree = agree and all(-1e-3 < d < over + 1e-3 for d in (x0 - float(info.min_x_mm), y0 - float(info.min_y_mm), float(info.max_x_mm) - x1, float(info.max_y_mm) - y1))
-    ok(agree, f"pygerber parses all {'seven' if len(layers) == 7 else 'six'} layers and reports the same extents as gerbonara"
+    ok(agree, f"pygerber parses all {p18.NUMBER.get(len(layers), len(layers))} layers and reports the same extents as gerbonara"
        + (' (within half an aperture on the layers with rounded pads)' if loose and not curved else '')
        + (' (within half a pen on the outline, which has arcs)' if curved else ''))
 

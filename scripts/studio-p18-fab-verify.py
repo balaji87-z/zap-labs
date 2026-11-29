@@ -200,8 +200,15 @@ def split_regions(regions):
     return [r for r in regions if is_rect(r)], [r for r in regions if not is_rect(r)]
 
 
-def copper_check(exp, top, bottom, drill, outline=None):
-    """Netlist and clearance from the parsed copper alone. `outline` is the board edge as read from its own file."""
+def coppers_of(exp):
+    """The board's copper layers from the top down, as the model lists them; a model that lists none has a top and a bottom."""
+    return exp.get('copper') or [
+        {'layer': 0, 'side': 'top', 'key': 'topCopper', 'function': ['Copper', 'L1', 'Top']},
+        {'layer': 1, 'side': 'bottom', 'key': 'bottomCopper', 'function': ['Copper', 'L2', 'Bot']}]
+
+
+def copper_check(exp, parsed, drill, outline=None):
+    """Netlist and clearance from the parsed copper alone: `parsed` is each copper layer's file by its key. `outline` is the board edge as read from its own file."""
     # Each piece of copper twice: as it is (for gaps), and as what of it can
     # carry a connection (for joins). They differ only for poured areas, which
     # join other copper through their core: the area shrunk by half the
@@ -209,7 +216,8 @@ def copper_check(exp, top, bottom, drill, outline=None):
     shapes = []
     pours = {}
     shrink = exp['minTrace'] / 2 - 0.01
-    for layer, gf in ((0, top), (1, bottom)):
+    side_of = {c['layer']: c['side'] for c in coppers_of(exp)}
+    for layer, gf in ((c['layer'], parsed[c['key']]) for c in coppers_of(exp)):
         for o in gf.objects:
             if type(o).__name__ != 'Region':
                 g = shape_of(o)
@@ -219,7 +227,7 @@ def copper_check(exp, top, bottom, drill, outline=None):
             continue
         # A region on a layer the model pours nothing on is a pad drawn as an
         # outline (another toolchain's way with a rounded pad): plain copper.
-        if not (exp.get('pour') or {}).get('top' if layer == 0 else 'bottom'):
+        if not (exp.get('pour') or {}).get(side_of[layer]):
             shapes.extend((layer, r, r) for r in regions)
             continue
         # On a poured layer both can be there (a part with rounded pads on the
@@ -248,7 +256,7 @@ def copper_check(exp, top, bottom, drill, outline=None):
         for j in joins.query(c, predicate='intersects'):
             if j > i and shapes[j][0] == layer:
                 groups.join(i, int(j))
-    # A plated hole joins whatever copper it passes through on both layers.
+    # A plated hole joins whatever copper it passes through, on every layer.
     for h in drill.objects:
         hit = [int(j) for j in joins.query(Point(h.x, h.y), predicate='intersects')]
         for j in hit[1:]:
@@ -305,7 +313,7 @@ def hole_wall_check(board, npth, exp):
     ok(least >= exp['holeWall'] - 1e-3, f"shapely: every mounting hole is inside the outline with board all round it (least {least:.3f} mm to the edge or the next hole; {exp['holeWall']:.2f} mm asked)")
 
 
-def pour_check(exp, side, gf, path, pour):
+def pour_check(exp, side, gf, path, pour, on_layer):
     """What the regions of one copper layer are, against what the model poured."""
     want = exp['pour'][side]
     regions = pour['regions']
@@ -332,7 +340,6 @@ def pour_check(exp, side, gf, path, pour):
     spokes = []
     cover = 0.0
     surface = 0
-    on_layer = 0 if side == 'top' else 1
     for x, y, net, tht, layers in exp['pads']:
         if net != want['net'] or on_layer not in layers:
             continue
@@ -444,12 +451,40 @@ def lettering_check(exp, top, bottom):
        f"read as the file stands, from the top, {''.join(sorted(set(handed))) or 'none'} would be backwards")
 
 
+NUMBER = {6: 'six', 7: 'seven', 8: 'eight', 9: 'nine'}
+
+
+def inner_checks(exp, parsed, pth, c):
+    """What only a board with inner layers can get wrong, from the files alone."""
+    coppers = coppers_of(exp)
+    inner = [k for k in coppers if k.get('inner')]
+    # An inner layer holds no surface-mount pad: only what goes through the board, tracks, and pour.
+    drilled = {(round(h.x, 3), round(h.y, 3)) for h in pth.objects}
+    for k in inner:
+        loose = [f for f in flashes_of(parsed[k['key']]) if (round(f[0], 3), round(f[1], 3)) not in drilled]
+        ok(not loose, f"{k['side']} copper: all {len(flashes_of(parsed[k['key']]))} flashes are round a plated hole (a through-hole pad or a via); no surface-mount pad is on an inner layer")
+    # Every plated hole has copper round it on every layer: that is how the layers are joined.
+    bare = [(h.x, h.y, k['side']) for h in pth.objects for k in coppers
+            if not any(abs(f[0] - h.x) < TOL and abs(f[1] - h.y) < TOL for f in flashes_of(parsed[k['key']]))]
+    ok(not bare, f"all {len(pth.objects)} plated holes have a pad or via on each of the {len(coppers)} copper layers: no blind or buried via")
+    # The same netlist again without the inner layers: a net that falls apart then is one the inner layers carry.
+    used = sum(1 for k in inner if lines_of(parsed[k['key']]) or regions_of(parsed[k['key']]))
+    tracks = sum(len(lines_of(parsed[k['key']])) for k in inner)
+    outer_only = {**exp, 'copper': [k for k in coppers if not k.get('inner')], 'pour': {s: p for s, p in (exp.get('pour') or {}).items() if s in ('top', 'bottom')}}
+    o = copper_check(outer_only, parsed, pth)
+    want = exp.get('innerNeeded')
+    ok(want is None or (o['opens'] > 0) == want,
+       f"shapely, with the inner layers left out: {o['opens']} net{'' if o['opens'] == 1 else 's'} in more than one piece"
+       + (f" ({tracks} track segments on {used} inner layer{'' if used == 1 else 's'} join them)" if o['opens'] else f" ({tracks} track segments on the inner layers; the outer layers alone join every net)"))
+
+
 def check_gerbers(d, exp):
     names = exp['names']
     path = lambda key: os.path.join(d, 'gerbers', f"{exp['name']}-{names[key]}")
     w, h = exp['size']['w'], exp['size']['h']
     parsed = {}
-    for key, function in (('topCopper', ('Copper', 'L1', 'Top')), ('bottomCopper', ('Copper', 'L2', 'Bot')),
+    coppers = coppers_of(exp)
+    for key, function in (*((c['key'], tuple(c['function'])) for c in coppers),
                           ('topMask', ('Soldermask', 'Top')), ('bottomMask', ('Soldermask', 'Bot')),
                           ('topSilk', ('Legend', 'Top')), ('outline', ('Profile', 'NP'))):
         gf = GerberFile.open(path(key))
@@ -457,7 +492,13 @@ def check_gerbers(d, exp):
         ok(gf.unit == MM and tuple(gf.file_attrs.get('.FileFunction', ())) == function,
            f"gerbonara parses {names[key]}: millimetres, file function {','.join(function)}, {len(gf.objects)} objects")
 
-    for key, side in (('topCopper', 'top'), ('bottomCopper', 'bottom')):
+    if len(coppers) > 2:
+        # The X2 layer numbers run from the top down without a gap, and only the first and the last are outer layers.
+        numbers = [c['function'][1] for c in coppers]
+        ends = [c['function'][2] for c in coppers]
+        ok(numbers == [f'L{i + 1}' for i in range(len(coppers))] and ends == ['Top'] + ['Inr'] * (len(coppers) - 2) + ['Bot'],
+           f"the {len(coppers)} copper files are numbered {', '.join(numbers)} from the top down: {', '.join(ends)}")
+    for key, side in ((c['key'], c['side']) for c in coppers):
         gf = parsed[key]
         e = exp[side]
         lines = lines_of(gf)
@@ -477,12 +518,12 @@ def check_gerbers(d, exp):
        f"silkscreen: {exp['silk']['segments']} strokes and {len(exp['silk']['dots'])} pin-1 dots")
     (sx0, sy0), (sx1, sy1) = silk.bounding_box(MM)
     ok(sx0 >= 0 and sy0 >= 0 and sx1 <= w and sy1 <= h, 'silkscreen lies inside the outline')
-    layers = ['topCopper', 'bottomCopper', 'topMask', 'bottomMask', 'topSilk', 'outline']
+    layers = [c['key'] for c in coppers] + ['topMask', 'bottomMask', 'topSilk', 'outline']
     if exp.get('silkBottom'):
         # A board with parts on the bottom has a seventh layer, drawn like every bottom layer as seen from the top.
         below = GerberFile.open(path('bottomSilk'))
         parsed['bottomSilk'] = below
-        layers.insert(5, 'bottomSilk')
+        layers.insert(len(layers) - 1, 'bottomSilk')
         ok(below.unit == MM and tuple(below.file_attrs.get('.FileFunction', ())) == ('Legend', 'Bot'),
            f"gerbonara parses {names['bottomSilk']}: millimetres, file function Legend,Bot, {len(below.objects)} objects")
         ok(len(lines_of(below)) == exp['silkBottom']['segments'] and same_set(flashes_of(below), exp['silkBottom']['dots']),
@@ -519,13 +560,13 @@ def check_gerbers(d, exp):
     # Each plated hole sits in copper on both layers with an annular ring.
     ring = None
     for hl in pth.objects:
-        for key in ('topCopper', 'bottomCopper'):
+        for key in (c['key'] for c in coppers):
             around = [f for f in flashes_of(parsed[key]) if abs(f[0] - hl.x) < TOL and abs(f[1] - hl.y) < TOL]
             r = (min(around[0][3], around[0][4]) - hl.aperture.diameter) / 2 if around else -1
             ring = r if ring is None else min(ring, r)
-    ok(ring is None or ring >= 0.15, 'every plated hole is centred in a pad or via on both layers' + ('' if ring is None else f' (smallest annular ring {ring:.3f} mm)'))
+    ok(ring is None or ring >= 0.15, 'every plated hole is centred in a pad or via on ' + ('both layers' if len(coppers) == 2 else f'all {len(coppers)} copper layers') + ('' if ring is None else f' (smallest annular ring {ring:.3f} mm)'))
 
-    c = copper_check(exp, parsed['topCopper'], parsed['bottomCopper'], pth, board)
+    c = copper_check(exp, parsed, pth, board)
     ok(c['lost'] == 0 and c['shorts'] == 0 and c['stray'] == 0,
        f"shapely, netlist from the copper: {c['pieces']} separate pieces, none carrying two nets, none floating")
     ok(c['opens'] == 0, f"shapely: every net of the design is one piece of copper ({len(set(p[2] for p in exp['pads']))} nets and unused pads)")
@@ -534,10 +575,12 @@ def check_gerbers(d, exp):
     else:
         ok(c['worst'][0] >= c['worst'][1] - 1e-3, f"shapely: smallest gap between different nets {c['worst'][0]:.4f} mm (rule {c['worst'][1]:.3f} mm)")
     ok(c['edge'] >= exp['edge'] - 1e-3, f"shapely: copper stays {c['edge']:.3f} mm inside the outline (rule {exp['edge']:.2f} mm)")
-    for layer, (key, side) in enumerate((('topCopper', 'top'), ('bottomCopper', 'bottom'))):
+    for layer, key, side in ((k['layer'], k['key'], k['side']) for k in coppers):
         if (exp.get('pour') or {}).get(side):
             if ok(layer in c['pours'], f'{side} copper holds the pour the model made'):
-                pour_check(exp, side, parsed[key], path(key), c['pours'][layer])
+                pour_check(exp, side, parsed[key], path(key), c['pours'][layer], layer)
+    if len(coppers) > 2:
+        inner_checks(exp, parsed, pth, c)
 
     try:
         from pygerber.gerberx3.api.v2 import GerberFile as PyGerber
@@ -555,7 +598,7 @@ def check_gerbers(d, exp):
         over = max(o.aperture.diameter for o in arcs_of(parsed[key])) / 2 if arcs_of(parsed[key]) else 0
         loose = loose or over > 0
         agree = agree and all(-1e-3 < d < over + 1e-3 for d in (x0 - float(info.min_x_mm), y0 - float(info.min_y_mm), float(info.max_x_mm) - x1, float(info.max_y_mm) - y1))
-    ok(agree, f"pygerber parses all {'seven' if len(layers) == 7 else 'six'} layers and reports the same extents as gerbonara"
+    ok(agree, f"pygerber parses all {NUMBER.get(len(layers), len(layers))} layers and reports the same extents as gerbonara"
        + (' (within half a pen on the outline, which has arcs)' if loose else ''))
 
 

@@ -26,8 +26,14 @@
 //                     says is printed, it fails nothing here. One control: the
 //                     board the Studio refuses for clearance is built anyway
 //                     and the check must flag its clearance
-//   5 mutations       the file is broken on purpose in twelve ways and each
-//                     must be noticed by one of the checks above
+//   5 mutations       the file is broken on purpose (the kinds are listed in
+//                     MUTATIONS below) and each must be noticed by one of the
+//                     checks above
+// A four-layer board is held to the same checks on four copper layers: pcbc
+// must read back four conductor layers in order, the dielectrics between them
+// and a stack-up that adds up to the board's thickness, and its Gerbers of
+// the two inner layers go through the readers like the outer ones, the
+// netlist being extracted through all four.
 //
 // Nothing it needs is stored in this repository. The schema and the pcbc
 // binary are fetched at run time into --tools DIR (default /tmp/ipc2581) from
@@ -49,10 +55,10 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = (p) => path.join(ROOT, 'studio', 'app', p);
-const { FIXTURES, P19_FIXTURES, P20_FIXTURES, P22_FIXTURES, P23_FIXTURES, P25_FIXTURES, P26_FIXTURES } = await import(src('tests/fab-fixtures.mts'));
+const { FIXTURES, P19_FIXTURES, P20_FIXTURES, P22_FIXTURES, P23_FIXTURES, P25_FIXTURES, P26_FIXTURES, P27_FIXTURES } = await import(src('tests/fab-fixtures.mts'));
 const { listComps, refdesMap } = await import(src('src/canvas/model.ts'));
 const { fabOf } = await import(src('src/canvas/fab.ts'));
-const { boardSize, COPPER_THICKNESS, COPPER_WEIGHT_OZ, exportX, exportY, padLayers } = await import(src('src/canvas/pcb.ts'));
+const { boardSize, copperLayer, COPPER_WEIGHT_OZ, exportX, exportY, INNER_COPPER_WEIGHT_OZ, padLayers, stackupOf } = await import(src('src/canvas/pcb.ts'));
 const { IPC2581_LAYERS } = await import(src('src/canvas/ipc2581.ts'));
 const exporters = await import(src('src/panels/exporters.ts'));
 const { expectations } = await import('./studio-fab-expected.mjs');
@@ -154,7 +160,8 @@ function netFacts(fab) {
       tracks,
     };
   };
-  return { top: layer(0), bottom: layer(1) };
+  // By the name the Python readers call each layer: top, inner 1, inner 2, bottom.
+  return Object.fromEntries(board.layers.map((l) => [copperLayer(l, board.layers).name, layer(l)]));
 }
 
 // ── the readers ────────────────────────────────────────────────────────────────────
@@ -182,17 +189,23 @@ function readByPcbc(file, fab, say) {
   const L = IPC2581_LAYERS;
   const below = board.parts.filter((p) => p.side === 'bottom');
   const sideOf = (p) => (p.side === 'bottom' ? 'bottom' : 'top');
-  // A board with a part on the bottom has an eighth layer, the bottom silkscreen.
-  const layers = below.length ? 8 : 7;
+  // Every sheet of the stack-up is a layer, then two soldermasks, the top silkscreen and the drill layer;
+  // a board with a part on the bottom has the bottom silkscreen too.
+  const sheets = stackupOf(board.layers);
+  const copper = board.layers.length;
+  const layers = sheets.length + 4 + (below.length ? 1 : 0);
 
   const info = json(pcbc('info', '-f', 'json', file));
   if (!say(!!info, 'pcbc ipc2581 info reads the file')) return;
   say(info.revision === 'C' && info.mode === 'ASSEMBLY' && info.source_units === 'MILLIMETER', `info: IPC-2581 revision ${info.revision}, ${info.mode}, ${info.source_units}`);
   const stack = (info.stackup_details?.layers || []).map((l) => `${l.name}:${l.kind}:${l.thickness_mm}`).join(' ');
-  const core = Math.round((board.thickness - 2 * COPPER_THICKNESS) * 1e6) / 1e6;
-  say(info.layers?.copper === 2 && info.layers?.total === layers && stack === `${L.topCopper}:copper:${COPPER_THICKNESS} ${L.core}:core:${core} ${L.bottomCopper}:copper:${COPPER_THICKNESS}`
-    && near(info.stackup?.overall_thickness_mm, board.thickness) && info.stackup_details?.outer_copper_nominal_oz === COPPER_WEIGHT_OZ,
-  `info: ${layers} layers, 2 of them copper; stackup ${stack}; ${info.stackup?.overall_thickness_mm} mm overall; pcbc names the outer copper ${info.stackup_details?.outer_copper_nominal_oz} oz`);
+  const wantStack = sheets.map((sh) => `${sh.name}:${sh.kind}:${Math.round(sh.thickness * 1e6) / 1e6}`).join(' ');
+  const inner = info.stackup_details?.inner_copper_nominal_oz;
+  say(info.layers?.copper === copper && info.layers?.total === layers && stack === wantStack
+    && near(info.stackup?.overall_thickness_mm, board.thickness) && info.stackup_details?.outer_copper_nominal_oz === COPPER_WEIGHT_OZ
+    && (copper === 4 ? inner === INNER_COPPER_WEIGHT_OZ : inner == null)
+    && near((info.stackup_details?.layers || []).reduce((n, l) => n + l.thickness_mm, 0), board.thickness),
+  `info: ${layers} layers, ${copper} of them copper; stackup ${stack}; ${info.stackup?.overall_thickness_mm} mm overall, which is what the sheets add up to; pcbc names the outer copper ${info.stackup_details?.outer_copper_nominal_oz} oz${copper === 4 ? ` and the inner ${inner} oz` : ''}`);
   say(near(info.board_dimensions?.width_mm, size.w) && near(info.board_dimensions?.height_mm, size.h), `info: board ${info.board_dimensions?.width_mm} x ${info.board_dimensions?.height_mm} mm, the model's outline`);
   const smt = board.parts.filter((p) => p.fp.mount === 'smd').length;
   say(info.components?.total === board.parts.length && info.components?.smt === smt && info.components?.tht === board.parts.length - smt && info.nets?.count === board.nets.filter((n) => n.pads.length).length,
@@ -287,6 +300,17 @@ const FILE_FUNCTIONS = {
 // Only a board with a part on the bottom has this one.
 const BOTTOM_SILK = { bottomSilk: 'Legend,Bot' };
 
+/** The X2 file function of every file pcbc should write for a board with these copper layers, by the readers' key for it. */
+function fileFunctions(board) {
+  if (board.layers.length === 2) return { ...FILE_FUNCTIONS };
+  const n = board.layers.length;
+  const copper = Object.fromEntries(board.layers.map((l) => {
+    const c = copperLayer(l, board.layers);
+    return [c.inner ? `inner${c.position - 1}Copper` : c.side === 'top' ? 'topCopper' : 'bottomCopper', c.gerberFunction];
+  }));
+  return { ...FILE_FUNCTIONS, ...copper, plated: `Plated,1,${n},PTH`, nonPlated: `NonPlated,1,${n},NPTH` };
+}
+
 /** pcbc turns the file into Gerber and drill files; returns where each layer went, for the Python readers. */
 function gerbersByPcbc(file, fab, dir, say) {
   const gerbers = path.join(dir, 'gerbers');
@@ -295,7 +319,7 @@ function gerbersByPcbc(file, fab, dir, say) {
   let job = null;
   try { job = JSON.parse(fs.readFileSync(path.join(gerbers, 'job.gbrjob'), 'utf8')); } catch { /* reported below */ }
   const files = new Map((job?.FilesAttributes || []).map((f) => [f.FileFunction, f.Path]));
-  const wanted = fab.board.parts.some((p) => p.side === 'bottom') ? { ...FILE_FUNCTIONS, ...BOTTOM_SILK } : { ...FILE_FUNCTIONS };
+  const wanted = fab.board.parts.some((p) => p.side === 'bottom') ? { ...fileFunctions(fab.board), ...BOTTOM_SILK } : fileFunctions(fab.board);
   // pcbc writes a non-plated drill file only when there is such a hole.
   if (!fab.board.holes.length) delete wanted.nonPlated;
   const names = Object.fromEntries(Object.entries(wanted).map(([key, fn]) => [key, files.get(fn)]));
@@ -425,6 +449,44 @@ const MUTATIONS = [
     },
   },
   {
+    key: 'inner-swapped', what: 'the copper of the two inner layers changes places', schema: true, inner: true,
+    apply: (x) => {
+      if (!/<LayerFeature layerRef="In1_Cu">/.test(x) || !/<LayerFeature layerRef="In2_Cu">/.test(x)) return null;
+      return x.replace('<LayerFeature layerRef="In1_Cu">', '<LayerFeature layerRef="@">').replace('<LayerFeature layerRef="In2_Cu">', '<LayerFeature layerRef="In1_Cu">').replace('<LayerFeature layerRef="@">', '<LayerFeature layerRef="In2_Cu">');
+    },
+  },
+  {
+    key: 'inner-land-lost', what: 'a via has no pad on the inner layer under the top', schema: true, inner: true,
+    apply: (x) => {
+      const layer = /<LayerFeature layerRef="In1_Cu">[\s\S]*?<\/LayerFeature>/.exec(x);
+      const via = layer && / *<Set net="[^"]*" padUsage="VIA">[\s\S]*?<\/Set>\n/.exec(layer[0]);
+      return via ? x.replace(layer[0], layer[0].replace(via[0], '')) : null;
+    },
+  },
+  {
+    key: 'inner-track-lost', what: 'a track on an inner layer is left out', schema: true, inner: true,
+    apply: (x) => {
+      for (const ref of ['In1_Cu', 'In2_Cu']) {
+        const layer = new RegExp(`<LayerFeature layerRef="${ref}">[\\s\\S]*?<\\/LayerFeature>`).exec(x);
+        const track = layer && / *<Set net="[^"]*">\n *<Features>\n *<Polyline>[\s\S]*?<\/Set>\n/.exec(layer[0]);
+        if (track) return x.replace(layer[0], layer[0].replace(track[0], ''));
+      }
+      return null;
+    },
+  },
+  {
+    key: 'stack-reordered', what: 'the stack-up lists the two inner copper layers in the other order', schema: true, inner: true,
+    apply: (x) => {
+      const a = /<StackupLayer layerOrGroupRef="In1_Cu"[^>]*sequence="(\d+)"\/>/.exec(x);
+      const b = /<StackupLayer layerOrGroupRef="In2_Cu"[^>]*sequence="(\d+)"\/>/.exec(x);
+      return a && b ? x.replace(a[0], a[0].replace('In1_Cu', '@')).replace(b[0], b[0].replace('In2_Cu', 'In1_Cu')).replace('layerOrGroupRef="@"', 'layerOrGroupRef="In2_Cu"') : null;
+    },
+  },
+  {
+    key: 'prepreg-thinner', what: 'a prepreg is 0.1 mm thinner than the stack-up needs to add up', schema: true, inner: true,
+    apply: (x) => { const m = /(<StackupLayer layerOrGroupRef="Prepreg_1" thickness=")([^"]*)"/.exec(x); return m && x.replace(m[0], `${m[1]}${num(Number(m[2]) - 0.1)}"`); },
+  },
+  {
     key: 'curve-turned', what: 'an arc of the outline is turned the other way round', schema: true, outline: true,
     apply: (x) => {
       const m = /<Profile>[\s\S]*?<\/Profile>/.exec(x);
@@ -439,7 +501,7 @@ const MUTATIONS = [
 const exported = [];     // { name, fab, xml, dir, file }
 let refused = 0;
 const only = option('--only') ? option('--only').split(',') : null;
-for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES, ...P22_FIXTURES, ...P23_FIXTURES, ...P25_FIXTURES, ...P26_FIXTURES })) {
+for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES, ...P22_FIXTURES, ...P23_FIXTURES, ...P25_FIXTURES, ...P26_FIXTURES, ...P27_FIXTURES })) {
   if (only && !only.includes(name)) continue;
   const design = make();
   const refs = refdesMap(listComps(design));
@@ -488,16 +550,19 @@ if (can.gerbers) {
   if (py.crashed) ok(false, 'the Python readers ran to the end');
 }
 
-// Mutations: on the board with a pour and vias, the one with turned parts, the one with part numbers, one with parts on the bottom, and (its outline only) the one with rounded corners.
+// Mutations: on the board with a pour and vias, the one with turned parts, the one with part numbers, one with parts on the bottom,
+// (its outline only) the one with rounded corners, and (the faults of inner layers only) three four-layer boards.
 let caught = 0;
 let tried = 0;
 if (can.xsd && can.gerbers) {
   console.log('\n\u25b8 the file broken on purpose: each fault must be noticed');
   const mutants = [];
   // The board with rounded corners is broken in its outline only: its copper is another board's, broken above.
-  for (const base of exported.filter((b) => ['mixedPour', 'turned', 'sourced', 'smdBelow', 'shapedRound'].includes(b.name))) {
+  const FOUR = ['fourCrossed', 'fourPlanes', 'fourByHand'];
+  for (const base of exported.filter((b) => ['mixedPour', 'turned', 'sourced', 'smdBelow', 'shapedRound', ...FOUR].includes(b.name))) {
     for (const mutation of MUTATIONS) {
       if (base.name === 'shapedRound' && !mutation.outline) continue;
+      if (FOUR.includes(base.name) !== !!mutation.inner) continue;
       const xml = mutation.apply(base.xml);
       if (!xml || xml === base.xml) continue;
       const name = `${base.name}-${mutation.key}`;

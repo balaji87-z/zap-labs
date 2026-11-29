@@ -6,7 +6,8 @@
 // (studio/app/tests/fab-fixtures.mts; the P24 ones are boards whose parts were
 // moved after copper was drawn to them, the P25 ones have parts on the bottom
 // side, the P26 ones an outline and mounting holes the user set: a rectangle,
-// a rounded rectangle, a circle, an L and a rounded L) with the Studio's own
+// a rounded rectangle, a circle, an L and a rounded L, the P27 ones four
+// copper layers) with the Studio's own
 // exporters, then
 // hands them to independent readers and compares what they see with the
 // board model:
@@ -16,6 +17,12 @@
 //                       and position; extents and file functions match
 //   shapely             the copper rebuilt from the Gerbers alone, pour and
 //                       all: its netlist, gaps, and the pour's thermal reliefs.
+//                       On a four-layer board the netlist goes through all
+//                       four copper files, joined at the plated holes; it is
+//                       taken again without the inner two, which must come
+//                       apart exactly where the model has copper on them;
+//                       no surface-mount pad is on an inner layer and every
+//                       plated hole has a pad or via on all four.
 //                       The outline file as one closed loop of strokes and
 //                       arcs: its area and extent, every piece of copper
 //                       inside it by the keep-out, every mounting hole with
@@ -44,7 +51,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = (p) => path.join(ROOT, 'studio', 'app', p);
-const { FIXTURES, P19_FIXTURES, P20_FIXTURES, P23_FIXTURES, P24_FIXTURES, P25_FIXTURES, P26_FIXTURES } = await import(src('tests/fab-fixtures.mts'));
+const { FIXTURES, P19_FIXTURES, P20_FIXTURES, P23_FIXTURES, P24_FIXTURES, P25_FIXTURES, P26_FIXTURES, P27_FIXTURES } = await import(src('tests/fab-fixtures.mts'));
 const { listComps, refdesMap } = await import(src('src/canvas/model.ts'));
 const { fabOf } = await import(src('src/canvas/fab.ts'));
 const exporters = await import(src('src/panels/exporters.ts'));
@@ -62,7 +69,7 @@ let failed = 0;
 const ok = (cond, label) => { total += 1; if (!cond) failed += 1; console.log((cond ? '  ✓ ' : '  ✗ ') + label); return !!cond; };
 
 const boards = [];
-for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES, ...P23_FIXTURES, ...P24_FIXTURES, ...P25_FIXTURES, ...P26_FIXTURES })) {
+for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20_FIXTURES, ...P23_FIXTURES, ...P24_FIXTURES, ...P25_FIXTURES, ...P26_FIXTURES, ...P27_FIXTURES })) {
   if (only && !only.includes(name)) continue;
   const design = make();
   const fab = fabOf(design, refdesMap(listComps(design)));
@@ -82,9 +89,12 @@ for (const [name, make] of Object.entries({ ...FIXTURES, ...P19_FIXTURES, ...P20
     ok(t.status === 0 && /No errors detected/.test(t.stdout), `unzip -t: ${(t.stdout.match(/No errors detected.*/) || [String(t.stderr || t.error || 'failed').trim()])[0]}`);
     const listing = spawnSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).stdout.trim().split('\n');
     // A board with a part on the bottom has a seventh Gerber, the bottom silkscreen; a board with none must not.
-    const gerbers = below ? 7 : 6;
-    ok(listing.length === gerbers + 3 && listing.includes('README.txt') && listing.some((n) => /B_Silkscreen\.gbo$/.test(n)) === below > 0,
-      `unzip lists ${listing.length} entries: ${gerbers} Gerbers, 2 drill files and the README`);
+    // A four-layer board has two more, its inner copper layers; a two-layer board must not.
+    const inner = fab.board.layers.length - 2;
+    const gerbers = (below ? 7 : 6) + inner;
+    ok(listing.length === gerbers + 3 && listing.includes('README.txt') && listing.some((n) => /B_Silkscreen\.gbo$/.test(n)) === below > 0
+      && listing.filter((n) => /-In\d_Cu\.g\d$/.test(n)).length === inner,
+      `unzip lists ${listing.length} entries: ${gerbers} Gerbers${inner ? ` (${inner} of them inner copper layers)` : ''}, 2 drill files and the README`);
     fs.mkdirSync(path.join(dir, 'gerbers'));
     spawnSync('unzip', ['-o', '-q', zip, '-d', path.join(dir, 'gerbers')]);
   }

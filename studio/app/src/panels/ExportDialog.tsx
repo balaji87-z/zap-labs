@@ -15,7 +15,7 @@ import type { Fab } from '../canvas/fab';
 import { copperFor } from '../canvas/fabwork';
 import type { CopperResult } from '../canvas/fabwork';
 import {
-  boardIpc2581, boardStep, boardStl, designExport, designFilename, exportBlocked, exportChecklist, fabBlocked, FAB_FORMATS,
+  boardIpc2581, boardStep, boardStl, designExport, designFilename, exportBlocked, exportChecklist, fabBlocked, fabFormats,
   gerberZip, gerberZipFilename, ipc2581Filename, pnpCsv, pnpFilename, stepFilename, stlFilename,
 } from './exporters';
 import type { FabKey } from './exporters';
@@ -139,7 +139,7 @@ export default function ExportDialog({ design, refs, name, revision }: {
       <section aria-labelledby="exp-fab-h">
         <h3 id="exp-fab-h" className="sim-h">Fabrication</h3>
         <ul className="exp-list exp-fab">
-          {FAB_FORMATS.map((f) => {
+          {fabFormats(board?.layers.length).map((f) => {
             if (!f.ready) {
               return (
                 <li key={f.key} className="exp-row exp-row-off" data-format={f.key}>
