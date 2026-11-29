@@ -644,3 +644,37 @@ export const P25_FIXTURES: Record<string, () => Design> = {
   // The header turned over: the loop between two of its own pins goes with it, mirrored, on the bottom layer.
   carriedOver: replaced(looped, { j1: { x: 10, y: 10, side: 'bottom' } }),
 };
+
+// ── P26: outlines and mounting holes the user set ────────────────────────────
+// Kept out of the sets above: every board there has the automatic rectangle.
+// Each of these has parts on both sides and the ground pour on.
+
+const fabWith = (make: () => Design, fab: Record<string, unknown>) => (): Design => {
+  const d = make() as Design & { fab?: Record<string, unknown> };
+  return { ...d, fab: { ...d.fab, ...fab } } as Design;
+};
+
+/** FILT drawn by hand on the bottom layer of twoSidedPour, from L1 up and along y = 8.13 to D2: on the L-shaped boards that run passes 0.505 mm under the edge beside the inside corner. */
+const FILT_BY_HAND = {
+  tracks: [{
+    id: 't1', net: 'filt', layer: 1, width: 0.25, route: 'r1',
+    pts: [{ x: 15.4125, y: 12.79 }, { x: 15.4125, y: 9.13 }, { x: 16.4125, y: 8.13 }, { x: 60, y: 8.13 }, { x: 60, y: 11.5 }, { x: 59.21, y: 12.79 }],
+    ends: [{ part: 'l1', pad: '2', side: 'bottom' }, { part: 'd2', pad: '1' }],
+  }],
+};
+const ELL = [{ x: -3, y: -4 }, { x: 56, y: -4 }, { x: 56, y: 7.5 }, { x: 74, y: 7.5 }, { x: 74, y: 34 }, { x: -3, y: 34 }];
+
+export const P26_FIXTURES: Record<string, () => Design> = {
+  // A rectangle of a set size, tighter than the automatic one, with three holes of three sizes where the user put them.
+  shapedRect: fabWith(twoSidedPour, { outline: { kind: 'rect', x: -3, y: -4, w: 76.5, h: 38 }, holes: [{ x: 9, y: 19.5, d: 3.2 }, { x: 62, y: 20, d: 2.2 }, { x: 43, y: 31, d: 4.3 }] }),
+  // A rectangle with 5 mm corners and no list of holes: four corner holes, pulled in past the arcs.
+  shapedRound: fabWith(smdBelow, { pour: true, outline: { kind: 'rect', x: -4, y: -4, w: 50, h: 26, r: 5 } }),
+  // A 48 mm circle with two holes.
+  shapedCircle: fabWith(smdBelow, { pour: true, outline: { kind: 'circle', cx: 21, cy: 7.7, d: 48 }, holes: [{ x: 21.5, y: 9.5, d: 3.2 }, { x: 21, y: -10, d: 2.2 }] }),
+  // An L: the top right corner of the board cut away, no holes at all, and a hand-drawn track beside the inside corner.
+  shapedEll: fabWith(twoSidedPour, { outline: { kind: 'polygon', pts: ELL }, holes: [], ...FILT_BY_HAND }),
+  // The same L with every corner rounded to 3 mm: the inside corner is an arc that bulges into the board.
+  shapedEllRound: fabWith(twoSidedPour, { outline: { kind: 'polygon', pts: ELL, r: 3 }, holes: [{ x: 9, y: 19.5, d: 3.2 }, { x: 62, y: 20, d: 2.2 }], ...FILT_BY_HAND }),
+  // A rectangle too narrow for the parts: D2 lies across its right edge, and the Gerbers are refused.
+  overEdge: fabWith(twoSidedPour, { outline: { kind: 'rect', x: -3, y: -4, w: 70, h: 38 }, holes: [] }),
+};
