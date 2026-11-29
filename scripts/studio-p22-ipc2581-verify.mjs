@@ -449,6 +449,14 @@ const MUTATIONS = [
     },
   },
   {
+    key: 'plane-lost', what: 'the plane on the inner layer under the top is left out', schema: true, inner: true,
+    apply: (x) => {
+      const layer = /<LayerFeature layerRef="In1_Cu">[\s\S]*?<\/LayerFeature>/.exec(x);
+      const set = layer && / *<Set net="[^"]*">\n *<Features>\n *<Contour>[\s\S]*?\n *<\/Set>\n/.exec(layer[0]);
+      return set ? x.replace(layer[0], layer[0].replace(set[0], '')) : null;
+    },
+  },
+  {
     key: 'inner-swapped', what: 'the copper of the two inner layers changes places', schema: true, inner: true,
     apply: (x) => {
       if (!/<LayerFeature layerRef="In1_Cu">/.test(x) || !/<LayerFeature layerRef="In2_Cu">/.test(x)) return null;

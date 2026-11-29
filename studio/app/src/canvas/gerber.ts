@@ -327,6 +327,7 @@ export function fabReadme(board: Board, routing: Routing, check: CheckReport, pr
     `  Track widths: ${widths.length ? widths.join(', ') : 'none'} mm. Via: ${mm(routing.rules.viaDia)} mm pad, ${mm(routing.rules.viaDrill)} mm hole.`,
     `  Copper keeps ${mm(routing.rules.edge)} mm from the board edge and ${mm(routing.rules.hole)} mm from the mounting holes.`,
     ...pourLines(board, routing),
+    ...(routing.byPlane ? [`  ${routing.byPlane} of the connections ${routing.byPlane === 1 ? 'is' : 'are'} made by a plane alone: the pad's own plated hole, or a via, stands in the plane, and no track is drawn for it.`] : []),
     check.ok
       ? `  Clearance check passed: ${check.features} copper shapes; smallest gap between nets ${check.minGap === null ? `over ${mm(check.window)}` : mm(check.minGap)} mm (rule ${mm(check.minGapRule)} mm).`
       : `  Clearance check FAILED: ${check.count} problem${check.count === 1 ? '' : 's'}.`,

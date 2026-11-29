@@ -475,7 +475,9 @@ def inner_checks(exp, parsed, pth, c):
     want = exp.get('innerNeeded')
     ok(want is None or (o['opens'] > 0) == want,
        f"shapely, with the inner layers left out: {o['opens']} net{'' if o['opens'] == 1 else 's'} in more than one piece"
-       + (f" ({tracks} track segments on {used} inner layer{'' if used == 1 else 's'} join them)" if o['opens'] else f" ({tracks} track segments on the inner layers; the outer layers alone join every net)"))
+       + (f" ({tracks} track segments and {sum(1 for k in inner if regions_of(parsed[k['key']]))} poured planes on {used} inner layer{'' if used == 1 else 's'} join them"
+          + (f"; the model has {exp['byPlane']} connections made by a plane alone)" if exp.get('byPlane') else ')') if o['opens']
+          else f" ({tracks} track segments on the inner layers; the outer layers alone join every net)"))
 
 
 def check_gerbers(d, exp):

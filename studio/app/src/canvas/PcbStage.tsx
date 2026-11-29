@@ -736,7 +736,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
   const setPlane = (id: string) => {
     const net = planeNets.find((n) => n.id === id);
     storeFab((fab) => { if (net) fab.plane = { net: net.id }; else delete fab.plane; },
-      net ? `A ${net.name} plane is asked for on the inner layer the ground pour leaves free. It joins the through-hole ${net.name} pads by thermal spokes and its vias solid; it makes no connection the tracks have not made.` : 'No supply plane.');
+      net ? `A ${net.name} plane is asked for on the inner layer the ground pour leaves free. It joins the through-hole ${net.name} pads by thermal spokes and its vias solid, and what it joins needs no track.` : 'No supply plane.');
   };
 
   const setSize = (field: 'w' | 'h' | 'r' | 'd', v: number): boolean => {
@@ -900,6 +900,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
     : !pours.length ? ` · no ground pour: ${routing!.pourNote}`
     : !four ? ` · ground pour ${mm(Math.round(pours[0].area))} mm² on ${board.nets[pours[0].net].name}`
     : pours.map((p) => ` · ${p.net === groundNet ? 'ground pour' : `${board.nets[p.net].name} plane`} ${mm(Math.round(p.area))} mm² on the ${nameOf(p.layer)} layer`).join('') + (routing!.pourNote ? ` · not made: ${routing!.pourNote}` : ''))
+    + (routing?.byPlane ? ` · ${routing.byPlane} connection${routing.byPlane === 1 ? '' : 's'} made by a plane` : '')
     + (fixedCount ? ` · ${fixedCount} track${fixedCount === 1 ? '' : 's'} drawn by hand or locked` : '');
   const draftRuns: Array<{ layer: number; pts: Pt[] }> = [];
   if (draft) {
@@ -989,6 +990,7 @@ export default function PcbStage({ design, readOnly, dirty, onChange }: Props) {
       data-routed={copper ? `${routing!.routed}/${routing!.connections}` : 'pending'}
       data-check={copper ? (check!.ok ? 'pass' : 'fail') : 'pending'}
       data-pour={!copper || !pours ? 'off' : pours.length ? 'on' : 'none'}
+      data-by-plane={routing?.byPlane || 0}
       data-selected={selectedPart ? selectedPart.ref : undefined}
       data-bottom={below.length}
       data-outline={outlineRead.refused ? 'refused' : shapeKind}

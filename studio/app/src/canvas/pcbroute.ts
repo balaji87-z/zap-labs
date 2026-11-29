@@ -56,6 +56,13 @@
 // the same grid as the board's routing, and an end on a fine-pitch pad leaves
 // it the same way.
 //
+// Planes (fab.ts): on a four-layer board a poured net is routed after the
+// pour is laid. RouteOptions.nets names the nets to route and
+// RouteOptions.joined the pads a plane already joins, which are then one
+// piece of copper from the start; the connections left are those between
+// such pieces, shortest first. What a plane really joins is decided by the
+// copper check from the finished copper, never here.
+//
 // Not here: length matching. The ground pour is laid over the finished routing
 // by pcbpour.ts. Apart from fixed copper the result is derived from the design
 // each time and is not stored. pcbcheck.ts re-measures the finished copper
@@ -115,6 +122,7 @@ export interface Routing {
   rules: RouteRules;
   ripup?: { tried: number; kept: number };   // rip-up attempts made, and how many improved the board
   outerLeft?: number;       // four layers: the connections still open when only the outer two had been used
+  byPlane?: number;         // four layers with a pour: the connections a plane makes, with no track of their own (fab.ts)
   pours?: Pour[];           // present when the board asks for a pour; empty when none could be made
   pourNote?: string;        // why no pour was made
   orphans?: string[];       // ids of stored copper whose net the board no longer has
@@ -179,6 +187,35 @@ export function routeRulesOf(design: Design | undefined, board: Board): RouteRul
   };
 }
 
+/**
+ * The shortest links that make one piece of a net whose pads are already
+ * partly joined: `pieceOf` gives each pad's piece. Pads in one piece get no
+ * link; the pieces are joined by the shortest pad-to-pad links between them.
+ */
+export function piecesTree(pads: BoardPad[], members: number[], pieceOf: (pad: number) => number): Array<{ a: number; b: number; len: number }> {
+  const links: Array<{ a: number; b: number; len: number }> = [];
+  for (let i = 0; i < members.length; i++) {
+    for (let j = i + 1; j < members.length; j++) {
+      if (pieceOf(members[i]) === pieceOf(members[j])) continue;
+      const p = pads[members[i]];
+      const q = pads[members[j]];
+      links.push({ a: members[i], b: members[j], len: Math.hypot(p.x - q.x, p.y - q.y) });
+    }
+  }
+  links.sort((p, q) => (p.len - q.len) || (p.a - q.a) || (p.b - q.b));
+  const link = new Map<number, number>();
+  const find = (i: number): number => { const up = link.get(i); if (up === undefined || up === i) return i; const r = find(up); link.set(i, r); return r; };
+  const out: Array<{ a: number; b: number; len: number }> = [];
+  for (const e of links) {
+    const ra = find(pieceOf(e.a));
+    const rb = find(pieceOf(e.b));
+    if (ra === rb) continue;
+    link.set(ra, rb);
+    out.push(e);
+  }
+  return out;
+}
+
 /** A net's pads as a minimum spanning tree: pad index pairs with their length. */
 export function spanningTree(pads: BoardPad[], members: number[]): Array<{ a: number; b: number; len: number }> {
   const out: Array<{ a: number; b: number; len: number }> = [];
@@ -212,6 +249,8 @@ export interface RouteOptions {
   ripup?: number;           // rip-up attempts for the board; 0 routes each connection once and stops
   fixed?: { tracks: Track[]; vias: Via[] };   // copper that is already there and stays: routed around, never taken up
   connect?: Connect;        // route this one connection and nothing else
+  nets?: readonly number[]; // route the connections of these nets only; absent: every net
+  joined?: number[][];      // pads (by index, each list one net's) that copper outside the router's hands already joins: a plane
 }
 
 /** Where a given connection ends: a point (a pad's centre, or a place on other copper of the net) and the layers it may be reached on. */
@@ -476,8 +515,15 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
 
   // ── connections, shortest first ──────────────────────────────────────────────
   const jobs: Job[] = [];
+  // Pads a plane joins are one piece before anything is routed: the piece is named by its first pad.
+  const planePiece = new Map<number, number>();
+  for (const list of opts.joined || []) for (const pi of list) planePiece.set(pi, list[0]);
   board.nets.forEach((net, i) => {
-    for (const e of spanningTree(pads, net.pads)) jobs.push({ net: i, ...e, state: PENDING, reason: 'no-path', tracks: [], vias: [], shapes: [], viaNodes: [], path: [], flood: 0 });
+    if (opts.nets && !opts.nets.includes(i)) return;
+    const tree = planePiece.size && net.pads.some((pi) => planePiece.has(pi))
+      ? piecesTree(pads, net.pads, (pi) => planePiece.get(pi) ?? pi)
+      : spanningTree(pads, net.pads);
+    for (const e of tree) jobs.push({ net: i, ...e, state: PENDING, reason: 'no-path', tracks: [], vias: [], shapes: [], viaNodes: [], path: [], flood: 0 });
   });
   jobs.sort((p, q) => (p.len - q.len) || (p.net - q.net) || (p.a - q.a) || (p.b - q.b));
   const netJobs: number[][] = board.nets.map(() => []);
@@ -527,6 +573,16 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
         groupPads.delete(pi);
       });
     });
+  }
+  for (const list of opts.joined || []) {
+    const head = root(list[0]);
+    for (const pi of list.slice(1)) {
+      const r = root(pi);
+      if (r === head) continue;
+      group[r] = head;
+      groupPads.get(head)!.push(...(groupPads.get(r) || []));
+      groupPads.delete(r);
+    }
   }
   const group0 = group.slice();
   const groupPads0 = new Map([...groupPads].map(([r, list]) => [r, list.slice()]));

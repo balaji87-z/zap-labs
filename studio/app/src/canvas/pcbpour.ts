@@ -4,7 +4,11 @@
 // inner layer under the top of a four-layer one; a four-layer board can also
 // carry a plane on a named supply net on an inner layer the ground pour does
 // not use. A pour is made after routing, from the finished copper, and it is
-// only ever added: no connection the router made depends on it.
+// only ever added: no connection the router made depends on it. On a
+// two-layer board that is all it is. On a four-layer board the poured net is
+// routed after its pour is laid, so the pour makes the connections it reaches
+// and tracks make the rest: fab.ts has the order of work, and the copper
+// check, not this file, says what a pour joins.
 //
 //   design.fab.pour  = true                              the ground pour, on its default layer
 //                    | { layers: [2, 1] }                the ground pour on these layers (numbers as in pcb.ts; not the top)

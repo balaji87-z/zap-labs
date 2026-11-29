@@ -174,7 +174,7 @@ export function fabChecklist(fab: Fab): ExportCheck[] {
       text: `${routing.routed} of ${routing.connections} connections routed; ${routing.unrouted.length} ${routing.unrouted.length === 1 ? 'is' : 'are'} not: ${listed(names, 3)}. ${advice}`,
     });
   } else {
-    out.push({ key: 'routing', level: 'ok', text: `${routing.routed} of ${plural(routing.connections, 'connection')} routed on ${board.layers.length} layers (${plural(routing.tracks.length, 'track')}${four ? `, ${routing.tracks.filter((t) => copperLayer(t.layer, board.layers)?.inner).length} of them on the inner layers` : ''}, ${plural(routing.vias.length, 'via')})` });
+    out.push({ key: 'routing', level: 'ok', text: `${routing.routed} of ${plural(routing.connections, 'connection')} routed on ${board.layers.length} layers (${plural(routing.tracks.length, 'track')}${four ? `, ${routing.tracks.filter((t) => copperLayer(t.layer, board.layers)?.inner).length} of them on the inner layers` : ''}, ${plural(routing.vias.length, 'via')})${routing.byPlane ? `; ${routing.byPlane} of the connections ${routing.byPlane === 1 ? 'is' : 'are'} made by a plane, through a pad's own hole or a via, with no track` : ''}` });
   }
   if (routing.pours) {
     const ground = groundNetOf(board);

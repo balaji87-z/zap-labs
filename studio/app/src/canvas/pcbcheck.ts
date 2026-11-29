@@ -238,7 +238,10 @@ export const edgeFault = (inset: number, rule: number): string =>
 const mm = (v: number): string => String(Math.round(v * 1000) / 1000);
 const bits = (layers: readonly number[]): number => layers.reduce((m, l) => m | (1 << l), 0);
 
-export function checkBoard(board: Board, routing: Routing): CheckReport {
+type Report = (kind: Violation['kind'], text: string, f?: Feature) => void;
+
+/** Every piece of copper on the board as a shape on its layers: pads, tracks, vias, pour rectangles. Malformed pours are reported and left out. */
+function featuresOf(board: Board, routing: Routing, report: Report): { feats: Feature[]; strays: number } {
   const rules = routing.rules;
   const EVERY_LAYER = bits(board.layers);
   const feats: Feature[] = [];
@@ -267,13 +270,6 @@ export function checkBoard(board: Board, routing: Routing): CheckReport {
   for (const v of routing.vias) {
     add({ t: 'c', x: v.x, y: v.y, r: v.d / 2 }, v.net, EVERY_LAYER, rules.nets[v.net].clearance, `${board.nets[v.net].name} ${v.manual ? 'hand-drawn via' : 'via'}`, -1, false, !!v.manual);
   }
-
-  const violations: Violation[] = [];
-  let count = 0;
-  const report = (kind: Violation['kind'], text: string, f?: Feature) => {
-    count += 1;
-    if (violations.length < MAX_LISTED) violations.push(f ? { kind, text, at: { x: (f.box[0] + f.box[2]) / 2, y: (f.box[1] + f.box[3]) / 2 } } : { kind, text });
-  };
   for (const pour of routing.pours || []) {
     const net = board.nets[pour.net];
     if (!net || !board.layers.includes(pour.layer)) { report('pour', 'a pour names a net or a layer the board does not have'); continue; }
@@ -283,36 +279,33 @@ export function checkBoard(board: Board, routing: Routing): CheckReport {
         rules.nets[pour.net].clearance, `${net.name} pour`, -1, true);
     }
   }
-  const where = (f: Feature) => {
-    const cx = (f.box[0] + f.box[2]) / 2 - board.outline.minX;
-    const cy = board.outline.maxY - (f.box[1] + f.box[3]) / 2;
-    return `near x ${mm(cx)}, y ${mm(cy)} mm`;
-  };
+  return { feats, strays };
+}
 
-  // ── clearance between nets, and which copper touches ─────────────────────────
-  let clrMax = rules.clearance;
-  for (const f of feats) clrMax = Math.max(clrMax, f.clearance);
-  const window = clrMax + 1;
+/**
+ * Which copper is one piece: every two shapes of one net that share a layer
+ * and touch are joined (a pour only where it laps by half the minimum track
+ * width, two pour rectangles only along an edge that long). `other` is told
+ * of every two shapes of different nets that share a layer and lie within
+ * `window` of each other. Returns the piece each shape is in.
+ */
+function joinCopper(feats: Feature[], neck: number, window: number, other?: (a: Feature, b: Feature, gap: number) => void): (i: number) => number {
   const order = feats.map((_, i) => i).sort((i, j) => feats[i].box[0] - feats[j].box[0] || i - j);
   const link = feats.map((_, i) => i);
   const find = (i: number): number => (link[i] === i ? i : (link[i] = find(link[i])));
   // Same-net copper where at least one side is pour: is it really one piece?
-  const neck = rules.minTrace;
   const joined = (a: Feature, b: Feature): boolean => {
     if (a.pour && b.pour) {
       const ox = Math.min(a.box[2], b.box[2]) - Math.max(a.box[0], b.box[0]);
       const oy = Math.min(a.box[3], b.box[3]) - Math.max(a.box[1], b.box[1]);
       return (ox >= neck - EPS && oy >= -EPS) || (oy >= neck - EPS && ox >= -EPS);
     }
-    const [pour, other] = a.pour ? [a, b] : [b, a];
+    const [pour, rest] = a.pour ? [a, b] : [b, a];
     const [x0, y0, x1, y1] = pour.box;
     const dx = Math.min(neck / 2, (x1 - x0) / 2);
     const dy = Math.min(neck / 2, (y1 - y0) / 2);
-    return gapBetween({ t: 'r', x0: x0 + dx, y0: y0 + dy, x1: x1 - dx, y1: y1 - dy }, other.shape) <= EPS;
+    return gapBetween({ t: 'r', x0: x0 + dx, y0: y0 + dy, x1: x1 - dx, y1: y1 - dy }, rest.shape) <= EPS;
   };
-  let pairs = 0;
-  let minGap: number | null = null;
-  let minGapRule = rules.clearance;
   for (let oi = 0; oi < order.length; oi++) {
     const a = feats[order[oi]];
     for (let oj = oi + 1; oj < order.length; oj++) {
@@ -324,26 +317,70 @@ export function checkBoard(board: Board, routing: Routing): CheckReport {
         if (joined(a, b)) link[find(order[oi])] = find(order[oj]);
         continue;
       }
+      if (a.owner !== b.owner && !other) continue;
       const gap = gapBetween(a.shape, b.shape);
       if (a.owner === b.owner) {
         if (gap <= EPS) link[find(order[oi])] = find(order[oj]);
         continue;
       }
       if (gap > window) continue;
-      pairs += 1;
-      const need = Math.max(a.clearance, b.clearance);
-      if (minGap === null || gap < minGap) { minGap = gap; minGapRule = need; }
-      if (gap < need - EPS) {
-        const layer = layerName(board.layers.find((l) => a.layers & b.layers & (1 << l))!, board.layers);
-        // A pour rectangle can span the board: say where the other shape is.
-        const place = a.pour && !b.pour ? b : a;
-        const at = where(place);
-        report('clearance', gap <= EPS
-          ? `${a.label} touches ${b.label} on the ${layer} layer (${at})`
-          : `${a.label} is ${mm(gap)} mm from ${b.label} on the ${layer} layer; the rule is ${mm(need)} mm (${at})`, place);
-      }
+      other!(a, b, gap);
     }
   }
+  return find;
+}
+
+/**
+ * The piece of copper each pad is in, by pad index, from the copper alone:
+ * two pads have the same number exactly when touching copper of their net
+ * joins them, through any layers, pours included. This is the check's own
+ * reading of what is connected; fab.ts uses it to say which connections a
+ * plane has made, and checkBoard holds the claim to it.
+ */
+export function padPieces(board: Board, routing: Routing): Int32Array {
+  const { feats } = featuresOf(board, routing, () => {});
+  const find = joinCopper(feats, routing.rules.minTrace, 0);
+  const out = new Int32Array(board.pads.length).fill(-1);
+  feats.forEach((f, i) => { if (f.pad >= 0) out[f.pad] = find(i); });
+  return out;
+}
+
+export function checkBoard(board: Board, routing: Routing): CheckReport {
+  const rules = routing.rules;
+  const violations: Violation[] = [];
+  let count = 0;
+  const report: Report = (kind, text, f) => {
+    count += 1;
+    if (violations.length < MAX_LISTED) violations.push(f ? { kind, text, at: { x: (f.box[0] + f.box[2]) / 2, y: (f.box[1] + f.box[3]) / 2 } } : { kind, text });
+  };
+  const { feats, strays } = featuresOf(board, routing, report);
+  const where = (f: Feature) => {
+    const cx = (f.box[0] + f.box[2]) / 2 - board.outline.minX;
+    const cy = board.outline.maxY - (f.box[1] + f.box[3]) / 2;
+    return `near x ${mm(cx)}, y ${mm(cy)} mm`;
+  };
+
+  // ── clearance between nets, and which copper touches ─────────────────────────
+  let clrMax = rules.clearance;
+  for (const f of feats) clrMax = Math.max(clrMax, f.clearance);
+  const window = clrMax + 1;
+  let pairs = 0;
+  let minGap: number | null = null;
+  let minGapRule = rules.clearance;
+  const find = joinCopper(feats, rules.minTrace, window, (a, b, gap) => {
+    pairs += 1;
+    const need = Math.max(a.clearance, b.clearance);
+    if (minGap === null || gap < minGap) { minGap = gap; minGapRule = need; }
+    if (gap < need - EPS) {
+      const layer = layerName(board.layers.find((l) => a.layers & b.layers & (1 << l))!, board.layers);
+      // A pour rectangle can span the board: say where the other shape is.
+      const place = a.pour && !b.pour ? b : a;
+      const at = where(place);
+      report('clearance', gap <= EPS
+        ? `${a.label} touches ${b.label} on the ${layer} layer (${at})`
+        : `${a.label} is ${mm(gap)} mm from ${b.label} on the ${layer} layer; the rule is ${mm(need)} mm (${at})`, place);
+    }
+  });
 
   // ── outline, mounting holes, drilled holes ───────────────────────────────────
   const gauge = edgeGauge(board);

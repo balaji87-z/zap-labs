@@ -15,6 +15,13 @@ const { silkOf, TEXT_GAP, TEXT_HEIGHT } = await import(src('src/canvas/silk.ts')
 const { FACETS, HOLE_WALL, meshOf, solidsOf, volumeOf } = await import(src('src/canvas/solid.ts'));
 const exporters = await import(src('src/panels/exporters.ts'));
 
+function innerNeeded(routing, inner) {
+  const isInner = (l) => inner.some((c) => c.layer === l);
+  if (routing.tracks.some((t) => isInner(t.layer))) return true;
+  if (!routing.byPlane) return false;
+  return (routing.pours || []).every((p) => isInner(p.layer)) ? true : null;
+}
+
 export function expectations(fab) {
   const { board, routing } = fab;
   const at = (x, y) => [exportX(board, x), exportY(board, y)];
@@ -95,7 +102,9 @@ export function expectations(fab) {
     copper: coppers,
     stackup: stackupOf(board.layers).map((sh) => ({ kind: sh.kind, name: sh.name, thickness: sh.thickness })),
     // Whether any net is joined by copper on an inner layer: without those layers the netlist must then come apart, and otherwise must not.
-    ...(inner.length ? { innerNeeded: routing.tracks.some((t) => inner.some((c) => c.layer === t.layer)) } : {}),
+    // A plane that makes connections is needed too when every pour is on an inner layer; with one on an outer layer as well the model does not say (null).
+    ...(inner.length ? { innerNeeded: innerNeeded(routing, inner) } : {}),
+    byPlane: routing.byPlane || 0,
     top: layer(0),
     bottom: layer(1),
     ...Object.fromEntries(inner.map((c) => [c.side, layer(c.layer)])),
