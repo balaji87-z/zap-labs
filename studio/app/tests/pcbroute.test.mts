@@ -840,7 +840,7 @@ function settled(d: Design): Design {
  * off each corner, and the smallest circle that holds the parts with 1.5 mm
  * to spare. The first and the third keep the automatic holes. Then three with
  * the edge 2 mm from the parts instead of 6, and no holes: the rectangle, the
- * same as a polygon, and with 3 mm corners.
+ * same as a polygon, and with corners of up to 3 mm.
  */
 function outlinesFor(b: ReturnType<typeof boardOf>): Record<string, Record<string, unknown>> {
   const o = b.outline;
@@ -860,7 +860,8 @@ function outlinesFor(b: ReturnType<typeof boardOf>): Record<string, Record<strin
     circle: { outline: { kind: 'circle', cx: (o.minX + o.maxX) / 2, cy: (o.minY + o.maxY) / 2, d: Math.hypot(w - 12, h - 12) + 3 }, holes: [] },
     tight: { outline: { kind: 'rect', x: o.minX + 4, y: o.minY + 4, w: w - 8, h: h - 8 }, holes: [] },
     tightPolygon: { outline: { kind: 'polygon', pts: [{ x: o.minX + 4, y: o.minY + 4 }, { x: o.maxX - 4, y: o.minY + 4 }, { x: o.maxX - 4, y: o.maxY - 4 }, { x: o.minX + 4, y: o.maxY - 4 }] }, holes: [] },
-    tightRounded: { outline: { kind: 'rect', x: o.minX + 4, y: o.minY + 4, w: w - 8, h: h - 8, r: 3 }, holes: [] },
+    // 3 mm corners, or as much as the shorter side of a small board takes.
+    tightRounded: { outline: { kind: 'rect', x: o.minX + 4, y: o.minY + 4, w: w - 8, h: h - 8, r: Math.min(3, Math.floor((Math.min(w, h) - 8) * 5) / 10) }, holes: [] },
   };
 }
 
