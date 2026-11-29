@@ -1,8 +1,17 @@
 // The autorouter (P18; rip-up and retry P20; four layers P27). It routes on
-// every copper layer the board has (board.layers: two, or four), and every
+// the copper layers the board has (board.layers: two, or four), and every
 // layer is a signal layer. A via goes through the whole board, so it takes
 // its place on every layer. Deterministic: the same
-// board always routes the same way. It turns the board's nets into real copper
+// board always routes the same way.
+//
+// Four layers are used in two steps. First the board is routed on its two
+// outer layers alone, rip-up included: that is, track for track, what the
+// same board gets on two layers. Only if connections are then still open are
+// the inner layers opened, the open connections tried again on all four, and
+// rip-up run once more. So a four-layer board is never left with more open
+// connections than the same board on two layers, and its inner layers carry
+// tracks only where the outer two did not suffice, which leaves them whole
+// for planes otherwise. It turns the board's nets into real copper
 // (tracks and vias) or says which connections it could not make; it never
 // draws copper it did not find a legal path for.
 //
@@ -105,6 +114,7 @@ export interface Routing {
   expansions: number;
   rules: RouteRules;
   ripup?: { tried: number; kept: number };   // rip-up attempts made, and how many improved the board
+  outerLeft?: number;       // four layers: the connections still open when only the outer two had been used
   pours?: Pour[];           // present when the board asks for a pour; empty when none could be made
   pourNote?: string;        // why no pour was made
   orphans?: string[];       // ids of stored copper whose net the board no longer has
@@ -702,19 +712,22 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     const f = soft ? base! : cur;
     const needA = needOf(net, hw);
     const needB = hw + SLACK;
-    for (const pi of groupPads.get(r) || []) padStates(out, pi, padLayers(pads[pi], layers), net, hw, soft);
+    for (const pi of groupPads.get(r) || []) padStates(out, pi, padLayers(pads[pi], layers).filter((l) => layerOpen[l]), net, hw, soft);
     // A point on the group's own track is a junction only while a new run
     // leaving it would still be clear of what was routed since.
     for (const s of groupStates.get(r) || []) {
       const i = s % N;
       const ix = i % nx;
-      if (inside(ix, (i - ix) / nx, hw) && clearIn(f, s, net, needA, needB)) out.set(s, -1);
+      if (layerOpen[layerAt(s)] && inside(ix, (i - ix) / nx, hw) && clearIn(f, s, net, needA, needB)) out.set(s, -1);
     }
     return out;
   };
 
   // ── the search ────────────────────────────────────────────────────────────────
-  const layerOpen = Array.from({ length: L }, (_, l) => !opts.connect?.layers || opts.connect.layers.includes(l));
+  // The layers a path may run on. One given connection: the ones it names. A
+  // four-layer board: the outer two until they have been tried, then all.
+  const outerFirst = L > 2 && !opts.connect;
+  const layerOpen = Array.from({ length: L }, (_, l) => (opts.connect ? !opts.connect.layers || opts.connect.layers.includes(l) : !outerFirst || l === layers[0] || l === layers[L - 1]));
   /** Is a via of this net clear of everything in the field at node i, on every layer it goes through? */
   const viaClear = (f: Field, i: number, net: number, viaA: number, viaB: number): boolean => {
     for (let l = 0; l < L; l++) if (!clearIn(f, l * N + i, net, viaA, viaB)) return false;
@@ -1122,22 +1135,42 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
 
   const attempts = opts.ripup ?? RIP_ATTEMPTS;
   const ripup = { tried: 0, kept: 0 };
-  if (attempts > 0 && jobs.some((j) => j.state === FAILED && j.reason !== 'budget')) {
-    base = newField();
-    for (const sh of fixedShapes) mark(base, sh);
+  const retry = () => {
+    if (!(attempts > 0 && jobs.some((j) => j.state === FAILED && j.reason !== 'budget'))) return;
+    if (!base) {
+      base = newField();
+      for (const sh of fixedShapes) mark(base, sh);
+    }
+    const start = ripup.tried;
     limit = Math.min(budget, expansions + Math.min(RIP_BUDGET, Math.max(RIP_FLOOR, RIP_SHARE * expansions)));
     for (let round = 0; round < RIP_ROUNDS; round++) {
       let progress = false;
       for (let ji = 0; ji < jobs.length; ji++) {
         const job = jobs[ji];
         if (job.state !== FAILED || job.reason === 'budget' || hopeless[ji]) continue;
-        if (ripup.tried >= attempts || expansions >= limit) break;
+        if (ripup.tried - start >= attempts || expansions >= limit) break;
         ripup.tried += 1;
         const gain = tryRip(ji);
         if (gain === 2) ripup.kept += 1;
         if (gain) progress = true;
       }
       if (!progress) break;
+    }
+  };
+  retry();
+
+  // Four layers: what the outer two could not finish is tried again with the
+  // inner layers open, and rip-up gets a second go with them.
+  let outerLeft: number | undefined;
+  if (outerFirst) {
+    outerLeft = left();
+    if (outerLeft) {
+      layerOpen.fill(true);
+      hopeless.fill(0);
+      sideways = 0;
+      limit = budget;
+      for (const job of jobs) if (job.state !== ROUTED) routeJob(job);
+      retry();
     }
   }
 
@@ -1154,5 +1187,6 @@ export function routeBoard(board: Board, rules: RouteRules, opts: RouteOptions =
     connections: jobs.length, routed: jobs.length - unrouted.length,
     grid: g, expansions, rules,
     ...(ripup.tried ? { ripup } : {}),
+    ...(outerLeft !== undefined ? { outerLeft } : {}),
   };
 }
