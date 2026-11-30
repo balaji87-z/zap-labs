@@ -328,12 +328,22 @@ export default function SimDialog({ design, refs, name, readOnly, onChange, onSa
                 </tbody>
               </table>
             )}
-            {runResult.devices.length > 0 && (
+            {runResult.devices.some((d) => d.kind !== 'bjt') && (
               <table className="sim-table">
                 <thead><tr><th>Device</th><th className="sim-num">Forward</th><th className="sim-num">Current</th></tr></thead>
                 <tbody>
-                  {runResult.devices.map((d) => (
+                  {runResult.devices.filter((d) => d.kind !== 'bjt').map((d) => (
                     <tr key={d.ref}><td className="mono sim-net-name">{d.ref}</td><td className="mono sim-num">{fmtV(d.volts)}</td><td className="mono sim-num">{fmtA(d.amps)}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {runResult.devices.some((d) => d.kind === 'bjt') && (
+              <table className="sim-table" data-devices="bjt">
+                <thead><tr><th>Transistor</th><th>State</th><th className="sim-num">Across C and E</th><th className="sim-num">Collector current</th></tr></thead>
+                <tbody>
+                  {runResult.devices.filter((d) => d.kind === 'bjt').map((d) => (
+                    <tr key={d.ref} data-region={d.region}><td className="mono sim-net-name">{d.ref}</td><td>{d.region}</td><td className="mono sim-num">{fmtV(d.volts)}</td><td className="mono sim-num">{fmtA(d.amps)}</td></tr>
                   ))}
                 </tbody>
               </table>

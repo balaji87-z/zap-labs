@@ -464,6 +464,9 @@ export default function Workspace({ id }: { id: string }) {
     for (const d of r.devices) {
       const comp = comps.find((c) => (refdes.get(c.id) || c.name || c.id) === d.ref || c.id === d.ref);
       if (!comp) continue;
+      // A transistor's collector current is no LED's: it lights nothing and
+      // is held to no LED limit.
+      if (d.kind === 'bjt') { states[comp.id] = { ref: d.ref, kind: d.kind, amps: d.amps }; continue; }
       const st = ledBrightness(d.amps);
       states[comp.id] = { ref: d.ref, kind: d.kind, amps: d.amps, led: st.state };
       if (st.state === 'overcurrent' && !ignored.includes(d.ref)) {

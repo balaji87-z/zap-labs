@@ -11,6 +11,8 @@
 // can run it directly.
 import type { CComp, Design } from './model';
 import { symbolFor } from '../../../site/js/viewer/schematic.mjs';
+import { bjtParams } from './devices.ts';
+import type { BjtParams } from './devices.ts';
 
 // ── Value parsing ───────────────────────────────────────────────────────────
 
@@ -148,11 +150,14 @@ const deviceRole = (c: Described): 'bjt' | 'mosfet' | 'opamp' | undefined => (
   DEVICE_ROLE[symbolFor({ type: c.type, name: c.name, value: c.value })]
 );
 
-/** True for a role no solver has a model for: such a part stamps nothing, is
-    open, and is named in the result's warnings. */
+/** True for a role the transient and AC solvers have no model for: such a
+    part stamps nothing, is open, and is named in the result's warnings. */
 const unmodelled = (role: PartRole): boolean => (
   role === 'unsupported' || role === 'bjt' || role === 'mosfet' || role === 'opamp'
 );
+
+/** The same for the DC solver, which models a bipolar transistor. */
+const unmodelledAtDc = (role: PartRole): boolean => unmodelled(role) && role !== 'bjt';
 
 /** Classify a placed part. Catalog supplies land as type 'generic' + a
     supply-flavoured name (guessType has no power rule), so names decide too.
@@ -316,7 +321,10 @@ export interface NodeVolt { net: string; volts: number; }
 export interface SourceCurrent { ref: string; amps: number; }
 export interface PartCurrent { ref: string; kind: string; amps: number; ohms?: number; }
 
-export interface DeviceCurrent { ref: string; kind: string; amps: number; volts: number; }
+/** A junction reports its forward current and voltage. A transistor (kind
+    'bjt') reports its collector current and its collector-emitter voltage,
+    both positive when it conducts the way it is meant to, and its region. */
+export interface DeviceCurrent { ref: string; kind: string; amps: number; volts: number; region?: BjtRegion; }
 
 export type SolveResult =
   | { ok: true; nodes: NodeVolt[]; sources: SourceCurrent[]; devices: DeviceCurrent[]; partCurrents: PartCurrent[]; warnings: string[] }
@@ -326,6 +334,79 @@ const LOW_OHM = 1e-3;          // modelled short/jumper (0Ω resistors, inductor
 const PIVOT_FLOOR = 1e-13;     // singular detection — low enough that the node gmin (1e-12 S) still pivots
 
 interface Row { n: number; a: Float64Array; b: number; }
+
+// ── Bipolar transistor (P28 A-08) ───────────────────────────────────────────
+// The Ebers-Moll transport model, in the transistor's own polarity (voltages
+// and currents as an NPN has them; a PNP is the same device with every sign
+// turned):
+//   Ibe = (Is/βF)·(e^(Vbe/Vt) − 1)     Ibc = (Is/βR)·(e^(Vbc/Vt) − 1)
+//   Ict = Is·(e^(Vbe/Vt) − e^(Vbc/Vt))
+//   Ic = Ict − Ibc     Ib = Ibe + Ibc     Ie = −(Ict + Ibe)
+// It has no Early effect, no breakdown, no junction capacitance and no change
+// with temperature: the collector current of a transistor in its active region
+// is β times the base current at any collector voltage.
+
+export type BjtRegion = 'off' | 'active' | 'saturated';
+
+/** Above this forward voltage a junction of a transistor counts as conducting. */
+const BJT_JUNCTION_ON = 0.4;
+/** A reverse collector current above this is worth a warning. */
+const BJT_BACKWARDS = 1e-6;
+
+/** The current into each terminal, and the slope of each junction's
+    exponential (gmf for base-emitter, gmr for base-collector). */
+export function bjtPoint(p: BjtParams, vbe: number, vbc: number): { ic: number; ib: number; ie: number; gmf: number; gmr: number } {
+  const ef = Math.exp(Math.min(vbe / VT, EXP_CAP));
+  const er = Math.exp(Math.min(vbc / VT, EXP_CAP));
+  const ict = p.is * (ef - er);
+  const ibe = (p.is / p.bf) * (ef - 1);
+  const ibc = (p.is / p.br) * (er - 1);
+  return { ic: ict - ibc, ib: ibe + ibc, ie: -(ict + ibe), gmf: (p.is * ef) / VT, gmr: (p.is * er) / VT };
+}
+
+/** Saturated when the base-collector junction conducts, off when neither
+    junction does, active otherwise. */
+export function bjtRegion(vbe: number, vbc: number): BjtRegion {
+  if (vbc > BJT_JUNCTION_ON) return 'saturated';
+  return vbe > BJT_JUNCTION_ON ? 'active' : 'off';
+}
+
+/** A transistor in the matrix: its three nodes (0 is ground), its polarity
+    (1 NPN, −1 PNP) and its parameters. */
+interface BjtStamp { b: number; c: number; e: number; s: 1 | -1; p: BjtParams; }
+
+/** Stamp the transistor linearised about (vbe, vbc), which are in its own
+    polarity. The current into terminal t is
+      s·It(vbe, vbc) ≈ gbe_t·(Vb − Ve) + gbc_t·(Vb − Vc) + s·(It0 − gbe_t·vbe − gbc_t·vbc),
+    so the conductances are the same for both polarities and only the
+    constant term turns with s. */
+function stampBjt(rows: Row[], q: BjtStamp, vbe: number, vbc: number): void {
+  const at = bjtPoint(q.p, vbe, vbc);
+  // Capped as the diode's companion is, for the same reason: a junction
+  // forced far forward would otherwise swamp the elimination's pivots.
+  const gmf = Math.min(at.gmf, 1e9), gmr = Math.min(at.gmr, 1e9);
+  const gbe = gmf / q.p.bf + GMIN, gbc = gmr / q.p.br + GMIN;
+  const terminals: Array<[number, number, number, number]> = [
+    [q.c, at.ic, gmf, -(gmr + gbc)],
+    [q.b, at.ib, gbe, gbc],
+    [q.e, at.ie, -(gmf + gbe), gmr],
+  ];
+  for (const [node, i0, tbe, tbc] of terminals) {
+    if (!node) continue;
+    const row = rows[node - 1];
+    if (q.b) row.a[q.b - 1] += tbe + tbc;
+    if (q.e) row.a[q.e - 1] -= tbe;
+    if (q.c) row.a[q.c - 1] -= tbc;
+    row.b -= q.s * (i0 - tbe * vbe - tbc * vbc);
+  }
+}
+
+const BJT_PIN_WORDS: Record<'B' | 'C' | 'E', string> = { B: 'base', C: 'collector', E: 'emitter' };
+
+/** "the base", "the base and the emitter", "the base, the collector and the emitter". */
+const listed = (items: string[]): string => (
+  items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
+);
 
 /** Dense Gaussian elimination with partial pivoting — circuits here are tens
     of unknowns, so a dependency-free solver is all that's needed. Returns the
@@ -395,7 +476,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   // LED on the other side of the board, nor the MCU's live pin LEDs.
   const roles = comps.map((c) => ({ c, role: roleOf(c) }));
   const unsupported: string[] = [];
-  for (const { c, role } of roles) if (unmodelled(role)) {
+  for (const { c, role } of roles) if (unmodelledAtDc(role)) {
     const ref = refOf(c.id);
     unsupported.push(`${ref}${c.name && c.name !== ref ? ` · ${c.name}` : ''} (${c.type || 'generic'})`);
   }
@@ -448,13 +529,39 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   interface DioElem { a: string; b: string; p: DioParams; ref: string; kind: 'led' | 'diode'; }
   const dio: DioElem[] = [];
   const openSw: string[] = [];      // open switches — named in a floating-node failure
+  interface BjtElem { b: string; c: string; e: string; s: 1 | -1; p: BjtParams; ref: string; }
+  const bjt: BjtElem[] = [];
+  const leftOut: string[] = [];     // transistors left out, named in a floating-node failure
 
   for (const { c, role } of roles) {
     const ref = refOf(c.id);
     const ids = [...(memberOf.get(c.id) || [])];
     if (role === 'ground') continue;
     if (role === 'mcu') continue;   // the MCU drives via pinSources (P12b §6)
-    if (unmodelled(role)) continue;   // open at DC — named in warnings above
+    if (unmodelledAtDc(role)) continue;   // open at DC — named in warnings above
+    if (role === 'bjt') {
+      // By the pin names the symbol draws, B, C and E: a transistor is never
+      // oriented by the order it was wired in.
+      const cs = pinsOf.get(c.id) || [];
+      const netOf = (pin: 'B' | 'C' | 'E') => cs.find((x) => x.pin === pin)?.net;
+      const b = netOf('B'), col = netOf('C'), e = netOf('E');
+      if (!b || !col || !e) {
+        const missing = (['B', 'C', 'E'] as const).filter((pin) => !netOf(pin)).map((pin) => `the ${BJT_PIN_WORDS[pin]}`);
+        warnings.push(`${ref}: ${listed(missing)} ${missing.length === 1 ? 'is' : 'are'} not connected, so the transistor is left out`);
+        leftOut.push(ref);
+        continue;
+      }
+      // NPN or PNP is what the schematic draws, which reads the type as well
+      // as the part number; the parameters know only the value and the name.
+      const s = symbolFor({ type: c.type, name: c.name, value: c.value }) === 'pnp' ? -1 : 1;
+      const { p, note } = bjtParams(c.value, c.name);
+      if (note) warnings.push(`${ref}: ${note}`);
+      else if (p.polarity !== s) {
+        warnings.push(`${ref}: drawn as ${s === 1 ? 'an NPN' : 'a PNP'} transistor, but its part number is ${s === 1 ? 'a PNP' : 'an NPN'} one; it is solved as drawn, with that part's gain`);
+      }
+      bjt.push({ b, c: col, e, s, p, ref });
+      continue;
+    }
     if (role === 'capacitor') { if (ids.length) warnings.push(`${ref} is open at DC — it shapes nothing in this result`); continue; }
     if (role === 'supply' || role === 'rail') {
       // One connected pin = node-to-ground rail; two = a FLOATING source
@@ -568,6 +675,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   for (const e of vsrc) { inPlay.add(e.a); if (e.b) inPlay.add(e.b); }
   for (const e of isrc) inPlay.add(e.node);
   for (const e of dio) { inPlay.add(e.a); inPlay.add(e.b); }
+  for (const q of bjt) { inPlay.add(q.b); inPlay.add(q.c); inPlay.add(q.e); }
   if (!inPlay.size) {
     return { ok: false, kind: 'empty', reason: 'Nothing drives the board — there is no supply or current path to solve.' };
   }
@@ -583,6 +691,8 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   const edges: Array<[string, string]> = [
     ...res.map((e) => [e.a, e.b] as [string, string]),
     ...dio.map((d) => [d.a, d.b] as [string, string]),
+    // a transistor's two junctions are paths as a diode is
+    ...bjt.flatMap((q) => [[q.b, q.e], [q.b, q.c]] as Array<[string, string]>),
   ];
   let grew = true;
   while (grew) {
@@ -594,9 +704,12 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
     }
   }
   const drivenOk = (n: string) => grounded.has(n) || reachableGround.has(n);
-  const openNote = (sw: string[]) => sw.length
+  const openNote = (sw: string[]) => (sw.length
     ? ` ${sw.join(' and ')} ${sw.length === 1 ? 'is' : 'are'} open at rest, so nodes beyond ${sw.length === 1 ? 'it' : 'them'} float.`
-    : '';
+    : '')
+    + (leftOut.length
+      ? ` ${listed(leftOut)} ${leftOut.length === 1 ? 'is' : 'are'} left out because a pin is not connected, so nodes beyond ${leftOut.length === 1 ? 'it' : 'them'} float.`
+      : '');
   const srcDriven = (s: { a: string; b: string | null }) => drivenOk(s.a) || (s.b ? drivenOk(s.b) : false);
   if (vsrc.length + isrc.length > 0 && !vsrc.some(srcDriven) && !isrc.some((s) => drivenOk(s.node))) {
     return {
@@ -626,9 +739,15 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   const size = nNodes + nSrc;
 
   const vi = (id: string) => (grounded.has(id) ? 0 : idx.get(id)!);
+  const bjtAt: BjtStamp[] = bjt.map((q) => ({ b: vi(q.b), c: vi(q.c), e: vi(q.e), s: q.s, p: q.p }));
+  /** A transistor's two junction voltages, in its own polarity, at a solution. */
+  const bjtVolts = (q: BjtStamp, x: Float64Array): { vbe: number; vbc: number } => {
+    const vb = q.b ? x[q.b - 1] : 0;
+    return { vbe: q.s * (vb - (q.e ? x[q.e - 1] : 0)), vbc: q.s * (vb - (q.c ? x[q.c - 1] : 0)) };
+  };
   // One full MNA assembly: linear stamps + each junction's linearised
   // companion (Gd, Ieq) at its current operating-point estimate.
-  const assemble = (vd: number[]): Row[] => {
+  const assemble = (vd: number[], vq: Array<{ vbe: number; vbc: number }>): Row[] => {
     const rows: Row[] = Array.from({ length: size }, () => ({ n: size, a: new Float64Array(size), b: 0 }));
     for (const e of res) {
       const A = vi(e.a), B = vi(e.b);
@@ -651,6 +770,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
       if (ra) { ra.a[A - 1] += gd; if (B) ra.a[B - 1] -= gd; ra.b -= ieq; }
       if (rb) { rb.a[B - 1] += gd; if (A) rb.a[A - 1] -= gd; rb.b += ieq; }
     });
+    bjtAt.forEach((q, i) => stampBjt(rows, q, vq[i].vbe, vq[i].vbc));
     // gmin to every non-grounded node (plan §4.2): references floating source
     // pairs; floating ISLANDS are still caught structurally above.
     for (let i = 1; i <= nNodes; i++) rows[i - 1].a[i - 1] += GMIN;
@@ -695,6 +815,11 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
       const i = dioCurrentClamped(e.p, v);
       add(A, i); add(B, -i);
     }
+    for (const q of bjtAt) {
+      const { vbe, vbc } = bjtVolts(q, x);
+      const at = bjtPoint(q.p, vbe, vbc);
+      add(q.c, q.s * at.ic); add(q.b, q.s * at.ib); add(q.e, q.s * at.ie);
+    }
     for (const e of isrc) add(vi(e.node), -e.amps);
     vsrc.forEach((e, k) => {                 // branch current as solved
       add(vi(e.a), x[nNodes + k]);
@@ -714,19 +839,19 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   //     actual node voltages is below 1e-9 + 1e-3·max|I| — a saturated
   //     limiter otherwise hides a non-solution behind "stable" voltages.
   const vdEst = dio.map(() => 0);
+  // A transistor's two junctions are limited as a diode's one is, each from
+  // its own previous estimate.
+  const vqEst = bjtAt.map(() => ({ vbe: 0, vbc: 0 }));
   let x: Float64Array | null = null;
   let settled = false;
   for (let it = 0; it < 50 && !settled; it++) {
     let noncon = false;
     const prev = x;
-    const xi = elim(assemble(vdEst));
+    const xi = elim(assemble(vdEst, vqEst));
     if (!xi) {
-      const open = openSw.length
-        ? ` ${openSw.join(' and ')} ${openSw.length === 1 ? 'is' : 'are'} open at rest, so nodes beyond ${openSw.length === 1 ? 'it' : 'them'} float.`
-        : '';
       return {
         ok: false, kind: 'singular',
-        reason: `The circuit does not solve: a node floats without a path to ground, or two supplies fight over one net.${open} Check the wiring, then re-run.`,
+        reason: `The circuit does not solve: a node floats without a path to ground, or two supplies fight over one net.${openNote(openSw)} Check the wiring, then re-run.`,
       };
     }
     x = xi;
@@ -739,13 +864,21 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
       if (limited) noncon = true;
       vdEst[i] = v;
     });
+    bjtAt.forEach((q, i) => {
+      const vcrit = VT * Math.log(VT / (Math.SQRT2 * q.p.is));
+      const now = bjtVolts(q, xi);
+      const be = pnjLimit(now.vbe, vqEst[i].vbe, VT, vcrit);
+      const bc = pnjLimit(now.vbc, vqEst[i].vbc, VT, vcrit);
+      if (be.limited || bc.limited) noncon = true;
+      vqEst[i] = { vbe: be.v, vbc: bc.v };
+    });
     const vStable = prev ? x.every((v, i) => Math.abs(v - prev[i]) < 1e-6) : false;
     if (!noncon && vStable && kclOk(x)) settled = true;
   }
   if (!x || !settled) {
     return {
       ok: false, kind: 'no-converge',
-      reason: `The nonlinear solve did not settle in 50 steps${dio.length ? ` (${dio.map((d) => d.ref).join(', ')})` : ''} — check for impossible loops (a junction driven past both rails), then re-run.`,
+      reason: `The nonlinear solve did not settle in 50 steps${dio.length + bjt.length ? ` (${[...dio, ...bjt].map((d) => d.ref).join(', ')})` : ''} — check for impossible loops (a junction driven past both rails${bjt.length ? ', a transistor\'s base fed from a supply or a pin with no resistor' : ''}), then re-run.`,
     };
   }
 
@@ -778,11 +911,27 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
 
   // Device currents from the settled operating point + honest fault notes
   // (§5.3.1 language): overcurrent past the absolute max, reverse bias.
-  const devices: DeviceCurrent[] = dio.map((d) => {
-    const A = vi(d.a), B = vi(d.b);
-    const v = (A ? x[A - 1] : 0) - (B ? x[B - 1] : 0);
-    return { ref: d.ref, kind: d.kind, amps: dioCurrent(d.p, v), volts: v };
-  }).sort((a, b) => a.ref.localeCompare(b.ref, undefined, { numeric: true }));
+  const devices: DeviceCurrent[] = [
+    ...dio.map((d): DeviceCurrent => {
+      const A = vi(d.a), B = vi(d.b);
+      const v = (A ? x[A - 1] : 0) - (B ? x[B - 1] : 0);
+      return { ref: d.ref, kind: d.kind, amps: dioCurrent(d.p, v), volts: v };
+    }),
+    ...bjtAt.map((q, i): DeviceCurrent => {
+      const { vbe, vbc } = bjtVolts(q, x);
+      const ic = bjtPoint(q.p, vbe, vbc).ic;
+      const ref = bjt[i].ref;
+      if (Math.abs(ic) > q.p.icMax) {
+        warnings.push(`${ref} carries ${fmtA(Math.abs(ic))} in its collector, above its ${fmtA(q.p.icMax)} limit`);
+      }
+      // Only the base-collector junction conducts: the transistor works
+      // backwards, as one with its collector and emitter swapped does.
+      if (vbc > BJT_JUNCTION_ON && vbe <= BJT_JUNCTION_ON && ic < -BJT_BACKWARDS) {
+        warnings.push(`${ref} conducts backwards: check that its collector and its emitter are not swapped`);
+      }
+      return { ref, kind: 'bjt', amps: ic, volts: vbe - vbc, region: bjtRegion(vbe, vbc) };
+    }),
+  ].sort((a, b) => a.ref.localeCompare(b.ref, undefined, { numeric: true }));
   for (const d of devices) {
     if (d.kind === 'led' && d.amps > LED_ABS_MAX) {
       warnings.push(`${d.ref} conducts ${fmtA(d.amps)} — past its 30 mA absolute max. Add a series resistor sized for ≤20 mA.`);
