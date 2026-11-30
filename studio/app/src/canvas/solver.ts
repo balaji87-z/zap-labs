@@ -515,6 +515,30 @@ const listed = (items: string[]): string => (
   items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
 );
 
+// ── Op-amp (P28 A-10) ───────────────────────────────────────────────────────
+
+/** The nets of an op-amp's five pins. */
+export interface OpampNets { inP: string; inN: string; out: string; vp: string; vn: string; }
+
+/** An op-amp's nets by the pin names the symbol draws (IN+, IN-, OUT, V+,
+    V-), or why it cannot be solved: its output is set by its supply pins,
+    so one with no supply has none that can be stated, and neither has one
+    with an input on nothing. What is said names the pins as the schematic
+    prints them, V− and IN− with a minus sign. */
+export function opampNets(pins: Array<{ net: string; pin: string }> | undefined): { nets: OpampNets } | { refused: string } {
+  const netOf = (pin: string) => (pins || []).find((x) => x.pin === pin)?.net;
+  const vp = netOf('V+'), vn = netOf('V-'), inP = netOf('IN+'), inN = netOf('IN-'), out = netOf('OUT');
+  if (!vp || !vn) {
+    return { refused: `the op-amp has no supply on ${listed([...(vp ? [] : ['V+']), ...(vn ? [] : ['V−'])])}, so its output is unknown` };
+  }
+  if (!inP || !inN) {
+    const open = [...(inP ? [] : ['IN+']), ...(inN ? [] : ['IN−'])];
+    return { refused: `the op-amp's ${listed(open)} ${open.length === 1 ? 'is' : 'are'} not connected, so its output is unknown` };
+  }
+  if (!out) return { refused: 'the op-amp\'s output is not connected, so it is left out' };
+  return { nets: { inP, inN, out, vp, vn } };
+}
+
 /** Dense Gaussian elimination with partial pivoting — circuits here are tens
     of unknowns, so a dependency-free solver is all that's needed. Returns the
     unique solution, or null when the system is under-determined (a floating
@@ -583,7 +607,12 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   // LED on the other side of the board, nor the MCU's live pin LEDs.
   const roles = comps.map((c) => ({ c, role: roleOf(c) }));
   const unsupported: string[] = [];
+  // An op-amp that cannot be solved as it is wired says why itself (below),
+  // so it is not also listed here.
+  const opamps = new Map(roles.filter(({ role }) => role === 'opamp').map(({ c }) => [c.id, opampNets(pinsOf.get(c.id))]));
   for (const { c, role } of roles) if (unmodelledAtDc(role)) {
+    const wired = opamps.get(c.id);
+    if (wired && 'refused' in wired) continue;
     const ref = refOf(c.id);
     unsupported.push(`${ref}${c.name && c.name !== ref ? ` · ${c.name}` : ''} (${c.type || 'generic'})`);
   }
@@ -650,6 +679,13 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
     const ids = [...(memberOf.get(c.id) || [])];
     if (role === 'ground') continue;
     if (role === 'mcu') continue;   // the MCU drives via pinSources (P12b §6)
+    if (role === 'opamp') {
+      // Found by its pins; it has no DC model yet, so one that is wired
+      // right is open and named with the parts above.
+      const wired = opamps.get(c.id)!;
+      if ('refused' in wired) leaveOut(`${ref}: ${wired.refused}`);
+      continue;
+    }
     if (unmodelledAtDc(role)) continue;   // open at DC — named in warnings above
     if (role === 'bjt') {
       // By the pin names the symbol draws, B, C and E: a transistor is never
