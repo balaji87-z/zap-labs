@@ -19,6 +19,13 @@ import type { Analysis } from '../canvas/sim';
 import { solveDc, solveTransient, solveAc, gainDb, parseValue, fmtV, fmtA, fmtFreq } from '../canvas/solver';
 import type { SolveResult, TransientResult, AcResult } from '../canvas/solver';
 
+// The devices of a DC result that have a state and a table of their own, by
+// the kind the solver reports them as, with that table's headings.
+const SWITCHED: Record<string, { part: string; across: string; current: string }> = {
+  bjt: { part: 'Transistor', across: 'Across C and E', current: 'Collector current' },
+  mosfet: { part: 'MOSFET', across: 'Across D and S', current: 'Drain current' },
+};
+
 export default function SimDialog({ design, refs, name, readOnly, onChange, onSaved, onCancel, onFix }: {
   design: Design;
   refs: Map<string, string>;
@@ -328,26 +335,26 @@ export default function SimDialog({ design, refs, name, readOnly, onChange, onSa
                 </tbody>
               </table>
             )}
-            {runResult.devices.some((d) => d.kind !== 'bjt') && (
+            {runResult.devices.some((d) => !SWITCHED[d.kind]) && (
               <table className="sim-table">
                 <thead><tr><th>Device</th><th className="sim-num">Forward</th><th className="sim-num">Current</th></tr></thead>
                 <tbody>
-                  {runResult.devices.filter((d) => d.kind !== 'bjt').map((d) => (
+                  {runResult.devices.filter((d) => !SWITCHED[d.kind]).map((d) => (
                     <tr key={d.ref}><td className="mono sim-net-name">{d.ref}</td><td className="mono sim-num">{fmtV(d.volts)}</td><td className="mono sim-num">{fmtA(d.amps)}</td></tr>
                   ))}
                 </tbody>
               </table>
             )}
-            {runResult.devices.some((d) => d.kind === 'bjt') && (
-              <table className="sim-table" data-devices="bjt">
-                <thead><tr><th>Transistor</th><th>State</th><th className="sim-num">Across C and E</th><th className="sim-num">Collector current</th></tr></thead>
+            {Object.entries(SWITCHED).map(([kind, head]) => runResult.devices.some((d) => d.kind === kind) && (
+              <table className="sim-table" data-devices={kind} key={kind}>
+                <thead><tr><th>{head.part}</th><th>State</th><th className="sim-num">{head.across}</th><th className="sim-num">{head.current}</th></tr></thead>
                 <tbody>
-                  {runResult.devices.filter((d) => d.kind === 'bjt').map((d) => (
+                  {runResult.devices.filter((d) => d.kind === kind).map((d) => (
                     <tr key={d.ref} data-region={d.region}><td className="mono sim-net-name">{d.ref}</td><td>{d.region}</td><td className="mono sim-num">{fmtV(d.volts)}</td><td className="mono sim-num">{fmtA(d.amps)}</td></tr>
                   ))}
                 </tbody>
               </table>
-            )}
+            ))}
             {runResult.warnings.length > 0 && (
               <ul className="sim-warn" aria-label="Solver warnings">
                 {runResult.warnings.map((w, i) => <li key={i} className="sim-warn-row">⚠ {w}</li>)}

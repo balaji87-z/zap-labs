@@ -11,8 +11,8 @@
 // can run it directly.
 import type { CComp, Design } from './model';
 import { symbolFor } from '../../../site/js/viewer/schematic.mjs';
-import { bjtParams } from './devices.ts';
-import type { BjtParams } from './devices.ts';
+import { bjtParams, mosParams, GENERIC_MOS_NOTE } from './devices.ts';
+import type { BjtParams, MosParams } from './devices.ts';
 
 // ── Value parsing ───────────────────────────────────────────────────────────
 
@@ -156,8 +156,8 @@ const unmodelled = (role: PartRole): boolean => (
   role === 'unsupported' || role === 'bjt' || role === 'mosfet' || role === 'opamp'
 );
 
-/** The same for the DC solver, which models a bipolar transistor. */
-const unmodelledAtDc = (role: PartRole): boolean => unmodelled(role) && role !== 'bjt';
+/** The same for the DC solver, which models a bipolar transistor and a MOSFET. */
+const unmodelledAtDc = (role: PartRole): boolean => unmodelled(role) && role !== 'bjt' && role !== 'mosfet';
 
 /** Classify a placed part. Catalog supplies land as type 'generic' + a
     supply-flavoured name (guessType has no power rule), so names decide too.
@@ -322,9 +322,10 @@ export interface SourceCurrent { ref: string; amps: number; }
 export interface PartCurrent { ref: string; kind: string; amps: number; ohms?: number; }
 
 /** A junction reports its forward current and voltage. A transistor (kind
-    'bjt') reports its collector current and its collector-emitter voltage,
-    both positive when it conducts the way it is meant to, and its region. */
-export interface DeviceCurrent { ref: string; kind: string; amps: number; volts: number; region?: BjtRegion; }
+    'bjt') reports its collector current and its collector-emitter voltage, a
+    MOSFET (kind 'mosfet') its drain current and its drain-source voltage:
+    both positive when it conducts the way it is meant to, with its region. */
+export interface DeviceCurrent { ref: string; kind: string; amps: number; volts: number; region?: BjtRegion | MosRegion; }
 
 export type SolveResult =
   | { ok: true; nodes: NodeVolt[]; sources: SourceCurrent[]; devices: DeviceCurrent[]; partCurrents: PartCurrent[]; warnings: string[] }
@@ -402,6 +403,112 @@ function stampBjt(rows: Row[], q: BjtStamp, vbe: number, vbc: number): void {
 }
 
 const BJT_PIN_WORDS: Record<'B' | 'C' | 'E', string> = { B: 'base', C: 'collector', E: 'emitter' };
+
+// ── MOSFET (P28 A-09) ───────────────────────────────────────────────────────
+// The level-1 (Shichman-Hodges) enhancement MOSFET, in the device's own
+// polarity (voltages and currents as an N-channel one has them; a P-channel
+// one is the same device with every sign turned). With Vov = Vgs − Vth:
+//   off         Vov ≤ 0          Id = 0
+//   triode      Vds < Vov        Id = Kp·(Vov·Vds − Vds²/2)·(1 + λ·Vds)
+//   saturation  Vds ≥ Vov        Id = (Kp/2)·Vov²·(1 + λ·Vds)
+// With the drain below the source the channel works the other way round:
+// the two ends change places. The gate takes no current. It has no body
+// diode, no capacitance, no breakdown and no change with temperature.
+
+export type MosRegion = 'off' | 'triode' | 'saturation';
+
+/** 1 pS from drain to source, part of the model: an off MOSFET never leaves
+    its drain without a path. */
+const MOS_LEAK = 1e-12;
+/** A drain this far below the source is where a real MOSFET's body diode conducts. */
+const MOS_BODY_DIODE = 0.5;
+
+/** The drain current (into the drain, out of the source) and its slopes
+    against Vgs and Vds, with the region the channel is in. */
+export function mosPoint(p: MosParams, vgs: number, vds: number): { id: number; gm: number; gds: number; region: MosRegion } {
+  const forward = (g: number, d: number): { i: number; gm: number; gds: number; region: MosRegion } => {
+    const vov = g - p.vth;
+    if (vov <= 0) return { i: 0, gm: 0, gds: 0, region: 'off' };
+    const clm = 1 + p.lambda * d;
+    if (d < vov) {
+      const core = vov * d - (d * d) / 2;
+      return { i: p.kp * core * clm, gm: p.kp * d * clm, gds: p.kp * (vov - d) * clm + p.kp * core * p.lambda, region: 'triode' };
+    }
+    const half = (p.kp / 2) * vov * vov;
+    return { i: half * clm, gm: p.kp * vov * clm, gds: half * p.lambda, region: 'saturation' };
+  };
+  if (vds >= 0) {
+    const at = forward(vgs, vds);
+    return { id: at.i + MOS_LEAK * vds, gm: at.gm, gds: at.gds + MOS_LEAK, region: at.region };
+  }
+  // The ends change places: the gate is measured from the drain, and the
+  // current i(Vgs − Vds, −Vds) runs from the source to the drain.
+  const at = forward(vgs - vds, -vds);
+  return { id: -at.i + MOS_LEAK * vds, gm: -at.gm, gds: at.gm + at.gds + MOS_LEAK, region: at.region };
+}
+
+/** A MOSFET in the matrix: its three nodes (0 is ground), its polarity
+    (1 N-channel, −1 P-channel) and its parameters. */
+interface MosStamp { g: number; d: number; s: number; pol: 1 | -1; p: MosParams; }
+
+/** Stamp the MOSFET linearised about (vgs, vds), which are in its own
+    polarity. The current into the drain is
+      pol·Id ≈ gm·(Vg − Vs) + gds·(Vd − Vs) + pol·(Id0 − gm·vgs − gds·vds),
+    and the same current leaves by the source. */
+function stampMos(rows: Row[], q: MosStamp, vgs: number, vds: number): void {
+  const at = mosPoint(q.p, vgs, vds);
+  const ieq = q.pol * (at.id - at.gm * vgs - at.gds * vds);
+  for (const [node, sign] of [[q.d, 1], [q.s, -1]] as const) {
+    if (!node) continue;
+    const row = rows[node - 1];
+    if (q.g) row.a[q.g - 1] += sign * at.gm;
+    if (q.d) row.a[q.d - 1] += sign * at.gds;
+    if (q.s) row.a[q.s - 1] -= sign * (at.gm + at.gds);
+    row.b -= sign * ieq;
+  }
+}
+
+// SPICE's two step limiters for a MOSFET (fetlim and limvds, from SPICE2 and
+// kept in every SPICE since). A gate may move freely while the channel stays
+// well on or well off, and only a few volts a step across its threshold; a
+// drain may not fall through the knee in one step.
+function fetLimit(vNew: number, vOld: number, vth: number): number {
+  const hi = Math.abs(2 * (vOld - vth)) + 2, lo = hi / 2 + 2, wellOn = vth + 3.5;
+  const dv = vNew - vOld;
+  if (vOld >= vth) {
+    if (vOld >= wellOn) {
+      if (dv <= 0) return vNew >= wellOn ? (-dv > lo ? vOld - lo : vNew) : Math.max(vNew, vth + 2);
+      return dv >= hi ? vOld + hi : vNew;
+    }
+    return dv <= 0 ? Math.max(vNew, vth - 0.5) : Math.min(vNew, vth + 4);
+  }
+  if (dv <= 0) return -dv > hi ? vOld - hi : vNew;
+  if (vNew <= vth + 0.5) return dv > lo ? vOld + lo : vNew;
+  return vth + 0.5;
+}
+function vdsLimit(vNew: number, vOld: number): number {
+  if (vOld >= 3.5) {
+    if (vNew > vOld) return Math.min(vNew, 3 * vOld + 2);
+    return vNew < 3.5 ? Math.max(vNew, 2) : vNew;
+  }
+  return vNew > vOld ? Math.min(vNew, 4) : Math.max(vNew, -0.5);
+}
+
+/** The next estimate of (vgs, vds) from the solved pair, limited from the
+    previous estimate; with the drain below the source the gate is limited
+    from the drain, the end that then acts as the source. */
+function mosLimit(now: { vgs: number; vds: number }, old: { vgs: number; vds: number }, vth: number): { vgs: number; vds: number; limited: boolean } {
+  let vgs: number, vds: number;
+  if (old.vds >= 0) {
+    vgs = fetLimit(now.vgs, old.vgs, vth);
+    vds = vdsLimit(now.vds, old.vds);
+  } else {
+    const vgd = fetLimit(now.vgs - now.vds, old.vgs - old.vds, vth);
+    vds = -vdsLimit(-now.vds, -old.vds);
+    vgs = vgd + vds;
+  }
+  return { vgs, vds, limited: Math.abs(vgs - now.vgs) > 1e-12 || Math.abs(vds - now.vds) > 1e-12 };
+}
 
 /** "the base", "the base and the emitter", "the base, the collector and the emitter". */
 const listed = (items: string[]): string => (
@@ -531,7 +638,12 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   const openSw: string[] = [];      // open switches — named in a floating-node failure
   interface BjtElem { b: string; c: string; e: string; s: 1 | -1; p: BjtParams; ref: string; }
   const bjt: BjtElem[] = [];
-  const leftOut: string[] = [];     // transistors left out, named in a floating-node failure
+  interface MosElem { g: string | undefined; d: string; s: string; pol: 1 | -1; p: MosParams; ref: string; notes: string[]; }
+  const mosWired: MosElem[] = [];   // every MOSFET with a drain and a source; the gates are judged below
+  // What is said of each transistor and MOSFET left out: a warning, and part
+  // of the reason when a node that hung on it floats.
+  const leftOut: string[] = [];
+  const leaveOut = (why: string) => { warnings.push(why); leftOut.push(why); };
 
   for (const { c, role } of roles) {
     const ref = refOf(c.id);
@@ -547,8 +659,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
       const b = netOf('B'), col = netOf('C'), e = netOf('E');
       if (!b || !col || !e) {
         const missing = (['B', 'C', 'E'] as const).filter((pin) => !netOf(pin)).map((pin) => `the ${BJT_PIN_WORDS[pin]}`);
-        warnings.push(`${ref}: ${listed(missing)} ${missing.length === 1 ? 'is' : 'are'} not connected, so the transistor is left out`);
-        leftOut.push(ref);
+        leaveOut(`${ref}: ${listed(missing)} ${missing.length === 1 ? 'is' : 'are'} not connected, so the transistor is left out`);
         continue;
       }
       // NPN or PNP is what the schematic draws, which reads the type as well
@@ -560,6 +671,26 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
         warnings.push(`${ref}: drawn as ${s === 1 ? 'an NPN' : 'a PNP'} transistor, but its part number is ${s === 1 ? 'a PNP' : 'an NPN'} one; it is solved as drawn, with that part's gain`);
       }
       bjt.push({ b, c: col, e, s, p, ref });
+      continue;
+    }
+    if (role === 'mosfet') {
+      // By the pin names the symbol draws: G, D and S.
+      const cs = pinsOf.get(c.id) || [];
+      const netOf = (pin: 'G' | 'D' | 'S') => cs.find((x) => x.pin === pin)?.net;
+      const d = netOf('D'), src = netOf('S');
+      if (!d || !src) {
+        const missing = [...(d ? [] : ['the drain']), ...(src ? [] : ['the source'])];
+        leaveOut(`${ref}: ${listed(missing)} ${missing.length === 1 ? 'is' : 'are'} not connected, so the MOSFET is left out`);
+        continue;
+      }
+      // N or P channel is what the schematic draws, as NPN or PNP is.
+      const pol = symbolFor({ type: c.type, name: c.name, value: c.value }) === 'pmos' ? -1 : 1;
+      const { p, note } = mosParams(c.value, c.name);
+      const notes = note ? [`${ref}: ${note}`] : [];
+      if (note !== GENERIC_MOS_NOTE && p.polarity !== pol) {
+        notes.push(`${ref}: drawn as ${pol === 1 ? 'an N-channel' : 'a P-channel'} MOSFET, but its part number is ${pol === 1 ? 'a P-channel' : 'an N-channel'} one; it is solved as drawn, with that part's threshold and on-resistance`);
+      }
+      mosWired.push({ g: netOf('G'), d, s: src, pol, p, ref, notes });
       continue;
     }
     if (role === 'capacitor') { if (ids.length) warnings.push(`${ref} is open at DC — it shapes nothing in this result`); continue; }
@@ -670,12 +801,56 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
     res.push({ a: ids[0], b: ids[1], g: 1 / ohm, of });
   }
 
+  /** Grow a set of nets along the links: every net joined to one in it. */
+  const spread = (nets: Set<string>, links: Array<[string, string]>): Set<string> => {
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const [a, b] of links) {
+        const ra = nets.has(a), rb = nets.has(b);
+        if (ra && !rb) { nets.add(b); grew = true; }
+        else if (rb && !ra) { nets.add(a); grew = true; }
+      }
+    }
+    return nets;
+  };
+  // What carries current between two nets: a resistance, a junction (a
+  // transistor's two are paths as a diode is).
+  const paths: Array<[string, string]> = [
+    ...res.map((e) => [e.a, e.b] as [string, string]),
+    ...dio.map((d) => [d.a, d.b] as [string, string]),
+    ...bjt.flatMap((q) => [[q.b, q.e], [q.b, q.c]] as Array<[string, string]>),
+  ];
+
+  // A gate takes no current, so nothing in the matrix would hold the net of a
+  // gate that nothing else holds. A gate is held when its net is ground, is
+  // set by a supply or a driven pin, or reaches one of those through parts
+  // that conduct (a pull-down, a gate resistor, another MOSFET's channel). A
+  // MOSFET whose gate is not held is left out, which can leave a second gate
+  // unheld: the test is repeated until every gate left passes it.
+  let mos = mosWired.filter((q) => q.g);
+  for (;;) {
+    const sources = [...vsrc, ...pinSrcEdges];
+    const held = spread(
+      new Set([...grounded, ...sources.filter((e) => !e.b).map((e) => e.a)]),
+      [...paths, ...mos.map((q) => [q.d, q.s] as [string, string]), ...sources.filter((e) => e.b).map((e) => [e.a, e.b!] as [string, string])],
+    );
+    const kept = mos.filter((q) => held.has(q.g!));
+    if (kept.length === mos.length) break;
+    mos = kept;
+  }
+  for (const q of mosWired) {
+    if (mos.includes(q)) warnings.push(...q.notes);
+    else leaveOut(`${q.ref}: the gate is floating; a real one would switch at random`);
+  }
+
   const inPlay = new Set<string>();
   for (const e of res) { inPlay.add(e.a); inPlay.add(e.b); }
   for (const e of vsrc) { inPlay.add(e.a); if (e.b) inPlay.add(e.b); }
   for (const e of isrc) inPlay.add(e.node);
   for (const e of dio) { inPlay.add(e.a); inPlay.add(e.b); }
   for (const q of bjt) { inPlay.add(q.b); inPlay.add(q.c); inPlay.add(q.e); }
+  for (const q of mos) { inPlay.add(q.g!); inPlay.add(q.d); inPlay.add(q.s); }
   if (!inPlay.size) {
     return { ok: false, kind: 'empty', reason: 'Nothing drives the board — there is no supply or current path to solve.' };
   }
@@ -687,29 +862,18 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   // Structural check MNA alone can't express honestly: a source with NO
   // conductance path to any grounded net drives nothing. When the gap is an
   // open switch we say so by name instead of reading a misleading railed node.
-  const reachableGround = new Set<string>(grounded);
-  const edges: Array<[string, string]> = [
-    ...res.map((e) => [e.a, e.b] as [string, string]),
-    ...dio.map((d) => [d.a, d.b] as [string, string]),
-    // a transistor's two junctions are paths as a diode is
-    ...bjt.flatMap((q) => [[q.b, q.e], [q.b, q.c]] as Array<[string, string]>),
-  ];
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const [a, b] of edges) {
-      const ra = reachableGround.has(a), rb = reachableGround.has(b);
-      if (ra && !rb) { reachableGround.add(b); grew = true; }
-      else if (rb && !ra) { reachableGround.add(a); grew = true; }
-    }
-  }
+  // A MOSFET's channel is a path. Its gate is no path, and the net of a gate
+  // that is held (above) counts as reached: it needs no return of its own,
+  // and sits at the voltage of whatever holds it.
+  const reachableGround = spread(
+    new Set<string>([...grounded, ...mos.map((q) => q.g!)]),
+    [...paths, ...mos.map((q) => [q.d, q.s] as [string, string])],
+  );
   const drivenOk = (n: string) => grounded.has(n) || reachableGround.has(n);
   const openNote = (sw: string[]) => (sw.length
     ? ` ${sw.join(' and ')} ${sw.length === 1 ? 'is' : 'are'} open at rest, so nodes beyond ${sw.length === 1 ? 'it' : 'them'} float.`
     : '')
-    + (leftOut.length
-      ? ` ${listed(leftOut)} ${leftOut.length === 1 ? 'is' : 'are'} left out because a pin is not connected, so nodes beyond ${leftOut.length === 1 ? 'it' : 'them'} float.`
-      : '');
+    + leftOut.map((why) => ` ${why}.`).join('');
   const srcDriven = (s: { a: string; b: string | null }) => drivenOk(s.a) || (s.b ? drivenOk(s.b) : false);
   if (vsrc.length + isrc.length > 0 && !vsrc.some(srcDriven) && !isrc.some((s) => drivenOk(s.node))) {
     return {
@@ -745,9 +909,15 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
     const vb = q.b ? x[q.b - 1] : 0;
     return { vbe: q.s * (vb - (q.e ? x[q.e - 1] : 0)), vbc: q.s * (vb - (q.c ? x[q.c - 1] : 0)) };
   };
+  const mosAt: MosStamp[] = mos.map((q) => ({ g: vi(q.g!), d: vi(q.d), s: vi(q.s), pol: q.pol, p: q.p }));
+  /** A MOSFET's gate and drain voltages from its source, in its own polarity, at a solution. */
+  const mosVolts = (q: MosStamp, x: Float64Array): { vgs: number; vds: number } => {
+    const vs = q.s ? x[q.s - 1] : 0;
+    return { vgs: q.pol * ((q.g ? x[q.g - 1] : 0) - vs), vds: q.pol * ((q.d ? x[q.d - 1] : 0) - vs) };
+  };
   // One full MNA assembly: linear stamps + each junction's linearised
   // companion (Gd, Ieq) at its current operating-point estimate.
-  const assemble = (vd: number[], vq: Array<{ vbe: number; vbc: number }>): Row[] => {
+  const assemble = (vd: number[], vq: Array<{ vbe: number; vbc: number }>, vm: Array<{ vgs: number; vds: number }>): Row[] => {
     const rows: Row[] = Array.from({ length: size }, () => ({ n: size, a: new Float64Array(size), b: 0 }));
     for (const e of res) {
       const A = vi(e.a), B = vi(e.b);
@@ -771,6 +941,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
       if (rb) { rb.a[B - 1] += gd; if (A) rb.a[A - 1] -= gd; rb.b += ieq; }
     });
     bjtAt.forEach((q, i) => stampBjt(rows, q, vq[i].vbe, vq[i].vbc));
+    mosAt.forEach((q, i) => stampMos(rows, q, vm[i].vgs, vm[i].vds));
     // gmin to every non-grounded node (plan §4.2): references floating source
     // pairs; floating ISLANDS are still caught structurally above.
     for (let i = 1; i <= nNodes; i++) rows[i - 1].a[i - 1] += GMIN;
@@ -820,6 +991,11 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
       const at = bjtPoint(q.p, vbe, vbc);
       add(q.c, q.s * at.ic); add(q.b, q.s * at.ib); add(q.e, q.s * at.ie);
     }
+    for (const q of mosAt) {
+      const { vgs, vds } = mosVolts(q, x);
+      const i = q.pol * mosPoint(q.p, vgs, vds).id;
+      add(q.d, i); add(q.s, -i);
+    }
     for (const e of isrc) add(vi(e.node), -e.amps);
     vsrc.forEach((e, k) => {                 // branch current as solved
       add(vi(e.a), x[nNodes + k]);
@@ -842,12 +1018,13 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   // A transistor's two junctions are limited as a diode's one is, each from
   // its own previous estimate.
   const vqEst = bjtAt.map(() => ({ vbe: 0, vbc: 0 }));
+  const vmEst = mosAt.map(() => ({ vgs: 0, vds: 0 }));
   let x: Float64Array | null = null;
   let settled = false;
   for (let it = 0; it < 50 && !settled; it++) {
     let noncon = false;
     const prev = x;
-    const xi = elim(assemble(vdEst, vqEst));
+    const xi = elim(assemble(vdEst, vqEst, vmEst));
     if (!xi) {
       return {
         ok: false, kind: 'singular',
@@ -872,13 +1049,18 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
       if (be.limited || bc.limited) noncon = true;
       vqEst[i] = { vbe: be.v, vbc: bc.v };
     });
+    mosAt.forEach((q, i) => {
+      const next = mosLimit(mosVolts(q, xi), vmEst[i], q.p.vth);
+      if (next.limited) noncon = true;
+      vmEst[i] = { vgs: next.vgs, vds: next.vds };
+    });
     const vStable = prev ? x.every((v, i) => Math.abs(v - prev[i]) < 1e-6) : false;
     if (!noncon && vStable && kclOk(x)) settled = true;
   }
   if (!x || !settled) {
     return {
       ok: false, kind: 'no-converge',
-      reason: `The nonlinear solve did not settle in 50 steps${dio.length + bjt.length ? ` (${[...dio, ...bjt].map((d) => d.ref).join(', ')})` : ''} — check for impossible loops (a junction driven past both rails${bjt.length ? ', a transistor\'s base fed from a supply or a pin with no resistor' : ''}), then re-run.`,
+      reason: `The nonlinear solve did not settle in 50 steps${dio.length + bjt.length + mos.length ? ` (${[...dio, ...bjt, ...mos].map((d) => d.ref).join(', ')})` : ''} — check for impossible loops (a junction driven past both rails${bjt.length ? ', a transistor\'s base fed from a supply or a pin with no resistor' : ''}), then re-run.`,
     };
   }
 
@@ -930,6 +1112,18 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
         warnings.push(`${ref} conducts backwards: check that its collector and its emitter are not swapped`);
       }
       return { ref, kind: 'bjt', amps: ic, volts: vbe - vbc, region: bjtRegion(vbe, vbc) };
+    }),
+    ...mosAt.map((q, i): DeviceCurrent => {
+      const { vgs, vds } = mosVolts(q, x);
+      const at = mosPoint(q.p, vgs, vds);
+      const ref = mos[i].ref;
+      if (Math.abs(at.id) > q.p.idMax) {
+        warnings.push(`${ref} carries ${fmtA(Math.abs(at.id))} in its drain, above its ${fmtA(q.p.idMax)} limit`);
+      }
+      if (vds < -MOS_BODY_DIODE) {
+        warnings.push(`${ref} has its drain ${fmtV(-vds)} ${q.pol === 1 ? 'below' : 'above'} its source: a real MOSFET conducts through its body diode there, which is not modelled`);
+      }
+      return { ref, kind: 'mosfet', amps: at.id, volts: vds, region: at.region };
     }),
   ].sort((a, b) => a.ref.localeCompare(b.ref, undefined, { numeric: true }));
   for (const d of devices) {

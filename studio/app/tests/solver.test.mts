@@ -335,10 +335,11 @@ const sameBut = (result: unknown, part: { type: string; name: string }) => JSON.
   JSON.stringify(result).replaceAll(`X1 · ${part.name} (${part.type})`, 'X1 · Widget (widget)'),
 );
 
-test('a MOSFET and an op-amp are open at DC and named, exactly as a part with no model is', () => {
-  // A transistor has a DC model (A-08, solver-p28-bjt.test.mts).
-  for (const { role, part, pins } of WIRED) assert.equal(roleOf(part), role);
-  for (const { part, pins } of WIRED.filter((w) => w.role !== 'bjt')) {
+test('an op-amp is open at DC and named, exactly as a part with no model is', () => {
+  // A transistor and a MOSFET have a DC model (A-08 and A-09,
+  // solver-p28-bjt.test.mts and solver-p28-mosfet.test.mts).
+  for (const { role, part } of WIRED) assert.equal(roleOf(part), role);
+  for (const { part, pins } of WIRED.filter((w) => w.role === 'opamp')) {
     const r = solveDc(withPart(part, pins), xRefs);
     assert.equal(r.ok, true, part.name);
     if (!r.ok) return;

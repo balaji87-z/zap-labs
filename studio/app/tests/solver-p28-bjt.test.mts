@@ -210,7 +210,7 @@ test('a board cut in two by a transistor left out is refused, and the transistor
   if (r.ok) return;
   assert.equal(r.kind, 'singular');
   // The transistor was the only way from the supply to ground.
-  assert.equal(r.reason, 'The circuit does not solve: every supply is cut off from ground. Q1 is left out because a pin is not connected, so nodes beyond it float. Check the wiring, then re-run.');
+  assert.equal(r.reason, 'The circuit does not solve: every supply is cut off from ground. Q1: the base is not connected, so the transistor is left out. Check the wiring, then re-run.');
 
   // With a divider beside it the supply has a path: the board solves, the
   // load carries nothing and the collector sits at the supply.
