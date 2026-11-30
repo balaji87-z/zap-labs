@@ -1,7 +1,7 @@
 # ZapLabs Studio: 3D bench, deeper simulation, model-backed agent (P28–P31)
 
-Written 2026-11-28. Built so far (2026-11-30): A-01 to A-09; nothing else
-in this file is built yet. It is the plan for three things the owner asked
+Written 2026-11-28. Built so far (2026-11-30): A-01 to A-09 and step 1 of
+A-10; nothing else in this file is built yet. It is the plan for three things the owner asked
 for:
 
 1. a 3D view you can watch the circuit run in (the Tinkercad feel),
@@ -214,6 +214,7 @@ and the readout says which model was used.
   4. If the solved output current exceeds `iscMax`, add a warning naming the current and the limit. Do not model the current limit.
   5. Report `kind: 'opamp'`, output current, output voltage, and `region: 'linear' | 'high' | 'low'`.
 - **Done when:** `tests/solver-p28-opamp.test.mts`: (a) follower of 2 V on a 5 V single supply: 2.000 V ± 1 mV; (b) non-inverting gain 11 with 0.2 V in: 2.2 V ± 5 mV; (c) the same with 1 V in on an LM358: rails at `V+ − headHigh`, region `high`; (d) inverting gain −10 on ±9 V; (e) comparator with inputs 10 mV apart saturates the right way; (f) missing supply gives the refusal.
+- **Built so far (2026-11-30): step 1 only.** `opampNets` in `canvas/solver.ts` finds the five nets by the pin names the symbol draws. An op-amp with no net on `V+` or `V-` is refused with the step's sentence, naming the pin that is missing ("no supply on V−", "on V+ and V−"); one with an input on no net ("the op-amp's IN+ is not connected, so its output is unknown") or its output on no net is refused too. A refused op-amp says so once, in place of its line in the list of parts with no DC behaviour, and its sentence is part of the reason when a node that hung on it floats. An op-amp with all five pins wired is still open and named in that list: steps 2 to 5 are not built. Step 2 has to add what step 1 cannot see from the pins alone: an input on a net that nothing holds (as the MOSFET's gate in A-09), where the op-amp's own output counts as holding the feedback net.
 
 ### A-11 The three models in the transient solver
 - **Goal:** `solveTransient` uses the same device equations.
