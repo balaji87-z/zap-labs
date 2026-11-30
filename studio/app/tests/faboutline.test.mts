@@ -39,7 +39,9 @@ const count = (text: string, re: RegExp) => (text.match(re) || []).length;
 // the STL, the STEP file, the IPC-2581 file and the checklist rows. The
 // all-top boards were pinned before parts had sides (fab-digests.json); the
 // boards with parts on the bottom are pinned here from the code as it stood
-// before an outline could be stored.
+// before an outline could be stored. The three boards with transistors
+// (dipTimer, dipTimerPour, thtBelow) are pinned with their transistors
+// numbered Q; with the U numbers they give the digests of before.
 const ALL_TOP: Record<string, string> = JSON.parse(fs.readFileSync(new URL('./fab-digests.json', import.meta.url), 'utf8'));
 const TWO_SIDED: Record<string, string> = JSON.parse(fs.readFileSync(new URL('./fab-digests-two-sided.json', import.meta.url), 'utf8'));
 

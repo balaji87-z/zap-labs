@@ -24,6 +24,7 @@ export declare const PART_H: number;
 export declare const SYMBOLS: Record<string, SymDef>;
 
 export declare function symbolFor(comp: { type?: string; symbol?: string; name?: string; value?: string } | null | undefined): string;
+export declare function refPrefix(comp: { type?: string; symbol?: string; name?: string; value?: string } | null | undefined): string;
 export declare function pinLayout(symbolId: string, pinNames?: string[]): Record<string, SymPin>;
 export declare function pinLocal(comp: object, pinId: string, catalogPins?: string[]): SymPin | undefined;
 export declare function pinWorld(comp: { x?: number; y?: number; rotation?: number; type?: string; symbol?: string }, pinId: string, catalogPins?: string[]): RPin | null;

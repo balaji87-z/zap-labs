@@ -5,7 +5,7 @@
    the "Open a copy in the studio" fork handoff (signed-out → /login → auto
    fork retry). Card-expand morph is coordinated with site.js via
    window.__zsExpand. Idempotent per container for Barba re-visits. */
-import { SYMBOLS, symbolFor, pinLayout, pinWorld, routeNet, wirePath, PART_W, PART_H } from '../viewer/schematic.mjs';
+import { SYMBOLS, symbolFor, refPrefix, pinLayout, pinWorld, routeNet, wirePath, PART_W, PART_H } from '../viewer/schematic.mjs';
 
 const REDUCED = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -16,17 +16,11 @@ const fmtDate = (iso) => {
     : '';
 };
 
-const PREFIX = [
-  [/resistor/i, 'R'], [/capacitor/i, 'C'], [/diode|led/i, 'D'],
-  [/supply|regulator|battery/i, 'V'], [/gnd/i, 'GND'],
-];
 function refdesMap(comps) {
   const sorted = [...comps].sort((a, b) => (a.y - b.y) || (a.x - b.x) || String(a.id).localeCompare(String(b.id)));
   const counters = new Map(); const out = new Map();
   for (const c of sorted) {
-    const hay = `${c.type} ${c.name}`;
-    let p = 'U';
-    for (const [re, pre] of PREFIX) if (re.test(hay)) { p = pre; break; }
+    const p = refPrefix(c);
     const n = (counters.get(p) || 0) + 1;
     counters.set(p, n);
     out.set(c.id, p === 'GND' ? 'GND' : `${p}${n}`);

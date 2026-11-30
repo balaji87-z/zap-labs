@@ -1,6 +1,7 @@
 // P4b canvas model — the design JSONB shape the editor reads/writes plus the
 // pure geometry the interaction engine needs (hit tests, grid/alignment
 // snapping, net lookup, bounding boxes). No React, no side effects.
+import { refPrefix } from '../../../site/js/viewer/schematic.mjs';
 
 export interface CComp {
   id: string;
@@ -155,27 +156,14 @@ export function listTexts(d: Design | undefined): CText[] {
   return Array.isArray(d?.texts) ? d!.texts!.filter(Boolean) : [];
 }
 
-// Deterministic refdes by type prefix (R/C/L/D/U/…), numbered in board order
-// (y then x) so labels are stable across re-renders and reloads.
-const PREFIX: Array<[RegExp, string]> = [
-  [/resistor/i, 'R'],
-  [/capacitor/i, 'C'],
-  [/inductor/i, 'L'],
-  [/diode|led/i, 'D'],
-  [/supply|regulator|battery/i, 'V'],
-  [/gnd/i, 'GND'],
-];
-export function prefixOf(type: string, name: string): string {
-  const hay = `${type} ${name}`;
-  for (const [re, p] of PREFIX) if (re.test(hay)) return p;
-  return 'U';
-}
+// Deterministic refdes by prefix (R/C/L/D/Q/U/…, see refPrefix), numbered in
+// board order (y then x) so labels are stable across re-renders and reloads.
 export function refdesMap(comps: CComp[]): Map<string, string> {
   const sorted = [...comps].sort((a, b) => (a.y - b.y) || (a.x - b.x) || a.id.localeCompare(b.id));
   const counters = new Map<string, number>();
   const out = new Map<string, string>();
   for (const c of sorted) {
-    const p = prefixOf(c.type, c.name);
+    const p = refPrefix(c);
     const n = (counters.get(p) || 0) + 1;
     counters.set(p, n);
     out.set(c.id, p === 'GND' ? 'GND' : `${p}${n}`);

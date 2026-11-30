@@ -126,8 +126,8 @@ test('overlap: parts on one side by their courtyards; on opposite sides only whe
   const two = (pcb: Record<string, object>) => board(at(dipTimer(), pcb)).overlaps.map((o) => o.join('+'));
   const base = { v1: { x: 0, y: 60 }, u1: { x: 20, y: 60 }, r1: { x: 40, y: 60 }, r2: { x: 60, y: 60 }, c1: { x: 80, y: 60 }, q2: { x: 100, y: 60 }, q3: { x: 120, y: 60 } };
   // q1 (SOT-23) and r3 (0603) are surface-mount; r2 is an axial resistor, leads 10.16 mm apart.
-  assert.deepEqual(two({ ...base, q1: { x: 10, y: 10 }, r3: { x: 10.5, y: 10 } }), ['U1+R3'], 'two surface-mount parts on the top, on each other');
-  assert.deepEqual(two({ ...base, q1: { x: 10, y: 10, side: 'bottom' }, r3: { x: 10.5, y: 10, side: 'bottom' } }), ['U1+R3'], 'and both on the bottom');
+  assert.deepEqual(two({ ...base, q1: { x: 10, y: 10 }, r3: { x: 10.5, y: 10 } }), ['Q1+R3'], 'two surface-mount parts on the top, on each other');
+  assert.deepEqual(two({ ...base, q1: { x: 10, y: 10, side: 'bottom' }, r3: { x: 10.5, y: 10, side: 'bottom' } }), ['Q1+R3'], 'and both on the bottom');
   assert.deepEqual(two({ ...base, q1: { x: 10, y: 10, side: 'bottom' }, r3: { x: 10.5, y: 10 } }), [], 'one above, one below: they share the board');
   assert.deepEqual(two({ ...base, q1: { x: 10, y: 10 }, r3: { x: 10.5, y: 10, side: 'bottom' } }), []);
   // Under the body of a through-hole part, between its leads, there is room on the other side.
@@ -836,14 +836,14 @@ test('solids: a bottom part hangs below the board, the same body the other way u
   assert.deepEqual([solids[0].z0, solids[0].z1], [0, b.thickness]);
   const zs = solids.flatMap((s) => [s.z0, s.z1]);
   assert.equal(Math.min(...zs), -19);                                  // the TO-220 hangs 19 mm below
-  assert.ok(boardStl(b).length > 84 && boardStep(b, 'tht').includes("MANIFOLD_SOLID_BREP('U2'"));
+  assert.ok(boardStl(b).length > 84 && boardStep(b, 'tht').includes("MANIFOLD_SOLID_BREP('Q2'"));
 });
 
 test('the checklist says which parts are below, and names the side of parts that overlap on a two-sided board', () => {
   const f = fab(thtBelow());
   const row = fabChecklist(f).find((c) => c.key === 'sides')!;
   assert.equal(row.level, 'ok');
-  assert.equal(row.text, '4 parts are on the bottom side: R1, U1, U2, U3. They are mirrored in every file, printed on the bottom silkscreen and marked bottom in the pick & place file; 3 of them are through-hole and soldered from the top');
+  assert.equal(row.text, '4 parts are on the bottom side: Q1, Q2, R1, U1. They are mirrored in every file, printed on the bottom silkscreen and marked bottom in the pick & place file; 3 of them are through-hole and soldered from the top');
   assert.equal(fabChecklist(fab(smdBelow())).find((c) => c.key === 'sides')!.text, '3 parts are on the bottom side: C2, D1, U1. They are mirrored in every file, printed on the bottom silkscreen and marked bottom in the pick & place file');
   assert.equal(fabChecklist(fab(dipTimer())).find((c) => c.key === 'sides'), undefined);
   const clash = fab(at(thtBelow(), { r3: { x: 42.51, y: 5.33 } }));        // a chip resistor on the top, on a lead of R1 below
@@ -859,6 +859,9 @@ test('the checklist says which parts are below, and names the side of parts that
 // SHA-256 (first 20 hex digits) over the Gerber zip, the pick and place file,
 // the STL, the STEP file, the IPC-2581 file and the checklist rows of each
 // shared test board, taken from the code as it stood before parts had sides.
+// dipTimer and dipTimerPour carry transistors, which are numbered Q and no
+// longer U: they are pinned with those designators, and with the U numbers
+// they give the digests of before, so nothing else in their files moved.
 const BEFORE_SIDES: Record<string, string> = JSON.parse(fs.readFileSync(new URL('./fab-digests.json', import.meta.url), 'utf8'));
 
 function digest(d: Design, name: string): string {

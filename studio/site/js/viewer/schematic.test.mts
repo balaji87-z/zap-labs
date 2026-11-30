@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  SYMBOLS, symbolFor, pinLayout, pinWorld, routePair, roundedPath, routeNet, wirePath, wireSplinePath, PART_W, PART_H,
+  SYMBOLS, symbolFor, refPrefix, pinLayout, pinWorld, routePair, roundedPath, routeNet, wirePath, wireSplinePath, PART_W, PART_H,
   NET_COLOURS, netColour, miniScale,
 } from './schematic.mjs';
 
@@ -1173,6 +1173,38 @@ test('pinWorld applies component position and rotation', () => {
   // thermo bottom pins rotate to the left when the part turns 90°.
   const t = pinWorld({ type: 'dht22', x: 0, y: 0, rotation: 90 }, 'DATA', ['VCC', 'DATA', 'NC', 'GND']);
   assert.ok(t.x < 0, JSON.stringify(t));
+});
+
+test('refPrefix gives a part its designator letter', () => {
+  assert.equal(refPrefix({ type: 'resistor', name: 'R' }), 'R');
+  assert.equal(refPrefix({ type: 'capacitor', name: 'C' }), 'C');
+  assert.equal(refPrefix({ type: 'inductor', name: 'L' }), 'L');
+  assert.equal(refPrefix({ type: 'led', name: 'LED' }), 'D');
+  assert.equal(refPrefix({ type: 'diode', name: '1N4148' }), 'D');
+  assert.equal(refPrefix({ type: 'supply', name: '5V' }), 'V');
+  assert.equal(refPrefix({ type: 'generic', name: 'GND' }), 'GND');
+  assert.equal(refPrefix({ type: 'module', name: 'Arduino Uno' }), 'U');
+  assert.equal(refPrefix({ type: 'opamp', name: 'LM358' }), 'U');
+  assert.equal(refPrefix({ type: 'generic', name: 'Buzzer' }), 'U');
+  assert.equal(refPrefix(null), 'U');
+});
+
+test('a transistor and a MOSFET are a Q, by type, by name or by part number', () => {
+  for (const type of ['npn', 'pnp', 'nmos', 'pmos', 'transistor', 'mosfet']) {
+    assert.equal(refPrefix({ type, name: 'Part' }), 'Q', type);
+  }
+  assert.equal(refPrefix({ type: 'generic', name: '2N2222' }), 'Q');
+  assert.equal(refPrefix({ type: 'generic', name: 'MOSFET', value: 'AO3401' }), 'Q');
+  assert.equal(refPrefix({ type: 'generic', name: '2N7000 switch' }), 'Q');
+  // What the type says holds, whatever the name goes on to say.
+  assert.equal(refPrefix({ type: 'npn', name: 'LED driver' }), 'Q');
+  assert.equal(refPrefix({ type: 'nmos', name: 'Battery switch' }), 'Q');
+  assert.equal(refPrefix({ type: 'resistor', name: 'Transistor base resistor' }), 'R');
+  assert.equal(refPrefix({ type: 'resistor', name: 'MOSFET gate resistor' }), 'R');
+  // A transistor with no symbol here keeps its box and is still a Q.
+  assert.equal(symbolFor({ type: 'generic', name: 'JFET transistor' }), 'generic');
+  assert.equal(refPrefix({ type: 'generic', name: 'JFET transistor' }), 'Q');
+  assert.equal(refPrefix({ type: 'generic', name: 'IGBT' }), 'Q');
 });
 
 test('routePair exits along pin sides and stays axis-aligned between stubs', () => {

@@ -391,6 +391,28 @@ export function symbolFor(comp) {
   return 'generic';
 }
 
+// Reference designators. A part drawn as a transistor or a MOSFET is a Q
+// whatever its name goes on to say; the rest go by a word in the type or the
+// name, and a part that matches none is a U. The app and the read-only
+// project page both number by this, so one board has one set of designators.
+const Q_SYMBOLS = new Set(['npn', 'pnp', 'nmos', 'pmos']);
+const REF_PREFIX = [
+  [/resistor/i, 'R'],
+  [/capacitor/i, 'C'],
+  [/inductor/i, 'L'],
+  [/diode|led/i, 'D'],
+  [/supply|regulator|battery/i, 'V'],
+  [/gnd/i, 'GND'],
+  // A transistor of a kind with no symbol here (a JFET, an IGBT) is a Q too.
+  [/transistor|mosfet|\bj?fet\b|\bigbt\b/i, 'Q'],
+];
+export function refPrefix(comp) {
+  if (Q_SYMBOLS.has(symbolFor(comp))) return 'Q';
+  const hay = `${(comp && comp.type) || ''} ${(comp && comp.name) || ''}`;
+  for (const [re, p] of REF_PREFIX) if (re.test(hay)) return p;
+  return 'U';
+}
+
 /* ── pin placement ───────────────────────────────────────────────────────────
    Known names come from the symbol def; everything else auto-places
    deterministically: 'cpu' layout spreads IO down the right edge and power
