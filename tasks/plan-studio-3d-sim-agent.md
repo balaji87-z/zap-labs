@@ -1,6 +1,6 @@
 # ZapLabs Studio: 3D bench, deeper simulation, model-backed agent (P28–P31)
 
-Written 2026-11-28. Built so far (2026-11-29): A-01 to A-06; nothing else
+Written 2026-11-28. Built so far (2026-11-29): A-01 to A-07; nothing else
 in this file is built yet. It is the plan for three things the owner asked
 for:
 
