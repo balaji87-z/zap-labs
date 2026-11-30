@@ -332,10 +332,17 @@ function transistorOf(comp) {
   return texts.some((text) => OTHER_TRANSISTOR_RE.test(text)) ? 'generic' : 'npn';
 }
 
+// An op-amp, said in words or by a part number; a comparator has the same
+// pins and the same triangle. A longer number is another part, and the logic
+// chip that compares two numbers is a comparator by name only.
+const OPAMP_RE = /^(?!.*(digital|magnitude)[- ]?comparator).*((^|[^a-z])op[- _]?amp|operational[- ]amplifier|comparator|(lm358|lm324|tl072|tl081|mcp6002|lm393)(?!\d))/;
+
 const SYMBOL_ALIASES = [
   [/^(gnd|ground|earth|vss)$/, 'ground'],
   [/^(vcc|vdd|power|supply|5v|3v3|3\.3v|12v|vin|battery-holder|lipo|battery)$/, 'power'],
   [/esp32|esp8266|arduino|rp2040|stm32|mcu|microcontroller|cpu|dev-?board/, 'cpu'],
+  // Ahead of 'thermo': an LM358 is not an LM35.
+  [OPAMP_RE, 'opamp'],
   [/dht|thermo|temperature|temp-|lm35|ds18|aht|sht|^dht\d/, 'thermo'],
   [/bmp|bme|gauge|pressure|baro/, 'gauge'],
   [/oled|lcd|display|screen/, 'display'],

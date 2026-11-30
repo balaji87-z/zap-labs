@@ -635,6 +635,106 @@ test('nmos and pmos symbols: gate plate, channel, pins G, D and S, and the sourc
   assert.ok(!['G', 'D', 'S'].some((n) => odd[n].x === odd.Gate.x && odd[n].y === odd.Gate.y), JSON.stringify(odd.Gate));
 });
 
+test('symbolFor: an op-amp by type, by part number and by name (P28 A-04.3)', () => {
+  const opamp: Array<Record<string, string>> = [];
+  // The three types, however they are written, with or without a name beside them.
+  for (const type of ['opamp', 'op-amp', 'comparator', 'OpAmp', 'OP-AMP', 'Op-Amp', 'Comparator', 'COMPARATOR', ' op-amp ', 'op amp', 'op_amp', 'opamps', 'dual-opamp', 'dual op-amp', 'operational amplifier', 'operational-amplifier', 'voltage-comparator']) {
+    opamp.push({ type }, { type, name: 'U1' }, { type, name: 'U1', value: '' }, { symbol: type, type: 'generic' }, { type: 'generic', name: type }, { name: type });
+  }
+  // The six part numbers as a name, whatever the type says or does not say.
+  for (const pn of ['LM358', 'LM324', 'TL072', 'TL081', 'MCP6002', 'LM393']) {
+    for (const name of [pn, pn.toLowerCase(), ` ${pn} `, `${pn}N`, `${pn}P`, `${pn}-I/P`, `${pn} op-amp`, `Dual ${pn}`, `${pn} (DIP-8)`]) {
+      opamp.push({ type: 'generic', name }, { name }, { type: 'ic', name }, { type: 'module', name }, { type: 'sensor', name }, { type: '', name });
+    }
+    // As the type or the symbol itself, and beside one of the three types.
+    opamp.push({ type: pn }, { type: pn.toLowerCase(), name: 'U2' }, { symbol: pn, type: 'generic' });
+    for (const type of ['opamp', 'op-amp', 'comparator']) opamp.push({ type, name: pn }, { type, name: 'U1', value: pn });
+  }
+  opamp.push(
+    { type: 'generic', name: 'TL072CP' },
+    { type: 'generic', name: 'LM324N quad op-amp' },
+    { type: 'generic', name: 'LM393 dual comparator' },
+    { type: 'generic', name: 'Rail-to-rail op-amp' },
+    { type: 'generic', name: 'Op-amp' },
+    { type: 'generic', name: 'Op amp buffer' },
+    { type: 'generic', name: 'Window comparator' },
+    { type: 'ic', name: 'Comparator' },
+    // An LM358 is not the LM35 its number starts with, and an op-amp near a sensor is still an op-amp.
+    { type: 'generic', name: 'LM358 thermostat amp' },
+    { type: 'opamp', name: 'LM35' },
+    { type: 'comparator', name: 'Temperature alarm' },
+    { type: 'op-amp', name: 'LED driver' },
+  );
+  for (const c of opamp) assert.equal(symbolFor(c), 'opamp', JSON.stringify(c));
+
+  // Every one of them gets the five pins of the triangle, whichever name brought it there.
+  for (const c of [{ type: 'op-amp' }, { type: 'comparator' }, { type: 'generic', name: 'LM358' }, { name: 'MCP6002' }]) {
+    const names = ['IN+', 'IN-', 'OUT', 'V+', 'V-'];
+    assert.deepEqual(names.map((n) => pinWorld({ ...c, x: 0, y: 0 }, n, names)), names.map((n) => pinWorld({ type: 'opamp', x: 0, y: 0 }, n, names)), JSON.stringify(c));
+    assert.deepEqual(pinWorld({ ...c, x: 100, y: 50 }, 'OUT'), { x: 138, y: 50, side: 'right' }, JSON.stringify(c));
+  }
+
+  // Not an op-amp: a number that only looks like one of the six, an amplifier
+  // of another kind, the logic chip that compares two numbers, a word that
+  // only contains the letters.
+  for (const c of [
+    { type: 'generic', name: 'LM32' }, { type: 'generic', name: 'LM39' }, { type: 'generic', name: 'TL07' },
+    { type: 'generic', name: 'TL08' }, { type: 'generic', name: 'MCP600' },
+    { type: 'generic', name: 'LM3240' }, { type: 'generic', name: 'TL0721' }, { type: 'generic', name: 'MCP60021' },
+    { type: 'generic', name: 'LM3930' }, { type: 'generic', name: 'LM317' }, { type: 'generic', name: 'MCP3008' },
+    { type: 'generic', name: 'NE555' }, { type: 'generic', name: 'U1' },
+    { type: 'generic', name: 'U1', value: 'LM358' },      // a value alone says nothing, as for every other symbol
+    { type: 'amplifier' }, { type: 'generic', name: 'Audio amplifier' }, { type: 'generic', name: 'PAM8403 amp' },
+    { type: 'generic', name: 'Preamp' }, { type: 'generic', name: 'Loop amplifier' }, { type: 'generic', name: 'Stop amp' },
+    { type: 'generic', name: 'Magnitude comparator' }, { type: 'generic', name: '74HC85 4-bit magnitude comparator' },
+    { type: 'digital-comparator' }, { type: 'generic', name: 'Digital comparator' },
+    { type: 'generic', name: 'Compare' }, { type: 'generic', name: 'Operational' },
+  ]) assert.equal(symbolFor(c), 'generic', JSON.stringify(c));
+
+  assert.notEqual(symbolFor({ type: 'generic', name: 'LM3580' }), 'opamp', 'a longer number is another part');
+
+  // A type that names another symbol wins over an op-amp's number in the name.
+  assert.equal(symbolFor({ type: 'resistor', name: 'LM358' }), 'resistor');
+  assert.equal(symbolFor({ type: 'led', name: 'Comparator output' }), 'led');
+  assert.equal(symbolFor({ type: 'npn', name: 'Op-amp booster' }), 'npn');
+  assert.equal(symbolFor({ type: 'esp32', name: 'LM393' }), 'cpu');
+  // The LM35 is still the temperature sensor.
+  for (const c of [{ type: 'generic', name: 'LM35' }, { type: 'lm35' }, { type: 'generic', name: 'LM35DZ' }, { type: 'generic', name: 'LM35 temperature sensor' }]) {
+    assert.equal(symbolFor(c), 'thermo', JSON.stringify(c));
+  }
+});
+
+test('the op-amp names take nothing from the symbols that were there before (P28 A-04.3)', () => {
+  const still: Array<[Record<string, string>, string]> = [
+    [{ type: 'ground' }, 'ground'], [{ type: 'generic', name: 'GND' }, 'ground'], [{ type: 'vss' }, 'ground'],
+    [{ type: 'power' }, 'power'], [{ type: 'generic', name: '5V' }, 'power'], [{ type: 'generic', name: '3V3' }, 'power'], [{ type: 'battery' }, 'power'],
+    [{ type: 'esp32' }, 'cpu'], [{ type: 'module', name: 'Arduino Uno' }, 'cpu'], [{ type: 'generic', name: 'STM32 dev-board' }, 'cpu'], [{ type: 'microcontroller' }, 'cpu'],
+    [{ type: 'dht22' }, 'thermo'], [{ type: 'generic', name: 'DS18B20' }, 'thermo'], [{ type: 'generic', name: 'Temperature sensor' }, 'thermo'], [{ type: 'generic', name: 'SHT31' }, 'thermo'],
+    [{ type: 'bmp280' }, 'gauge'], [{ type: 'generic', name: 'Pressure sensor' }, 'gauge'],
+    [{ type: 'oled' }, 'display'], [{ type: 'generic', name: 'LCD 16x2' }, 'display'],
+    [{ type: 'led' }, 'led'], [{ type: 'generic', name: 'LED' }, 'led'], [{ type: 'rgb-led' }, 'led'],
+    [{ type: 'resistor' }, 'resistor'], [{ type: 'generic', name: 'Resistor' }, 'resistor'],
+    [{ type: 'capacitor' }, 'capacitor'], [{ type: 'generic', name: 'Capacitor' }, 'capacitor'],
+    [{ type: 'diode' }, 'diode'], [{ type: 'generic', name: '1N4148' }, 'diode'], [{ type: 'generic', name: 'Zener' }, 'diode'],
+    [{ type: 'inductor' }, 'inductor'], [{ type: 'coil' }, 'inductor'],
+    [{ type: 'npn' }, 'npn'], [{ type: 'generic', name: '2N2222' }, 'npn'], [{ type: 'transistor' }, 'npn'],
+    [{ type: 'pnp' }, 'pnp'], [{ type: 'generic', name: 'BC557' }, 'pnp'],
+    [{ type: 'nmos' }, 'nmos'], [{ type: 'generic', name: '2N7000' }, 'nmos'], [{ type: 'mosfet' }, 'nmos'],
+    [{ type: 'pmos' }, 'pmos'], [{ type: 'generic', name: 'BS250' }, 'pmos'],
+    [{ type: 'button' }, 'button'], [{ type: 'generic', name: 'Tact switch' }, 'button'],
+    [{ type: 'buzzer' }, 'speaker'], [{ type: 'generic', name: 'Piezo' }, 'speaker'],
+    [{ type: 'potentiometer' }, 'dial'], [{ type: 'generic', name: 'Trimmer' }, 'dial'],
+    [{ type: 'generic' }, 'generic'], [{ type: 'generic', name: 'Mystery part' }, 'generic'], [{}, 'generic'], [{ type: 'ic', name: 'U7' }, 'generic'],
+  ];
+  for (const [c, id] of still) assert.equal(symbolFor(c), id, JSON.stringify(c));
+  // Every symbol in the library is covered above, and each still answers to its own id.
+  assert.deepEqual([...new Set(still.map(([, id]) => id))].sort(), Object.keys(SYMBOLS).filter((id) => id !== 'opamp').sort());
+  for (const id of Object.keys(SYMBOLS)) {
+    assert.equal(symbolFor({ type: id }), id, id);
+    if (id !== 'generic') assert.equal(symbolFor({ symbol: id, type: 'generic' }), id, id);
+  }
+});
+
 test('opamp symbol: a triangle pointing at the output, five pins, the inverting input on top, every pin at the outer end of a lead that reaches the triangle (P28 A-04.1, A-04.2)', () => {
   const def = SYMBOLS.opamp;
   assert.ok(def);
