@@ -635,6 +635,76 @@ test('nmos and pmos symbols: gate plate, channel, pins G, D and S, and the sourc
   assert.ok(!['G', 'D', 'S'].some((n) => odd[n].x === odd.Gate.x && odd[n].y === odd.Gate.y), JSON.stringify(odd.Gate));
 });
 
+test('opamp symbol: a triangle pointing at the output, an input lead to each half of its base, the inverting input on top (P28 A-04.1)', () => {
+  const def = SYMBOLS.opamp;
+  assert.ok(def);
+  assert.equal(symbolFor({ type: 'opamp' }), 'opamp');
+  assert.equal(symbolFor({ symbol: 'opamp', type: 'generic' }), 'opamp');
+  assert.ok(def.w <= PART_W && def.h <= PART_H, 'fits the part box');
+  assert.deepEqual(Object.keys(def.pins), ['IN-', 'IN+', 'OUT'], 'two inputs and the output, no supply pins');
+
+  const names = ['IN-', 'IN+', 'OUT'];
+  const map = pinLayout('opamp', names);
+  assert.deepEqual(Object.keys(map).sort(), [...names].sort(), 'three pins and no others');
+  for (const n of names) {
+    const p = map[n];
+    assert.ok(Math.abs(p.x) <= def.w / 2 && Math.abs(p.y) <= def.h / 2, `${n} is inside the symbol`);
+    assert.deepEqual(pinWorld({ type: 'opamp', x: 300, y: 200, rotation: 0 }, n, names), { x: 300 + p.x, y: 200 + p.y, side: p.side }, `${n} on the sheet`);
+  }
+  assert.deepEqual(map['IN-'], { x: -38, y: -10, side: 'left' });
+  assert.deepEqual(map['IN+'], { x: -38, y: 10, side: 'left' });
+  assert.deepEqual(map.OUT, { x: 38, y: 0, side: 'right' });
+  assert.ok(map['IN-'].y < map['IN+'].y, 'the inverting input is the upper one');
+  assert.equal(map['IN-'].x, -def.w / 2, 'the inputs are at the left edge');
+  assert.equal(map.OUT.x, def.w / 2, 'the output is at the right edge');
+
+  assert.deepEqual(def.paths.map((p) => !!p.fill), [false, false, false], 'outline, leads, marks: nothing filled');
+  assert.ok(def.paths.every((p) => !/[aAcCqQ]/.test(p.d)), 'straight strokes only');
+  const [triangle, leads, marks] = def.paths.map((p) => p.d);
+
+  // The triangle: a vertical base on the left, the apex on the centre line to the right.
+  assert.match(triangle, /Z$/);
+  const [top, bottom, apex] = pathPoints(triangle);
+  assert.equal(pathPoints(triangle).length, 3, triangle);
+  assert.ok(top.x === bottom.x && top.y === -bottom.y && top.y < 0, 'the base is vertical and centred');
+  assert.ok(apex.y === 0 && apex.x > top.x, 'the apex points right, on the centre line');
+  assert.ok(bottom.y <= def.h / 2 && apex.x < def.w / 2, 'the triangle is inside the symbol');
+
+  // The leads: each input pin level to the base, the apex level to the output pin.
+  const l = pathPoints(leads);
+  assert.equal(l.length, 6, leads);
+  assert.deepEqual(l[0], { x: map['IN-'].x, y: map['IN-'].y }, 'a lead starts on IN-');
+  assert.deepEqual(l[1], { x: top.x, y: map['IN-'].y }, 'and ends on the base');
+  assert.deepEqual(l[2], { x: map['IN+'].x, y: map['IN+'].y }, 'a lead starts on IN+');
+  assert.deepEqual(l[3], { x: top.x, y: map['IN+'].y }, 'and ends on the base');
+  assert.deepEqual(l[4], apex, 'the output lead starts on the apex');
+  assert.deepEqual(l[5], { x: map.OUT.x, y: map.OUT.y }, 'and ends on OUT');
+  assert.ok(Math.abs(map['IN-'].y) < bottom.y, 'the input leads meet the base between its corners');
+  assert.ok(l[1].x - l[0].x >= 12 && l[5].x - l[4].x >= 12, 'every lead is long enough to see');
+
+  // The marks: a minus beside the upper input and a plus beside the lower, both inside the triangle.
+  const inside = (p: { x: number; y: number }) => {
+    const edge = bottom.y * (apex.x - p.x) / (apex.x - top.x);   // half-height of the triangle at p.x
+    return p.x - top.x >= 2 && edge - Math.abs(p.y) >= 2;
+  };
+  const m = pathPoints(marks);
+  assert.equal(m.length, 6, marks);
+  assert.ok(m.every(inside), 'the marks are clear of the outline');
+  const [minusA, minusB, plusA, plusB, plusC, plusD] = m;
+  assert.ok(minusA.y === map['IN-'].y && minusB.y === map['IN-'].y && minusB.x > minusA.x, 'a level stroke at the height of IN-: the minus');
+  assert.ok(plusA.y === map['IN+'].y && plusB.y === map['IN+'].y, 'a level stroke at the height of IN+');
+  assert.ok(plusC.x === plusD.x && plusC.x === (plusA.x + plusB.x) / 2 && (plusC.y + plusD.y) / 2 === plusA.y, 'crossed at its middle by an upright one: the plus');
+  assert.equal(plusB.x - plusA.x, plusD.y - plusC.y, 'the plus has equal arms');
+  assert.equal(m.filter((p) => p.y < 0).length, 2, 'nothing but the minus in the upper half');
+
+  // Turned half round, the inputs are on the right with the inverting one below.
+  const u = { type: 'opamp', x: 0, y: 0, rotation: 180 };
+  const tn = pinWorld(u, 'IN-'); const tp = pinWorld(u, 'IN+'); const to = pinWorld(u, 'OUT');
+  assert.ok(Math.abs(tn.x - 38) < 1e-6 && Math.abs(tn.y - 10) < 1e-6 && tn.side === 'right', JSON.stringify(tn));
+  assert.ok(Math.abs(tp.x - 38) < 1e-6 && Math.abs(tp.y + 10) < 1e-6 && tp.side === 'right', JSON.stringify(tp));
+  assert.ok(Math.abs(to.x + 38) < 1e-6 && Math.abs(to.y) < 1e-6 && to.side === 'left', JSON.stringify(to));
+});
+
 test('known pins come from the symbol def; unknown pins auto-place deterministically', () => {
   const led = pinLayout('led', ['Anode', 'Cathode']);
   assert.deepEqual(led.Anode, { x: -26, y: 0, side: 'left', id: 'A', pos: 'top' });

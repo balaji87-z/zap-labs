@@ -150,6 +150,22 @@ export const SYMBOLS = {
       S: { x: 14, y: 20, side: 'bottom', id: 'S', pos: 'right' },
     },
   },
+  // Op-amp: the triangle points at its output. The inverting input is the
+  // upper one, as in most schematics; the − and + inside the triangle are
+  // strokes, so the two inputs can be told apart where no pin name is drawn.
+  opamp: {
+    w: 76, h: 40,
+    paths: [
+      { d: 'M-20,-20 V20 L20,0 Z' },
+      { d: 'M-38,-10 H-20 M-38,10 H-20 M20,0 H38' },
+      { d: 'M-16,-10 H-10 M-16,10 H-10 M-13,7 V13' },
+    ],
+    pins: {
+      'IN-': { x: -38, y: -10, side: 'left' },
+      'IN+': { x: -38, y: 10, side: 'left' },
+      OUT: { x: 38, y: 0, side: 'right' },
+    },
+  },
   power: {
     w: 36, h: 44,
     paths: [
