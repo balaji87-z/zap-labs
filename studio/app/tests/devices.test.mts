@@ -1,8 +1,10 @@
-// P28 A-06: model parameters of a bipolar transistor and of a MOSFET.
+// P28 A-06: model parameters of a bipolar transistor, a MOSFET and an op-amp.
 // Run: node --test studio/app/tests/devices.test.mts
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bjtParams, GENERIC_BJT_NOTE, mosParams, kpFor, GENERIC_MOS_NOTE } from '../src/canvas/devices.ts';
+import {
+  bjtParams, GENERIC_BJT_NOTE, mosParams, kpFor, GENERIC_MOS_NOTE, opampParams, GENERIC_OPAMP_NOTE,
+} from '../src/canvas/devices.ts';
 import type { MosParams } from '../src/canvas/devices.ts';
 import { symbolFor } from '../../site/js/viewer/schematic.mjs';
 
@@ -232,5 +234,97 @@ test('each call returns MOSFET parameters of its own', () => {
     const before = mosParams(value, '').p.kp;
     mosParams(value, '').p.kp = 1e9;
     assert.equal(mosParams(value, '').p.kp, before, value);
+  }
+});
+
+// ── Op-amps ─────────────────────────────────────────────────────────────────
+
+// The six parts the roadmap names (A-06), with what each datasheet states (the
+// sheets are named beside the rows in devices.ts): the open-loop gain in V/V,
+// the gain-bandwidth product in hertz, how far the output stops from each
+// supply in volts, and the short-circuit output current in amps (Infinity
+// where the sheet states none).
+const OPAMPS: Record<string, { a0: number; gbw: number; headHigh: number; headLow: number; iscMax: number }> = {
+  LM358: { a0: 100e3, gbw: 0.7e6, headHigh: 1.5, headLow: 0.005, iscMax: 0.04 },
+  LM324: { a0: 100e3, gbw: 1.2e6, headHigh: 1.5, headLow: 0.005, iscMax: 0.04 },
+  // ±13.5 V on ±15 V supplies
+  TL072: { a0: 200e3, gbw: 5.25e6, headHigh: 15 - 13.5, headLow: 15 - 13.5, iscMax: Infinity },
+  TL081: { a0: 200e3, gbw: 5.25e6, headHigh: 15 - 13.5, headLow: 15 - 13.5, iscMax: Infinity },
+  // 112 dB is 10^5.6 = 398,107
+  MCP6002: { a0: 398107, gbw: 1.0e6, headHigh: 0.025, headLow: 0.025, iscMax: 0.023 },
+  LM393: { a0: 200e3, gbw: 1e6, headHigh: 0, headLow: 0.15, iscMax: 0.016 },
+};
+// The one part of the six the model is not: its note says how.
+const LM393_NOTE = 'the LM393 is a comparator with an open-collector output — modelled as driving its output both ways, with a generic gain-bandwidth (1 MHz)';
+const IDEAL = { a0: 1e5, gbw: 1e6, headHigh: 0, headLow: 0, iscMax: Infinity };
+
+test('every named op-amp returns its row, with no note unless the model is not that part', () => {
+  for (const [part, row] of Object.entries(OPAMPS)) {
+    for (const [value, name] of [[part, 'U1'], [part.toLowerCase(), ''], ['', `${part} buffer`], [undefined, part], [`${part}P`, 'U1'], [` ${part} DIP-8 `, 'U1']] as const) {
+      const found = opampParams(value, name);
+      const { a0, ...rest } = found.p;
+      const { a0: wanted, ...others } = row;
+      assert.deepEqual(rest, others, `${value} / ${name}`);
+      assert.ok(Math.abs(a0 / wanted - 1) < 1e-5, `${value} / ${name}: gain ${a0}`);
+      if (part === 'LM393') assert.equal(found.note, LM393_NOTE, `${value} / ${name}`);
+      else assert.ok(!('note' in found), `${value} / ${name}: no note`);
+    }
+  }
+});
+
+test('an op-amp row is one the model can use', () => {
+  for (const part of Object.keys(OPAMPS)) {
+    const { p } = opampParams(part, '');
+    assert.ok(p.a0 >= 1e4 && Number.isFinite(p.a0), `${part}: gain`);
+    assert.ok(p.gbw > 0 && Number.isFinite(p.gbw), `${part}: gain-bandwidth`);
+    assert.ok(p.headHigh >= 0 && p.headLow >= 0, `${part}: headroom`);
+    assert.ok(p.headHigh + p.headLow < 5, `${part}: the output moves on a 5 V supply`);
+    assert.ok(p.iscMax > 0, `${part}: output current`);
+  }
+});
+
+test('an op-amp is modelled when the schematic draws it as one, and a longer number is another part', () => {
+  for (const part of Object.keys(OPAMPS)) {
+    assert.equal(symbolFor({ type: 'generic', name: part }), 'opamp', part);
+    assert.equal(symbolFor({ type: 'opamp', name: 'U1', value: part }), 'opamp', part);
+    const longer = opampParams(`${part}0`, 'U1');
+    assert.deepEqual(longer.p, IDEAL, `${part}0`);
+    assert.equal(longer.note, GENERIC_OPAMP_NOTE, `${part}0`);
+  }
+  assert.deepEqual(opampParams('LM35', 'U1').p, IDEAL, 'an LM35 is not an LM358');
+});
+
+test('a part number in the value beats one in the name', () => {
+  assert.equal(opampParams('MCP6002', 'was an LM358').p.headHigh, 0.025);
+  assert.equal(opampParams('LM358', 'MCP6002 stage').p.headHigh, 1.5);
+  assert.equal(opampParams('', 'TL072 filter').p.gbw, 5.25e6);
+});
+
+test('a B or H version is another device: modelled on the plain part, and the note says so', () => {
+  for (const [part, letter] of [['LM358', 'B'], ['LM324', 'B'], ['LM393', 'B'], ['TL072', 'H'], ['TL081', 'H']]) {
+    for (const value of [`${part}${letter}`, `${part}${letter}`.toLowerCase(), `${part}${letter}IDR`]) {
+      const found = opampParams(value, 'U1');
+      assert.deepEqual(found.p, opampParams(part, 'U1').p, value);
+      assert.equal(found.note, `the ${part}${letter} is a different device from the ${part} — modelled with the ${part}'s figures`, value);
+    }
+  }
+  assert.ok(!('note' in opampParams('LM358A', 'U1')), 'an LM358A is in the LM358 table');
+  assert.ok(!('note' in opampParams('TL072CP', 'U1')));
+});
+
+test('an unknown op-amp is the ideal one, with the roadmap\'s note', () => {
+  assert.equal(GENERIC_OPAMP_NOTE, 'ideal op-amp, output limited to its supply pins');
+  for (const value of ['', undefined, null, 'op-amp', 'NE5532', 'LM741', 'comparator', '10k']) {
+    const { p, note } = opampParams(value, 'U1');
+    assert.deepEqual(p, IDEAL, String(value));
+    assert.equal(note, GENERIC_OPAMP_NOTE, String(value));
+  }
+});
+
+test('each call returns op-amp parameters of its own', () => {
+  for (const value of ['LM358', 'unknown']) {
+    const before = opampParams(value, '').p.a0;
+    opampParams(value, '').p.a0 = 1;
+    assert.equal(opampParams(value, '').p.a0, before, value);
   }
 });

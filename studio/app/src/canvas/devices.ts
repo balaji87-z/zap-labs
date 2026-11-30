@@ -239,3 +239,115 @@ export function mosParams(value: string | undefined | null, name: string): { p: 
   const polarity = texts.some((text) => P_CHANNEL.test(text)) ? -1 : 1;
   return { p: { polarity, ...GENERIC_MOS }, note: GENERIC_MOS_NOTE };
 }
+
+/** Parameters of an op-amp whose output is limited by its supply pins. */
+export interface OpampParams {
+  /** DC open-loop voltage gain, in V/V. */
+  a0: number;
+  /** Gain-bandwidth product, in hertz. */
+  gbw: number;
+  /** How far below its positive supply the output stops, in volts. */
+  headHigh: number;
+  /** How far above its negative supply the output stops, in volts. */
+  headLow: number;
+  /** Output current above which the solver warns, in amps; Infinity when the
+      datasheet states no short-circuit current, so nothing is checked. */
+  iscMax: number;
+}
+
+// An op-amp that names no part known here (roadmap A-06). The roadmap sets no
+// output current for it, and none is made up: an ideal output has no limit.
+const GENERIC_OPAMP = { a0: 1e5, gbw: 1e6, headHigh: 0, headLow: 0, iscMax: Infinity } as const;
+
+/** What an op-amp modelled with the generic figures says. */
+export const GENERIC_OPAMP_NOTE = 'ideal op-amp, output limited to its supply pins';
+
+interface OpampRow extends OpampParams {
+  /** The part number in lower case, as it is searched for. */
+  part: string;
+  /** A letter after the part number that makes it another device, with a
+      table of its own in the datasheet. */
+  unlike?: string;
+  /** What the model does not get right about this part. */
+  note?: string;
+}
+
+// One row a part number, each from one datasheet named beside it, in its
+// typical figures at 25 °C. The part numbers are the ones the schematic draws
+// as an op-amp (OPAMP_RE in studio/site/js/viewer/schematic.mjs; roadmap
+// A-04), and like it a longer number is another part.
+//
+// a0 is the typical open-loop gain: a sheet's 100 V/mV is 1e5, and a gain in
+// decibels is 10^(dB/20).
+// headHigh and headLow are the sheet's output swing, as the distance from
+// each supply at the load it states. A heavier load stops the output further
+// from the rail, which the model does not follow.
+// iscMax is the typical short-circuit output current.
+const OPAMP_PARTS: readonly OpampRow[] = [
+  // Texas Instruments SLOS068AB, revised October 2024, section 5.7 (LM358,
+  // LM358A), VS 5 V: open-loop gain typ 100 V/mV; gain bandwidth product
+  // 0.7 MHz; swing from the positive rail 1.5 V with RL ≥ 2 kΩ, from the
+  // negative rail typ 5 mV with RL ≤ 10 kΩ; short-circuit current typ ±40 mA.
+  // The LM358B has its own table (section 5.5).
+  { part: 'lm358', a0: 1e5, gbw: 0.7e6, headHigh: 1.5, headLow: 0.005, iscMax: 0.04, unlike: 'b' },
+  // Texas Instruments SLOS066AE, revised September 2025, section 6.7 (LM324,
+  // LM324K), VCC 5 V: large-signal amplification typ 100 V/mV; high-level
+  // output VCC − 1.5 V with RL 2 kΩ; low-level output typ 5 mV with
+  // RL ≤ 10 kΩ; short-circuit output current typ ±40 mA. Section 6.10:
+  // unity-gain bandwidth typ 1.2 MHz at VCC ±15 V. The LM324B has its own
+  // table (section 6.5).
+  { part: 'lm324', a0: 1e5, gbw: 1.2e6, headHigh: 1.5, headLow: 0.005, iscMax: 0.04, unlike: 'b' },
+  // Texas Instruments SLOS080W, revised July 2025, section 5.8 (TL07xC, AC,
+  // BC, I, M), VS ±15 V: open-loop gain typ 200 V/mV; maximum peak output
+  // swing typ ±13.5 V with RL 10 kΩ, which is 1.5 V from each rail;
+  // gain-bandwidth product 5.25 MHz (3 MHz in the NS and PS packages and for
+  // the TL07xM). The section states no short-circuit current, so none is
+  // checked. The TL072H has its own table (section 5.7).
+  { part: 'tl072', a0: 2e5, gbw: 5.25e6, headHigh: 1.5, headLow: 1.5, iscMax: Infinity, unlike: 'h' },
+  // Texas Instruments SLOS081O, revised September 2025, section 5.8 (TL08xC,
+  // AC, BC, I, M), VS ±15 V: the same four figures as the TL072 above, and no
+  // short-circuit current either. The TL081H has its own table (section 5.7).
+  { part: 'tl081', a0: 2e5, gbw: 5.25e6, headHigh: 1.5, headLow: 1.5, iscMax: Infinity, unlike: 'h' },
+  // Microchip DS20001733L (MCP6001/1R/1U/2/4): DC open-loop gain typ 112 dB;
+  // gain bandwidth product typ 1.0 MHz; maximum output voltage swing
+  // VSS + 25 mV to VDD − 25 mV at VDD 5.5 V with RL 10 kΩ; output
+  // short-circuit current typ ±23 mA at VDD 5.5 V (±6 mA at 1.8 V).
+  { part: 'mcp6002', a0: 10 ** (112 / 20), gbw: 1.0e6, headHigh: 0.025, headLow: 0.025, iscMax: 0.023 },
+  // onsemi LM393/D, Rev. 35 (LM293, LM393, LM393E): voltage gain typ
+  // 200 V/mV; output saturation voltage typ 150 mV at a sink current of 4 mA;
+  // output sink current typ 16 mA. It is a comparator whose output only pulls
+  // low: released, a pull-up resistor takes it to that resistor's supply,
+  // which the model stands in for with an output that drives up to V+. The
+  // sheet states a response time (1.3 µs) and no gain-bandwidth product, so
+  // gbw is the generic figure. The LM393B has its own table in Texas
+  // Instruments SLCS005AH.
+  {
+    part: 'lm393', a0: 2e5, gbw: GENERIC_OPAMP.gbw, headHigh: 0, headLow: 0.15, iscMax: 0.016, unlike: 'b',
+    note: 'the LM393 is a comparator with an open-collector output — modelled as driving its output both ways, with a generic gain-bandwidth (1 MHz)',
+  },
+];
+
+/**
+ * Model parameters for a placed op-amp, honest about fallbacks. The part
+ * number is looked for in the value, where it usually is, and then in the
+ * name; a part found has its datasheet's figures, and a note only where the
+ * model is not that part. An op-amp that names no known part is the ideal
+ * one, with a note.
+ */
+export function opampParams(value: string | undefined | null, name: string): { p: OpampParams; note?: string } {
+  const texts = [value, name].map((text) => String(text || '').toLowerCase());
+  for (const text of texts) {
+    for (const row of OPAMP_PARTS) {
+      const at = text.indexOf(row.part);
+      const suffix = text.charAt(at + row.part.length);
+      if (at < 0 || /\d/.test(suffix)) continue;
+      const p: OpampParams = { a0: row.a0, gbw: row.gbw, headHigh: row.headHigh, headLow: row.headLow, iscMax: row.iscMax };
+      const part = row.part.toUpperCase();
+      if (row.unlike && suffix === row.unlike) {
+        return { p, note: `the ${part}${suffix.toUpperCase()} is a different device from the ${part} — modelled with the ${part}'s figures` };
+      }
+      return row.note ? { p, note: row.note } : { p };
+    }
+  }
+  return { p: { ...GENERIC_OPAMP }, note: GENERIC_OPAMP_NOTE };
+}
