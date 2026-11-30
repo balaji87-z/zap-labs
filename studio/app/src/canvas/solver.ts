@@ -890,6 +890,10 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   if (!inPlay.size) {
     return { ok: false, kind: 'empty', reason: 'Nothing drives the board — there is no supply or current path to solve.' };
   }
+  // A driven pin's net is a node even when no modelled part sits on it (a
+  // pin on a buzzer): without one its source would be read as clamped onto
+  // 0 V and refuse the whole board.
+  for (const e of pinSrcEdges) inPlay.add(e.a);
   vsrc.push(...pinSrcEdges);
   if (!grounded.size && !pinSrcEdges.length) {
     return { ok: false, kind: 'no-ground', reason: 'No ground on the board — the solver needs a 0 V reference (place GND and wire it into the circuit).' };
