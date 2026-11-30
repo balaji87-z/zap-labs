@@ -47,15 +47,36 @@ test('a part is modelled with the polarity the schematic draws it with', () => {
   }
 });
 
-// No datasheet figure is in the table, so no named part may pass for one
-// modelled from its datasheet: each takes the generic figures and says so.
-// A part that gets its own row of cited figures returns them with no note.
-test('a named part with no datasheet figures takes the generic ones and its note names it', () => {
+// The gain and the collector limit of each row, as its datasheet states them
+// (the sheets are named beside the rows in devices.ts): the lowest hFE it
+// guarantees for the part number, and its absolute maximum continuous
+// collector current in amps.
+const ROWS: Record<string, { bf: number; icMax: number }> = {
+  '2N2222': { bf: 75, icMax: 0.6 },
+  '2N3904': { bf: 100, icMax: 0.2 },
+  BC547: { bf: 110, icMax: 0.1 },
+  BC337: { bf: 100, icMax: 0.8 },
+  '2N3906': { bf: 100, icMax: 0.2 },
+  BC557: { bf: 120, icMax: 0.1 },
+  BC327: { bf: 100, icMax: 0.8 },
+};
+
+test('every named part returns its row with no note', () => {
+  assert.deepEqual(Object.keys(ROWS).sort(), PARTS.map(([part]) => part).sort());
+  for (const [part, polarity] of PARTS) {
+    for (const [value, name] of [[part, 'Q1'], [part.toLowerCase(), ''], ['', `${part} switch`], [`${part}A`, 'Q1']] as const) {
+      const found = bjtParams(value, name);
+      assert.deepEqual(found.p, { polarity, is: 1e-14, bf: ROWS[part].bf, br: 1, icMax: ROWS[part].icMax }, `${value} / ${name}`);
+      assert.equal(found.note, undefined, `${value} / ${name}`);
+      assert.ok(!('note' in found), `${value} / ${name}: no note at all`);
+    }
+  }
+});
+
+test('a row holds magnitudes: the gain and the collector limit of a PNP part are positive', () => {
   for (const [part] of PARTS) {
-    const { p, note } = bjtParams(part, 'Q1');
-    assert.deepEqual(figures(p), GENERIC, part);
-    assert.ok(p.br > 0 && Number.isFinite(p.br), `${part}: a reverse gain the model can divide by`);
-    assert.equal(note, `the ${part}'s datasheet figures are not in the model — ${GENERIC_BJT_NOTE}`);
+    const { p } = bjtParams(part, '');
+    assert.ok(p.bf > 0 && p.icMax > 0 && p.is > 0 && p.br > 0, part);
   }
 });
 
@@ -80,7 +101,9 @@ test('an unknown transistor is a PNP when its value or its name says so', () => 
 });
 
 test('each call returns parameters of its own', () => {
-  const first = bjtParams('BC547', '').p;
-  first.bf = 1;
-  assert.equal(bjtParams('BC547', '').p.bf, 100);
+  for (const value of ['BC547', 'unknown']) {
+    const before = bjtParams(value, '').p.bf;
+    bjtParams(value, '').p.bf = 1;
+    assert.equal(bjtParams(value, '').p.bf, before, value);
+  }
 });
