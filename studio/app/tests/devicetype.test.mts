@@ -7,6 +7,7 @@ import { deviceTypeFor } from '../src/canvas/devicetype.ts';
 import { symbolFor, SYMBOLS } from '../../site/js/viewer/schematic.mjs';
 import { footprintFor } from '../src/canvas/footprints.ts';
 import { roleOf } from '../src/canvas/solver.ts';
+import { PART_TYPES, typeOptions } from '../src/panels/parttypes.ts';
 
 // The quick-add entries of panels/LibraryPanel.tsx for the four device families:
 // label, values, footprints, and the type each value is placed with.
@@ -32,8 +33,12 @@ const PLANNED: Record<string, { label: string; values: string[] }> = {
 // a React module, which these tests cannot load.
 const PANEL = readFileSync(new URL('../src/panels/LibraryPanel.tsx', import.meta.url), 'utf8');
 const quoted = (text: string) => [...text.matchAll(/'([^']*)'/g)].map((m) => m[1]);
-const QUICK = [...PANEL.matchAll(/^  \{ label: '([^']+)', type: '([^']+)', values: \[([^\]]*)\], footprints: \[([^\]]*)\] \},$/gm)]
-  .map((m) => ({ label: m[1], type: m[2], values: quoted(m[3]), footprints: quoted(m[4]) }));
+const QUICK = [...PANEL.matchAll(/^  \{ label: '([^']+)', type: '([^']+)', values: \[([^\]]*)\], footprints: \[([^\]]*)\](?:, packages: \{([^}]*)\})? \},$/gm)]
+  .map((m) => ({
+    label: m[1], type: m[2], values: quoted(m[3]), footprints: quoted(m[4]),
+    // value → the footprint it is picked with, where that is not the first one listed
+    packages: Object.fromEntries([...(m[5] || '').matchAll(/'?([\w-]+)'?: '([^']+)'/g)].map((p) => [p[1], p[2]])) as Record<string, string>,
+  }));
 // What the panel's Place button does with an entry and the chosen value.
 const placedType = (q: { label: string; type: string }, value: string) => deviceTypeFor(q.label, value) ?? q.type;
 
@@ -252,7 +257,7 @@ test('the quick-add parts that were there before are placed as they were, whatev
     { label: 'Potentiometer', type: 'potentiometer', values: ['10k', '1k', '100k', '50k'], footprints: ['THT', 'Panel'], role: 'potentiometer', symbol: 'dial' },
   ];
   // The panel lists them first, unchanged, in the order they had.
-  assert.deepEqual(QUICK.slice(0, before.length), before.map(({ label, type, values, footprints }) => ({ label, type, values, footprints })));
+  assert.deepEqual(QUICK.slice(0, before.length), before.map(({ label, type, values, footprints }) => ({ label, type, values, footprints, packages: {} })));
   for (const q of before) {
     for (const value of q.values) {
       assert.equal(deviceTypeFor(q.label, value), null, `${q.label} ${value} is no semiconductor device`);
@@ -287,6 +292,52 @@ test('the Library panel lists the four device families with these values and foo
   assert.match(PANEL, /requestPlace\(\{ type: deviceTypeFor\(quick\.label, quickValue\) \?\? quick\.type, name: quick\.label, value: quickValue, footprint: quickFp \}\)/);
   assert.match(PANEL, /^import \{ deviceTypeFor \} from '\.\.\/canvas\/devicetype';$/m, 'the panel uses the tested function');
   assert.match(PANEL, /^export \{ deviceTypeFor \};$/m, 'and exports it too');
+});
+
+test('a quick-add value is picked with the package it comes in: an IRLZ44N in TO-220, the small MOSFETs in TO-92', () => {
+  // The footprint the card shows once a value is picked (LibraryPanel: openQuick, pickQuickValue).
+  const picked = (q: (typeof QUICK)[number], value: string) => q.packages[value] ?? q.footprints[0];
+  const mosfet = QUICK.find((q) => q.label === 'MOSFET');
+  assert.deepEqual(mosfet.packages, { IRLZ44N: 'TO-220' });
+  assert.deepEqual(mosfet.values.map((v) => picked(mosfet, v)), ['TO-92', 'TO-220', 'TO-92']);
+  for (const q of QUICK) {
+    for (const [value, footprint] of Object.entries(q.packages)) {
+      assert.ok(q.values.includes(value), `${q.label}: ${value} is one of its values`);
+      assert.ok(q.footprints.includes(footprint), `${q.label}: ${footprint} is one of its footprints`);
+      assert.notEqual(footprint, q.footprints[0], `${q.label} ${value}: listed only because it differs from the first`);
+    }
+    // Every value of every entry is picked with a footprint the entry offers.
+    for (const value of q.values) assert.ok(q.footprints.includes(picked(q, value)), `${q.label} ${value}`);
+    // No other entry names a package: its footprint stays whatever was chosen.
+    if (q.label !== 'MOSFET') assert.deepEqual(q.packages, {}, q.label);
+  }
+  assert.match(PANEL, /setQuickFp\(q\.packages\?\.\[q\.values\[0\]\] \?\? q\.footprints\[0\]\);/, 'the card opens on the first value\'s package');
+  assert.match(PANEL, /if \(quick\?\.packages\) setQuickFp\(quick\.packages\[value\] \?\? quick\.footprints\[0\]\);/, 'picking a value picks its package, only where the entry names packages');
+  assert.match(PANEL, /onChange=\{\(e\) => pickQuickValue\(e\.target\.value\)\}/);
+});
+
+test('the Inspector offers every type a quick-add part is placed with, and always the type a part has', () => {
+  // Every type the strip can place, by any value.
+  const placed = new Set(QUICK.flatMap((q) => q.values.map((v) => placedType(q, v))));
+  assert.deepEqual([...placed].sort(), ['capacitor', 'diode', 'inductor', 'led', 'nmos', 'npn', 'opamp', 'pmos', 'pnp', 'potentiometer', 'resistor']);
+  for (const type of placed) assert.ok(PART_TYPES.includes(type), `${type} is a choice`);
+  // The twelve that were there are still there, in the order they had.
+  const was = ['generic', 'resistor', 'capacitor', 'inductor', 'led', 'diode', 'transistor', 'ic', 'module', 'connector', 'sensor', 'supply'];
+  assert.deepEqual(PART_TYPES.filter((t) => was.includes(t)), was);
+  assert.equal(PART_TYPES[0], 'generic');
+  assert.equal(new Set(PART_TYPES).size, PART_TYPES.length, 'no type twice');
+  assert.deepEqual(PART_TYPES.filter((t) => !was.includes(t)).sort(), ['nmos', 'npn', 'opamp', 'pmos', 'pnp', 'potentiometer']);
+  // A listed type adds nothing; a type the list lacks is added once, as stored.
+  assert.deepEqual(typeOptions(['npn']), PART_TYPES);
+  assert.deepEqual(typeOptions([]), PART_TYPES);
+  assert.deepEqual(typeOptions([undefined, null, '']), PART_TYPES);
+  assert.deepEqual(typeOptions(['esp32']), [...PART_TYPES, 'esp32']);
+  assert.deepEqual(typeOptions(['esp32', 'resistor', 'esp32', 'DHT22']), [...PART_TYPES, 'esp32', 'DHT22']);
+  assert.notEqual(typeOptions(['x']), PART_TYPES, 'the list itself is never changed');
+  assert.equal(PART_TYPES.includes('x'), false);
+  // The Inspector builds its Type field from it.
+  const inspector = readFileSync(new URL('../src/panels/Inspector.tsx', import.meta.url), 'utf8');
+  assert.match(inspector, /options=\{typeOptions\(comps\.map\(\(c\) => c\.type\)\)\} onCommit=\{commitText\('type'\)\}/);
 });
 
 test('a placed quick-add device gets a pad for every pin its symbol has, with any footprint offered', () => {

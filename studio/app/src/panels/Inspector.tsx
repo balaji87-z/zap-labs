@@ -16,8 +16,8 @@ import type { Project } from '../api';
 import { modeLabel } from '../util';
 import { deleteObjects, duplicateComps } from './ops';
 import { evalExpr, fmtNum } from './expr';
+import { typeOptions } from './parttypes';
 
-const TYPES = ['generic', 'resistor', 'capacitor', 'inductor', 'led', 'diode', 'transistor', 'ic', 'module', 'connector', 'sensor', 'supply'];
 const LAYERS = ['top', 'bottom', 'silk'];
 
 interface FieldDef {
@@ -389,7 +389,7 @@ export default function Inspector({ design, sel, project, readOnly, refdes, onCh
         </span>
       </label>
       <InsField label="Type" value={comps[0]?.type || 'generic'} mixed={mixed('type')} multi={multi}
-        disabled={readOnly} type="select" options={TYPES} onCommit={commitText('type')} />
+        disabled={readOnly} type="select" options={typeOptions(comps.map((c) => c.type))} onCommit={commitText('type')} />
       <InsField label="Name" value={comps[0]?.name || ''} mixed={mixed('name')} multi={multi}
         disabled={readOnly} onCommit={commitText('name')} />
       {PART_FIELDS.map(renderField)}

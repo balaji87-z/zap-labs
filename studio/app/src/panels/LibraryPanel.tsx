@@ -40,7 +40,9 @@ const FILTERS: Array<{ key: string; glyph: string; label: string; test: (p: Cata
   { key: 'partnumber', glyph: '#', label: 'Has part number', test: (p) => !!p.part_number },
 ];
 
-const QUICK: Array<{ label: string; type: string; values: string[]; footprints: string[] }> = [
+// `packages` names the footprint of a value that does not come in the first
+// one listed: picking that value picks its footprint too.
+const QUICK: Array<{ label: string; type: string; values: string[]; footprints: string[]; packages?: Record<string, string> }> = [
   { label: 'Resistor', type: 'resistor', values: ['10k', '4.7k', '1k', '100k', '0'], footprints: ['0603', '0402', '0805', '1206', 'THT'] },
   { label: 'Capacitor', type: 'capacitor', values: ['100nF', '10µF', '1µF', '10nF', '22pF'], footprints: ['0603', '0402', '0805', '1206', 'THT'] },
   { label: 'Inductor', type: 'inductor', values: ['10µH', '100µH', '1mH'], footprints: ['0603', '0805', '1206'] },
@@ -51,7 +53,7 @@ const QUICK: Array<{ label: string; type: string; values: string[]; footprints: 
   // (deviceTypeFor): a 2N3906 is a pnp, a BS250 a pmos.
   { label: 'Diode', type: 'diode', values: ['1N4148', '1N4007', '1N5819'], footprints: ['THT'] },
   { label: 'Transistor', type: 'transistor', values: ['2N2222', 'BC547', '2N3906'], footprints: ['TO-92'] },
-  { label: 'MOSFET', type: 'mosfet', values: ['2N7000', 'IRLZ44N', 'BS250'], footprints: ['TO-92', 'TO-220'] },
+  { label: 'MOSFET', type: 'mosfet', values: ['2N7000', 'IRLZ44N', 'BS250'], footprints: ['TO-92', 'TO-220'], packages: { IRLZ44N: 'TO-220' } },
   { label: 'Op-amp', type: 'opamp', values: ['LM358', 'TL072', 'MCP6002'], footprints: ['DIP-8'] },
 ];
 
@@ -219,7 +221,11 @@ export default function LibraryPanel({ design, sel, readOnly, onChange }: Props)
   const openQuick = (q: (typeof QUICK)[number]) => {
     setQuick(q);
     setQuickValue(q.values[0]);
-    setQuickFp(q.footprints[0]);
+    setQuickFp(q.packages?.[q.values[0]] ?? q.footprints[0]);
+  };
+  const pickQuickValue = (value: string) => {
+    setQuickValue(value);
+    if (quick?.packages) setQuickFp(quick.packages[value] ?? quick.footprints[0]);
   };
   const placeQuick = () => {
     if (readOnly || !quick) return;
@@ -312,7 +318,7 @@ export default function LibraryPanel({ design, sel, readOnly, onChange }: Props)
             </label>
             <label className="lib-quick-fp">
               <span className="insp-key">Value</span>
-              <select className="select insp-input" value={quickValue} onChange={(e) => setQuickValue(e.target.value)}>
+              <select className="select insp-input" value={quickValue} onChange={(e) => pickQuickValue(e.target.value)}>
                 {quick.values.map((v) => <option key={v} value={v}>{v}</option>)}
               </select>
             </label>
