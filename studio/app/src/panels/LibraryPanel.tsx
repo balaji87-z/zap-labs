@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as RKeyboardEvent, DragEvent as RDragEvent } from 'react';
 import { api } from '../api';
 import type { CatalogPart } from '../api';
+import { deviceTypeFor } from '../canvas/devicetype';
 import { listComps } from '../canvas/model';
 import type { Design } from '../canvas/model';
 import { loadLibRecent, loadLibStars, saveLibRecent, saveLibStars } from '../prefs';
@@ -46,7 +47,17 @@ const QUICK: Array<{ label: string; type: string; values: string[]; footprints: 
   { label: 'LED', type: 'led', values: ['red', 'green', 'blue', 'white'], footprints: ['0603', '0805', 'THT'] },
   // §5.4 — the potentiometer is a live control during Run (the wiper slider).
   { label: 'Potentiometer', type: 'potentiometer', values: ['10k', '1k', '100k', '50k'], footprints: ['THT', 'Panel'] },
+  // P28 — semiconductors by part number. The value picks the placed type
+  // (deviceTypeFor): a 2N3906 is a pnp, a BS250 a pmos.
+  { label: 'Diode', type: 'diode', values: ['1N4148', '1N4007', '1N5819'], footprints: ['THT'] },
+  { label: 'Transistor', type: 'transistor', values: ['2N2222', 'BC547', '2N3906'], footprints: ['TO-92'] },
+  { label: 'MOSFET', type: 'mosfet', values: ['2N7000', 'IRLZ44N', 'BS250'], footprints: ['TO-92', 'TO-220'] },
+  { label: 'Op-amp', type: 'opamp', values: ['LM358', 'TL072', 'MCP6002'], footprints: ['DIP-8'] },
 ];
+
+// Defined in canvas/devicetype.ts, a module with no React in it, so the
+// solver and the unit tests can import it too.
+export { deviceTypeFor };
 
 const guessType = (name: string) => {
   const n = name.toLowerCase();
@@ -212,7 +223,8 @@ export default function LibraryPanel({ design, sel, readOnly, onChange }: Props)
   };
   const placeQuick = () => {
     if (readOnly || !quick) return;
-    requestPlace({ type: quick.type, name: quick.label, value: quickValue, footprint: quickFp });
+    // A semiconductor is placed as the device its value names; any other part as its entry's type.
+    requestPlace({ type: deviceTypeFor(quick.label, quickValue) ?? quick.type, name: quick.label, value: quickValue, footprint: quickFp });
     setQuick(null);
   };
 
