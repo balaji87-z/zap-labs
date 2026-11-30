@@ -635,17 +635,20 @@ test('nmos and pmos symbols: gate plate, channel, pins G, D and S, and the sourc
   assert.ok(!['G', 'D', 'S'].some((n) => odd[n].x === odd.Gate.x && odd[n].y === odd.Gate.y), JSON.stringify(odd.Gate));
 });
 
-test('opamp symbol: a triangle pointing at the output, an input lead to each half of its base, the inverting input on top (P28 A-04.1)', () => {
+test('opamp symbol: a triangle pointing at the output, five pins, the inverting input on top, every pin at the outer end of a lead that reaches the triangle (P28 A-04.1, A-04.2)', () => {
   const def = SYMBOLS.opamp;
   assert.ok(def);
   assert.equal(symbolFor({ type: 'opamp' }), 'opamp');
   assert.equal(symbolFor({ symbol: 'opamp', type: 'generic' }), 'opamp');
   assert.ok(def.w <= PART_W && def.h <= PART_H, 'fits the part box');
-  assert.deepEqual(Object.keys(def.pins), ['IN-', 'IN+', 'OUT'], 'two inputs and the output, no supply pins');
+  const names = ['IN-', 'IN+', 'OUT', 'V+', 'V-'];
+  assert.deepEqual(Object.keys(def.pins), names, 'two inputs, the output and the two supplies');
+  assert.equal(def.names, undefined, 'the five names are the only names of its pins');
 
-  const names = ['IN-', 'IN+', 'OUT'];
+  // All five pins are drawn whether or not a net names them, and a wired board adds none.
+  assert.deepEqual(pinLayout('opamp', []), def.pins);
   const map = pinLayout('opamp', names);
-  assert.deepEqual(Object.keys(map).sort(), [...names].sort(), 'three pins and no others');
+  assert.deepEqual(map, def.pins);
   for (const n of names) {
     const p = map[n];
     assert.ok(Math.abs(p.x) <= def.w / 2 && Math.abs(p.y) <= def.h / 2, `${n} is inside the symbol`);
@@ -654,13 +657,25 @@ test('opamp symbol: a triangle pointing at the output, an input lead to each hal
   assert.deepEqual(map['IN-'], { x: -38, y: -10, side: 'left' });
   assert.deepEqual(map['IN+'], { x: -38, y: 10, side: 'left' });
   assert.deepEqual(map.OUT, { x: 38, y: 0, side: 'right' });
-  assert.ok(map['IN-'].y < map['IN+'].y, 'the inverting input is the upper one');
+  assert.deepEqual(map['V+'], { x: 0, y: -22, side: 'top', id: 'V+', pos: 'right' });
+  assert.deepEqual(map['V-'], { x: 0, y: 22, side: 'bottom', id: 'V−', pos: 'right' });
+  assert.ok(map['IN-'].y < map['IN+'].y, 'the inverting input is above the non-inverting one');
+  assert.deepEqual([map['IN-'].x, map['IN-'].y], [map['IN+'].x, -map['IN+'].y], 'the two inputs mirror each other about the centre line');
   assert.equal(map['IN-'].x, -def.w / 2, 'the inputs are at the left edge');
   assert.equal(map.OUT.x, def.w / 2, 'the output is at the right edge');
+  assert.equal(map['V+'].y, -def.h / 2, 'V+ is at the top edge');
+  assert.equal(map['V-'].y, def.h / 2, 'V- is at the bottom edge');
+  assert.deepEqual([map['V+'].x, map['V+'].y], [map['V-'].x, -map['V-'].y], 'the two supplies mirror each other about the centre line');
+  // Far enough apart that two pin dots, or a wire and the next pin, never touch.
+  for (const a of names) for (const b of names) {
+    if (a < b) assert.ok(Math.hypot(map[a].x - map[b].x, map[a].y - map[b].y) >= 20, `${a} and ${b} are apart`);
+  }
+  // The inputs are told apart by the marks inside the triangle; the supplies carry their names.
+  assert.deepEqual(['IN-', 'IN+', 'OUT'].map((n) => map[n].id), [undefined, undefined, undefined]);
 
-  assert.deepEqual(def.paths.map((p) => !!p.fill), [false, false, false], 'outline, leads, marks: nothing filled');
+  assert.deepEqual(def.paths.map((p) => !!p.fill), [false, false, false, false], 'outline, leads, marks, supply leads: nothing filled');
   assert.ok(def.paths.every((p) => !/[aAcCqQ]/.test(p.d)), 'straight strokes only');
-  const [triangle, leads, marks] = def.paths.map((p) => p.d);
+  const [triangle, leads, marks, supplies] = def.paths.map((p) => p.d);
 
   // The triangle: a vertical base on the left, the apex on the centre line to the right.
   assert.match(triangle, /Z$/);
@@ -669,6 +684,8 @@ test('opamp symbol: a triangle pointing at the output, an input lead to each hal
   assert.ok(top.x === bottom.x && top.y === -bottom.y && top.y < 0, 'the base is vertical and centred');
   assert.ok(apex.y === 0 && apex.x > top.x, 'the apex points right, on the centre line');
   assert.ok(bottom.y <= def.h / 2 && apex.x < def.w / 2, 'the triangle is inside the symbol');
+  // Half the triangle's height at x: where its sloping sides are.
+  const slope = (x: number) => bottom.y * (apex.x - x) / (apex.x - top.x);
 
   // The leads: each input pin level to the base, the apex level to the output pin.
   const l = pathPoints(leads);
@@ -682,14 +699,22 @@ test('opamp symbol: a triangle pointing at the output, an input lead to each hal
   assert.ok(Math.abs(map['IN-'].y) < bottom.y, 'the input leads meet the base between its corners');
   assert.ok(l[1].x - l[0].x >= 12 && l[5].x - l[4].x >= 12, 'every lead is long enough to see');
 
+  // The supply leads: each supply pin straight down or up to the sloping side, and no further.
+  const s = pathPoints(supplies);
+  assert.equal(s.length, 4, supplies);
+  assert.deepEqual(s[0], { x: map['V+'].x, y: map['V+'].y }, 'a lead starts on V+');
+  assert.deepEqual(s[1], { x: map['V+'].x, y: -slope(map['V+'].x) }, 'and ends on the upper side');
+  assert.deepEqual(s[2], { x: map['V-'].x, y: map['V-'].y }, 'a lead starts on V-');
+  assert.deepEqual(s[3], { x: map['V-'].x, y: slope(map['V-'].x) }, 'and ends on the lower side');
+  assert.ok(map['V+'].x > top.x && map['V+'].x < apex.x, 'the supplies are over the triangle, not beside it');
+  assert.ok(s[1].y - s[0].y >= 8 && s[2].y - s[3].y >= 8, 'the supply leads are long enough to see');
+
   // The marks: a minus beside the upper input and a plus beside the lower, both inside the triangle.
-  const inside = (p: { x: number; y: number }) => {
-    const edge = bottom.y * (apex.x - p.x) / (apex.x - top.x);   // half-height of the triangle at p.x
-    return p.x - top.x >= 2 && edge - Math.abs(p.y) >= 2;
-  };
+  const inside = (p: { x: number; y: number }) => p.x - top.x >= 2 && slope(p.x) - Math.abs(p.y) >= 2;
   const m = pathPoints(marks);
   assert.equal(m.length, 6, marks);
   assert.ok(m.every(inside), 'the marks are clear of the outline');
+  assert.ok(m.every((p) => map['V+'].x - p.x >= 6), 'and of the supply leads');
   const [minusA, minusB, plusA, plusB, plusC, plusD] = m;
   assert.ok(minusA.y === map['IN-'].y && minusB.y === map['IN-'].y && minusB.x > minusA.x, 'a level stroke at the height of IN-: the minus');
   assert.ok(plusA.y === map['IN+'].y && plusB.y === map['IN+'].y, 'a level stroke at the height of IN+');
@@ -697,12 +722,46 @@ test('opamp symbol: a triangle pointing at the output, an input lead to each hal
   assert.equal(plusB.x - plusA.x, plusD.y - plusC.y, 'the plus has equal arms');
   assert.equal(m.filter((p) => p.y < 0).length, 2, 'nothing but the minus in the upper half');
 
-  // Turned half round, the inputs are on the right with the inverting one below.
+  // Where a wire connects: at the pin itself, the outer end of its lead, and it
+  // leaves away from the triangle, whichever way the part is turned.
+  const turn = { left: 'top', top: 'right', right: 'bottom', bottom: 'left' } as Record<string, string>;
+  const vec = { left: [-1, 0], right: [1, 0], top: [0, -1], bottom: [0, 1] } as Record<string, number[]>;
+  for (const rotation of [0, 90, 180, 270]) {
+    const u = { type: 'opamp', x: 300, y: 200, rotation };
+    const seen = new Set<string>();
+    for (const n of names) {
+      let { x, y, side } = map[n] as { x: number; y: number; side: string };
+      for (let i = 0; i < rotation / 90; i++) { [x, y] = [-y, x]; side = turn[side]; }
+      const w = pinWorld(u, n, names);
+      assert.ok(Math.abs(w.x - (300 + x)) < 1e-6 && Math.abs(w.y - (200 + y)) < 1e-6 && w.side === side, `${n} turned ${rotation}: ${JSON.stringify(w)}`);
+      seen.add(`${Math.round(w.x)},${Math.round(w.y)}`);
+      // A wire to somewhere far off starts on the pin and first runs straight out of the symbol.
+      const far = { x: 300 + 400 * vec[side][0] + 90, y: 200 + 400 * vec[side][1] + 90, side: 'left' as const };
+      const route = routePair(w, far);
+      assert.ok(Math.abs(route[0].x - w.x) < 1e-6 && Math.abs(route[0].y - w.y) < 1e-6, `${n} turned ${rotation}: the wire starts on the pin`);
+      assert.ok(Math.abs(route[1].x - (w.x + 16 * vec[side][0])) < 1e-6 && Math.abs(route[1].y - (w.y + 16 * vec[side][1])) < 1e-6, `${n} turned ${rotation}: it leaves straight out`);
+      assert.ok(Math.hypot(route[1].x - 300, route[1].y - 200) > Math.hypot(w.x - 300, w.y - 200) + 10, `${n} turned ${rotation}: away from the triangle`);
+    }
+    assert.equal(seen.size, 5, `turned ${rotation}: five separate connection points`);
+  }
+  // Turned half round, the inputs are on the right with the inverting one below, and V+ is underneath.
   const u = { type: 'opamp', x: 0, y: 0, rotation: 180 };
-  const tn = pinWorld(u, 'IN-'); const tp = pinWorld(u, 'IN+'); const to = pinWorld(u, 'OUT');
+  const tn = pinWorld(u, 'IN-'); const tp = pinWorld(u, 'IN+'); const to = pinWorld(u, 'OUT'); const tv = pinWorld(u, 'V+');
   assert.ok(Math.abs(tn.x - 38) < 1e-6 && Math.abs(tn.y - 10) < 1e-6 && tn.side === 'right', JSON.stringify(tn));
   assert.ok(Math.abs(tp.x - 38) < 1e-6 && Math.abs(tp.y + 10) < 1e-6 && tp.side === 'right', JSON.stringify(tp));
   assert.ok(Math.abs(to.x + 38) < 1e-6 && Math.abs(to.y) < 1e-6 && to.side === 'left', JSON.stringify(to));
+  assert.ok(Math.abs(tv.x) < 1e-6 && Math.abs(tv.y - 22) < 1e-6 && tv.side === 'bottom', JSON.stringify(tv));
+
+  // A net through a pin ends on that pin: the output fed back to IN-.
+  const amp = { type: 'opamp', x: 300, y: 200, rotation: 0 };
+  const fb = routeNet([pinWorld(amp, 'OUT', names), pinWorld(amp, 'IN-', names)]);
+  assert.deepEqual(fb.pts[0], { x: 262, y: 190 });
+  assert.deepEqual(fb.pts[fb.pts.length - 1], { x: 338, y: 200 });
+
+  // A name that is no pin of an op-amp is still placed, apart from the five.
+  const odd = pinLayout('opamp', [...names, 'NC']);
+  assert.equal(Object.keys(odd).length, 6);
+  assert.ok(names.every((n) => Math.hypot(odd[n].x - odd.NC.x, odd[n].y - odd.NC.y) >= 8), JSON.stringify(odd.NC));
 });
 
 test('known pins come from the symbol def; unknown pins auto-place deterministically', () => {
