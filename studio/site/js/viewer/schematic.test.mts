@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   SYMBOLS, symbolFor, pinLayout, pinWorld, routePair, roundedPath, routeNet, wirePath, wireSplinePath, PART_W, PART_H,
-  NET_COLOURS, netColour,
+  NET_COLOURS, netColour, miniScale,
 } from './schematic.mjs';
 
 test('symbolFor maps design types and symbol names to the library', () => {
@@ -862,6 +862,240 @@ test('opamp symbol: a triangle pointing at the output, five pins, the inverting 
   const odd = pinLayout('opamp', [...names, 'NC']);
   assert.equal(Object.keys(odd).length, 6);
   assert.ok(names.every((n) => Math.hypot(odd[n].x - odd.NC.x, odd[n].y - odd.NC.y) >= 8), JSON.stringify(odd.NC));
+});
+
+// The three types and the six part numbers that mean an op-amp (P28 A-04).
+const OPAMP_TYPES = ['opamp', 'op-amp', 'comparator'];
+const OPAMP_NAMES = ['LM358', 'LM324', 'TL072', 'TL081', 'MCP6002', 'LM393'];
+const OPAMP_PINS = ['IN+', 'IN-', 'OUT', 'V+', 'V-'];
+
+test('op-amp on the sheet: every alias and part number draws the one symbol with its five exact pins (P28 A-04.4)', () => {
+  const parts: Array<Record<string, string>> = [
+    ...OPAMP_TYPES.map((type) => ({ type })),
+    ...OPAMP_TYPES.map((type) => ({ type: type.toUpperCase(), name: 'U1' })),
+    ...OPAMP_TYPES.map((type) => ({ symbol: type, type: 'generic' })),
+    ...OPAMP_NAMES.map((name) => ({ type: 'generic', name })),
+    ...OPAMP_NAMES.map((name) => ({ name: name.toLowerCase() })),
+    ...OPAMP_NAMES.map((name) => ({ type: 'opamp', name: 'U1', value: name })),
+  ];
+  assert.equal(parts.length, 3 * OPAMP_TYPES.length + 3 * OPAMP_NAMES.length);
+  const def = SYMBOLS.opamp;
+  for (const c of parts) {
+    const at = JSON.stringify(c);
+    const id = symbolFor(c);
+    assert.equal(id, 'opamp', at);
+    assert.equal(SYMBOLS[id], def, `${at}: one symbol, not a copy`);
+    // The five pins, by exactly these names, whether or not a net names them.
+    for (const wired of [[], OPAMP_PINS, ['OUT'], ['V+', 'V-'], ['IN-', 'IN+']]) {
+      const map = pinLayout(id, wired);
+      assert.deepEqual(Object.keys(map).sort(), [...OPAMP_PINS].sort(), `${at} wired ${wired.join(' ') || 'nowhere'}: five pins`);
+      for (const n of OPAMP_PINS) assert.deepEqual(map[n], def.pins[n], `${at}.${n}`);
+    }
+    // On the sheet, at the place the fabrication fixtures put a part.
+    const u = { ...c, x: 520, y: 220 };
+    assert.deepEqual(pinWorld(u, 'IN-', OPAMP_PINS), { x: 482, y: 210, side: 'left' }, `${at}.IN-`);
+    assert.deepEqual(pinWorld(u, 'IN+', OPAMP_PINS), { x: 482, y: 230, side: 'left' }, `${at}.IN+`);
+    assert.deepEqual(pinWorld(u, 'OUT', OPAMP_PINS), { x: 558, y: 220, side: 'right' }, `${at}.OUT`);
+    assert.deepEqual(pinWorld(u, 'V+', OPAMP_PINS), { x: 520, y: 198, side: 'top' }, `${at}.V+`);
+    assert.deepEqual(pinWorld(u, 'V-', OPAMP_PINS), { x: 520, y: 242, side: 'bottom' }, `${at}.V-`);
+    // A pin asked for on a part with no nets, or with only some of its pins wired, is at the same place.
+    assert.deepEqual(pinWorld(u, 'V+'), { x: 520, y: 198, side: 'top' }, at);
+    assert.deepEqual(pinWorld(u, 'IN+', ['OUT']), { x: 482, y: 230, side: 'left' }, at);
+  }
+
+  // The symbol itself: a size inside the part box, drawable strokes, a thumbnail that fits.
+  assert.deepEqual(Object.keys(def.pins).sort(), [...OPAMP_PINS].sort());
+  assert.deepEqual([def.w, def.h], [76, 44]);
+  assert.ok(def.w <= PART_W && def.h <= PART_H, 'fits the part box');
+  assert.equal(def.w, SYMBOLS.resistor.w, 'as wide as a resistor, so their pins line up');
+  assert.ok(def.paths.length > 0 && def.paths.every((p) => typeof p.d === 'string' && p.d.startsWith('M')), 'paths');
+  assert.equal(def.paths[0].d, 'M-20,-20 V20 L20,0 Z', 'the triangle points at the output');
+  assert.equal(def.pinLayout, undefined, 'its pins are placed by name, not spread like a chip\'s');
+  assert.ok(miniScale('opamp') > 0 && miniScale('opamp') * def.w <= 26 && miniScale('opamp') * def.h <= 26, 'the thumbnail fits its box');
+});
+
+test('op-amp pin names are exact: a near name is another pin, never one of the five (P28 A-04.4)', () => {
+  const def = SYMBOLS.opamp;
+  assert.equal(def.names, undefined, 'no other names for its pins');
+  // Each of these is close to a pin's name and is not it: wrong case, a space, the
+  // typographic minus, a supply's usual name, a bare sign, a number.
+  const near = ['in+', 'in-', 'In+', 'IN +', 'IN -', 'IN−', 'INP', 'INN', '+IN', '-IN', '+', '-', 'out', 'Out', 'OUTPUT', 'v+', 'v-', 'V +', 'V−', 'VCC', 'VEE', 'VDD', 'VSS', 'GND', '1', '3', '8', 'Pin1'];
+  for (const name of near) {
+    assert.ok(!OPAMP_PINS.includes(name), name);
+    const map = pinLayout('opamp', [...OPAMP_PINS, name]);
+    assert.deepEqual(Object.keys(map).sort(), [...OPAMP_PINS, name].sort(), `${name}: a sixth pin`);
+    for (const n of OPAMP_PINS) {
+      assert.deepEqual(map[n], def.pins[n], `${name}: ${n} stays where it is`);
+      assert.ok(Math.hypot(map[n].x - map[name].x, map[n].y - map[name].y) >= 8, `${name} is apart from ${n}: ${JSON.stringify(map[name])}`);
+    }
+    assert.equal(map[name].id, undefined, `${name} borrows no label`);
+    // Wired alone, it replaces none of the five.
+    assert.deepEqual(Object.keys(pinLayout('opamp', [name])).sort(), [...OPAMP_PINS, name].sort(), `${name} alone`);
+  }
+  // The exact names, each alone and in any order, are the symbol's own pins.
+  for (const n of OPAMP_PINS) assert.deepEqual(pinLayout('opamp', [n]), def.pins, n);
+  assert.deepEqual(pinLayout('opamp', [...OPAMP_PINS].reverse()), pinLayout('opamp', OPAMP_PINS));
+});
+
+test('op-amp inputs: IN- above IN+ on the left, level with the marks, the output opposite and half way between (P28 A-04.4)', () => {
+  const p = pinLayout('opamp', OPAMP_PINS);
+  assert.deepEqual([p['IN-'].x, p['IN-'].y, p['IN-'].side], [-38, -10, 'left']);
+  assert.deepEqual([p['IN+'].x, p['IN+'].y, p['IN+'].side], [-38, 10, 'left']);
+  assert.ok(p['IN-'].y < 0 && p['IN+'].y > 0, 'the inverting input is in the upper half, the non-inverting in the lower');
+  assert.equal(p['IN-'].x, p['IN+'].x, 'one above the other');
+  assert.equal(p['IN-'].y, -p['IN+'].y, 'the same distance from the centre line');
+  assert.equal(p['IN+'].y - p['IN-'].y, 20, 'two grid steps apart, room for a wire to each');
+  assert.equal(p.OUT.y, (p['IN-'].y + p['IN+'].y) / 2, 'the output is level with the middle of the inputs');
+  assert.equal(p.OUT.x, -p['IN-'].x, 'and as far right as they are left');
+  assert.ok(p['V+'].y < p['IN-'].y && p['V-'].y > p['IN+'].y, 'the supplies are above and below both inputs');
+  assert.ok(p['V+'].x > p['IN-'].x && p['V+'].x < p.OUT.x, 'and between the inputs and the output');
+  // The marks say which input is which where no name is drawn: the minus is
+  // the one stroke in the upper half, level with IN-.
+  const marks = pathPoints(SYMBOLS.opamp.paths[2].d);
+  assert.deepEqual(marks.filter((m) => m.y < 0).map((m) => m.y), [p['IN-'].y, p['IN-'].y], 'the minus is level with IN-');
+  assert.ok(marks.filter((m) => m.y > 0).length === 4 && marks.filter((m) => m.y === p['IN+'].y).length === 2, 'the plus is centred on the height of IN+');
+  // On a sheet the same holds, wherever the part is.
+  for (const [x, y] of [[0, 0], [300, 200], [-120, 45], [1000.5, 7.25]]) {
+    const u = { type: 'opamp', x, y };
+    const n = pinWorld(u, 'IN-', OPAMP_PINS); const q = pinWorld(u, 'IN+', OPAMP_PINS); const o = pinWorld(u, 'OUT', OPAMP_PINS);
+    assert.deepEqual([n, q, o], [{ x: x - 38, y: y - 10, side: 'left' }, { x: x - 38, y: y + 10, side: 'left' }, { x: x + 38, y, side: 'right' }]);
+    assert.ok(n.y < q.y, 'IN- is drawn above IN+');
+  }
+});
+
+test('op-amp turned: every pin at its place and facing out, at each quarter turn and between (P28 A-04.4)', () => {
+  // [x, y, side] of IN-, IN+, OUT, V+, V- about the part's centre.
+  const turned: Record<number, Array<[number, number, string]>> = {
+    0: [[-38, -10, 'left'], [-38, 10, 'left'], [38, 0, 'right'], [0, -22, 'top'], [0, 22, 'bottom']],
+    90: [[10, -38, 'top'], [-10, -38, 'top'], [0, 38, 'bottom'], [22, 0, 'right'], [-22, 0, 'left']],
+    180: [[38, 10, 'right'], [38, -10, 'right'], [-38, 0, 'left'], [0, 22, 'bottom'], [0, -22, 'top']],
+    270: [[-10, 38, 'bottom'], [10, 38, 'bottom'], [0, -38, 'top'], [-22, 0, 'left'], [22, 0, 'right']],
+  };
+  const names = ['IN-', 'IN+', 'OUT', 'V+', 'V-'];
+  const close = (w: { x: number; y: number; side: string } | null, x: number, y: number, side: string, at: string) => {
+    assert.ok(w && Math.abs(w.x - x) < 1e-6 && Math.abs(w.y - y) < 1e-6 && w.side === side, `${at}: ${JSON.stringify(w)}, expected ${x},${y} ${side}`);
+  };
+  for (const [rotation, places] of Object.entries(turned)) {
+    for (const c of [{ type: 'opamp' }, { type: 'op-amp' }, { type: 'comparator' }, { type: 'generic', name: 'LM358' }, { type: 'generic', name: 'TL072' }]) {
+      const u = { ...c, x: 300, y: 200, rotation: Number(rotation) };
+      names.forEach((n, i) => close(pinWorld(u, n, OPAMP_PINS), 300 + places[i][0], 200 + places[i][1], places[i][2], `${JSON.stringify(c)} ${n} turned ${rotation}`));
+    }
+  }
+  // The same turn written another way lands on the same places.
+  for (const [rotation, same] of [[-90, 270], [360, 0], [450, 90], [-180, 180], ['90', 90], [undefined, 0], [null, 0], ['', 0]] as Array<[unknown, number]>) {
+    names.forEach((n, i) => close(pinWorld({ type: 'opamp', x: 0, y: 0, rotation } as never, n, OPAMP_PINS), turned[same][i][0], turned[same][i][1], turned[same][i][2], `${n} turned ${String(rotation)}`));
+  }
+  // What the turns mean for the inputs: IN- above IN+ upright, to its right
+  // after a quarter turn, below it turned half round, to its left after three.
+  const at = (rotation: number, n: string) => pinWorld({ type: 'opamp', x: 0, y: 0, rotation }, n, OPAMP_PINS);
+  assert.ok(at(0, 'IN-').y < at(0, 'IN+').y);
+  assert.ok(at(90, 'IN-').x > at(90, 'IN+').x);
+  assert.ok(at(180, 'IN-').y > at(180, 'IN+').y);
+  assert.ok(at(270, 'IN-').x < at(270, 'IN+').x);
+  // Turning moves no pin nearer the centre or nearer another pin, at any angle.
+  const flat = SYMBOLS.opamp.pins;
+  for (const rotation of [0, 15, 30, 45, 60, 90, 135, 180, 225, 270, 315, 359]) {
+    const w = names.map((n) => at(rotation, n));
+    names.forEach((n, i) => {
+      assert.ok(Math.abs(Math.hypot(w[i].x, w[i].y) - Math.hypot(flat[n].x, flat[n].y)) < 1e-6, `${n} turned ${rotation}: its distance from the centre`);
+      const a = rotation * Math.PI / 180;
+      close(w[i], flat[n].x * Math.cos(a) - flat[n].y * Math.sin(a), flat[n].x * Math.sin(a) + flat[n].y * Math.cos(a), w[i].side, `${n} turned ${rotation}`);
+      for (let j = i + 1; j < names.length; j++) {
+        assert.ok(Math.abs(Math.hypot(w[i].x - w[j].x, w[i].y - w[j].y) - Math.hypot(flat[n].x - flat[names[j]].x, flat[n].y - flat[names[j]].y)) < 1e-6, `${n} to ${names[j]} turned ${rotation}`);
+      }
+    });
+    assert.equal(new Set(w.map((q) => `${q.x.toFixed(3)},${q.y.toFixed(3)}`)).size, 5, `turned ${rotation}: five places`);
+  }
+  // Between quarter turns a pin faces whichever of the four ways is nearest.
+  assert.deepEqual(names.map((n) => at(30, n).side), ['left', 'left', 'right', 'top', 'bottom']);
+  assert.deepEqual(names.map((n) => at(60, n).side), ['top', 'top', 'bottom', 'right', 'left']);
+  // A pin that is not the symbol's turns with the part too.
+  const extra = pinLayout('opamp', [...OPAMP_PINS, 'NC']).NC;
+  close(pinWorld({ type: 'opamp', x: 0, y: 0, rotation: 180 }, 'NC', [...OPAMP_PINS, 'NC']), -extra.x, -extra.y, extra.side === 'right' ? 'left' : 'right', 'NC turned 180');
+});
+
+test('the diode, inductor, transistor and MOSFET symbols are as they were before the op-amp (P28 A-04.4)', () => {
+  // Each symbol as it was drawn at A-03, stroke for stroke and pin for pin.
+  const before: Record<string, { w: number; h: number; paths: Array<{ d: string; fill?: boolean }>; pins: Record<string, object>; names?: Record<string, string> }> = {
+    diode: {
+      w: 76, h: 20,
+      paths: [{ d: 'M-38,0 H-8 M8,0 H38' }, { d: 'M-8,-9 L8,0 L-8,9 Z', fill: true }, { d: 'M8,-9 V9' }],
+      pins: { A: { x: -38, y: 0, side: 'left', id: 'A', pos: 'top' }, K: { x: 38, y: 0, side: 'right', id: 'K', pos: 'top' } },
+      names: { a: 'A', anode: 'A', pin1: 'A', k: 'K', cathode: 'K', pin2: 'K' },
+    },
+    inductor: {
+      w: 76, h: 20,
+      paths: [{ d: 'M-38,0 H-28 a7,7 0 0 1 14,0 a7,7 0 0 1 14,0 a7,7 0 0 1 14,0 a7,7 0 0 1 14,0 H38' }],
+      pins: { 1: { x: -38, y: 0, side: 'left', pos: 'bottom' }, 2: { x: 38, y: 0, side: 'right', pos: 'bottom' } },
+      names: { pin1: '1', pin2: '2' },
+    },
+    npn: {
+      w: 52, h: 40,
+      paths: [{ d: 'M-7,0 a15,15 0 1 0 30,0 a15,15 0 1 0 -30,0' }, { d: 'M-26,0 H0 M0,-9 V9' }, { d: 'M0,-4 L14,-12 V-20 M0,4 L14,12 V20' }, { d: 'M14,12 L6.4,11.1 L9.4,5.9 Z', fill: true }],
+      pins: { B: { x: -26, y: 0, side: 'left', id: 'B', pos: 'top' }, C: { x: 14, y: -20, side: 'top', id: 'C', pos: 'right' }, E: { x: 14, y: 20, side: 'bottom', id: 'E', pos: 'right' } },
+    },
+    pnp: {
+      w: 52, h: 40,
+      paths: [{ d: 'M-7,0 a15,15 0 1 0 30,0 a15,15 0 1 0 -30,0' }, { d: 'M-26,0 H0 M0,-9 V9' }, { d: 'M0,-4 L14,-12 V-20 M0,4 L14,12 V20' }, { d: 'M1.7,5 L6.3,11.1 L9.3,5.9 Z', fill: true }],
+      pins: { B: { x: -26, y: 0, side: 'left', id: 'B', pos: 'top' }, C: { x: 14, y: -20, side: 'top', id: 'C', pos: 'right' }, E: { x: 14, y: 20, side: 'bottom', id: 'E', pos: 'right' } },
+    },
+    nmos: {
+      w: 52, h: 40,
+      paths: [{ d: 'M-26,0 H-6 M-6,-9 V9' }, { d: 'M0,-12 V12' }, { d: 'M0,-8 H14 V-20 M0,8 H14 V20' }, { d: 'M12,8 L5,5 L5,11 Z', fill: true }],
+      pins: { G: { x: -26, y: 0, side: 'left', id: 'G', pos: 'top' }, D: { x: 14, y: -20, side: 'top', id: 'D', pos: 'right' }, S: { x: 14, y: 20, side: 'bottom', id: 'S', pos: 'right' } },
+    },
+    pmos: {
+      w: 52, h: 40,
+      paths: [{ d: 'M-26,0 H-6 M-6,-9 V9' }, { d: 'M0,-12 V12' }, { d: 'M0,-8 H14 V-20 M0,8 H14 V20' }, { d: 'M2,8 L9,5 L9,11 Z', fill: true }],
+      pins: { G: { x: -26, y: 0, side: 'left', id: 'G', pos: 'top' }, D: { x: 14, y: -20, side: 'top', id: 'D', pos: 'right' }, S: { x: 14, y: 20, side: 'bottom', id: 'S', pos: 'right' } },
+    },
+  };
+  for (const [id, was] of Object.entries(before)) {
+    assert.deepEqual(SYMBOLS[id], was, id);
+    assert.deepEqual(Object.keys(SYMBOLS[id].pins), Object.keys(was.pins), `${id}: pins in the same order`);
+    assert.deepEqual(pinLayout(id, Object.keys(was.pins)), was.pins, `${id}: laid out as defined`);
+    // None of them has a pin by an op-amp's name, and an op-amp's pin on one of them is an added pin.
+    for (const n of OPAMP_PINS) {
+      assert.equal(SYMBOLS[id].pins[n], undefined, `${id}.${n}`);
+      assert.equal(Object.keys(pinLayout(id, [...Object.keys(was.pins), n])).length, Object.keys(was.pins).length + 1, `${id} with ${n}`);
+    }
+  }
+  // The library: the op-amp is the one symbol added, between the MOSFETs and the supply.
+  assert.deepEqual(Object.keys(SYMBOLS), ['resistor', 'capacitor', 'led', 'diode', 'inductor', 'npn', 'pnp', 'nmos', 'pmos', 'opamp', 'power', 'ground', 'thermo', 'gauge', 'display', 'cpu', 'button', 'speaker', 'dial', 'generic']);
+
+  // The parts that drew as each of them still do, with an op-amp's words nowhere near them.
+  const still: Array<[Record<string, string>, string]> = [
+    [{ type: 'diode' }, 'diode'], [{ type: 'zener' }, 'diode'], [{ type: 'schottky' }, 'diode'], [{ type: 'generic', name: '1N4148' }, 'diode'],
+    [{ type: 'generic', name: '1N4007' }, 'diode'], [{ type: 'generic', name: '1N5819 Schottky' }, 'diode'], [{ type: 'generic', name: '1N4148 switching diode' }, 'diode'],
+    [{ type: 'inductor' }, 'inductor'], [{ type: 'coil' }, 'inductor'], [{ type: 'generic', name: 'Inductor' }, 'inductor'], [{ type: 'generic', name: 'Radial inductor' }, 'inductor'],
+    [{ type: 'npn' }, 'npn'], [{ type: 'transistor' }, 'npn'], [{ type: 'bjt' }, 'npn'], [{ type: 'generic', name: '2N2222' }, 'npn'], [{ type: 'generic', name: '2N3904' }, 'npn'],
+    [{ type: 'generic', name: 'BC547' }, 'npn'], [{ type: 'generic', name: 'BC337' }, 'npn'], [{ type: 'transistor', name: 'Q1', value: 'BC547' }, 'npn'],
+    [{ type: 'pnp' }, 'pnp'], [{ type: 'generic', name: '2N3906' }, 'pnp'], [{ type: 'generic', name: 'BC557' }, 'pnp'], [{ type: 'generic', name: 'BC327' }, 'pnp'], [{ type: 'transistor', name: 'Q1', value: '2N3906' }, 'pnp'],
+    [{ type: 'nmos' }, 'nmos'], [{ type: 'mosfet' }, 'nmos'], [{ type: 'generic', name: '2N7000' }, 'nmos'], [{ type: 'generic', name: '2N7002' }, 'nmos'], [{ type: 'generic', name: 'BS170' }, 'nmos'],
+    [{ type: 'generic', name: 'IRLZ44N' }, 'nmos'], [{ type: 'generic', name: 'IRF540' }, 'nmos'], [{ type: 'transistor', name: 'N-channel MOSFET' }, 'nmos'],
+    [{ type: 'pmos' }, 'pmos'], [{ type: 'generic', name: 'BS250' }, 'pmos'], [{ type: 'generic', name: 'IRF9540' }, 'pmos'], [{ type: 'generic', name: 'AO3401' }, 'pmos'], [{ type: 'mosfet', name: 'P-channel' }, 'pmos'],
+    // The kinds that kept the box keep it.
+    [{ type: 'transistor', name: 'JFET' }, 'generic'], [{ type: 'generic', name: 'Phototransistor' }, 'generic'], [{ type: 'generic', name: 'N-channel' }, 'generic'],
+  ];
+  for (const [c, id] of still) assert.equal(symbolFor(c), id, JSON.stringify(c));
+  // Named beside an op-amp, each is still itself when its type says so, and an op-amp when only the name speaks.
+  for (const id of Object.keys(before)) {
+    assert.equal(symbolFor({ type: id, name: 'LM358' }), id);
+    assert.equal(symbolFor({ type: id, name: 'Comparator input' }), id);
+    assert.equal(symbolFor({ symbol: id, type: 'opamp' }), id, 'a symbol field wins over the type');
+  }
+  assert.equal(symbolFor({ type: 'generic', name: 'Op-amp input protection diode' }), 'opamp', 'the first rule that fits takes the name, as it always has');
+
+  // Their pins on the sheet, upright and turned a quarter, where they were.
+  const on = (c: Record<string, unknown>, pin: string) => { const w = pinWorld({ x: 100, y: 100, ...c }, pin); return [Math.round(w.x * 1e6) / 1e6, Math.round(w.y * 1e6) / 1e6, w.side]; };
+  assert.deepEqual([on({ type: 'diode' }, 'A'), on({ type: 'diode' }, 'K')], [[62, 100, 'left'], [138, 100, 'right']]);
+  assert.deepEqual([on({ type: 'diode', rotation: 90 }, 'A'), on({ type: 'diode', rotation: 90 }, 'K')], [[100, 62, 'top'], [100, 138, 'bottom']]);
+  assert.deepEqual([on({ type: 'inductor' }, '1'), on({ type: 'inductor' }, '2')], [[62, 100, 'left'], [138, 100, 'right']]);
+  assert.deepEqual([on({ type: 'inductor', rotation: 90 }, '1'), on({ type: 'inductor', rotation: 90 }, '2')], [[100, 62, 'top'], [100, 138, 'bottom']]);
+  for (const [type, pins] of [['npn', ['B', 'C', 'E']], ['pnp', ['B', 'C', 'E']], ['nmos', ['G', 'D', 'S']], ['pmos', ['G', 'D', 'S']]] as Array<[string, string[]]>) {
+    assert.deepEqual(pins.map((n) => on({ type }, n)), [[74, 100, 'left'], [114, 80, 'top'], [114, 120, 'bottom']], type);
+    assert.deepEqual(pins.map((n) => on({ type, rotation: 90 }, n)), [[100, 74, 'top'], [120, 114, 'right'], [80, 114, 'left']], `${type} turned 90`);
+  }
 });
 
 test('known pins come from the symbol def; unknown pins auto-place deterministically', () => {
