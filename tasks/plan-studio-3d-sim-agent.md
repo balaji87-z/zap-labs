@@ -1,6 +1,6 @@
 # ZapLabs Studio: 3D bench, deeper simulation, model-backed agent (P28–P31)
 
-Written 2026-11-28. Built so far (2026-11-30): A-01 to A-08; nothing else
+Written 2026-11-28. Built so far (2026-11-30): A-01 to A-09; nothing else
 in this file is built yet. It is the plan for three things the owner asked
 for:
 
@@ -200,7 +200,9 @@ and the readout says which model was used.
   3. Stamp `gm`, `gds` and the equivalent current source each iteration. The gate draws no current. Add a 1 pS conductance from drain to source so an off device never makes the matrix singular.
   4. Limit the per-iteration change of `Vgs` to 0.5 V.
   5. Report `kind: 'mosfet'`, `Id`, `Vds`, `region: 'off' | 'triode' | 'saturation'`.
-- **Done when:** `tests/solver-p28-mosfet.test.mts`: (a) 2N7000 low-side switch, gate at 5 V, 220 Ω and a red LED from 5 V: on, `Vds < 0.3 V`, LED current within 10 % of the value without the MOSFET; (b) gate at 0 V: off, LED current under 1 µA; (c) gate at `Vth + 0.5 V` with a 1 kΩ load: saturation, `Id` within 5 % of `(Kp/2)·0.25`; (d) BS250 high-side mirror of (a); (e) floating gate gives the refusal.
+- **Done when:** `tests/solver-p28-mosfet.test.mts`: (a) 2N7000 low-side switch, gate at 5 V, 220 Ω and a red LED from 5 V: on, `Vds < 0.3 V`, LED current within 10 % of the value without the MOSFET; (b) gate at 0 V: off, LED current under 1 µA; (c) gate at `Vth + 0.5 V` with a 100 Ω load on 5 V: saturation, `Id` within 5 % of `(Kp/2)·0.25`; (d) AO3401 high-side mirror of (a); (e) floating gate gives the refusal.
+- **Corrected (2026-11-30):** (c) said a 1 kΩ load, which cannot be in saturation: `(Kp/2)·0.25` is about 30 mA for the 2N7000 and 1 kΩ on 5 V passes 5 mA at most, so the device is in triode (the test file checks that case too, against the quadratic). (d) said BS250, whose one datasheet row is 14 Ω at a 10 V gate drive: from 5 V its channel is about 32 Ω, it drops 0.4 V and the LED gets an eighth less current, outside both of (a)'s limits. The mirror is tested with the AO3401, and the BS250 against its own calculation.
+- **As built (2026-11-30):** N or P channel is the symbol the schematic draws, as in A-08; a part number of the other channel is solved as drawn and the warning says so. The warnings carry the designator, still `U1` (see A-08). A gate is held when its net is ground, is set by a supply or a driven pin, or reaches one through parts that conduct; a MOSFET whose gate is not held is left out, and so is one with no drain or no source. A held gate's net counts as having a path, so a gate resistor from a pin with no pull-down solves. Step 4's 0.5 V limit is replaced by SPICE's two limiters (`fetlim` for the gate, `limvds` for the drain): 0.5 V a step cannot reach a 24 V gate in the solver's 50 steps, and with λ = 0 a drain left unlimited is thrown far past the rails. Beyond the task: a drain current above `idMax` is a warning; a drain more than 0.5 V below the source warns that a real MOSFET's body diode conducts there, which the model has not; the Simulation dialog lists MOSFETs in a table of their own; Run gives a MOSFET no LED state. The transient and AC solvers still leave a MOSFET open (A-11, A-12).
 
 ### A-10 Op-amp in the DC solver
 - **Goal:** `solveDc` models an op-amp with its output limited by its supply pins.
