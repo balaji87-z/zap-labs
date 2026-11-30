@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { deviceTypeFor } from '../src/canvas/devicetype.ts';
 import { symbolFor, SYMBOLS } from '../../site/js/viewer/schematic.mjs';
 import { footprintFor } from '../src/canvas/footprints.ts';
+import { roleOf } from '../src/canvas/solver.ts';
 
 // The quick-add entries of panels/LibraryPanel.tsx for the four device families:
 // label, values, footprints, and the type each value is placed with.
@@ -15,6 +16,26 @@ const DEVICES: Array<{ label: string; values: Record<string, string>; footprints
   { label: 'MOSFET', values: { '2N7000': 'nmos', IRLZ44N: 'nmos', BS250: 'pmos' }, footprints: ['TO-92', 'TO-220'] },
   { label: 'Op-amp', values: { LM358: 'opamp', TL072: 'opamp', MCP6002: 'opamp' }, footprints: ['DIP-8'] },
 ];
+
+// Every part number the plan names for a family (A-01 to A-04), the quick-add
+// values among them, with the type each is.
+const PLANNED: Record<string, { label: string; values: string[] }> = {
+  diode: { label: 'Diode', values: ['1N4148', '1N4007', '1N5819'] },
+  npn: { label: 'Transistor', values: ['2N2222', '2N3904', 'BC547', 'BC337'] },
+  pnp: { label: 'Transistor', values: ['2N3906', 'BC557', 'BC327'] },
+  nmos: { label: 'MOSFET', values: ['2N7000', '2N7002', 'BS170', 'IRLZ44N', 'IRF540'] },
+  pmos: { label: 'MOSFET', values: ['BS250', 'IRF9540', 'AO3401'] },
+  opamp: { label: 'Op-amp', values: ['LM358', 'LM324', 'TL072', 'TL081', 'MCP6002', 'LM393'] },
+};
+
+// The quick-add list as the panel has it, read from its source: the panel is
+// a React module, which these tests cannot load.
+const PANEL = readFileSync(new URL('../src/panels/LibraryPanel.tsx', import.meta.url), 'utf8');
+const quoted = (text: string) => [...text.matchAll(/'([^']*)'/g)].map((m) => m[1]);
+const QUICK = [...PANEL.matchAll(/^  \{ label: '([^']+)', type: '([^']+)', values: \[([^\]]*)\], footprints: \[([^\]]*)\] \},$/gm)]
+  .map((m) => ({ label: m[1], type: m[2], values: quoted(m[3]), footprints: quoted(m[4]) }));
+// What the panel's Place button does with an entry and the chosen value.
+const placedType = (q: { label: string; type: string }, value: string) => deviceTypeFor(q.label, value) ?? q.type;
 
 test('deviceTypeFor: every quick-add value of a diode, transistor, MOSFET and op-amp gets its type (P28 A-05)', () => {
   for (const { label, values } of DEVICES) {
@@ -30,6 +51,123 @@ test('deviceTypeFor: every quick-add value of a diode, transistor, MOSFET and op
       assert.equal(symbolFor(placed), type, JSON.stringify(placed));
       assert.ok(SYMBOLS[type], type);
     }
+  }
+});
+
+test('deviceTypeFor: every planned diode is a diode (P28 A-05.2)', () => {
+  assert.deepEqual(PLANNED.diode.values, ['1N4148', '1N4007', '1N5819']);
+  for (const value of PLANNED.diode.values) {
+    assert.equal(deviceTypeFor('Diode', value), 'diode', value);
+    assert.equal(deviceTypeFor('diode', value), 'diode', value);
+    assert.equal(deviceTypeFor('', value), 'diode', `${value} alone`);
+    assert.equal(deviceTypeFor('generic', value.toLowerCase()), 'diode', `${value} lower case`);
+    // With what a parts list adds to the number.
+    assert.equal(deviceTypeFor('Diode', `${value} DO-41`), 'diode', value);
+    assert.equal(deviceTypeFor('', `${value} diode`), 'diode', value);
+  }
+  // The Schottky of the three is a diode like the other two, said either way.
+  assert.equal(deviceTypeFor('Schottky', '1N5819'), 'diode');
+  assert.equal(deviceTypeFor('', '1N5819 Schottky'), 'diode');
+  // A diode is never one of the three-legged types.
+  for (const value of PLANNED.diode.values) {
+    for (const label of ['Transistor', 'MOSFET', 'Op-amp']) assert.notEqual(deviceTypeFor(label, value), 'diode', `${label} ${value}`);
+  }
+});
+
+test('deviceTypeFor: every planned transistor is an NPN or a PNP, the right one (P28 A-05.2)', () => {
+  assert.deepEqual(PLANNED.npn.values, ['2N2222', '2N3904', 'BC547', 'BC337']);
+  assert.deepEqual(PLANNED.pnp.values, ['2N3906', 'BC557', 'BC327']);
+  for (const type of ['npn', 'pnp']) {
+    const other = type === 'npn' ? 'pnp' : 'npn';
+    for (const value of PLANNED[type].values) {
+      for (const label of ['Transistor', 'transistor', 'TRANSISTOR', 'BJT', 'Switching transistor']) {
+        assert.equal(deviceTypeFor(label, value), type, `${label} ${value}`);
+        assert.equal(deviceTypeFor(label, value.toLowerCase()), type, `${label} ${value} lower case`);
+      }
+      assert.equal(deviceTypeFor('', value), type, `${value} alone`);
+      assert.equal(deviceTypeFor('generic', value), type, `generic ${value}`);
+      assert.equal(deviceTypeFor('Transistor', `${value} TO-92`), type, `${value} with its package`);
+      assert.equal(deviceTypeFor(type, value), type, `${type} ${value}`);
+      assert.notEqual(deviceTypeFor('Transistor', value), other, `${value} is not a ${other}`);
+    }
+  }
+  // The three the strip offers, by name.
+  assert.deepEqual(['2N2222', 'BC547', '2N3906'].map((v) => deviceTypeFor('Transistor', v)), ['npn', 'npn', 'pnp']);
+  // A label that states the polarity is believed over the number beside it.
+  assert.equal(deviceTypeFor('PNP transistor', '2N2222'), 'pnp');
+  assert.equal(deviceTypeFor('NPN transistor', '2N3906'), 'npn');
+  // The polarity in words, where the number says nothing.
+  assert.equal(deviceTypeFor('Transistor', 'PNP'), 'pnp');
+  assert.equal(deviceTypeFor('Transistor', 'NPN'), 'npn');
+});
+
+test('deviceTypeFor: every planned MOSFET is N-channel or P-channel, the right one (P28 A-05.2)', () => {
+  assert.deepEqual(PLANNED.nmos.values, ['2N7000', '2N7002', 'BS170', 'IRLZ44N', 'IRF540']);
+  assert.deepEqual(PLANNED.pmos.values, ['BS250', 'IRF9540', 'AO3401']);
+  for (const type of ['nmos', 'pmos']) {
+    const other = type === 'nmos' ? 'pmos' : 'nmos';
+    for (const value of PLANNED[type].values) {
+      for (const label of ['MOSFET', 'mosfet', 'Mosfet', 'Power MOSFET', 'Transistor']) {
+        assert.equal(deviceTypeFor(label, value), type, `${label} ${value}`);
+        assert.equal(deviceTypeFor(label, value.toLowerCase()), type, `${label} ${value} lower case`);
+      }
+      assert.equal(deviceTypeFor('', value), type, `${value} alone`);
+      assert.equal(deviceTypeFor('generic', value), type, `generic ${value}`);
+      assert.equal(deviceTypeFor('MOSFET', `${value} TO-220`), type, `${value} with a package`);
+      assert.equal(deviceTypeFor(type, value), type, `${type} ${value}`);
+      assert.notEqual(deviceTypeFor('MOSFET', value), other, `${value} is not a ${other}`);
+    }
+  }
+  // The three the strip offers, by name.
+  assert.deepEqual(['2N7000', 'IRLZ44N', 'BS250'].map((v) => deviceTypeFor('MOSFET', v)), ['nmos', 'nmos', 'pmos']);
+  // IRF9540 holds the letters of IRF540 and is still the P-channel one.
+  assert.equal(deviceTypeFor('MOSFET', 'IRF9540'), 'pmos');
+  assert.equal(deviceTypeFor('MOSFET', 'IRF540'), 'nmos');
+  // The channel in words, where the number says nothing, and a label that states it.
+  assert.equal(deviceTypeFor('MOSFET', 'P-channel'), 'pmos');
+  assert.equal(deviceTypeFor('MOSFET', 'N-channel'), 'nmos');
+  assert.equal(deviceTypeFor('P-channel MOSFET', '2N7000'), 'pmos');
+  assert.equal(deviceTypeFor('N-channel MOSFET', 'BS250'), 'nmos');
+});
+
+test('deviceTypeFor: every planned op-amp and comparator is an op-amp (P28 A-05.2)', () => {
+  assert.deepEqual(PLANNED.opamp.values, ['LM358', 'LM324', 'TL072', 'TL081', 'MCP6002', 'LM393']);
+  for (const value of PLANNED.opamp.values) {
+    for (const label of ['Op-amp', 'op-amp', 'OP-AMP', 'opamp', 'Opamp', 'comparator', 'Comparator']) {
+      assert.equal(deviceTypeFor(label, value), 'opamp', `${label} ${value}`);
+      assert.equal(deviceTypeFor(label, value.toLowerCase()), 'opamp', `${label} ${value} lower case`);
+    }
+    assert.equal(deviceTypeFor('', value), 'opamp', `${value} alone`);
+    assert.equal(deviceTypeFor('generic', value), 'opamp', `generic ${value}`);
+    assert.equal(deviceTypeFor('IC', `${value}N DIP-8`), 'opamp', `${value} with a suffix and a package`);
+  }
+  // The three the strip offers.
+  assert.deepEqual(['LM358', 'TL072', 'MCP6002'].map((v) => deviceTypeFor('Op-amp', v)), ['opamp', 'opamp', 'opamp']);
+  // An LM358 is not the LM35 its number starts with.
+  assert.equal(deviceTypeFor('', 'LM358'), 'opamp');
+  assert.equal(deviceTypeFor('', 'LM35'), null);
+});
+
+test('deviceTypeFor: no planned value is given another family\'s type, and the six types are the only answers', () => {
+  const types = Object.keys(PLANNED);
+  const seen = new Set<string>();
+  for (const [type, { label, values }] of Object.entries(PLANNED)) {
+    for (const value of values) {
+      assert.equal(deviceTypeFor(label, value), type, `${label} ${value}`);
+      // The number alone, under any label that names no part, gives the same type.
+      for (const blank of ['', 'generic', 'Part', 'U1', 'Q1', 'X']) {
+        const got = deviceTypeFor(blank, value);
+        assert.equal(got, type, `"${blank}" ${value}`);
+        seen.add(got as string);
+      }
+      assert.ok(SYMBOLS[type] && symbolFor({ type, name: label, value }) === type, `${type} ${value} draws as ${type}`);
+    }
+  }
+  assert.deepEqual([...seen].sort(), [...types].sort(), 'each of the six types is reached');
+  assert.equal(new Set(Object.values(PLANNED).flatMap((p) => p.values)).size, 24, '24 part numbers, none listed twice');
+  // Every quick-add value of the four families is one of the planned numbers.
+  for (const { values } of DEVICES) {
+    for (const [value, type] of Object.entries(values)) assert.ok(PLANNED[type].values.includes(value), `${value} is a planned ${type}`);
   }
 });
 
@@ -53,6 +191,41 @@ test('deviceTypeFor: a label alone gives the family\'s usual member, and a value
   assert.equal(deviceTypeFor('MOSFET', 'P-channel'), 'pmos');
 });
 
+test('deviceTypeFor: an unknown value keeps the family its label names, and names nothing on its own (P28 A-05.2)', () => {
+  const unknown = ['XYZ123', 'ABC-1', '10k', '100nF', 'red', '0', '?', 'custom', 'see datasheet', '9999', 'Q7'];
+  // Under a family's label an unknown value is still that family, as its usual member.
+  for (const value of unknown) {
+    assert.equal(deviceTypeFor('Diode', value), 'diode', `Diode ${value}`);
+    assert.equal(deviceTypeFor('Transistor', value), 'npn', `Transistor ${value}`);
+    assert.equal(deviceTypeFor('MOSFET', value), 'nmos', `MOSFET ${value}`);
+    assert.equal(deviceTypeFor('Op-amp', value), 'opamp', `Op-amp ${value}`);
+  }
+  // Under a label that says nothing it is no device at all.
+  for (const value of [...unknown, '', '   ', 'BAT54', 'NE5532', 'TIP120', 'IRFZ44', 'LM317', 'NE555', 'ATmega328P']) {
+    for (const blank of ['', 'generic', 'Part', 'U1']) assert.equal(deviceTypeFor(blank, value), null, `"${blank}" "${value}"`);
+  }
+  // A number that falls short of a planned one, or runs past an op-amp's, is not it.
+  for (const near of ['2N222', '2N390', 'BC54', 'BC55', '2N700', 'BS17', 'BS25', 'IRLZ44', 'AO340', 'LM32', 'LM39', 'TL07', 'TL08', 'MCP600', '1N414', 'LM3580', 'LM3240', 'TL0721', 'TL0810', 'MCP60021', 'LM3930']) {
+    assert.equal(deviceTypeFor('', near), null, near);
+    assert.equal(deviceTypeFor('generic', near), null, `generic ${near}`);
+  }
+  // A transistor of a kind the Studio has no symbol for is none of the six.
+  assert.equal(deviceTypeFor('Transistor', 'J310 JFET'), null);
+  assert.equal(deviceTypeFor('Transistor', 'IGBT'), null);
+  assert.equal(deviceTypeFor('JFET', 'J310'), null);
+  assert.equal(deviceTypeFor('Phototransistor', ''), null);
+  // A value that is not text is no value: the label decides.
+  assert.equal(deviceTypeFor('Transistor', 0 as unknown as string), 'npn');
+  assert.equal(deviceTypeFor('MOSFET', undefined), 'nmos');
+  assert.equal(deviceTypeFor('', null), null);
+  assert.equal(deviceTypeFor(null as unknown as string, '2N3906'), 'pnp');
+  assert.equal(deviceTypeFor(undefined as unknown as string, undefined), null);
+  // The answer never depends on what was asked before.
+  assert.equal(deviceTypeFor('MOSFET', 'BS250'), 'pmos');
+  assert.equal(deviceTypeFor('MOSFET', 'XYZ123'), 'nmos');
+  assert.equal(deviceTypeFor('MOSFET', 'BS250'), 'pmos');
+});
+
 test('deviceTypeFor: null for a part that is none of the six', () => {
   // The other quick-add entries keep the type they are listed with.
   for (const [label, value] of [
@@ -70,25 +243,50 @@ test('deviceTypeFor: null for a part that is none of the six', () => {
   assert.equal(deviceTypeFor(undefined as unknown as string, undefined), null);
 });
 
-test('the Library panel lists the four device families with these values and footprints, and places each by deviceTypeFor', () => {
-  const src = readFileSync(new URL('../src/panels/LibraryPanel.tsx', import.meta.url), 'utf8');
-  const list = (text: string) => [...text.matchAll(/'([^']*)'/g)].map((m) => m[1]);
-  for (const { label, values, footprints } of DEVICES) {
-    const row = new RegExp(`\\{ label: '${label}', type: '([^']+)', values: \\[([^\\]]*)\\], footprints: \\[([^\\]]*)\\] \\}`).exec(src);
-    assert.ok(row, `${label} is in QUICK`);
-    assert.deepEqual(list(row[2]), Object.keys(values), `${label} values, in the plan's order`);
-    assert.deepEqual(list(row[3]), footprints, `${label} footprints`);
-    // The entry's own type is what a value that named nothing would fall back to: still this family.
-    assert.ok(Object.values(values).includes(deviceTypeFor(row[1], '') as string), `${label} falls back to ${row[1]}`);
+test('the quick-add parts that were there before are placed as they were, whatever value is picked (P28 A-05.2)', () => {
+  const before: Array<{ label: string; type: string; values: string[]; footprints: string[]; role: string; symbol: string }> = [
+    { label: 'Resistor', type: 'resistor', values: ['10k', '4.7k', '1k', '100k', '0'], footprints: ['0603', '0402', '0805', '1206', 'THT'], role: 'resistor', symbol: 'resistor' },
+    { label: 'Capacitor', type: 'capacitor', values: ['100nF', '10µF', '1µF', '10nF', '22pF'], footprints: ['0603', '0402', '0805', '1206', 'THT'], role: 'capacitor', symbol: 'capacitor' },
+    { label: 'Inductor', type: 'inductor', values: ['10µH', '100µH', '1mH'], footprints: ['0603', '0805', '1206'], role: 'inductor', symbol: 'inductor' },
+    { label: 'LED', type: 'led', values: ['red', 'green', 'blue', 'white'], footprints: ['0603', '0805', 'THT'], role: 'led', symbol: 'led' },
+    { label: 'Potentiometer', type: 'potentiometer', values: ['10k', '1k', '100k', '50k'], footprints: ['THT', 'Panel'], role: 'potentiometer', symbol: 'dial' },
+  ];
+  // The panel lists them first, unchanged, in the order they had.
+  assert.deepEqual(QUICK.slice(0, before.length), before.map(({ label, type, values, footprints }) => ({ label, type, values, footprints })));
+  for (const q of before) {
+    for (const value of q.values) {
+      assert.equal(deviceTypeFor(q.label, value), null, `${q.label} ${value} is no semiconductor device`);
+      assert.equal(placedType(q, value), q.type, `${q.label} ${value} is placed as ${q.type}`);
+      // The placed part is what it was to the schematic and to the solver.
+      const placed = { id: 'p', type: placedType(q, value), name: q.label, value, x: 0, y: 0 };
+      assert.equal(symbolFor(placed), q.symbol, `${q.label} ${value} symbol`);
+      assert.equal(roleOf(placed as never), q.role, `${q.label} ${value} role`);
+    }
+    // A value typed in by hand, even a device's number, does not turn it into a device.
+    for (const value of ['', 'XYZ123', '2N2222', 'BS250', 'LM358', '1N4148', 'IRLZ44N']) {
+      assert.equal(deviceTypeFor(q.label, value), null, `${q.label} "${value}"`);
+      assert.equal(placedType(q, value), q.type, `${q.label} "${value}" is placed as ${q.type}`);
+    }
+    assert.equal(deviceTypeFor(q.type, q.values[0]), null, `type ${q.type}`);
   }
-  // The five entries that were there keep their place, type, values and footprints.
-  assert.match(src, /\{ label: 'Resistor', type: 'resistor', values: \['10k', '4\.7k', '1k', '100k', '0'\], footprints: \['0603', '0402', '0805', '1206', 'THT'\] \},\n  \{ label: 'Capacitor', type: 'capacitor'/);
-  assert.match(src, /\{ label: 'Inductor', type: 'inductor', values: \['10µH', '100µH', '1mH'\], footprints: \['0603', '0805', '1206'\] \}/);
-  assert.match(src, /\{ label: 'LED', type: 'led', values: \['red', 'green', 'blue', 'white'\], footprints: \['0603', '0805', 'THT'\] \}/);
-  assert.match(src, /\{ label: 'Potentiometer', type: 'potentiometer', values: \['10k', '1k', '100k', '50k'\], footprints: \['THT', 'Panel'\] \}/);
-  assert.deepEqual([...src.matchAll(/^  \{ label: '([^']+)', type:/gm)].map((m) => m[1]), ['Resistor', 'Capacitor', 'Inductor', 'LED', 'Potentiometer', 'Diode', 'Transistor', 'MOSFET', 'Op-amp']);
-  assert.match(src, /requestPlace\(\{ type: deviceTypeFor\(quick\.label, quickValue\) \?\? quick\.type, name: quick\.label, value: quickValue, footprint: quickFp \}\)/);
-  assert.match(src, /^export \{ deviceTypeFor \};$/m, 'the panel exports it too');
+});
+
+test('the Library panel lists the four device families with these values and footprints, and places each by deviceTypeFor', () => {
+  for (const { label, values, footprints } of DEVICES) {
+    const row = QUICK.find((q) => q.label === label);
+    assert.ok(row, `${label} is in QUICK`);
+    assert.deepEqual(row.values, Object.keys(values), `${label} values, in the plan's order`);
+    assert.deepEqual(row.footprints, footprints, `${label} footprints`);
+    // What Place gives each value, and what a value that named nothing would fall back to: still this family.
+    for (const [value, type] of Object.entries(values)) assert.equal(placedType(row, value), type, `${label} ${value}`);
+    assert.ok(Object.values(values).includes(deviceTypeFor(row.type, '') as string), `${label} falls back to ${row.type}`);
+    assert.ok(Object.values(values).includes(placedType(row, 'XYZ123')), `${label} with an unknown value stays in its family`);
+  }
+  assert.deepEqual(QUICK.map((q) => q.label), ['Resistor', 'Capacitor', 'Inductor', 'LED', 'Potentiometer', 'Diode', 'Transistor', 'MOSFET', 'Op-amp']);
+  assert.equal([...PANEL.matchAll(/\{ label: '/g)].length, QUICK.length, 'every entry of the list was read');
+  assert.match(PANEL, /requestPlace\(\{ type: deviceTypeFor\(quick\.label, quickValue\) \?\? quick\.type, name: quick\.label, value: quickValue, footprint: quickFp \}\)/);
+  assert.match(PANEL, /^import \{ deviceTypeFor \} from '\.\.\/canvas\/devicetype';$/m, 'the panel uses the tested function');
+  assert.match(PANEL, /^export \{ deviceTypeFor \};$/m, 'and exports it too');
 });
 
 test('a placed quick-add device gets a pad for every pin its symbol has, with any footprint offered', () => {

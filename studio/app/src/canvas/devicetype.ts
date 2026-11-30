@@ -18,6 +18,6 @@ const DEVICE_TYPES: readonly string[] = ['diode', 'npn', 'pnp', 'nmos', 'pmos', 
 export function deviceTypeFor(label: string, value?: string | null): DeviceType | null {
   const said = String(label || '').trim();
   const number = String(value || '').trim();
-  const id = symbolFor({ type: said, name: number, value: number });
+  const id = symbolFor({ type: said, name: number });
   return DEVICE_TYPES.includes(id) ? (id as DeviceType) : null;
 }
