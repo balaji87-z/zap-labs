@@ -11,13 +11,17 @@ Build a professional-grade Hardware Lab module native to ZAP-LABS. Three deliver
 - **AI service is a stub:** Returns structured proposals from a template. No real LLM. Schema is ready for future integration.
 - **Frontend is single-file:** `hardware-lab.html` with vendored deps. No build step.
 
+> Update 2026-11-29: two of these no longer hold. The frontend is ZapLabs Studio, a Vite + React + TypeScript app in `studio/app` whose built `dist` is committed and served; `hardware-lab.html` was retired into it (P8g) and is no longer in the repo. The agent is still scripted (`server/hardware-ai.js`), and P31 below plans a language model behind the same proposal schema, off unless a key is set.
+
 ## Task List
+
+> Update 2026-11-29: this list is the original plan, kept as written. Tasks 1 to 3 are done. The API tasks (4 to 7) shipped in `server/hardware.js` and `server/hardware-ai.js`. The frontend tasks (8 to 13) were written against `hardware-lab.html` and are superseded: that work lives in the Studio. Task by task: `tasks/todo.md`.
 
 ### Phase 1: Foundation
 
-- [ ] Task 1: Write SQL migration script
-- [ ] Task 2: Create server/hardware.js — projects CRUD
-- [ ] Task 3: Create server/hardware-ai.js — AI service stub
+- [x] Task 1: Write SQL migration script
+- [x] Task 2: Create server/hardware.js — projects CRUD
+- [x] Task 3: Create server/hardware-ai.js — AI service stub
 
 ### Checkpoint: Foundation
 - [ ] SQL runs cleanly in Supabase dashboard
@@ -98,11 +102,16 @@ A probe/scope bridge: real telemetry from a physical board streaming into ZapLab
 
 > Built 2026-11-27 and 28: one board model with real land patterns (passives, IC packages, three dev boards, the catalog's sensors), a two-layer autorouter with rip-up, an optional ground pour and routing by hand, a separate copper check, and Gerber + drill, pick and place, STL, STEP and IPC-2581 exports, each read back by tools that are not the Studio. No board has been fabricated. Status and what is still open: `tasks/todo.md`, P18–P22; how it works and what was checked: `studio/FABRICATION.md`.
 
+## P23–P27: More of the board
+
+> Built 2026-11-28, after the export above: fine-pitch packages (TQFP, LQFP, QFN, TSSOP, SSOP, MSOP) and makers' boards as land patterns (P23); hand-drawn and locked copper that follows its part when the part moves (P24); parts on the bottom side (P25); a board outline and mounting holes set by the user (P26); four copper layers with inner planes (P27). No board has been fabricated. Status, numbers and what is still open: `tasks/todo.md`, under P18–P22; how it works: `studio/FABRICATION.md`.
+
 ## P21: Browser harnesses
 
-> 2026-11-28: `npm run studio:e2e` runs 31 browser harnesses with no server, database or credentials, and CI runs it. Which harnesses still need a live server: `scripts/README.md`.
+> 2026-11-28: `npm run studio:e2e` runs 32 browser harnesses with no server, database or credentials, and CI runs it. Which harnesses still need a live server: `scripts/README.md`.
 
-## P28–P31: 3D bench, deeper simulation, model-backed agent (planned, not started)
+## P28–P31: 3D bench, deeper simulation, model-backed agent (P28 under way; P29 to P31 not started)
 
 > Planned 2026-11-28 at the owner's request: transistor, MOSFET and op-amp models (P28); I2C, SPI and virtual devices on the simulated Uno, with a logic analyzer (P29); a WebGL 3D board and breadboard that run the simulation (P30); a language model behind the existing propose, verify, apply loop, off unless a key is set (P31, which reverses the earlier "no live LLM" decision). The comparison with today's build, what is and is not in reach, and 62 small tasks with exact instructions: `tasks/plan-studio-3d-sim-agent.md`.
 
+> Update 2026-11-29: of P28's 17 tasks, A-01 to A-05 are built (symbols for the diode, inductor, NPN and PNP transistor, N and P MOSFET and op-amp; quick-add for a diode, a transistor, a MOSFET and an op-amp), and so is the transistor part of A-06: `studio/app/src/canvas/devices.ts` holds the gain and the collector limit of seven transistors, each with its datasheet named beside it. The gain entered is the lowest the datasheet guarantees, because none of the seven states a typical one at 10 mA. Still to do in A-06: the MOSFET and op-amp parameters. Nothing is simulated with the new parts yet: the solver work starts at A-07. P29, P30 and P31 are not started.

@@ -1,7 +1,8 @@
 # ZapLabs Studio: 3D bench, deeper simulation, model-backed agent (P28–P31)
 
-Written 2026-11-28. Nothing in this file is built yet. It is the plan for
-three things the owner asked for:
+Written 2026-11-28. Built so far (2026-11-29): A-01 to A-05 and the
+transistor rows of A-06; nothing else in this file is built yet. It is the
+plan for three things the owner asked for:
 
 1. a 3D view you can watch the circuit run in (the Tinkercad feel),
 2. simulation that covers real projects, not only passives and LEDs,
