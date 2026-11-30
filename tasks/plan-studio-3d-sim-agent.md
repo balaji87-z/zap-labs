@@ -1,6 +1,6 @@
 # ZapLabs Studio: 3D bench, deeper simulation, model-backed agent (P28–P31)
 
-Written 2026-11-28. Built so far (2026-11-29): A-01 to A-07; nothing else
+Written 2026-11-28. Built so far (2026-11-30): A-01 to A-08; nothing else
 in this file is built yet. It is the plan for three things the owner asked
 for:
 
@@ -189,6 +189,7 @@ and the readout says which model was used.
   5. Report in `devices`: `kind: 'bjt'`, collector current as `amps`, `Vce` as `volts`, plus a new optional field `region: 'off' | 'active' | 'saturated'` (saturated when `Vbc > 0.4 V` in the device's own polarity).
   6. Add the `note` from `bjtParams` to the result's warnings once per part.
 - **Done when:** `tests/solver-p28-bjt.test.mts` passes these, each against a hand calculation written in the test: (a) 5 V through 1 kΩ to the collector, 10 kΩ from 5 V to the base, emitter grounded: saturated, `Vce < 0.3 V`, `Ic` within 5 % of 4.8 mA; (b) base grounded: off, `Ic < 1 µA`; (c) emitter follower with 1 kΩ load and the base at 3 V: output within 0.1 V of 2.35 V; (d) the same three for a PNP mirrored about the rails; (e) a floating base gives the warning and the rest of the circuit still solves.
+- **As built (2026-11-30):** NPN or PNP is the symbol the schematic draws (`symbolFor`), because `bjtParams(value, name)` cannot see the part's type; a part number of the other polarity is solved as drawn and the warning says so. The warnings carry the part's designator, which is still `U1` for a transistor: the designator table (`PREFIX` in `canvas/model.ts`) has no transistor row, and adding one renumbers the parts of every board with a transistor, so it is a step of its own. `region` is `off` when neither junction is above 0.4 V. Beyond the task: a collector current above `icMax` and a transistor conducting backwards (collector and emitter swapped) are warnings; a base fed from a supply or a pin with no resistor does not converge and is refused with that reason; the Simulation dialog lists transistors in a table of their own (state, voltage across C and E, collector current); Run gives a transistor no LED state. The transient and AC solvers still leave a transistor open (A-11, A-12).
 
 ### A-09 MOSFET in the DC solver
 - **Goal:** `solveDc` models an enhancement MOSFET.
