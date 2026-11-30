@@ -7,8 +7,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Design } from '../src/canvas/model.ts';
 import {
-  parseValue, parseVolts, roleOf, solveDc, fmtV, fmtA, dioParams, dioCurrent,
+  parseValue, parseVolts, roleOf, solveDc, solveTransient, solveAc, fmtV, fmtA, dioParams, dioCurrent,
 } from '../src/canvas/solver.ts';
+import { symbolFor } from '../../site/js/viewer/schematic.mjs';
 
 const refs = new Map<string, string>([
   ['v1', 'V1'], ['g1', 'GND'], ['r1', 'R1'], ['r2', 'R2'], ['r3', 'R3'],
@@ -205,4 +206,166 @@ test('fmtV/fmtA format engineering units consistently', () => {
   assert.equal(fmtV(0.25), '250.000 mV');
   assert.equal(fmtA(2.5e-4), '250.000 µA');
   assert.equal(fmtA(0), '0 A');
+});
+
+// ── P28 A-07: roles for the transistor, the MOSFET and the op-amp ───────────
+
+// Every part number the plan names (A-02 to A-04), with its role.
+const DEVICES: Record<'bjt' | 'mosfet' | 'opamp', string[]> = {
+  bjt: ['2N2222', '2N3904', 'BC547', 'BC337', '2N3906', 'BC557', 'BC327'],
+  mosfet: ['2N7000', '2N7002', 'BS170', 'IRLZ44N', 'IRF540', 'BS250', 'IRF9540', 'AO3401'],
+  opamp: ['LM358', 'LM324', 'TL072', 'TL081', 'MCP6002', 'LM393'],
+};
+const DEVICE_TYPES: Record<'bjt' | 'mosfet' | 'opamp', string[]> = {
+  bjt: ['npn', 'pnp', 'bjt', 'transistor'],
+  mosfet: ['nmos', 'pmos', 'mosfet'],
+  opamp: ['opamp', 'op-amp', 'comparator'],
+};
+const DEVICE_SYMBOLS: Record<string, string> = { npn: 'bjt', pnp: 'bjt', nmos: 'mosfet', pmos: 'mosfet', opamp: 'opamp' };
+
+test('roleOf knows a transistor, a MOSFET and an op-amp by type', () => {
+  for (const [role, types] of Object.entries(DEVICE_TYPES)) {
+    for (const type of types) {
+      assert.equal(roleOf({ type, name: 'X1' }), role, type);
+      assert.equal(roleOf({ type: type.toUpperCase(), name: '' }), role, `${type} in capitals`);
+    }
+  }
+});
+
+test('roleOf knows each planned part by its number, in the name or in the value', () => {
+  for (const [role, parts] of Object.entries(DEVICES)) {
+    for (const part of parts) {
+      assert.equal(roleOf({ type: 'generic', name: part }), role, `${part} as a name`);
+      assert.equal(roleOf({ type: 'generic', name: `${part.toLowerCase()} stage` }), role, `${part} in a longer name`);
+      assert.equal(roleOf({ type: '', name: part }), role, `${part} with no type`);
+      // As the quick-add places it: the family as the type, the number as the value.
+      const family = role === 'bjt' ? 'transistor' : role;
+      assert.equal(roleOf({ type: family, name: 'Part', value: part }), role, `${part} as a value`);
+    }
+  }
+});
+
+test('a transistor that is a MOSFET by its number is one, as the schematic draws it', () => {
+  assert.equal(roleOf({ type: 'transistor', name: 'Q1', value: '2N7000' }), 'mosfet');
+  assert.equal(roleOf({ type: 'transistor', name: 'BS250' }), 'mosfet');
+  assert.equal(roleOf({ type: 'transistor', name: 'Q1' }), 'bjt', 'no hint: a bipolar transistor');
+  assert.equal(roleOf({ type: 'mosfet', name: 'M1' }), 'mosfet');
+});
+
+test('the role of a part is the symbol it is drawn as', () => {
+  const parts = [
+    ...Object.values(DEVICE_TYPES).flat().map((type) => ({ type, name: 'X1' })),
+    ...Object.values(DEVICES).flat().flatMap((part) => [{ type: 'generic', name: part }, { type: 'transistor', name: 'X1', value: part }]),
+    { type: 'generic', name: 'JFET J310' }, { type: 'transistor', name: 'IGBT' }, { type: 'generic', name: 'Digital comparator' },
+    { type: 'generic', name: 'LM35' }, { type: 'generic', name: 'LM3580' }, { type: 'generic', name: 'Buzzer' },
+  ];
+  for (const part of parts) {
+    const role = roleOf(part);
+    const drawn = DEVICE_SYMBOLS[symbolFor(part)];
+    assert.equal(role === 'bjt' || role === 'mosfet' || role === 'opamp' ? role : undefined, drawn, JSON.stringify(part));
+  }
+});
+
+test('a type that says transistor, MOSFET or op-amp beats a word in the name', () => {
+  assert.equal(roleOf({ type: 'npn', name: 'Q1 low-side switch' }), 'bjt');
+  assert.equal(roleOf({ type: 'nmos', name: 'Load switch' }), 'mosfet');
+  assert.equal(roleOf({ type: 'pmos', name: 'Battery switch' }), 'mosfet');
+  assert.equal(roleOf({ type: 'opamp', name: 'Rail-to-rail op-amp' }), 'opamp');
+  assert.equal(roleOf({ type: 'opamp', name: 'Single supply buffer' }), 'opamp');
+  assert.equal(roleOf({ type: 'comparator', name: 'Pot threshold' }), 'opamp');
+  assert.equal(roleOf({ type: 'transistor', name: 'Diode-connected', value: 'BC547' }), 'bjt');
+  // By its number alone, the part is one ahead of the word "switch" only.
+  assert.equal(roleOf({ type: 'generic', name: '2N7000 switch' }), 'mosfet');
+  assert.equal(roleOf({ type: 'generic', name: 'BC547 button driver' }), 'bjt');
+});
+
+test('the parts that had a role keep it', () => {
+  assert.equal(roleOf({ type: 'button', name: 'BC547 test button' }), 'switch', 'a part typed as a button is one');
+  assert.equal(roleOf({ type: 'switch', name: 'Comparator select' }), 'switch');
+  assert.equal(roleOf({ type: 'generic', name: 'Push Button' }), 'switch');
+  assert.equal(roleOf({ type: 'generic', name: 'Slide switch' }), 'switch');
+  assert.equal(roleOf({ type: 'resistor', name: 'LM358 feedback', value: '10k' }), 'resistor');
+  assert.equal(roleOf({ type: 'resistor', name: 'R1', value: '2N2222' }), 'resistor');
+  assert.equal(roleOf({ type: 'led', name: 'BC547 indicator' }), 'led');
+  assert.equal(roleOf({ type: 'capacitor', name: 'TL072 bypass' }), 'capacitor');
+  assert.equal(roleOf({ type: 'diode', name: 'D1', value: '1N4148' }), 'diode');
+  assert.equal(roleOf({ type: 'generic', name: '1N4148' }), 'diode');
+  assert.equal(roleOf({ type: 'module', name: 'Arduino Uno' }), 'mcu');
+  assert.equal(roleOf({ type: 'generic', name: 'ESP32 Dev Board' }), 'mcu');
+  assert.equal(roleOf({ type: 'generic', name: '5V Supply' }), 'supply');
+  assert.equal(roleOf({ type: 'generic', name: 'GND' }), 'ground');
+  assert.equal(roleOf({ type: 'generic', name: 'VCC' }), 'rail');
+});
+
+test('a part that only looks like one of them has no role', () => {
+  for (const part of [
+    { type: 'generic', name: 'Buzzer' }, { type: 'generic', name: 'LM35' }, { type: 'generic', name: 'LM3580' },
+    { type: 'generic', name: '2N222' }, { type: 'generic', name: 'NE555' }, { type: 'generic', name: 'JFET J310' },
+    { type: 'transistor', name: 'IGBT' }, { type: 'generic', name: 'Digital comparator' }, { type: 'generic', name: 'Part', value: '2N2222' },
+  ]) assert.equal(roleOf(part), 'unsupported', JSON.stringify(part));
+});
+
+// A divider with one more part across its three nets, typed as itself or as a
+// part the solver has never heard of.
+const withPart = (part: { type: string; name: string; value?: string }, pins: string[], source = SUPPLY5): Design => {
+  const nets = ['vcc', 'mid', 'gnd', 'vcc', 'gnd'];
+  const d: Design = {
+    components: [source, GND, R('r1', '10k'), R('r2', '10k'), { id: 'c1', type: 'capacitor', name: 'C1', value: '100nF', x: 0, y: 0 }, { id: 'x1', x: 0, y: 0, ...part }],
+    nets: [
+      { id: 'vcc', name: 'VCC', connections: [{ componentId: 'v1', pinId: 'VCC' }, { componentId: 'r1', pinId: 'Pin1' }] },
+      { id: 'mid', name: 'MID', connections: [{ componentId: 'r1', pinId: 'Pin2' }, { componentId: 'r2', pinId: 'Pin1' }, { componentId: 'c1', pinId: 'Pin1' }] },
+      { id: 'gnd', name: 'GND', connections: [{ componentId: 'g1', pinId: 'GND' }, { componentId: 'r2', pinId: 'Pin2' }, { componentId: 'c1', pinId: 'Pin2' }] },
+    ],
+  };
+  pins.forEach((pinId, i) => d.nets.find((n) => n.id === nets[i])!.connections.push({ componentId: 'x1', pinId }));
+  return d;
+};
+const WIRED: Array<{ role: string; part: { type: string; name: string; value?: string }; pins: string[] }> = [
+  { role: 'bjt', part: { type: 'npn', name: 'Transistor', value: '2N2222' }, pins: ['C', 'B', 'E'] },
+  { role: 'bjt', part: { type: 'generic', name: 'BC557' }, pins: ['E', 'B', 'C'] },
+  { role: 'mosfet', part: { type: 'nmos', name: 'MOSFET', value: '2N7000' }, pins: ['D', 'G', 'S'] },
+  { role: 'mosfet', part: { type: 'generic', name: 'BS250' }, pins: ['S', 'G', 'D'] },
+  { role: 'opamp', part: { type: 'opamp', name: 'Op-amp', value: 'LM358' }, pins: ['IN+', 'OUT', 'IN-', 'V+', 'V-'] },
+  { role: 'opamp', part: { type: 'generic', name: 'LM393' }, pins: ['IN+', 'OUT', 'IN-', 'V+', 'V-'] },
+];
+const UNKNOWN = { type: 'widget', name: 'Widget' };
+const xRefs = new Map([...refs, ['c1', 'C1'], ['x1', 'X1']]);
+// The one place the two results may differ: how the warning describes the part.
+const sameBut = (result: unknown, part: { type: string; name: string }) => JSON.parse(
+  JSON.stringify(result).replaceAll(`X1 · ${part.name} (${part.type})`, 'X1 · Widget (widget)'),
+);
+
+test('a transistor, a MOSFET and an op-amp are open at DC and named, exactly as a part with no model is', () => {
+  for (const { role, part, pins } of WIRED) {
+    assert.equal(roleOf(part), role);
+    const r = solveDc(withPart(part, pins), xRefs);
+    assert.equal(r.ok, true, part.name);
+    if (!r.ok) return;
+    assert.ok(Math.abs(voltsOf(r, 'MID') - 2.5) < 1e-6, `${part.name}: the divider is not loaded`);
+    assert.ok(r.warnings.some((w) => /no DC behaviour yet/.test(w) && w.includes(`X1 · ${part.name} (${part.type})`)), `${part.name} is named`);
+    assert.deepEqual(sameBut(r, part), JSON.parse(JSON.stringify(solveDc(withPart(UNKNOWN, pins), xRefs))), part.name);
+  }
+});
+
+test('they are open in a transient too, exactly as a part with no model is', () => {
+  const opts = { stop: 0.002, dt: 0.0001 };
+  for (const { part, pins } of WIRED) {
+    const r = solveTransient(withPart(part, pins), xRefs, opts);
+    assert.equal(r.ok, true, part.name);
+    if (!r.ok) return;
+    assert.ok(r.warnings.some((w) => /no model yet/.test(w) && w.includes(`X1 · ${part.name} (${part.type})`)), `${part.name} is named`);
+    assert.deepEqual(sameBut(r, part), JSON.parse(JSON.stringify(solveTransient(withPart(UNKNOWN, pins), xRefs, opts))), part.name);
+  }
+});
+
+test('they are open in an AC sweep too, exactly as a part with no model is', () => {
+  const sine = { id: 'v1', type: 'supply', name: 'AC source', value: 'sine 1 1000', x: 0, y: 0 };
+  const opts = { probe: 'mid', source: 'v1', fStart: 10, fStop: 1e4, perDecade: 5 };
+  for (const { part, pins } of WIRED) {
+    const r = solveAc(withPart(part, pins, sine), xRefs, opts);
+    assert.equal(r.ok, true, part.name);
+    if (!r.ok) return;
+    assert.ok(r.warnings.some((w) => /no model yet/.test(w) && w.includes(`X1 · ${part.name} (${part.type})`)), `${part.name} is named`);
+    assert.deepEqual(sameBut(r, part), JSON.parse(JSON.stringify(solveAc(withPart(UNKNOWN, pins, sine), xRefs, opts))), part.name);
+  }
 });

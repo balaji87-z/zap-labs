@@ -10,6 +10,7 @@
 // invents a number. Pure + deterministic; type-only imports so node --test
 // can run it directly.
 import type { CComp, Design } from './model';
+import { symbolFor } from '../../../site/js/viewer/schematic.mjs';
 
 // ── Value parsing ───────────────────────────────────────────────────────────
 
@@ -132,14 +133,40 @@ export function dioCurrentClamped(p: DioParams, v: number): number {
 export type PartRole =
   | 'ground' | 'supply' | 'rail' | 'resistor' | 'potentiometer' | 'capacitor' | 'inductor' | 'current'
   | 'led' | 'diode' | 'switch'
+  | 'bjt' | 'mosfet' | 'opamp'
   | 'mcu'
   | 'unsupported';
 
+// The role of a part by the symbol it is drawn as, so a part is solved as
+// what the schematic shows: a part number, a polarity or a channel is read
+// from the type, the name and the value exactly as the schematic reads them.
+const DEVICE_ROLE: Record<string, 'bjt' | 'mosfet' | 'opamp'> = {
+  npn: 'bjt', pnp: 'bjt', nmos: 'mosfet', pmos: 'mosfet', opamp: 'opamp',
+};
+type Described = Pick<CComp, 'type' | 'name'> & Partial<Pick<CComp, 'value'>>;
+const deviceRole = (c: Described): 'bjt' | 'mosfet' | 'opamp' | undefined => (
+  DEVICE_ROLE[symbolFor({ type: c.type, name: c.name, value: c.value })]
+);
+
+/** True for a role no solver has a model for: such a part stamps nothing, is
+    open, and is named in the result's warnings. */
+const unmodelled = (role: PartRole): boolean => (
+  role === 'unsupported' || role === 'bjt' || role === 'mosfet' || role === 'opamp'
+);
+
 /** Classify a placed part. Catalog supplies land as type 'generic' + a
-    supply-flavoured name (guessType has no power rule), so names decide too. */
-export function roleOf(c: Pick<CComp, 'type' | 'name'>): PartRole {
+    supply-flavoured name (guessType has no power rule), so names decide too.
+    A transistor, a MOSFET and an op-amp are known by type or by part number,
+    in the name or in the value. */
+export function roleOf(c: Described): PartRole {
   const t = String(c.type || '').toLowerCase();
   const n = String(c.name || '').toLowerCase();
+  // A part whose type says transistor, MOSFET or op-amp is one whatever its
+  // name goes on to say: "Q1 low-side switch" is no push button and a
+  // "rail-to-rail op-amp" is no supply rail. The name still says which member
+  // of the family it is.
+  const device = deviceRole(c);
+  if (device && deviceRole({ type: c.type, name: '', value: c.value })) return device;
   if (t === 'ground' || t === 'gnd' || /^(gnd|ground|earth|0v)$/i.test(n)) return 'ground';
   if (['supply', 'voltage', 'vsource', 'vdc', 'power', 'rail', 'battery'].includes(t)
     || /\b(dc|ac)\s+source\b|supply|battery|power rail/i.test(n)) return 'supply';
@@ -159,7 +186,10 @@ export function roleOf(c: Pick<CComp, 'type' | 'name'>): PartRole {
   if (t === 'resistor' || t === 'resistance') return 'resistor';
   if (t === 'led') return 'led';
   if (t === 'diode' || /diode|zener|rectifier|schottky|\b1n\d{4}\b/i.test(n)) return 'diode';
-  if (t === 'button' || t === 'switch' || /button|switch/.test(n)) return 'switch';
+  if (t === 'button' || t === 'switch') return 'switch';
+  // By name alone, ahead of the word "switch": a "2N7000 switch" is a MOSFET.
+  if (device) return device;
+  if (/button|switch/.test(n)) return 'switch';
   // P12b §6: the MCU drives its pins from a compiled program — during Run its
   // pin states enter as sources (pinSources). With none, its pins are Hi-Z,
   // so the MCU stamps nothing and never blocks the solve.
@@ -365,7 +395,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   // LED on the other side of the board, nor the MCU's live pin LEDs.
   const roles = comps.map((c) => ({ c, role: roleOf(c) }));
   const unsupported: string[] = [];
-  for (const { c, role } of roles) if (role === 'unsupported') {
+  for (const { c, role } of roles) if (unmodelled(role)) {
     const ref = refOf(c.id);
     unsupported.push(`${ref}${c.name && c.name !== ref ? ` · ${c.name}` : ''} (${c.type || 'generic'})`);
   }
@@ -422,7 +452,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
     const ids = [...(memberOf.get(c.id) || [])];
     if (role === 'ground') continue;
     if (role === 'mcu') continue;   // the MCU drives via pinSources (P12b §6)
-    if (role === 'unsupported') continue;   // open at DC — named in warnings above
+    if (unmodelled(role)) continue;   // open at DC — named in warnings above
     if (role === 'capacitor') { if (ids.length) warnings.push(`${ref} is open at DC — it shapes nothing in this result`); continue; }
     if (role === 'supply' || role === 'rail') {
       // One connected pin = node-to-ground rail; two = a FLOATING source
@@ -836,7 +866,7 @@ export function solveTransient(design: Design | undefined, refs: Map<string, str
   const unsupported: string[] = [];
   let unsupportedWarn = '';
   const roles = comps.map((c) => ({ c, role: roleOf(c) }));
-  for (const { c, role } of roles) if (role === 'unsupported') {
+  for (const { c, role } of roles) if (unmodelled(role)) {
     const ref = refOf(c.id);
     unsupported.push(`${ref}${c.name && c.name !== ref ? ` · ${c.name}` : ''} (${c.type || 'generic'})`);
   }
@@ -872,7 +902,7 @@ export function solveTransient(design: Design | undefined, refs: Map<string, str
     const ids = [...(memberOf.get(c.id) || [])];
     if (role === 'ground') continue;
     if (role === 'mcu') continue;   // P12b §6: the MCU drives via the workspace's pin sources (DC run)
-    if (role === 'unsupported') continue;   // open at DC — named in warnings above
+    if (unmodelled(role)) continue;   // open at DC — named in warnings above
     if (role === 'supply' || role === 'rail') {
       // Same rail/floating split as DC; transient accepts sine waveforms too.
       // §4.5b — a named rail sources its voltage from its name.
@@ -1317,7 +1347,7 @@ export function solveAc(design: Design | undefined, refs: Map<string, string>, o
 
   const roles = comps.map((c) => ({ c, role: roleOf(c) }));
   const unsupported: string[] = [];
-  for (const { c, role } of roles) if (role === 'unsupported') {
+  for (const { c, role } of roles) if (unmodelled(role)) {
     const ref = refOf(c.id);
     unsupported.push(`${ref}${c.name && c.name !== ref ? ` · ${c.name}` : ''} (${c.type || 'generic'})`);
   }
@@ -1345,7 +1375,7 @@ export function solveAc(design: Design | undefined, refs: Map<string, string>, o
   for (const { c, role } of roles) {
     const ref = refOf(c.id);
     const ids = [...(memberOf.get(c.id) || [])];
-    if (role === 'ground' || role === 'mcu' || role === 'unsupported') continue;
+    if (role === 'ground' || role === 'mcu' || unmodelled(role)) continue;
     if (role === 'supply' || role === 'rail') {
       // the AC source itself — its sine value is the swept stimulus. Other
       // supplies are rails: an AC ground at their DC level (a decoupled rail
