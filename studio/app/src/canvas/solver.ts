@@ -437,7 +437,9 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   if (unsupported.length) {
     warnings.push(`These parts have no DC behaviour yet, so the solver treats them as open and invents no numbers for them: ${unsupported.join(', ')}.`);
   }
-  interface ResElem { a: string; b: string; g: number; }
+  // `of` is the part a conductance stands for, which its current is reported
+  // under. The two halves of a potentiometer's track name none.
+  interface ResElem { a: string; b: string; g: number; of?: { id: string; kind: 'resistor' | 'inductor' | 'switch' }; }
   interface VsrcElem { a: string; b: string | null; wave: { kind: 'dc'; volts: number } | { kind: 'sine'; vpk: number; freq: number }; ref: string; }
   interface IsrcElem { node: string; amps: number; ref: string; }
   const res: ResElem[] = [];
@@ -512,7 +514,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
       // is the label the user sees on the canvas, while refs stay in tables.
       const label = c.name || ref;
       if (/closed|\bon\b|pressed/.test(String(c.value || '').toLowerCase())) {
-        if (ids.length === 2 && ids[0] !== ids[1]) res.push({ a: ids[0], b: ids[1], g: 1 / LOW_OHM });
+        if (ids.length === 2 && ids[0] !== ids[1]) res.push({ a: ids[0], b: ids[1], g: 1 / LOW_OHM, of: { id: c.id, kind: 'switch' } });
         else warnings.push(`${label} touches ${ids.length || 'no'} net${ids.length === 1 ? '' : 's'} (needs 2 connected pins) — ignored`);
       } else {
         warnings.push(`${label} is open at rest — its branch carries nothing in this result`);
@@ -551,13 +553,14 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
       warnings.push(`${ref} touches ${ids.length || 'no'} net${ids.length === 1 ? '' : 's'} (needs 2 connected pins) — ignored`);
       continue;
     }
+    const of = { id: c.id, kind: role === 'inductor' ? 'inductor' as const : 'resistor' as const };
     if (!Number.isFinite(ohm) || ohm <= 0) {
       warnings.push(`${ref} (${c.value || '0'}Ω) models as a ${LOW_OHM}Ω jumper`);
-      res.push({ a: ids[0], b: ids[1], g: 1 / LOW_OHM });
+      res.push({ a: ids[0], b: ids[1], g: 1 / LOW_OHM, of });
       continue;
     }
     if (role === 'inductor') warnings.push(`${ref} at DC is a short (${LOW_OHM}Ω)`);
-    res.push({ a: ids[0], b: ids[1], g: 1 / ohm });
+    res.push({ a: ids[0], b: ids[1], g: 1 / ohm, of });
   }
 
   const inPlay = new Set<string>();
@@ -759,23 +762,15 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
 
   // Per-part currents (P10c §3.1/§3.18): every two-terminal element reads
   // I = ΔV·G from the settled nodes — what the visual states (heat/overload)
-  // and the probe's mA readouts drive. Elements store nets, so parts are
-  // matched back by their own connection pairs; the kind comes from the part's
-  // role (resistor / inductor-as-short / closed switch).
-  const netKey = (a: string, b: string) => (a < b ? a + '|' + b : b + '|' + a);
-  const compByNetPair = new Map<string, { id: string; role: string }>();
-  for (const { c, role } of roles) {
-    if (role === 'ground' || role === 'supply' || role === 'rail' || role === 'current' || role === 'led' || role === 'diode') continue;
-    const cs = [...new Set([...(memberOf.get(c.id) || [])])];
-    if (cs.length === 2) compByNetPair.set(netKey(cs[0], cs[1]), { id: c.id, role });
-  }
+  // and the probe's mA readouts drive. Each element names the part it stands
+  // for: two parts across the same pair of nets (resistors in parallel, a
+  // resistor beside a capacitor) each keep their own current.
   const partCurrents: PartCurrent[] = res.map((e) => {
     const A = vi(e.a), B = vi(e.b);
-    const hit = compByNetPair.get(netKey(e.a, e.b));
     const v = (A ? x![A - 1] : 0) - (B ? x![B - 1] : 0);
     return {
-      ref: hit ? refOf(hit.id) : '?',
-      kind: hit ? (hit.role === 'inductor' ? 'inductor' : hit.role === 'switch' ? 'switch' : 'resistor') : 'resistor',
+      ref: e.of ? refOf(e.of.id) : '?',
+      kind: e.of ? e.of.kind : 'resistor',
       amps: Math.abs(v * e.g),
       ohms: e.g > 0 ? 1 / e.g : undefined,
     };
