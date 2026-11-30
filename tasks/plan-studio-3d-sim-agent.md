@@ -160,7 +160,7 @@ and the readout says which model was used.
 
 ### A-06 Device parameters
 - **Goal:** one table of model parameters, each number sourced.
-- **Read:** `canvas/solver.ts` lines 53–130 (`DioParams`, `dioParams`: how a value string becomes parameters plus a `note` when it falls back).
+- **Read:** `canvas/solver.ts` `DioParams` and `dioParams` (how a value string becomes parameters plus a `note` when it falls back). Find code in `solver.ts` by the names and the quoted comment text given here, never by line number: the file grows with every task.
 - **Do:**
   1. Create `studio/app/src/canvas/devices.ts`.
   2. `export interface BjtParams { polarity: 1 | -1; is: number; bf: number; br: number; icMax: number }` and `bjtParams(value, name): { p: BjtParams; note?: string }`. Entries for 2N2222, 2N3904, BC547, BC337, 2N3906, BC557, BC327 from their datasheets (typical hFE at 10 mA, absolute maximum Ic). Unknown value: `bf 100`, `is 1e-14`, `icMax 0.2`, and a note "modelled as a generic small-signal transistor (β 100)".
@@ -171,7 +171,7 @@ and the readout says which model was used.
 
 ### A-07 Roles for the new parts
 - **Goal:** the solver recognises the parts instead of marking them unsupported.
-- **Read:** `canvas/solver.ts` `PartRole`, `roleOf` (lines 132–168), every `switch`/`if` on a role in the file (search `role ===`).
+- **Read:** `canvas/solver.ts` `PartRole`, `roleOf`, every `switch`/`if` on a role in the file (search `role ===`).
 - **Do:**
   1. Add `'bjt' | 'mosfet' | 'opamp'` to `PartRole`.
   2. In `roleOf`, before the `mcu` rule: types `npn|pnp|bjt|transistor` and the transistor names of A-02 give `bjt`; `nmos|pmos|mosfet` and the names of A-03 give `mosfet`; `opamp|op-amp|comparator` and the names of A-04 give `opamp`.
@@ -180,7 +180,7 @@ and the readout says which model was used.
 
 ### A-08 BJT in the DC solver
 - **Goal:** `solveDc` models a transistor.
-- **Read:** `canvas/solver.ts` `solveDc` from line 340: the classification, the "one full MNA assembly" block near line 596 (how a junction's companion conductance and current source are stamped each Newton iteration), `pnjLimit`, and the device-current report near line 754.
+- **Read:** `canvas/solver.ts` `solveDc`: the classification, the block that begins "One full MNA assembly" (how a junction's companion conductance and current source are stamped each Newton iteration), `pnjLimit`, and the device-current report (search "Device currents from the settled operating point").
 - **Do:**
   1. Collect each `bjt` with its three nets by pin name `B`, `C`, `E`. A transistor with a pin missing or on no net is refused for that part only: add a warning "Q1: the base is not connected, so the transistor is left out" and stamp nothing.
   2. Use the Ebers-Moll transport model: `Ibe = (Is/βF)(exp(Vbe/Vt) − 1)`, `Ibc = (Is/βR)(exp(Vbc/Vt) − 1)`, `Ict = Is(exp(Vbe/Vt) − exp(Vbc/Vt))`. Multiply voltages and currents by `polarity` for PNP.
@@ -189,7 +189,7 @@ and the readout says which model was used.
   5. Report in `devices`: `kind: 'bjt'`, collector current as `amps`, `Vce` as `volts`, plus a new optional field `region: 'off' | 'active' | 'saturated'` (saturated when `Vbc > 0.4 V` in the device's own polarity).
   6. Add the `note` from `bjtParams` to the result's warnings once per part.
 - **Done when:** `tests/solver-p28-bjt.test.mts` passes these, each against a hand calculation written in the test: (a) 5 V through 1 kΩ to the collector, 10 kΩ from 5 V to the base, emitter grounded: saturated, `Vce < 0.3 V`, `Ic` within 5 % of 4.8 mA; (b) base grounded: off, `Ic < 1 µA`; (c) emitter follower with 1 kΩ load and the base at 3 V: output within 0.1 V of 2.35 V; (d) the same three for a PNP mirrored about the rails; (e) a floating base gives the warning and the rest of the circuit still solves.
-- **As built (2026-11-30):** NPN or PNP is the symbol the schematic draws (`symbolFor`), because `bjtParams(value, name)` cannot see the part's type; a part number of the other polarity is solved as drawn and the warning says so. The warnings carry the part's designator, which is still `U1` for a transistor: the designator table (`PREFIX` in `canvas/model.ts`) has no transistor row, and adding one renumbers the parts of every board with a transistor, so it is a step of its own. `region` is `off` when neither junction is above 0.4 V. Beyond the task: a collector current above `icMax` and a transistor conducting backwards (collector and emitter swapped) are warnings; a base fed from a supply or a pin with no resistor does not converge and is refused with that reason; the Simulation dialog lists transistors in a table of their own (state, voltage across C and E, collector current); Run gives a transistor no LED state. The transient and AC solvers still leave a transistor open (A-11, A-12).
+- **As built (2026-11-30):** NPN or PNP is the symbol the schematic draws (`symbolFor`), because `bjtParams(value, name)` cannot see the part's type; a part number of the other polarity is solved as drawn and the warning says so. The warnings carry the part's designator, `Q1` for a transistor: `refPrefix` in `studio/site/js/viewer/schematic.mjs` gives a part drawn as a transistor or a MOSFET the letter Q, and the app and the project page both number by it. `region` is `off` when neither junction is above 0.4 V. Beyond the task: a collector current above `icMax` and a transistor conducting backwards (collector and emitter swapped) are warnings; a base fed from a supply or a pin with no resistor does not converge and is refused with that reason; the Simulation dialog lists transistors in a table of their own (state, voltage across C and E, collector current); Run gives a transistor no LED state. The transient and AC solvers still leave a transistor open (A-11, A-12).
 
 ### A-09 MOSFET in the DC solver
 - **Goal:** `solveDc` models an enhancement MOSFET.
@@ -202,7 +202,7 @@ and the readout says which model was used.
   5. Report `kind: 'mosfet'`, `Id`, `Vds`, `region: 'off' | 'triode' | 'saturation'`.
 - **Done when:** `tests/solver-p28-mosfet.test.mts`: (a) 2N7000 low-side switch, gate at 5 V, 220 Ω and a red LED from 5 V: on, `Vds < 0.3 V`, LED current within 10 % of the value without the MOSFET; (b) gate at 0 V: off, LED current under 1 µA; (c) gate at `Vth + 0.5 V` with a 100 Ω load on 5 V: saturation, `Id` within 5 % of `(Kp/2)·0.25`; (d) AO3401 high-side mirror of (a); (e) floating gate gives the refusal.
 - **Corrected (2026-11-30):** (c) said a 1 kΩ load, which cannot be in saturation: `(Kp/2)·0.25` is about 30 mA for the 2N7000 and 1 kΩ on 5 V passes 5 mA at most, so the device is in triode (the test file checks that case too, against the quadratic). (d) said BS250, whose one datasheet row is 14 Ω at a 10 V gate drive: from 5 V its channel is about 32 Ω, it drops 0.4 V and the LED gets an eighth less current, outside both of (a)'s limits. The mirror is tested with the AO3401, and the BS250 against its own calculation.
-- **As built (2026-11-30):** N or P channel is the symbol the schematic draws, as in A-08; a part number of the other channel is solved as drawn and the warning says so. The warnings carry the designator, still `U1` (see A-08). A gate is held when its net is ground, is set by a supply or a driven pin, or reaches one through parts that conduct; a MOSFET whose gate is not held is left out, and so is one with no drain or no source. A held gate's net counts as having a path, so a gate resistor from a pin with no pull-down solves. Step 4's 0.5 V limit is replaced by SPICE's two limiters (`fetlim` for the gate, `limvds` for the drain): 0.5 V a step cannot reach a 24 V gate in the solver's 50 steps, and with λ = 0 a drain left unlimited is thrown far past the rails. Beyond the task: a drain current above `idMax` is a warning; a drain more than 0.5 V below the source warns that a real MOSFET's body diode conducts there, which the model has not; the Simulation dialog lists MOSFETs in a table of their own; Run gives a MOSFET no LED state. The transient and AC solvers still leave a MOSFET open (A-11, A-12).
+- **As built (2026-11-30):** N or P channel is the symbol the schematic draws, as in A-08; a part number of the other channel is solved as drawn and the warning says so. The warnings carry the designator, `Q1` (see A-08). A gate is held when its net is ground, is set by a supply or a driven pin, or reaches one through parts that conduct; a MOSFET whose gate is not held is left out, and so is one with no drain or no source. A held gate's net counts as having a path, so a gate resistor from a pin with no pull-down solves. Step 4's 0.5 V limit is replaced by SPICE's two limiters (`fetlim` for the gate, `limvds` for the drain): 0.5 V a step cannot reach a 24 V gate in the solver's 50 steps, and with λ = 0 a drain left unlimited is thrown far past the rails. Beyond the task: a drain current above `idMax` is a warning; a drain more than 0.5 V below the source warns that a real MOSFET's body diode conducts there, which the model has not; the Simulation dialog lists MOSFETs in a table of their own; Run gives a MOSFET no LED state. The transient and AC solvers still leave a MOSFET open (A-11, A-12).
 
 ### A-10 Op-amp in the DC solver
 - **Goal:** `solveDc` models an op-amp with its output limited by its supply pins.
@@ -218,16 +218,16 @@ and the readout says which model was used.
 
 ### A-11 The three models in the transient solver
 - **Goal:** `solveTransient` uses the same device equations.
-- **Read:** `canvas/solver.ts` `solveTransient` from line 810 ("junctions re-linearised each step").
+- **Read:** `canvas/solver.ts` `solveTransient` and the comment above it (search "junctions re-linearised each").
 - **Do:**
   1. Move the three companion-stamp routines of A-08 to A-10 into functions both solvers call. Do not copy them.
   2. Call them inside the transient solver's per-step Newton loop. No device capacitances are modelled: say so once in the result's warnings when a transistor or MOSFET is present ("switching is instantaneous: device capacitances are not modelled").
   3. For the op-amp add the one-pole lag: an internal state `x` with `dx/dt = 2π·gbw/A0 · (A0·(Vp − Vn) − x)`, integrated with the solver's existing method, and the output clamp applied to `x`.
-- **Done when:** `tests/solver-p28-transient.test.mts`: (a) a two-transistor astable (two 2N2222, 10 kΩ and 100 nF) oscillates with a period within 20 % of `1.386·R·C`; (b) a MOSFET driven by a 1 kHz square source switches its load with the same period; (c) a follower's step response reaches 63 % in `1/(2π·gbw)` ± 20 %.
+- **Done when:** `tests/solver-p28-transient.test.mts`: (a) a two-transistor astable on 5 V (two 2N2222, each with a 1 kΩ collector resistor; base resistors of 10 kΩ and 12 kΩ; two 100 nF capacitors) oscillates with a period within 20 % of `0.693·(10 kΩ + 12 kΩ)·100 nF` = 1.52 ms. The two halves are unequal on purpose: the transient starts with every capacitor uncharged, and a circuit whose two halves are equal stays balanced from that start and never oscillates; (b) a MOSFET driven by a 1 kHz square source switches its load with the same period; (c) a follower's step response reaches 63 % in `1/(2π·gbw)` ± 20 %.
 
 ### A-12 The three models in the AC solver
 - **Goal:** `solveAc` linearises the new devices at the operating point.
-- **Read:** `canvas/solver.ts` from line 1201 ("Junctions are linearised about the DC operating point").
+- **Read:** `canvas/solver.ts` `solveAc` and the comment above it (search "linearised about the DC operating point").
 - **Do:**
   1. BJT: stamp `gbe`, `gbc`, `gm`, and the reverse transconductance, taken from the DC solution. MOSFET: `gm`, `gds`. Both are frequency-independent (no capacitances): add that as a result warning.
   2. Op-amp in its linear region: a voltage-controlled source with gain `A0 / (1 + j f·A0/gbw)`. In a saturated region its small-signal gain is zero: add a warning naming the part.
@@ -254,10 +254,10 @@ and the readout says which model was used.
 - **Goal:** a transistor or op-amp gets its real land pattern on the PCB, not a generic header.
 - **Read:** `studio/FABRICATION.md` "Footprints" and "IC packages"; `canvas/footprints.ts` (`footprintFor`, the pin-map mechanism the dev boards use, the `reason` text).
 - **Do:**
-  1. Add a sourced pin map for each part of A-06: TO-92 lead order as seen from the flat face (2N2222: E B C; BC547: C B E; 2N7000: S G D; and so on, each from its datasheet), SOT-23 for 2N7002 and AO3401, TO-220 for IRLZ44N, IRF540, IRF9540 (G D S), DIP-8 for LM358, TL072, MCP6002 (1 OUT A, 2 IN− A, 3 IN+ A, 4 V−, 5 IN+ B, 6 IN− B, 7 OUT B, 8 V+).
+  1. Add a sourced pin map for each part of A-06: TO-92 lead order by pin number, each read from the datasheet its row in `canvas/devices.ts` cites and written beside the map with that citation; none is to be taken from this plan. The 2N2222 shows why: of the two sheets its row cites, onsemi P2N2222A/D (Rev. 7, January 2013) gives 1 collector, 2 base, 3 emitter (read the Diotec sheet's order as well), while onsemi's PN2222A sheet (Rev. 1.1.0, July 2014) gives emitter, base, collector, and both are sold as a "2N2222" in TO-92. The map of the 2N2222 row is the order its own cited sheets give, and its `reason` names the part that order was read from; SOT-23 for 2N7002 and AO3401, TO-220 for IRLZ44N, IRF540, IRF9540 (G D S), DIP-8 for LM358, TL072, MCP6002 (1 OUT A, 2 IN− A, 3 IN+ A, 4 V−, 5 IN+ B, 6 IN− B, 7 OUT B, 8 V+).
   2. The map applies only when the part's value names the device exactly. Otherwise the part keeps the generic header, and `reason` says "TO-92 lead order differs between transistors; name the part number to get its pattern".
   3. A dual op-amp drawn as one symbol uses channel A; pins 5 to 7 are left unconnected and the checklist says so.
-- **Done when:** `tests/pcb.test.mts` cases assert the pad of each pin for every listed part and the generic fallback with its reason; `node scripts/studio-p19-footprints-verify.mjs` still passes.
+- **Done when:** `tests/pcb.test.mts` cases assert the pad of each pin for every listed part, the generic fallback with its reason, and that a 2N2222's `reason` names the part its lead order was read from; `node scripts/studio-p19-footprints-verify.mjs` still passes.
 
 ### A-16 Checks and the agent's scenario
 - **Goal:** the design checks and the agent's verification understand the new parts.
