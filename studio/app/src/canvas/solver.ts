@@ -11,8 +11,8 @@
 // can run it directly.
 import type { CComp, Design } from './model';
 import { symbolFor } from '../../../site/js/viewer/schematic.mjs';
-import { bjtParams, mosParams, GENERIC_MOS_NOTE } from './devices.ts';
-import type { BjtParams, MosParams } from './devices.ts';
+import { bjtParams, mosParams, opampParams, GENERIC_MOS_NOTE } from './devices.ts';
+import type { BjtParams, MosParams, OpampParams } from './devices.ts';
 
 // ── Value parsing ───────────────────────────────────────────────────────────
 
@@ -156,8 +156,8 @@ const unmodelled = (role: PartRole): boolean => (
   role === 'unsupported' || role === 'bjt' || role === 'mosfet' || role === 'opamp'
 );
 
-/** The same for the DC solver, which models a bipolar transistor and a MOSFET. */
-const unmodelledAtDc = (role: PartRole): boolean => unmodelled(role) && role !== 'bjt' && role !== 'mosfet';
+/** The same for the DC solver, which models all three. */
+const unmodelledAtDc = (role: PartRole): boolean => role === 'unsupported';
 
 /** Classify a placed part. Catalog supplies land as type 'generic' + a
     supply-flavoured name (guessType has no power rule), so names decide too.
@@ -517,6 +517,70 @@ const listed = (items: string[]): string => (
 
 // ── Op-amp (P28 A-10) ───────────────────────────────────────────────────────
 
+// The output is a voltage source set by the two inputs and stopped short of
+// the two supply pins:
+//   Vout = clamp(A0·(Vin+ − Vin−), V− + headLow, V+ − headHigh)
+// The inputs take no current. The current the output gives comes in at V+ and
+// the current it takes goes out at V−, so a supply shows what the op-amp's
+// load draws through it. The current the op-amp itself runs on, its input
+// bias and offset, and any limit on its output current are not modelled.
+
+// How far past a limit a solved output may be before it is taken to have
+// reached it: at the limit itself both readings are the same solution, and
+// rounding must not swap them for ever.
+const OPAMP_EDGE = 1e-9;
+// An output current below this has no direction worth following.
+const OPAMP_IDLE = 1e-12;
+
+/** Where an op-amp's output is: set by its inputs, stopped at its upper or
+    its lower limit, or with no place to be, the two limits having crossed
+    because the supply across V+ and V− is less than the two headrooms. */
+export type OpampState = 'linear' | 'high' | 'low' | 'starved';
+
+/** An op-amp's output voltage from the voltages on its four other pins. A
+    starved one has none. */
+export function opampOut(p: OpampParams, inP: number, inN: number, vPlus: number, vMinus: number): { state: OpampState; volts?: number } {
+  const hi = vPlus - p.headHigh, lo = vMinus + p.headLow;
+  if (hi < lo - OPAMP_EDGE) return { state: 'starved' };
+  const want = p.a0 * (inP - inN);
+  if (want > hi) return { state: 'high', volts: hi };
+  if (want < lo) return { state: 'low', volts: lo };
+  return { state: 'linear', volts: want };
+}
+
+/** An op-amp in the matrix: the node of each pin (0 is ground) and the column
+    of its output current. */
+interface OpampStamp { p: number; n: number; o: number; h: number; l: number; col: number; k: OpampParams; }
+/** What the iteration holds an op-amp at: its state, and whether its output
+    takes current in (which returns at V−) or gives it (which comes from V+).
+    `released` is the limit it has just come off, and `bounced` says that it
+    went straight back to it. */
+interface OpampEst { state: OpampState; sinking: boolean; released?: 'high' | 'low'; bounced?: boolean; }
+
+/** One op-amp's rows: its output current in the sums of the output net and
+    of the supply net it returns through, and the equation of its state. */
+function stampOpamp(rows: Row[], u: OpampStamp, est: OpampEst): void {
+  const row = rows[u.col];
+  if (u.o) { rows[u.o - 1].a[u.col] += 1; row.a[u.o - 1] += 1; }
+  const back = est.sinking ? u.l : u.h;
+  if (back) rows[back - 1].a[u.col] -= 1;
+  if (est.state === 'linear') {
+    if (u.p) row.a[u.p - 1] -= u.k.a0;
+    if (u.n) row.a[u.n - 1] += u.k.a0;
+  } else if (est.state === 'high') {
+    if (u.h) row.a[u.h - 1] -= 1;
+    row.b = -u.k.headHigh;
+  } else if (est.state === 'low') {
+    if (u.l) row.a[u.l - 1] -= 1;
+    row.b = u.k.headLow;
+  } else {
+    // Starved: held midway between its supply pins while the rest settles;
+    // the solve then leaves the op-amp out and says why.
+    if (u.h) row.a[u.h - 1] -= 0.5;
+    if (u.l) row.a[u.l - 1] -= 0.5;
+  }
+}
+
 /** The nets of an op-amp's five pins. */
 export interface OpampNets { inP: string; inN: string; out: string; vp: string; vn: string; }
 
@@ -579,7 +643,9 @@ export function elim(rows: Row[]): Float64Array | null {
   return x;
 }
 
-export function solveDc(design: Design | undefined, refs: Map<string, string>, opts?: SolveOpts): SolveResult {
+/** `starved` is the solver's own: the op-amps a solve before this one found
+    with too little supply, by id, each with what is said of it. */
+export function solveDc(design: Design | undefined, refs: Map<string, string>, opts?: SolveOpts, starved?: ReadonlyMap<string, string>): SolveResult {
   const placed = Array.isArray(design?.components) ? design!.components!.filter(Boolean) : [];
   const comps = placed.map(asMeasured);
   const nets = Array.isArray(design?.nets) ? design!.nets!.filter(Boolean) : [];
@@ -607,12 +673,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   // LED on the other side of the board, nor the MCU's live pin LEDs.
   const roles = comps.map((c) => ({ c, role: roleOf(c) }));
   const unsupported: string[] = [];
-  // An op-amp that cannot be solved as it is wired says why itself (below),
-  // so it is not also listed here.
-  const opamps = new Map(roles.filter(({ role }) => role === 'opamp').map(({ c }) => [c.id, opampNets(pinsOf.get(c.id))]));
   for (const { c, role } of roles) if (unmodelledAtDc(role)) {
-    const wired = opamps.get(c.id);
-    if (wired && 'refused' in wired) continue;
     const ref = refOf(c.id);
     unsupported.push(`${ref}${c.name && c.name !== ref ? ` · ${c.name}` : ''} (${c.type || 'generic'})`);
   }
@@ -669,8 +730,10 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   const bjt: BjtElem[] = [];
   interface MosElem { g: string | undefined; d: string; s: string; pol: 1 | -1; p: MosParams; ref: string; notes: string[]; }
   const mosWired: MosElem[] = [];   // every MOSFET with a drain and a source; the gates are judged below
-  // What is said of each transistor and MOSFET left out: a warning, and part
-  // of the reason when a node that hung on it floats.
+  interface OpampElem extends OpampNets { p: OpampParams; ref: string; id: string; notes: string[]; }
+  const ampWired: OpampElem[] = [];   // every op-amp with its five pins on nets; what holds them is judged below
+  // What is said of each transistor, MOSFET and op-amp left out: a warning,
+  // and part of the reason when a node that hung on it floats.
   const leftOut: string[] = [];
   const leaveOut = (why: string) => { warnings.push(why); leftOut.push(why); };
 
@@ -680,10 +743,15 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
     if (role === 'ground') continue;
     if (role === 'mcu') continue;   // the MCU drives via pinSources (P12b §6)
     if (role === 'opamp') {
-      // Found by its pins; it has no DC model yet, so one that is wired
-      // right is open and named with the parts above.
-      const wired = opamps.get(c.id)!;
-      if ('refused' in wired) leaveOut(`${ref}: ${wired.refused}`);
+      // By the pin names the symbol draws: IN+, IN-, OUT, V+ and V-.
+      const wired = opampNets(pinsOf.get(c.id));
+      const before = starved?.get(c.id);
+      if (before) leaveOut(`${ref}: ${before}`);
+      else if ('refused' in wired) leaveOut(`${ref}: ${wired.refused}`);
+      else {
+        const { p, note } = opampParams(c.value, c.name);
+        ampWired.push({ ...wired.nets, p, ref, id: c.id, notes: note ? [`${ref}: ${note}`] : [] });
+      }
       continue;
     }
     if (unmodelledAtDc(role)) continue;   // open at DC — named in warnings above
@@ -864,20 +932,52 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   // that conduct (a pull-down, a gate resistor, another MOSFET's channel). A
   // MOSFET whose gate is not held is left out, which can leave a second gate
   // unheld: the test is repeated until every gate left passes it.
+  //
+  // An op-amp's inputs take no current either, and its output is a source:
+  // the net it is on is held, which is how the feedback net of a follower is.
+  // An op-amp is left out when a supply pin or an input is on a net that
+  // nothing holds, or when its output is on a net that something else sets.
+  const drivers = [...vsrc, ...pinSrcEdges];
+  const setBy = (net: string): string | undefined => (
+    drivers.find((e) => !e.b && e.a === net)?.ref ?? (grounded.has(net) ? 'ground' : undefined)
+  );
+  const whyOut = new Map<OpampElem, string>();
+  for (const u of ampWired) {
+    const own = [...(u.out === u.vp ? ['V+'] : []), ...(u.out === u.vn ? ['V−'] : [])];
+    const by = setBy(u.out);
+    if (by) whyOut.set(u, `the op-amp's output is wired straight to ${by}, which sets that net, so it is left out`);
+    else if (own.length) whyOut.set(u, `the op-amp's output is wired to its own ${listed(own)}, so it is left out`);
+    else {
+      const others = ampWired.filter((o) => o !== u && o.out === u.out).map((o) => o.ref);
+      if (others.length) whyOut.set(u, `the op-amp's output is wired to the output of ${listed(others)}, so it is left out`);
+    }
+  }
   let mos = mosWired.filter((q) => q.g);
+  let amps = ampWired.filter((u) => !whyOut.has(u));
   for (;;) {
-    const sources = [...vsrc, ...pinSrcEdges];
     const held = spread(
-      new Set([...grounded, ...sources.filter((e) => !e.b).map((e) => e.a)]),
-      [...paths, ...mos.map((q) => [q.d, q.s] as [string, string]), ...sources.filter((e) => e.b).map((e) => [e.a, e.b!] as [string, string])],
+      new Set([...grounded, ...drivers.filter((e) => !e.b).map((e) => e.a), ...amps.map((u) => u.out)]),
+      [...paths, ...mos.map((q) => [q.d, q.s] as [string, string]), ...drivers.filter((e) => e.b).map((e) => [e.a, e.b!] as [string, string])],
     );
     const kept = mos.filter((q) => held.has(q.g!));
-    if (kept.length === mos.length) break;
+    const keptAmps = amps.filter((u) => {
+      const unfed = [...(held.has(u.vp) ? [] : ['V+']), ...(held.has(u.vn) ? [] : ['V−'])];
+      const open = [...(held.has(u.inP) ? [] : ['IN+']), ...(held.has(u.inN) ? [] : ['IN−'])];
+      if (unfed.length) whyOut.set(u, `the op-amp has no supply on ${listed(unfed)}, so its output is unknown`);
+      else if (open.length) whyOut.set(u, `the op-amp's ${listed(open)} ${open.length === 1 ? 'is' : 'are'} floating, so its output is unknown`);
+      return !unfed.length && !open.length;
+    });
+    if (kept.length === mos.length && keptAmps.length === amps.length) break;
     mos = kept;
+    amps = keptAmps;
   }
   for (const q of mosWired) {
     if (mos.includes(q)) warnings.push(...q.notes);
     else leaveOut(`${q.ref}: the gate is floating; a real one would switch at random`);
+  }
+  for (const u of ampWired) {
+    if (amps.includes(u)) warnings.push(...u.notes);
+    else leaveOut(`${u.ref}: ${whyOut.get(u)}`);
   }
 
   const inPlay = new Set<string>();
@@ -887,6 +987,8 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   for (const e of dio) { inPlay.add(e.a); inPlay.add(e.b); }
   for (const q of bjt) { inPlay.add(q.b); inPlay.add(q.c); inPlay.add(q.e); }
   for (const q of mos) { inPlay.add(q.g!); inPlay.add(q.d); inPlay.add(q.s); }
+  const ampNets = amps.flatMap((u) => [u.inP, u.inN, u.out, u.vp, u.vn]);
+  for (const net of ampNets) inPlay.add(net);
   if (!inPlay.size) {
     return { ok: false, kind: 'empty', reason: 'Nothing drives the board — there is no supply or current path to solve.' };
   }
@@ -904,9 +1006,10 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   // open switch we say so by name instead of reading a misleading railed node.
   // A MOSFET's channel is a path. Its gate is no path, and the net of a gate
   // that is held (above) counts as reached: it needs no return of its own,
-  // and sits at the voltage of whatever holds it.
+  // and sits at the voltage of whatever holds it. So do the nets of an
+  // op-amp's pins, each held (above) or set by the op-amp itself.
   const reachableGround = spread(
-    new Set<string>([...grounded, ...mos.map((q) => q.g!)]),
+    new Set<string>([...grounded, ...mos.map((q) => q.g!), ...ampNets]),
     [...paths, ...mos.map((q) => [q.d, q.s] as [string, string])],
   );
   const drivenOk = (n: string) => grounded.has(n) || reachableGround.has(n);
@@ -940,7 +1043,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
 
   const nNodes = cursor - 1;
   const nSrc = vsrc.length;
-  const size = nNodes + nSrc;
+  const size = nNodes + nSrc + amps.length;
 
   const vi = (id: string) => (grounded.has(id) ? 0 : idx.get(id)!);
   const bjtAt: BjtStamp[] = bjt.map((q) => ({ b: vi(q.b), c: vi(q.c), e: vi(q.e), s: q.s, p: q.p }));
@@ -955,9 +1058,38 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
     const vs = q.s ? x[q.s - 1] : 0;
     return { vgs: q.pol * ((q.g ? x[q.g - 1] : 0) - vs), vds: q.pol * ((q.d ? x[q.d - 1] : 0) - vs) };
   };
+  const ampAt: OpampStamp[] = amps.map((u, i) => ({
+    p: vi(u.inP), n: vi(u.inN), o: vi(u.out), h: vi(u.vp), l: vi(u.vn), col: nNodes + nSrc + i, k: u.p,
+  }));
+  /** What an op-amp is at in a solution, from what it was held at.
+      One held linear is read from its solved output, which is A0 times a
+      difference of two near-equal inputs and loses its last digits when
+      worked out again from them: past a limit, it is moved to that limit.
+      One held at a limit stays while its inputs call for more than the limit
+      and is released to linear when they call for less, even for the other
+      limit: where the feedback runs through a junction the output belongs
+      between the two, and only a linear step finds it. With positive feedback
+      that step lands past the limit it came from again; then, nothing else
+      having moved, the op-amp goes to the other limit. */
+  const ampNow = (u: OpampStamp, x: Float64Array, was: OpampEst, moved: boolean): OpampEst => {
+    const v = (node: number) => (node ? x[node - 1] : 0);
+    const j = x[u.col];
+    const sinking = Math.abs(j) < OPAMP_IDLE ? was.sinking : j > 0;
+    const called = opampOut(u.k, v(u.p), v(u.n), v(u.h), v(u.l)).state;
+    if (called === 'starved') return { state: 'starved', sinking };
+    if (was.state === 'linear') {
+      const hi = v(u.h) - u.k.headHigh, lo = v(u.l) + u.k.headLow;
+      const to = v(u.o) > hi + OPAMP_EDGE ? 'high' : v(u.o) < lo - OPAMP_EDGE ? 'low' : 'linear';
+      return to === 'linear' ? { state: to, sinking } : { state: to, sinking, bounced: was.released === to && !moved };
+    }
+    if (was.state === 'starved') return { state: 'linear', sinking };
+    if (called === was.state) return { ...was, sinking };
+    if (was.bounced) return { state: was.state === 'high' ? 'low' : 'high', sinking };
+    return { state: 'linear', sinking, released: was.state };
+  };
   // One full MNA assembly: linear stamps + each junction's linearised
   // companion (Gd, Ieq) at its current operating-point estimate.
-  const assemble = (vd: number[], vq: Array<{ vbe: number; vbc: number }>, vm: Array<{ vgs: number; vds: number }>): Row[] => {
+  const assemble = (vd: number[], vq: Array<{ vbe: number; vbc: number }>, vm: Array<{ vgs: number; vds: number }>, va: OpampEst[]): Row[] => {
     const rows: Row[] = Array.from({ length: size }, () => ({ n: size, a: new Float64Array(size), b: 0 }));
     for (const e of res) {
       const A = vi(e.a), B = vi(e.b);
@@ -982,6 +1114,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
     });
     bjtAt.forEach((q, i) => stampBjt(rows, q, vq[i].vbe, vq[i].vbc));
     mosAt.forEach((q, i) => stampMos(rows, q, vm[i].vgs, vm[i].vds));
+    ampAt.forEach((u, i) => stampOpamp(rows, u, va[i]));
     // gmin to every non-grounded node (plan §4.2): references floating source
     // pairs; floating ISLANDS are still caught structurally above.
     for (let i = 1; i <= nNodes; i++) rows[i - 1].a[i - 1] += GMIN;
@@ -1009,7 +1142,7 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   // TRUE-equation KCL residual at the actual node voltages: the linearized
   // companions satisfied the matrix; the REAL junction exponential may not —
   // this is what separates a converged solve from a falsely stable one.
-  const kclOk = (x: Float64Array): boolean => {
+  const kclOk = (x: Float64Array, va: OpampEst[]): boolean => {
     const sum = new Float64Array(nNodes);
     let maxI = 0;
     const add = (n: number, i: number) => { if (n) sum[n - 1] += i; maxI = Math.max(maxI, Math.abs(i)); };
@@ -1037,6 +1170,10 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
       add(q.d, i); add(q.s, -i);
     }
     for (const e of isrc) add(vi(e.node), -e.amps);
+    ampAt.forEach((u, i) => {                // output current as solved, back through a supply pin
+      add(u.o, x[u.col]);
+      add(va[i].sinking ? u.l : u.h, -x[u.col]);
+    });
     vsrc.forEach((e, k) => {                 // branch current as solved
       add(vi(e.a), x[nNodes + k]);
       if (e.b) add(vi(e.b), -x[nNodes + k]);
@@ -1059,12 +1196,15 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
   // its own previous estimate.
   const vqEst = bjtAt.map(() => ({ vbe: 0, vbc: 0 }));
   const vmEst = mosAt.map(() => ({ vgs: 0, vds: 0 }));
+  // An op-amp starts as one that follows its inputs (ampNow says how it is
+  // moved from there). The step is not settled while one has moved.
+  const vaEst: OpampEst[] = ampAt.map(() => ({ state: 'linear', sinking: false }));
   let x: Float64Array | null = null;
   let settled = false;
   for (let it = 0; it < 50 && !settled; it++) {
     let noncon = false;
     const prev = x;
-    const xi = elim(assemble(vdEst, vqEst, vmEst));
+    const xi = elim(assemble(vdEst, vqEst, vmEst, vaEst));
     if (!xi) {
       return {
         ok: false, kind: 'singular',
@@ -1094,15 +1234,52 @@ export function solveDc(design: Design | undefined, refs: Map<string, string>, o
       if (next.limited) noncon = true;
       vmEst[i] = { vgs: next.vgs, vds: next.vds };
     });
+    const moved = noncon;
+    ampAt.forEach((u, i) => {
+      const next = ampNow(u, xi, vaEst[i], moved);
+      if (next.state !== vaEst[i].state || next.sinking !== vaEst[i].sinking) noncon = true;
+      vaEst[i] = next;
+    });
     const vStable = prev ? x.every((v, i) => Math.abs(v - prev[i]) < 1e-6) : false;
-    if (!noncon && vStable && kclOk(x)) settled = true;
+    if (!noncon && vStable && kclOk(x, vaEst)) settled = true;
   }
   if (!x || !settled) {
     return {
       ok: false, kind: 'no-converge',
-      reason: `The nonlinear solve did not settle in 50 steps${dio.length + bjt.length + mos.length ? ` (${[...dio, ...bjt, ...mos].map((d) => d.ref).join(', ')})` : ''} — check for impossible loops (a junction driven past both rails${bjt.length ? ', a transistor\'s base fed from a supply or a pin with no resistor' : ''}), then re-run.`,
+      reason: `The nonlinear solve did not settle in 50 steps${dio.length + bjt.length + mos.length + amps.length ? ` (${[...dio, ...bjt, ...mos, ...amps].map((d) => d.ref).join(', ')})` : ''} — check for impossible loops (a junction driven past both rails${bjt.length ? ', a transistor\'s base fed from a supply or a pin with no resistor' : ''}), then re-run.`,
     };
   }
+
+  // An op-amp with less across its supply pins than its output stops short
+  // of them has no output that can be stated. It is left out, with what was
+  // found, and the board is solved again without it.
+  const short = new Map(starved);
+  ampAt.forEach((u, i) => {
+    if (vaEst[i].state !== 'starved') return;
+    const across = (u.h ? x![u.h - 1] : 0) - (u.l ? x![u.l - 1] : 0);
+    short.set(amps[i].id, across < 0
+      ? `the op-amp's V+ is ${fmtV(-across)} below its V−, so its output is unknown: check that its supply pins are not swapped`
+      : `the op-amp has ${fmtV(across)} across V+ and V− and its output stops ${fmtV(u.k.headHigh + u.k.headLow)} short of them, so its output is unknown`);
+  });
+  if (short.size > (starved?.size || 0)) return solveDc(design, refs, opts, short);
+
+  // A linear op-amp whose feedback is positive is at the point of balance
+  // between its two limits, where a real one does not stay. It is found by
+  // moving the output 1 V in the settled circuit: with negative feedback the
+  // inputs then call for less, with positive feedback for more than was added.
+  ampAt.forEach((u, i) => {
+    if (vaEst[i].state !== 'linear' || !u.o) return;
+    const rows = assemble(vdEst, vqEst, vmEst, vaEst);
+    rows[u.col].a.fill(0);
+    rows[u.col].a[u.o - 1] = 1;
+    rows[u.col].b = x![u.o - 1] + 1;
+    const nudged = elim(rows);
+    if (!nudged) return;
+    const across = (at: Float64Array) => (u.p ? at[u.p - 1] : 0) - (u.n ? at[u.n - 1] : 0);
+    if (u.k.a0 * (across(nudged) - across(x!)) > 1) {
+      warnings.push(`${amps[i].ref}: the op-amp's feedback is positive, so it does not rest at the ${fmtV(x![u.o - 1])} shown, which is the point of balance: a real one sits at its upper or its lower limit, whichever it reached last`);
+    }
+  });
 
   const nodes: NodeVolt[] = [
     ...[...grounded].filter((id) => inPlay.has(id)).map((id) => ({ net: netName.get(id) || id, volts: 0 })),

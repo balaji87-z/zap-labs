@@ -335,18 +335,18 @@ const sameBut = (result: unknown, part: { type: string; name: string }) => JSON.
   JSON.stringify(result).replaceAll(`X1 · ${part.name} (${part.type})`, 'X1 · Widget (widget)'),
 );
 
-test('an op-amp is open at DC and named, exactly as a part with no model is', () => {
-  // A transistor and a MOSFET have a DC model (A-08 and A-09,
-  // solver-p28-bjt.test.mts and solver-p28-mosfet.test.mts).
+test('each of them has its role, and none is named as a part with no DC model', () => {
+  // All three have a DC model (A-08, A-09 and A-10: solver-p28-bjt.test.mts,
+  // solver-p28-mosfet.test.mts and solver-p28-opamp.test.mts).
   for (const { role, part } of WIRED) assert.equal(roleOf(part), role);
-  for (const { part, pins } of WIRED.filter((w) => w.role === 'opamp')) {
+  for (const { part, pins } of WIRED) {
     const r = solveDc(withPart(part, pins), xRefs);
     assert.equal(r.ok, true, part.name);
     if (!r.ok) return;
-    assert.ok(Math.abs(voltsOf(r, 'MID') - 2.5) < 1e-6, `${part.name}: the divider is not loaded`);
-    assert.ok(r.warnings.some((w) => /no DC behaviour yet/.test(w) && w.includes(`X1 · ${part.name} (${part.type})`)), `${part.name} is named`);
-    assert.deepEqual(sameBut(r, part), JSON.parse(JSON.stringify(solveDc(withPart(UNKNOWN, pins), xRefs))), part.name);
+    assert.ok(!r.warnings.some((w) => /no DC behaviour yet/.test(w)), `${part.name} is not named`);
   }
+  const r = solveDc(withPart(UNKNOWN, ['A', 'B', 'C']), xRefs);
+  assert.ok(r.ok && r.warnings.some((w) => /no DC behaviour yet/.test(w) && w.includes('X1 · Widget (widget)')), 'a part with no model still is');
 });
 
 test('they are open in a transient too, exactly as a part with no model is', () => {
